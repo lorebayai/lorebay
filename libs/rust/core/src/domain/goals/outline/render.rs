@@ -175,9 +175,20 @@ pub(super) fn chapter_name(data: &Loaded, ch: &GoalOutlineChapter, max: usize) -
         .filter(|c| c.state == super::super::check_state::FAILED)
         .count();
     format!(
-        "{}: {decisions} decisions, {failed} failed checks, {results} results",
-        cap(&ch.heading.name, max)
+        "{}: {}, {}, {}",
+        cap(&ch.heading.name, max),
+        plural(decisions, "decision", "decisions"),
+        plural(failed, "failed check", "failed checks"),
+        plural(results, "result", "results"),
     )
+}
+
+fn plural(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("{count} {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
 }
 
 pub(super) fn chapter_heading(data: &Loaded, ch: &GoalOutlineChapter, max: usize) -> String {
@@ -193,28 +204,22 @@ fn checks(ch: &GoalOutlineChapter, include_wording: bool) -> Vec<Marked> {
     ch.checks
         .iter()
         .map(|c| {
-            let source = c
+            let day = c
                 .findings
                 .first()
-                .map(|f| {
-                    format!(
-                        " · {} · {}",
-                        cap(&f.source.by.name, 100),
-                        format_month_day(f.recorded_at.0.fixed_offset())
-                    )
-                })
-                .unwrap_or_default();
+                .map(|f| format_month_day(f.recorded_at.0.fixed_offset()));
             if include_wording {
-                format!(
-                    "{} {} · {}{source}",
-                    c.key,
-                    bearings::plain(&c.wording),
-                    c.state
-                )
-            } else {
-                format!("{} · {}{source}", c.key, c.state)
+                return bearings::bearing_check(c, day).into();
             }
-            .into()
+            let state = bearings::one_line(&c.state_line);
+            let mut line = format!("{} · {state}", c.key);
+            if let Some(day) = day
+                && !state.ends_with(&format!(" · {day}"))
+                && !state.contains(&format!(" · {day} · "))
+            {
+                line.push_str(&format!(" · {day}"));
+            }
+            line.into()
         })
         .collect()
 }
@@ -270,13 +275,15 @@ pub(super) fn selected(
 pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option<usize>) -> Marked {
     match content {
         Content::Round(r) => round_excerpt(r, forms, round_cap),
-        Content::Event(e) => format!(
-            "{} · {} · {}",
-            e.words,
-            cap(&e.by, 100),
-            format_month_day(e.at.0.fixed_offset())
-        )
-        .into(),
+        Content::Event(e) => {
+            let date = format_month_day(e.at.0.fixed_offset());
+            if matches!(e.kind.as_str(), "request" | "outcome") && !e.by.is_empty() {
+                format!("{} · {} · {date}", e.words, cap(&e.by, 100))
+            } else {
+                format!("{} · {date}", e.words)
+            }
+            .into()
+        }
         Content::Finding(f) => format!(
             "{} · {} · {}",
             f.verdict,
@@ -530,10 +537,18 @@ pub(super) fn whole(
     }
     let due = goal
         .next_update_due
-        .map(|d| d.0.to_rfc3339())
+        .map(|d| {
+            data.periods
+                .last()
+                .and_then(|c| c.periods.last())
+                .and_then(|p| {
+                    super::super::update_reads::date_in_zone(d.0.fixed_offset(), &p.zone).ok()
+                })
+                .unwrap_or_else(|| format_month_day(d.0.fixed_offset()))
+        })
         .unwrap_or_else(|| "none".into());
     out.push(format!("Terms v{} · next update due {due}", goal.terms.version).into());
-    out.push(spend_line(data, cuts));
+    out.extend(spend_line(data, cuts));
     out.extend(header_checks(data, cuts, forms));
     if let Some(plan) = &data.header.plan {
         out.push(
@@ -552,11 +567,25 @@ pub(super) fn whole(
 fn health_line(data: &Loaded, cuts: &Cuts) -> Marked {
     let goal = &data.header.goal.goal;
     let health = &goal.health;
-    let mut health_lines = vec![format!(
-        "Health: {} · {}",
-        health_name(&health.health),
-        health_words(&health.reason, data, cuts)
-    )];
+    let reason = health_words(&health.reason, data, cuts);
+    let first = match health.health {
+        Some(value) => {
+            let name = health_name(&value);
+            if reason.is_empty() {
+                format!("Health: {name}")
+            } else {
+                format!("Health: {name} · {reason}")
+            }
+        }
+        None => {
+            if reason.is_empty() {
+                "Health: New".into()
+            } else {
+                format!("Health: {reason}")
+            }
+        }
+    };
+    let mut health_lines = vec![first];
     let count = if cuts.fold {
         health.fired.len().min(1)
     } else {
@@ -571,15 +600,15 @@ fn health_line(data: &Loaded, cuts: &Cuts) -> Marked {
     }));
     if count < health.fired.len() {
         health_lines.push(format!(
-            "+ {} more rules · ask for {}",
-            health.fired.len() - count,
+            "+ {} · ask for {}",
+            plural(health.fired.len() - count, "more rule", "more rules"),
             goal.key
         ));
     }
     health_lines.join(" · ").into()
 }
 
-fn spend_line(data: &Loaded, cuts: &Cuts) -> Marked {
+fn spend_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {
     let goal = &data.header.goal.goal;
     let mut units = BTreeMap::new();
     for figure in &goal.spend.figures {
@@ -603,8 +632,8 @@ fn spend_line(data: &Loaded, cuts: &Cuts) -> Marked {
         .collect::<Vec<_>>();
     if cuts.fold && units.len() > 1 {
         spend.push(format!(
-            "+ {} more units · ask for {}",
-            units.len() - 1,
+            "+ {} · ask for {}",
+            plural(units.len() - 1, "more unit", "more units"),
             goal.key
         ));
     }
@@ -622,7 +651,7 @@ fn spend_line(data: &Loaded, cuts: &Cuts) -> Marked {
             goal.key
         ));
     }
-    format!("Spend: {}", spend.join(" · ")).into()
+    (!spend.is_empty()).then(|| format!("Spend: {}", spend.join(" · ")).into())
 }
 
 fn header_checks(data: &Loaded, cuts: &Cuts, forms: AgentForms<'_>) -> Vec<Marked> {
@@ -636,7 +665,7 @@ fn header_checks(data: &Loaded, cuts: &Cuts, forms: AgentForms<'_>) -> Vec<Marke
                 "{} {} · {}",
                 c.key,
                 cap(&bearings::plain(&c.wording), 200),
-                c.state
+                bearings::one_line(&c.state_line)
             )
             .into()
         } else {
@@ -684,12 +713,12 @@ fn unclaimed_tasks(read: &Read<'_>, data: &Loaded, cuts: &Cuts) -> Vec<Marked> {
         let age = at
             .map(|at| super::super::read::doing_now_age(read.cursor.state.read_time(), at))
             .unwrap_or_default();
-        format!(
-            "- {}: {} · unclaimed · planned {age}",
-            t.key,
-            bounded(&t.title, 200, cuts)
-        )
-        .into()
+        let status = if age.is_empty() {
+            "unclaimed · planned".to_owned()
+        } else {
+            format!("unclaimed · planned {age}")
+        };
+        format!("- {}: {} · {status}", t.key, bounded(&t.title, 200, cuts)).into()
     }));
     let live = data.chapters.values().find(|c| c.heading.state == "live");
     if keep < tasks.len() {
@@ -868,9 +897,8 @@ fn end_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {
         .filter(|_| goal.state != super::super::GoalState::Active)?;
     Some(
         format!(
-            "{} · {} · {}",
+            "{} · {}",
             health_words(&end.words, data, cuts),
-            bounded(&end.by, 100, cuts),
             format_month_day(end.at.0.fixed_offset())
         )
         .into(),
@@ -941,18 +969,26 @@ fn plan_item(data: &Loaded, i: &GoalPlanItem, forms: AgentForms<'_>) -> Marked {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    format!(
-        "- {}: {} · {:?} · serves {} · verifies {} · planned by {} · {}",
-        i.key,
-        cap(&i.title, 200),
-        i.state,
-        keys(&i.serves),
-        keys(&i.verifies),
+    let mut parts = vec![
+        format!("- {}: {}", i.key, cap(&i.title, 200)),
+        format!("{:?}", i.state),
+    ];
+    if !i.serves.is_empty() {
+        parts.push(format!("serves {}", keys(&i.serves)));
+    }
+    if !i.verifies.is_empty() {
+        parts.push(format!("verifies {}", keys(&i.verifies)));
+    }
+    parts.push(format!(
+        "planned by {}",
         cap(
             forms.name(Some(&i.planned_by.id.to_string()), &i.planned_by.name),
             100
-        ),
-        task_date(data, &i.key)
-    )
-    .into()
+        )
+    ));
+    let date = task_date(data, &i.key);
+    if !date.is_empty() {
+        parts.push(date);
+    }
+    parts.join(" · ").into()
 }
