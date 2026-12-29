@@ -44,19 +44,10 @@ pub(crate) struct KnowledgeListRow {
 #[derive(Clone, Debug, FromQueryResult)]
 pub(crate) struct KnowledgeSearchText {
     pub id: Uuid,
-    pub version_id: Uuid,
+    pub number: i64,
     pub name_folded: String,
     pub text_folded: Option<String>,
     pub summary: Option<String>,
-}
-
-#[derive(Clone, Debug, FromQueryResult)]
-pub(crate) struct KnowledgeSnapshotText {
-    pub id: Uuid,
-    pub path: String,
-    pub display_name: Option<String>,
-    pub summary: Option<String>,
-    pub content: Option<String>,
 }
 
 #[derive(Clone, Debug, FromQueryResult)]
@@ -654,6 +645,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         &self,
         (tenant, space): (Uuid, Uuid),
         prefix: Option<&str>,
+        numbers: Option<&[i64]>,
         mut visit: impl FnMut(KnowledgeSearchText),
     ) -> Result<(), DbErr>
     where
@@ -664,10 +656,10 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query
             .columns([
                 (Entity, Column::Id),
+                (Entity, Column::Number),
                 (Entity, Column::NameFolded),
                 (Entity, Column::TextFolded),
             ])
-            .expr_as(Expr::col((VersionEntity, VersionColumn::Id)), "version_id")
             .column((VersionEntity, VersionColumn::Summary))
             .from(Entity)
             .join(JoinType::InnerJoin, VersionEntity, latest_version_join())
@@ -676,6 +668,9 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
             .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
             .and_where(Expr::col((Entity, Column::PathKey)).is_not_null());
+        if let Some(numbers) = numbers {
+            query.and_where(Expr::col((Entity, Column::Number)).is_in(numbers.iter().copied()));
+        }
         if let Some(prefix) = prefix {
             let path = collated(backend, Expr::col((Entity, Column::PathKey)));
             query
@@ -687,52 +682,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             visit(KnowledgeSearchText::from_query_result(&row, "")?);
         }
         Ok(())
-    }
-
-    /// Streams each entry's version in force at `(cutoff_number, cutoff_version_id)`.
-    pub async fn visit_snapshot_texts(
-        &self,
-        scope: (Uuid, Uuid),
-        cutoff: (i64, Uuid),
-        prefix: Option<&str>,
-        mut visit: impl FnMut(KnowledgeSnapshotText),
-    ) -> Result<(), DbErr>
-    where
-        C: StreamTrait + Send,
-    {
-        let backend = ConnectionTrait::get_database_backend(self.connection);
-        let query = snapshot_texts_query(backend, scope, cutoff, prefix);
-        let mut rows = pin!(self.connection.stream(&query).await?);
-        while let Some(row) = rows.try_next().await? {
-            visit(KnowledgeSnapshotText::from_query_result(&row, "")?);
-        }
-        Ok(())
-    }
-
-    /// Returns the newest version ID stored in `space`, if any.
-    pub async fn latest_version_id(
-        &self,
-        tenant: Uuid,
-        space: Uuid,
-    ) -> Result<Option<Uuid>, DbErr> {
-        let mut query = Query::select();
-        query
-            .column((VersionEntity, VersionColumn::Id))
-            .from(VersionEntity)
-            .join(
-                JoinType::InnerJoin,
-                Entity,
-                Expr::col((Entity, Column::Id))
-                    .eq(Expr::col((VersionEntity, VersionColumn::KnowledgeId))),
-            )
-            .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
-            .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
-            .order_by((VersionEntity, VersionColumn::Id), Order::Desc)
-            .limit(1);
-        let Some(row) = self.connection.query_one(&query).await? else {
-            return Ok(None);
-        };
-        Ok(Some(row.try_get("", "id")?))
     }
 
     pub async fn search_rows_by_ids(
@@ -1013,60 +962,6 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
         Expr::value(leading).add(slash.clone()),
     ]);
     Expr::case(slash.gt(0), directory).finally(path).into()
-}
-
-fn snapshot_texts_query(
-    backend: DbBackend,
-    (tenant, space): (Uuid, Uuid),
-    (cutoff_number, cutoff_version_id): (i64, Uuid),
-    prefix: Option<&str>,
-) -> SelectStatement {
-    let prior = Alias::new("prior_version");
-    let latest_prior = Query::select()
-        .expr(Func::max(Expr::col((
-            prior.clone(),
-            VersionColumn::Version,
-        ))))
-        .from_as(VersionEntity, prior.clone())
-        .and_where(
-            Expr::col((prior.clone(), VersionColumn::KnowledgeId))
-                .eq(Expr::col((Entity, Column::Id))),
-        )
-        .and_where(Expr::col((prior, VersionColumn::Id)).lte(cutoff_version_id))
-        .to_owned();
-    let mut query = Query::select();
-    query
-        .column((Entity, Column::Id))
-        .columns([
-            (VersionEntity, VersionColumn::Path),
-            (VersionEntity, VersionColumn::DisplayName),
-            (VersionEntity, VersionColumn::Summary),
-            (VersionEntity, VersionColumn::Content),
-        ])
-        .from(Entity)
-        .join(
-            JoinType::InnerJoin,
-            VersionEntity,
-            Condition::all()
-                .add(
-                    Expr::col((VersionEntity, VersionColumn::KnowledgeId))
-                        .eq(Expr::col((Entity, Column::Id))),
-                )
-                .add(Expr::col((VersionEntity, VersionColumn::Version)).eq(latest_prior))
-                .add(Expr::col((VersionEntity, VersionColumn::Kind)).eq("content")),
-        )
-        .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
-        .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
-        .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
-        .and_where(Expr::col((Entity, Column::Number)).lt(cutoff_number));
-    if let Some(prefix) = prefix {
-        let path = collated(backend, Expr::col((VersionEntity, VersionColumn::PathKey)));
-        query
-            .and_where(path.clone().gte(format!("{prefix}/")))
-            .and_where(path.lt(format!("{prefix}0")));
-    }
-    query
 }
 
 fn string_position(backend: DbBackend) -> &'static str {

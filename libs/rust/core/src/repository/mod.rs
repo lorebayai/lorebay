@@ -72,7 +72,7 @@ pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize,
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
-    KnowledgeSearchRow, PublishedFolderEntryRow, folded_entry_name,
+    KnowledgeSearchRow, KnowledgeSearchText, PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
 pub(crate) use knowledge_read::{KnowledgeReadRepository, ReadKey};
