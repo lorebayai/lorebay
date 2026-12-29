@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::slice;
 
-use chrono::{DateTime, Local};
+use chrono::DateTime;
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use crate::http::Http;
 use crate::output::{self, Outcome, Render};
 use crate::writes::WriteKey;
 
-use super::{content, person_requests, spaces};
+use super::{clock_text, content, person_requests, spaces};
 
 pub(super) async fn run(
     command: ContextCommand,
@@ -420,14 +420,8 @@ fn space_label(space: &Space, cached: &CachedSpace) -> String {
 }
 
 fn format_local_time(raw: &str) -> String {
-    DateTime::parse_from_rfc3339(raw).map_or_else(
-        |_| raw.to_owned(),
-        |dt| {
-            dt.with_timezone(&Local)
-                .format("%b %-d, %-I:%M %p")
-                .to_string()
-        },
-    )
+    DateTime::parse_from_rfc3339(raw)
+        .map_or_else(|_| raw.to_owned(), |dt| clock_text(dt, "%b %-d, %-I:%M %p"))
 }
 
 fn is_replayed(body: &Value) -> bool {

@@ -22,7 +22,8 @@ use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::records::{self, RecordKind, Target};
 use super::{
-    Listing, agent_files, next_page, person_name, read_page, shown_of_total, space_members,
+    Listing, agent_files, clock_text, next_page, person_name, read_page, shown_of_total,
+    space_members,
 };
 
 const COMMENTS: &str = "comments";
@@ -539,7 +540,7 @@ fn line(comment: &Value) -> String {
     let mut parts = vec![
         number.to_string(),
         name(&comment["author"]),
-        local_time(&comment["created_at"], "%b %-d, %-I:%M %p"),
+        created_time(&comment["created_at"]),
     ];
     if comment["version"]["is_latest"] == false {
         parts.push(format!("on v{}", comment["version"]["number"]));
@@ -563,6 +564,14 @@ fn line(comment: &Value) -> String {
 
 fn name(person: &Value) -> String {
     output::safe(&person_name(&person["name"], person["former"] == true))
+}
+
+fn created_time(value: &Value) -> String {
+    let raw = value.as_str().unwrap_or_default();
+    DateTime::parse_from_rfc3339(raw).map_or_else(
+        |_| output::safe(raw),
+        |time| clock_text(time, "%b %-d, %-I:%M %p"),
+    )
 }
 
 fn local_time(value: &Value, format: &str) -> String {
