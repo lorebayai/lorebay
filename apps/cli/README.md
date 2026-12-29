@@ -28,9 +28,8 @@ cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-on
 cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
-cargo run -p lorebay-cli -- person list
-cargo run -p lorebay-cli -- person add 'Lee Park' --username lee # agent: asks
-cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
+cargo run -p lorebay-cli -- person list # or: person add 'Lee Park' --username lee
+cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove lee
 cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --space acme/team # or: member change alice --role contributor --space acme/team
