@@ -19,8 +19,9 @@ obligations every second in each work process through `JobRunner`.
 `ErasureEntryParts::Replay` lets retries reuse a stable entry ID. For parts held
 in an `Arc`, pass the underlying reference with `parts.as_ref()`.
 `OrphanScan` runs at startup and then once an interval under its lease, keeping
-locations named by purge rows or owners. Both jobs use the runner context
-database, and `jobs` returns both for the server to run.
+locations named by purge rows or owners and skipping the restore mark prefix.
+The restore mark job commits the next sequence in the database before
+publishing it in the blob store and deleting older marks.
 `retention_rules` removes done purge rows at the next retention run.
 `journal_entry`, `reapply_journal` and the purge job keep the erasure
 journal on a store that offers it: `reapply_journal` refuses a mark more than

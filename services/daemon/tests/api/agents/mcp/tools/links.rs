@@ -51,6 +51,13 @@ async fn call_get_link_opens_request_space_goal_task_and_knowledge_links() {
         (&req["kind"], &req["id"]),
         (&json!("request"), &asked["id"])
     );
+    assert_eq!(req["key"], req_key);
+    assert!(
+        req["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/requests/{req_key}"))
+    );
     let sp = open(space_link).await;
     assert_eq!((&sp["kind"], &sp["id"]), (&json!("space"), &space["id"]));
     let gl = open(goal["short_link"].as_str().unwrap()).await;

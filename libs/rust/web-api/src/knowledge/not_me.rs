@@ -1,6 +1,6 @@
 use lorebay_core::{
-    KnowledgeTakenBack, NotMeKnowledgeInput, not_me_knowledge, read_knowledge_mark_taken_back,
-    read_knowledge_taken_back,
+    KnowledgeTakenBack, NotMeKnowledgeInput, RequestRead, not_me_knowledge,
+    read_knowledge_mark_taken_back, read_knowledge_taken_back,
 };
 use lorebay_http::KeyedWrite;
 
@@ -14,7 +14,7 @@ pub(crate) struct KnowledgeTakenBackResponse {
     entry: KnowledgeEntryResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    request: Option<PersonRequestResponse>,
+    request: Option<RequestRead<PersonRequestResponse>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -25,7 +25,10 @@ impl TryFrom<KnowledgeTakenBack> for KnowledgeTakenBackResponse {
         Ok(Self {
             outcome: WriteOutcome::Done,
             entry: result.entry.try_into()?,
-            request: result.request.map(TryInto::try_into).transpose()?,
+            request: result
+                .request
+                .map(|request| request.try_map(TryInto::try_into))
+                .transpose()?,
             removed: result.removed,
         })
     }
@@ -89,10 +92,14 @@ pub(crate) async fn not_me<S: WebApiState>(
     };
     let written = write_once(state.library(), call, async |write| {
         let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
-        let second_id = if let Some(request) = &result.request {
-            Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
-        } else {
-            mark_id.ok_or_else(ApiProblem::not_found)?
+        let second_id = match &result.request {
+            Some(RequestRead::Full(request)) => {
+                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+            }
+            Some(RequestRead::Waiting { .. }) => {
+                return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
+            }
+            None => mark_id.ok_or_else(ApiProblem::not_found)?,
         };
         let outcome = RecordedOutcome::builder()
             .status(200_u16)

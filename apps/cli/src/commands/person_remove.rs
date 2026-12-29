@@ -17,6 +17,7 @@ use crate::output::{self, Outcome};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::api_path;
+use super::users::{PeopleScope, people_called};
 
 pub(super) async fn run(
     store: &Store,
@@ -34,7 +35,8 @@ pub(super) async fn run(
         None => given,
     };
     if store.agent.is_some() {
-        return ask_as_agent(&session, person, id, mode).await;
+        let id = resolve_id(&session, person, id, mode).await?;
+        return ask_as_agent(&session, &id).await;
     }
     // A removal sent before keeps its person: the name may be someone else's by now.
     let sent = WriteKey::saved_target(store, &session.sign_in).await?;
@@ -46,14 +48,7 @@ pub(super) async fn run(
             (id, labels, Value::Array(Vec::new()), note)
         }
         None => {
-            let id = match id {
-                Some(id) => id.to_string(),
-                None => {
-                    let name = person.unwrap_or_default();
-                    let found = people_named(&Http::new()?, &session, &name).await?;
-                    only_one(&found, &name, mode)?
-                }
-            };
+            let id = resolve_id(&session, person, id, mode).await?;
             let (labels, preview) = ask(&session, &id, (yes, mode)).await?;
             (id, labels, preview, "")
         }
@@ -71,28 +66,26 @@ pub(super) async fn run(
     result
 }
 
-async fn ask_as_agent(
+async fn resolve_id(
     session: &Session,
     person: Option<String>,
     id: Option<Uuid>,
     mode: OutputMode,
-) -> Result<Outcome> {
-    let id = match id {
-        Some(id) => id.to_string(),
-        None => {
-            let name = person.unwrap_or_default();
-            only_one(
-                &people_named(&Http::new()?, session, &name).await?,
-                &name,
-                mode,
-            )?
-        }
-    };
+) -> Result<String> {
+    if let Some(id) = id {
+        return Ok(id.to_string());
+    }
+    let selector = person.unwrap_or_default();
+    let matches = people_called(&Http::new()?, session, &selector, PeopleScope::Current).await?;
+    only_one(&matches, &selector, mode)
+}
+
+async fn ask_as_agent(session: &Session, id: &str) -> Result<Outcome> {
     let body = Http::new()?
         .authorized(
             session,
             Method::DELETE,
-            &person_path(session, &id)?,
+            &person_path(session, id)?,
             Some(&json!({})),
         )
         .await?;
@@ -203,14 +196,14 @@ fn person_path(session: &Session, id: &str) -> Result<String> {
 
 const PEOPLE: &str = "people";
 
-fn only_one(matches: &[Value], name: &str, mode: OutputMode) -> Result<String> {
+fn only_one(matches: &[Value], selector: &str, mode: OutputMode) -> Result<String> {
     match matches {
         [] => Err(Failure::not_found()),
         [only] => Ok(required_text(only, "id")?.to_owned()),
         several => {
             let mut lines = vec![format!(
-                "Several people are named {}. Run it again with --id and one of these.",
-                output::safe(name)
+                "Several people match {}. Run it again with --id and one of these.",
+                output::safe(selector)
             )];
             for person in several {
                 lines.push(format!(
@@ -234,31 +227,6 @@ fn only_one(matches: &[Value], name: &str, mode: OutputMode) -> Result<String> {
                 "detail": detail,
                 "exit_code": 2,
             })))
-        }
-    }
-}
-
-async fn people_named(http: &Http, session: &Session, name: &str) -> Result<Vec<Value>> {
-    let wanted = name.to_lowercase();
-    let mut found = Vec::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        query.append_pair("find", name);
-        query.append_pair("former", "false");
-        if let Some(cursor) = &cursor {
-            query.append_pair("cursor", cursor);
-        }
-        let page = people(http, session, &query.finish()).await?;
-        let matching = items(&page["items"]).filter(|person| {
-            person["name"]
-                .as_str()
-                .is_some_and(|name| name.to_lowercase() == wanted)
-        });
-        found.extend(matching.cloned());
-        cursor = page["next_cursor"].as_str().map(str::to_owned);
-        if cursor.is_none() {
-            return Ok(found);
         }
     }
 }

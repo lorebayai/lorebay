@@ -663,7 +663,7 @@ function resultNotices(
     )
     .map((item) =>
       plainLine(
-        `${item.key} — ${clock ? fileTombstoneText(t, item, clock) : item.tombstone}`,
+        `${item.key} ${item.name} — ${clock ? fileTombstoneText(t, item, clock) : item.tombstone}`,
       ),
     );
   const verified = result.verified
@@ -676,7 +676,6 @@ function resultNotices(
 function deliveredText(
   t: Translate,
   result: TaskResult,
-  tabs: ReadonlySet<string>,
   placedNotes?: ReadonlySet<number>,
   clock?: TaskClock,
 ) {
@@ -687,11 +686,7 @@ function deliveredText(
       headline: null,
       confidence: null,
       deliverables: result.deliverables.filter(
-        (item) =>
-          !("tombstone" in item) &&
-          (("link" in item && Boolean(item.link)) ||
-            (item.role !== "requested" &&
-              !("id" in item && tabs.has(item.id)))),
+        (item) => "link" in item && Boolean(item.link),
       ),
       verified: result.verified.filter((item) => !item.evidence_tombstone),
       open: result.open.filter((_, index) => !placedNotes?.has(index)),
@@ -703,16 +698,17 @@ function deliveredText(
 function deliveredNotices(
   t: Translate,
   result: TaskResult,
-  tabs: ReadonlySet<string>,
   clock: TaskClock,
 ): string[] {
   const deliverables = result.deliverables
     .filter(
       (item): item is Extract<typeof item, { tombstone: string }> =>
-        "tombstone" in item && item.role !== "requested" && !tabs.has(item.key),
+        "tombstone" in item && item.role === "link",
     )
     .map((item) =>
-      plainLine(`${item.key} — ${fileTombstoneText(t, item, clock)}`),
+      plainLine(
+        `${item.key} ${item.name} — ${fileTombstoneText(t, item, clock)}`,
+      ),
     );
   const verified = result.verified
     .filter((item) => Boolean(item.evidence_tombstone))
@@ -1360,19 +1356,8 @@ export function projectTask(
         delivered:
           completedResult && !opensOnFile
             ? {
-                markdown: deliveredText(
-                  t,
-                  completedResult,
-                  new Set(documents.map(({ id }) => id)),
-                  placedNotes,
-                  clock,
-                ),
-                notices: deliveredNotices(
-                  t,
-                  completedResult,
-                  new Set(documents.map(({ id }) => id)),
-                  clock,
-                ),
+                markdown: deliveredText(t, completedResult, placedNotes, clock),
+                notices: deliveredNotices(t, completedResult, clock),
               }
             : {},
         subtasks: subtaskContent(t, task, linkHrefs, reader),
