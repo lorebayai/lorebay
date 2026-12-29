@@ -83,10 +83,10 @@ Email alone.
 ## Choose your username
 
 The first sign-in asks for a username with the suggested one filled in,
-after the server address it completes. The rule is under the field before
-anything is refused. A taken name keeps what was typed, gives the reason
-under the field and offers a free suggestion that fills the field. With no
-name to suggest, the field is empty and asks for one.
+after the server address it completes. A taken name keeps what was typed,
+gives the reason and rule under the field, and offers a free suggestion that
+fills the field. With no name to suggest, the field is empty and shows a short
+prompt; the rule appears only on refusal.
 
 - Username
 - Username on a phone
