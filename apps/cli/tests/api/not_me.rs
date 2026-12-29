@@ -8,11 +8,11 @@ use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr};
 use tokio::time::timeout;
 
-use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
-    create_task, knowledge_context, list_items, next_command, result_page, show_entry,
-    show_person_request, space_path, stdout_json_lines, team, terminal, terminal_answer,
+    SECOND_USERNAME, Server, WAIT, admit_agent, assert_json_error, assert_success, body, create,
+    create_entry, create_gated_space, create_task, knowledge_context, list_items, next_command,
+    result_page, run_in_home, save_agent_credentials, show_entry, show_person_request, space_path,
+    stdout_json_lines, team, terminal, terminal_answer,
 };
 use crate::network::{DROP_TASK_NOT_ME, LOSE_TASK_NOT_ME, Proxy};
 
@@ -218,57 +218,55 @@ async fn request_list_relayed_shows_answer_and_recorded_words() {
 
 #[tokio::test]
 async fn request_list_relayed_keeps_space_on_shared_channel_continuation() {
-    let (server, space) = knowledge_context().await;
+    let server =
+        Server::signed_in_with(json!({"capacity": {"advanced": {"pages": {"list": 1}}}})).await;
+    let space = create(&server, "Team").await;
     let team = Team::new(&server, space).await;
     team.relayed_answer().await;
     team.relayed_answer().await;
     let tokens = server.posting_agent("Shared bot").await;
-    let id = find_agent_id(&server, "Shared bot").await;
-    let env = agent_shell(
-        &server,
-        Some(&tokens),
-        (Some(&id), Some(&team.space)),
-        "shared-relays",
-    )
-    .await;
+    let agent = save_agent_credentials(&server, "shared-relays", &tokens);
     let args = [
         "request",
         "list",
         "--relayed",
         "--space",
         &team.space,
-        "--limit",
-        "1",
         "--json",
     ];
-    let output = run_shell(&server, &env, &args).await;
+    let output = run_in_home(&server, &agent, &args, None).await;
     assert_success(&output);
     let next = next_command(&output).unwrap();
     assert!(
         next.contains(&format!("--space '{}'", team.space)),
         "{next}"
     );
-    let cursor = next.rsplit_once(" --after ").unwrap().1.trim_matches('\'');
+    let cursor = next
+        .strip_suffix(" --json")
+        .unwrap()
+        .rsplit_once(" --after ")
+        .unwrap()
+        .1
+        .trim_matches('\'');
     let mut continued = args.to_vec();
     continued.extend(["--after", cursor]);
-    let second = run_shell(&server, &env, &continued).await;
+    let second = run_in_home(&server, &agent, &continued, None).await;
     assert_success(&second);
     assert!(next_command(&second).is_none());
 }
 
 #[tokio::test]
 async fn request_list_relayed_prints_session_start() {
-    let (server, space) = knowledge_context().await;
-    let tokens = server.agent("Juno").await;
-    let id = find_agent_id(&server, "Juno").await;
-    let env = agent_shell(
+    let server = Server::signed_in().await;
+    let (_, space_id) = create_gated_space(&server, "Team", "Prefer terse replies").await;
+    let agent = admit_agent(&server, "relay-start", "Juno", &space_id).await;
+    let output = run_in_home(
         &server,
-        Some(&tokens),
-        (Some(&id), Some(&space)),
-        "relay-start",
+        &agent,
+        &["request", "list", "--relayed", "--json"],
+        None,
     )
     .await;
-    let output = run_shell(&server, &env, &["request", "list", "--relayed", "--json"]).await;
     assert_success(&output);
     let lines = stdout_json_lines(&output);
     assert!(
