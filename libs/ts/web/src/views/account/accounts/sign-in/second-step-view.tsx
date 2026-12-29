@@ -98,6 +98,15 @@ export function SecondStepView(props: SecondStepViewProps) {
         title={t("web.account.secondStep.title")}
         titleSize="section"
         actionLayout="stack"
+        description={
+          <span dir="auto">
+            {verification.kind === "locked"
+              ? t("web.account.secondStep.locked", {
+                  retryTime: verification.retryTime,
+                })
+              : t("web.account.secondStep.lostPhone")}
+          </span>
+        }
         primaryAction={
           (props.backHref || onBack) && (
             <Button
@@ -110,15 +119,7 @@ export function SecondStepView(props: SecondStepViewProps) {
             </Button>
           )
         }
-      >
-        <p className={styles.lead} dir="auto">
-          {verification.kind === "locked"
-            ? t("web.account.secondStep.locked", {
-                retryTime: verification.retryTime,
-              })
-            : t("web.account.secondStep.lostPhone")}
-        </p>
-      </AccountFocused>
+      />
     );
   }
   return <SecondStepForm {...props} />;
@@ -182,6 +183,9 @@ export function SetUpAgainView({
       appearance="outcome"
       title={t("web.account.secondStep.setupTitle")}
       titleSize="section"
+      description={
+        <span dir="auto">{t("web.account.secondStep.setupLead")}</span>
+      }
       actionLayout="stack"
       primaryAction={
         <Button
@@ -206,9 +210,6 @@ export function SetUpAgainView({
         )
       }
     >
-      <p className={styles.lead} dir="auto">
-        {t("web.account.secondStep.setupLead")}
-      </p>
       <AccountAlert notice={notice} />
       <form
         id={formId}
