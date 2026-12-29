@@ -327,8 +327,37 @@ type RefusalCase<'a> = (
 );
 
 fn refusal_cases<'a>(
-    (sam, dana, carol, agent): (&'a Value, &'a Value, &'a Value, &'a Value),
+    people: (&'a Value, &'a Value, &'a Value, &'a Value),
     (open, resolved, withdrawn): (&'a Value, &'a Value, &'a Value),
+    ids: (&str, &str),
+) -> Vec<RefusalCase<'a>> {
+    let sam = people.0;
+    let dana_id = ids.0;
+    let mut cases = open_refusal_cases(people, open, ids);
+    cases.extend([
+        (
+            sam,
+            resolved,
+            json!({"to": dana_id, "reason": "Late"}),
+            StatusCode::CONFLICT,
+            "request.already_decided",
+            None,
+        ),
+        (
+            sam,
+            withdrawn,
+            json!({"to": dana_id, "reason": "Gone"}),
+            StatusCode::CONFLICT,
+            "request.already_withdrawn",
+            None,
+        ),
+    ]);
+    cases
+}
+
+fn open_refusal_cases<'a>(
+    (sam, dana, carol, agent): (&'a Value, &'a Value, &'a Value, &'a Value),
+    open: &'a Value,
     (dana_id, carol_id): (&str, &str),
 ) -> Vec<RefusalCase<'a>> {
     vec![
@@ -378,22 +407,6 @@ fn refusal_cases<'a>(
             json!({"to": dana_id, "reason": "Viewer"}),
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
-            None,
-        ),
-        (
-            sam,
-            resolved,
-            json!({"to": dana_id, "reason": "Late"}),
-            StatusCode::CONFLICT,
-            "request.already_decided",
-            None,
-        ),
-        (
-            sam,
-            withdrawn,
-            json!({"to": dana_id, "reason": "Gone"}),
-            StatusCode::CONFLICT,
-            "request.already_withdrawn",
             None,
         ),
     ]
