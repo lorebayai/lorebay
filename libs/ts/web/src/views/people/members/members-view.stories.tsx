@@ -593,7 +593,6 @@ async function openLiftPreview({
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
   });
-  return within(dialog);
 }
 
 export const LiftRoleCappingSpaceRoles: Story = {

@@ -2310,6 +2310,7 @@ export function OrgMembersStory({
     }
     preview.push({
       kind: "private_spaces",
+      direction: "lowered",
       spaces: 1,
       goals: 1,
       requests: 2,

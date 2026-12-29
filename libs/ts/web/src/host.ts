@@ -112,7 +112,7 @@ export type RoleChangeEffect =
     }
   | {
       readonly kind: "private_spaces";
-      readonly direction?: "lowered" | "raised";
+      readonly direction: "lowered" | "raised";
       readonly spaces: number;
       readonly goals: number;
       readonly requests: number;

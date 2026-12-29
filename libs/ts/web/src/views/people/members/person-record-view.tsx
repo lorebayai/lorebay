@@ -800,9 +800,7 @@ function Record({
   const showRolePasses =
     roleDirections !== undefined &&
     roleReview !== undefined &&
-    (roleDirections.lowered ||
-      (!showRoleReturns && roleDirections.hasPrivateLines) ||
-      roleReview.change.hostLines.length > 0);
+    (roleDirections.lowered || roleReview.change.hostLines.length > 0);
   const roleNowContent =
     roleReview && roleDirections
       ? roleReview.change.access?.length

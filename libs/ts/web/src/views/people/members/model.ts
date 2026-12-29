@@ -189,7 +189,6 @@ export function roleChangeDirections(change: RoleChange) {
   let lowered = false;
   let stopsAgents = false;
   let raised = false;
-  let hasPrivateLines = false;
   for (const effect of change.preview) {
     if (effect.kind === "space") {
       const direction = spaceRoleDirection(effect.from, effect.to);
@@ -201,18 +200,12 @@ export function roleChangeDirections(change: RoleChange) {
       }
     } else if (effect.direction === "raised") {
       raised = true;
-    } else if (
-      effect.direction === "lowered" ||
-      effect.goals > 0 ||
-      effect.requests > 0
-    ) {
+    } else {
       lowered = true;
       stopsAgents = true;
-    } else if (effect.spaces > 0 || effect.lines.length > 0) {
-      hasPrivateLines = true;
     }
   }
-  return { lowered, stopsAgents, raised, hasPrivateLines };
+  return { lowered, stopsAgents, raised };
 }
 
 export function roleImpact(
