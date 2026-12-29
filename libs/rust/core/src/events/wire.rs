@@ -152,6 +152,11 @@ pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
     version: 1,
 };
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
 /// A goal passed to its next eligible owner.
 pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
@@ -605,6 +610,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -1405,6 +1411,7 @@ async fn complete(
         | EXPORT_READY
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
@@ -1444,10 +1451,7 @@ async fn complete(
         {
             take_owner(event)
         }
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
+        PERSON_ADDED => person_moment(transaction, event).await.map(|_| ()),
         PERSON_REMOVED => {
             let left = person_moment(transaction, event).await?;
             event.metadata.insert(LEFT.to_owned(), Value::Bool(left));

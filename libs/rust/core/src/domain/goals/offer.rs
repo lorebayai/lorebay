@@ -24,7 +24,10 @@ use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository};
-use crate::{Caller, EventKind, GOAL_OWNER_CHANGED, SpaceRole, Write, WriteOperation, messages};
+use crate::{
+    Caller, EventKind, GOAL_OFFER_DECLINED, GOAL_OWNER_CHANGED, SpaceRole, Write, WriteOperation,
+    messages,
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -145,12 +148,17 @@ async fn record_offer(
             version: 1,
         },
         &caller.tenant_id,
-        (
-            vec![object_refs("goal", goal.id, Some(goal.space_id))],
-            metadata,
-        ),
+        (vec![goal_refs(goal)], metadata),
     );
     Ok(())
+}
+
+fn goal_refs(goal: &space_goal::Model) -> crate::Refs {
+    let mut refs = object_refs("goal", goal.id, Some(goal.space_id));
+    if let Some(record) = refs.record.as_mut() {
+        record.key = Some(super::change::goal_key(goal));
+    }
+    refs
 }
 
 async fn offer_recipient(
@@ -349,13 +357,10 @@ async fn commit_decision(
     if !accept {
         write.record_kind_metadata(
             WriteOperation::DeclineGoal,
-            EventKind {
-                name: "goal.offer_declined",
-                version: 1,
-            },
+            GOAL_OFFER_DECLINED,
             &caller.tenant_id,
             (
-                vec![object_refs("goal", goal.id, Some(goal.space_id))],
+                vec![goal_refs(goal)],
                 [("recipients".into(), json!([offerer, owner]))].into(),
             ),
         );
@@ -427,7 +432,7 @@ pub(super) async fn transfer_owner(
         GOAL_OWNER_CHANGED,
         &goal.tenant_id.to_string(),
         (
-            vec![object_refs("goal", goal.id, Some(goal.space_id))],
+            vec![goal_refs(goal)],
             [
                 ("from".into(), json!(goal.owner_person_id)),
                 ("to".into(), json!(to)),

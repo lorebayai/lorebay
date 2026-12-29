@@ -100,6 +100,7 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
         f.space().await;
         let sam = member(f, "sam", SpaceRole::Contributor).await;
         let viewer = member(f, "viewer", SpaceRole::Viewer).await;
+        let lead = member(f, "ana", SpaceRole::Admin).await;
         set(f, &f.person, SPACE, input()).await.unwrap();
         for (caller, to, code) in [
             (&sam, &viewer, "access.role_not_allowed"),
@@ -117,7 +118,7 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
                 code
             );
         }
-        offer(&f.state, &f.person, &sam, None).await.unwrap();
+        offer(&f.state, &lead, &sam, None).await.unwrap();
         assert_eq!(
             offer(&f.state, &f.person, &sam, None)
                 .await
@@ -142,8 +143,33 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             .unwrap();
         assert_eq!(kept.owner.id.to_string(), f.person.person_id());
         assert!(kept.waiting.is_empty());
+        assert_decline_recipients(f, &lead).await;
     })
     .await;
+}
+
+async fn assert_decline_recipients(f: &Fixture, offerer: &Caller) {
+    let events = wait_for_events(&f.database, 1, |e| e.kind == "goal.offer_declined")
+        .await
+        .unwrap();
+    let event = events
+        .iter()
+        .find(|e| e.kind == "goal.offer_declined")
+        .unwrap();
+    let offered = events.iter().find(|e| e.kind == "goal.offered").unwrap();
+    assert_eq!(
+        offered.refs.record.as_ref().unwrap().key.as_deref(),
+        Some("G-1")
+    );
+    let recipients = HashSet::from_iter(event.recipients.iter().copied());
+    assert_eq!(
+        event.refs.record.as_ref().unwrap().key.as_deref(),
+        Some("G-1")
+    );
+    assert_eq!(
+        recipients,
+        HashSet::from([uid(offerer.person_id()), uid(f.person.person_id())])
+    );
 }
 
 #[tokio::test]
