@@ -77,6 +77,7 @@ export class SpaceMembersPage {
     name: string,
     agentName: string,
     effects: readonly string[],
+    phone = false,
   ): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
@@ -86,10 +87,18 @@ export class SpaceMembersPage {
         exact: true,
       }),
     ).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "See what changes", exact: true })
+      .click();
     await expect(dialog.getByText(agentName, { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Reads only", { exact: true })).toBeVisible();
     for (const effect of effects) {
       await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
+    }
+    if (phone) {
+      await dialog.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(
+        dialog.getByRole("button", { name: "See what changes", exact: true }),
+      ).toBeFocused();
     }
   }
 
@@ -97,7 +106,7 @@ export class SpaceMembersPage {
     const dialog = this.page.getByRole("alertdialog");
     await dialog
       .getByRole("button", {
-        name: `Make ${firstWord(name)} a Viewer`,
+        name: "Make Viewer",
         exact: true,
       })
       .click();
@@ -147,24 +156,24 @@ export class SpaceMembersPage {
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("heading", {
-        name: `Remove ${name} from `,
+        name: `Remove ${name}?`,
       }),
     ).toBeVisible();
     await expect(dialog.getByText(agentName, { exact: true })).toBeVisible();
   }
 
-  async keepMember(name: string): Promise<void> {
+  async keepMember(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
     await dialog
-      .getByRole("button", { name: `Keep ${firstWord(name)}`, exact: true })
+      .getByRole("button", { name: "Cancel", exact: true })
       .click();
     await expect(dialog).toHaveCount(0);
   }
 
-  async confirmRemove(name: string): Promise<void> {
+  async confirmRemove(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
     await dialog
-      .getByRole("button", { name: `Remove ${firstWord(name)}`, exact: true })
+      .getByRole("button", { name: "Remove", exact: true })
       .click();
     await expect(dialog).toHaveCount(0);
   }

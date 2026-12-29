@@ -61,7 +61,9 @@ export const PickWhoTakesWorkOnAPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByText("2 goals passing on"));
+    await userEvent.click(
+      await page.findByRole("button", { name: "See what changes" }),
+    );
     await userEvent.click(
       await page.findByRole("combobox", {
         name: "Pass to · \u2068Crew launch webinar\u2069",

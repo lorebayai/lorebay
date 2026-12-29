@@ -179,12 +179,13 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.chooseRole(targetMember.name, "Viewer");
     await members.expectViewerDialog(targetMember.name, "Planner", [
       "1 goal loses its agent",
-      `${goal.key} ${goal.title} · Pass to ${ownerMember.name}`,
+      `${goal.key} ${goal.title}`,
+      ownerMember.name,
     ]);
     await owner.page
       .getByRole("alertdialog")
       .getByRole("button", {
-        name: `Keep ${targetMember.name.split(" ")[0] ?? targetMember.name}’s role`,
+        name: "Cancel",
         exact: true,
       })
       .click();
@@ -200,10 +201,12 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.open(org.slug, space.slug);
     await members.openMember(targetMember.username, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
-    await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal loses its agent",
-      `${goal.key} ${goal.title} · Pass to ${ownerMember.name}`,
-    ]);
+    await members.expectViewerDialog(
+      targetMember.name,
+      "Planner",
+      ["1 goal loses its agent", `${goal.key} ${goal.title}`, ownerMember.name],
+      true,
+    );
     await members.confirmViewer(targetMember.name);
     expect(await roleOf(targetMember.username)).toBe("viewer");
     const changed = await showGoal();
