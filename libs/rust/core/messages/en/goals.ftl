@@ -375,7 +375,7 @@ goal-health-ended = { $state ->
 }
 
 goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
-goal-block-ended = { $goal } is { $state ->
+request-withdrawn-goal-ended = { $goal } is { $state ->
     [achieved] achieved
     [proposed] returned to proposed
    *[dropped] dropped
@@ -394,7 +394,10 @@ goal-history-blocked = Blocked{ $named ->
    *[no] { "" }
 }: { $needs }
 goal-history-unblocked = Block answered by { $actor }: { $answer }
-goal-history-block-withdrawn = Block withdrawn: { $reason }
+goal-history-block-withdrawn = Block withdrawn{ $present ->
+    [yes] : { $reason }
+   *[no] { "" }
+}
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed

@@ -132,6 +132,10 @@ impl Root {
     pub(crate) fn prefix(&self) -> String {
         format!("{}/", self.0)
     }
+
+    pub(crate) fn marks_prefix(&self) -> String {
+        format!("{}/marks/", self.0)
+    }
 }
 
 impl Scope {

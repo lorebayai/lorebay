@@ -20,5 +20,5 @@ pub fn words() -> ServerWords {
             let space = input.space.as_ref().map(|space|format!(" from {space}")).unwrap_or_default();
             Some(format!("Ask {} or your organization administrator to {} {}{space}.", input.sponsor, input.action, input.agent))
         })
-        .entry(ServerWordPlace::DepartedSponsorBringBack, |input| Some(format!("an organization administrator can invite {} back to {}.", input.sponsor, input.tenant)))
+        .entry(ServerWordPlace::DepartedSponsorBringBack, |input| Some(format!("An organization administrator can invite {} back to {}.", input.sponsor, input.tenant)))
 }

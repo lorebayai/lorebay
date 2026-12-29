@@ -275,7 +275,8 @@ export function RemoveSomeoneView({
           <span>{access}</span>
         </span>
       }
-      presentation={phone ? "full" : "dialog"}
+      layout={demoting ? "membership-departure" : undefined}
+      presentation={phone ? (demoting ? "sheet" : "full") : "dialog"}
       confirmLabel={action}
       cancelLabel={cancel}
       tone={demoting ? "default" : "danger"}

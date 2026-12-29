@@ -1821,7 +1821,12 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
             .review(result.review)
             .review_words(result.review_words)
             .review_reason(result.review_reason)
-            .request(result.request.map(TryInto::try_into).transpose()?)
+            .request(
+                result
+                    .request
+                    .map(|request| request.try_map(TryInto::try_into))
+                    .transpose()?,
+            )
             .say(result.say)
             .address(result.address)
             .build())
@@ -4802,7 +4807,7 @@ pub(crate) struct ReviewTaskResponse {
     #[schema(required = true)]
     review_reason: Option<String>,
     #[schema(required = true)]
-    request: Option<PersonRequestResponse>,
+    request: Option<lorebay_core::RequestRead<PersonRequestResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     say: Option<String>,

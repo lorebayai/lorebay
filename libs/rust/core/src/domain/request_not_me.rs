@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
@@ -1293,12 +1294,9 @@ async fn not_me_decision(
         ))
         .await?
     } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
-        Box::pin(super::goals::reopen_goal_request(
-            write,
-            row,
-            relay.person_id,
-        ))
-        .await?
+        super::goals::reopen_goal_request(write, row, relay.person_id)
+            .boxed()
+            .await?
     } else {
         reopen_request(write, row, relay.person_id, at).await?
     };
@@ -1693,12 +1691,9 @@ async fn reopen_held_request(
         ))
         .await
     } else if matches!(before.kind.as_str(), "achievement" | "blocked_goal") {
-        Box::pin(super::goals::reopen_goal_request(
-            write,
-            before.clone(),
-            relay.person_id,
-        ))
-        .await
+        super::goals::reopen_goal_request(write, before.clone(), relay.person_id)
+            .boxed()
+            .await
     } else {
         reopen_request(write, before.clone(), relay.person_id, at).await
     }

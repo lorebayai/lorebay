@@ -588,9 +588,9 @@ pub fn file_address(
 pub fn attach_file_version(body: &mut Value, versions: &[FileVersion], requested: i64) {
     let latest = versions
         .iter()
-        .map(|entry| match entry {
-            FileVersion::Live { number, .. } => *number,
-            FileVersion::Erased(erased) => erased.number,
+        .filter_map(|entry| match entry {
+            FileVersion::Live { number, .. } => Some(*number),
+            FileVersion::Erased(_) => None,
         })
         .max()
         .unwrap_or(requested as u64);
@@ -611,7 +611,7 @@ pub async fn read_request_link(
     caller: &Caller,
     request_id: &str,
 ) -> Result<RequestLink, PersonRequestError> {
-    state
+    let link = state
         .run_read(
             caller,
             "get_link",
@@ -628,7 +628,7 @@ pub async fn read_request_link(
                     )
                     .await?;
                 }
-                Ok(RequestLink {
+                Ok::<_, PersonRequestError>(RequestLink {
                     id: request.details.id,
                     key: request.details.key,
                     namespace: space_namespace(handle.transaction(), &caller.tenant_id)
@@ -638,7 +638,8 @@ pub async fn read_request_link(
                 })
             },
         )
-        .await
+        .await?;
+    super::request_reads::present_request_link(state, caller, link).await
 }
 
 /// Resolves a goal by its ID under the rules that read the goal itself.
@@ -864,6 +865,11 @@ pub fn request_link_value(web_base: &str, short_link: Option<&str>, link: Reques
         (Some(space), Some(key)) => format!(
             "{}/requests/{key}",
             space_address(web_base, namespace, &space.slug)
+        ),
+        (Some(space), None) => format!(
+            "{}/requests/{}",
+            space_address(web_base, namespace, &space.slug),
+            link.id
         ),
         _ => format!(
             "{}/{namespace}?request={}",

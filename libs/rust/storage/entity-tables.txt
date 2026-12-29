@@ -2,4 +2,5 @@ erasure_entries
 erasure_journal_mark
 erasure_tombstones
 purge_rows
+restore_state
 scope_keys

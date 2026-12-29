@@ -2,12 +2,15 @@ use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, LibraryState,
     PersonRequestTarget, Position, REQUEST_REMINDER_DUE, ack_goal, add_request_reminders,
     answer_goal, block_goal, goal_updates_due, not_me_request, read_events, read_person_request,
-    record_request_opening_if_needed,
+    record_request_opening_if_needed, withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
+
 use super::health::tick;
-use super::pursuit::{arrivals, at, clocked, pursue, read};
+use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
 use super::*;
 
 #[tokio::test]
@@ -34,7 +37,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
             .await
             .unwrap();
         assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
-        let request = &blocked.waiting[0];
+        let request = blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
         let answer = GoalAnswer {
@@ -73,6 +76,179 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
 }
 
 #[tokio::test]
+async fn ending_goal_words_block_withdrawal_reason() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        let blocked = f
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let key = &blocked.waiting[0].expect_full().request.key;
+        drop_key(&f.state, &f.person, "G-1").await;
+        let request = read_person_request(&f.state, &f.person, SPACE, key)
+            .await
+            .unwrap();
+        assert_eq!(request.details.reason.as_deref(), Some("G-1 is dropped."));
+        let history = super::history::history(&f.state, &f.person, Some(1)).await;
+        let ended = history.items[0]
+            .events
+            .iter()
+            .find(|e| e.id == blocked.waiting[0].expect_full().request.id && e.kind == "unblocked")
+            .unwrap();
+        assert_eq!(ended.words, "Block withdrawn: G-1 is dropped.");
+        assert!(ended.by.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn withdrawing_block_without_reason_keeps_history_complete() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        let blocked = f
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let id = blocked.waiting[0].expect_full().request.id;
+        f.state
+            .run_write(async |w| {
+                withdraw_person_request(w, &f.agent, PersonRequestTarget::Id(&id.to_string()), None)
+                    .await
+            })
+            .await
+            .unwrap();
+        let history = super::history::history(&f.state, &f.person, Some(1)).await;
+        let ended = history.items[0]
+            .events
+            .iter()
+            .find(|e| e.id == id && e.kind == "unblocked")
+            .unwrap();
+        assert_eq!(ended.words, "Block withdrawn");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shared_goal_block_reads_only_notice_and_request_address() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        let blocked = f
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let state = shared_channel_state(f);
+        let shared = read(&state, &f.agent, "G-1").await;
+        let notice = serde_json::to_value(&shared.waiting[0]).unwrap();
+        assert_eq!(notice.as_object().unwrap().len(), 2);
+        assert!(
+            notice["address"]
+                .as_str()
+                .unwrap()
+                .ends_with(&blocked.waiting[0].expect_full().request.id.to_string())
+        );
+        assert_eq!(shared.health.reason, notice["say"].as_str().unwrap());
+        assert!(
+            !serde_json::to_string(&shared)
+                .unwrap()
+                .contains("Vendor login")
+        );
+        let listed = list_goals(&state, &f.agent, SPACE, GoalQuery::default(), page())
+            .await
+            .unwrap();
+        assert_eq!(listed.items[0].health.reason, shared.health.reason);
+        let history = super::history::history(&state, &f.agent, Some(1)).await;
+        let blocked_event = history.items[0]
+            .events
+            .iter()
+            .find(|e| e.kind == "blocked")
+            .unwrap();
+        assert!(blocked_event.by.is_empty());
+        assert!(!blocked_event.words.contains("Vendor login"));
+        assert!(
+            blocked_event
+                .words
+                .contains(&blocked.waiting[0].expect_full().request.id.to_string())
+        );
+        assert_eq!(
+            blocked.waiting[0].expect_full().needs.as_deref(),
+            Some("Vendor login")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn departing_agent_clears_blocked_health() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        f.state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
+        let goal = read(&f.state, &f.person, "G-1").await;
+        assert!(goal.waiting.is_empty());
+        assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn blocked_period_preserves_named_wait_in_health_history() {
     databases(async |f| {
         f.space().await;
@@ -106,6 +282,14 @@ async fn blocked_period_preserves_named_wait_in_health_history() {
         assert_eq!(period.health, Some(GoalHealthValue::BlockedGoal));
         assert!(period.reason.contains("Vendor login"), "{}", period.reason);
         assert_eq!(period.reason, goal.health.reason);
+        let shared = shared_channel_state(f);
+        let goal = read(&shared, &f.agent, "G-1").await;
+        assert!(
+            goal.health
+                .history
+                .iter()
+                .all(|period| { !period.reason.contains("Vendor login") })
+        );
     })
     .await;
 }
@@ -131,7 +315,7 @@ async fn not_me_reopens_block_and_refreshes_goal_health() {
             })
             .await
             .unwrap();
-        let key = &blocked.waiting[0].request.key;
+        let key = &blocked.waiting[0].expect_full().request.key;
         let answered = r
             .state
             .run_write(async |w| {
@@ -167,7 +351,7 @@ async fn not_me_reopens_block_and_refreshes_goal_health() {
             .unwrap();
         let reopened = read(&r.state, &r.sam, "G-1").await;
         assert_eq!(reopened.health.health, Some(GoalHealthValue::BlockedGoal));
-        assert_eq!(reopened.waiting[0].request.key, *key);
+        assert_eq!(reopened.waiting[0].expect_full().request.key, *key);
     })
     .await;
 }
@@ -195,8 +379,8 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
         let acknowledged = acknowledge(&state, &f.person, "2026-12-04T18:00:00Z", None)
             .await
             .unwrap();
-        assert_eq!(acknowledged.waiting[0].request.key, key);
-        assert!(acknowledged.waiting[0].seen.is_some());
+        assert_eq!(acknowledged.waiting[0].expect_full().request.key, key);
+        assert!(acknowledged.waiting[0].expect_full().seen.is_some());
         assert!(!goal_updates_due(&state, &f.agent).await.unwrap().is_empty());
         tick(&state).await;
         assert!(
@@ -294,7 +478,7 @@ async fn block_for(state: &LibraryState, agent: &Caller, person: &Caller) -> Str
         })
         .await
         .unwrap();
-    blocked.waiting[0].request.key.clone()
+    blocked.waiting[0].expect_full().request.key.clone()
 }
 
 async fn acknowledge(

@@ -706,6 +706,7 @@ async fn record_claimed_passes(
             },
             round_id: None,
             evidence_agent_id: Some(finding.source.by.id),
+            evidence_version_id: check.evidence_version_id,
             evidence_file_id: None,
             has_file: false,
         });
