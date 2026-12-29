@@ -302,9 +302,7 @@ export const EntryAliasAfterEditing: Story = {
     await publish();
     await copy(originalTitle, 1);
 
-    await userEvent.click(
-      canvas.getByRole("button", { name: /^Edit$/u }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: /^Edit$/u }));
     await userEvent.clear(title());
     await userEvent.type(title(), movedTitle);
     await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));
