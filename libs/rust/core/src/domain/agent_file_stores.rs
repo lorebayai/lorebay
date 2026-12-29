@@ -4341,13 +4341,24 @@ pub(super) async fn refresh_current_versions(
             Some(row) => Some(restore_current_version_state(&versions, parent, row, &tasks).await?),
             None => None,
         };
-        let mut active = parent.clone().into_active_model();
-        active.agent_id = Set(row
+        let agent_id = row
             .as_ref()
-            .and_then(|row| row.agent_id.or(row.restored_agent_id)));
-        active.summary = Set(row.as_ref().and_then(|row| row.summary.clone()));
-        active.role = Set(row.as_ref().and_then(|row| row.role.clone()));
-        active.completed_at = Set(row.and_then(|row| row.completed_at));
+            .and_then(|row| row.agent_id.or(row.restored_agent_id));
+        let summary = row.as_ref().and_then(|row| row.summary.clone());
+        let role = row.as_ref().and_then(|row| row.role.clone());
+        let completed_at = row.and_then(|row| row.completed_at);
+        if parent.agent_id == agent_id
+            && parent.summary == summary
+            && parent.role == role
+            && parent.completed_at == completed_at
+        {
+            continue;
+        }
+        let mut active = parent.clone().into_active_model();
+        active.agent_id = Set(agent_id);
+        active.summary = Set(summary);
+        active.role = Set(role);
+        active.completed_at = Set(completed_at);
         files.update(active).await?;
     }
     Ok(())
