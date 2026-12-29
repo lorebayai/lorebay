@@ -49,6 +49,10 @@
   font: var(--type-label-button);
 }
 
+.trigger[data-variant="detail"] {
+  min-block-size: var(--space-target-min);
+}
+
 @container (width <= 520px) {
   .trigger[data-variant="inline"] {
     min-block-size: var(--space-target-touch);
@@ -153,7 +157,11 @@
 }
 
 @media (pointer: coarse) {
-  .trigger:is([data-variant="row"], [data-variant="inline"]) {
+  .trigger:is(
+    [data-variant="row"],
+    [data-variant="inline"],
+    [data-variant="detail"]
+  ) {
     min-block-size: var(--space-target-touch);
   }
 
