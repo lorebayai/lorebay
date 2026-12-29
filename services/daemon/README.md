@@ -25,15 +25,9 @@ the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (no API
 edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
-
-A database older than the newest restore mark in its blob store starts held.
-Health probes pass and other requests answer `503 server.restored`. Run
-`restore hold` before starting a restored database to cover restores within one
-mark interval. Run `restore status` to see the hold, estimated restore point,
-newest mark observed at the hold, journal availability, and counts of newer
-objects, live sign-ins, and waiting sends. Times are unknown before the first mark.
-If the blob store listing fails, the server stays unready. Restart once the
-store is reachable.
+After restoring a database, run `restore hold` before starting and use
+`restore status` to inspect the hold. Held servers pass health probes and answer
+other requests with `503 server.restored`. Restart once an unlistable store is reachable.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 
