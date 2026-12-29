@@ -416,7 +416,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
+    .filter(|(_, field)| show_request_field(body, field))
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
@@ -448,6 +448,18 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         }
     }
     Outcome::new(response, Fields::builder().values(values).build())
+}
+
+fn show_request_field(body: &Value, field: &str) -> bool {
+    match field {
+        "decisions" => body["proposals"][0].is_null(),
+        "waits_on" => {
+            !(body["status"] == "stale"
+                && body["target"]["kind"] == "goal"
+                && body["waits_on"].is_null())
+        }
+        _ => true,
+    }
 }
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
@@ -839,19 +851,11 @@ fn waiting_field(request: &Value, field: &str) -> String {
 
 fn person_request_field(request: &Value, field: &str) -> String {
     if field == "status"
-        && request["status"] == "withdrawn"
-        && request["cause"] == "task_ended"
-        && let Some(key) = request["task"]["key"].as_str()
+        && let Some(status) = special_status(request)
     {
-        return format!("withdrawn: {key} ended");
+        return status;
     }
     match field {
-        "status"
-            if request["status"] == "stale"
-                && (request.get("action").is_some() || request["kind"] == "proposal") =>
-        {
-            "Entry was removed".into()
-        }
         "outdated" if request["outdated"] == true => format!(
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
@@ -886,6 +890,29 @@ fn person_request_field(request: &Value, field: &str) -> String {
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
+}
+
+fn special_status(request: &Value) -> Option<String> {
+    if request["status"] == "withdrawn"
+        && request["cause"] == "task_ended"
+        && let Some(key) = request["task"]["key"].as_str()
+    {
+        return Some(format!("withdrawn: {key} ended"));
+    }
+    if request["status"] == "stale" {
+        if request["target"]["kind"] == "goal" {
+            return Some(
+                match request["reason"].as_str().filter(|text| !text.is_empty()) {
+                    Some(reason) => format!("stale: {reason}"),
+                    None => "stale".into(),
+                },
+            );
+        }
+        if request.get("action").is_some() || request["kind"] == "proposal" {
+            return Some("Entry was removed".into());
+        }
+    }
+    None
 }
 
 fn ask_text(request: &Value) -> String {
