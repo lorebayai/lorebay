@@ -1278,8 +1278,16 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
         assert!(values.get("place").is_none());
         assert!(values.get("space").is_none());
     }
+    assert_former_lead_loses_withdrawn_space_approval(fixture, &rig, &dana).await
+}
 
-    // Former lead cannot read a withdrawn space approval after leaving and renaming.
+async fn assert_former_lead_loses_withdrawn_space_approval(
+    fixture: &Fixture,
+    rig: &Rig,
+    dana: &Caller,
+) -> anyhow::Result<()> {
+    let state = &rig.state;
+    let owner = &fixture.person;
     let harbor = create_space_as_owner(
         state,
         owner,
@@ -1291,19 +1299,13 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
     add_space_member(state, owner, &harbor.slug, "bob", SpaceRole::Admin).await?;
     add_space_member(state, owner, &harbor.slug, "dana", SpaceRole::Contributor).await?;
     *rig.policy.hold.lock().unwrap() = None;
-    let harbor_agent_id = Uuid::now_v7().to_string();
-    let (harbor_agent, harbor_pending) =
-        join_held_agent(state, &dana, &harbor.id, (&harbor_agent_id, "Harbor", true)).await?;
-    let space_request_id = harbor_pending.request.context("a pending space join")?;
+    let agent_id = Uuid::now_v7().to_string();
+    let (agent, pending) =
+        join_held_agent(state, dana, &harbor.id, (&agent_id, "Harbor", true)).await?;
+    let request_id = pending.request.context("a pending space join")?;
     state
         .run_retrying_write(async |w| {
-            withdraw_person_request(
-                w,
-                &harbor_agent,
-                PersonRequestTarget::Id(&space_request_id),
-                None,
-            )
-            .await
+            withdraw_person_request(w, &agent, PersonRequestTarget::Id(&request_id), None).await
         })
         .await?;
     leave_space(
@@ -1327,7 +1329,7 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
     )
     .await?;
     assert!(after_leave.resolved.unwrap_or_default().iter().all(|item| {
-        item.request.id != space_request_id
+        item.request.id != request_id
             && item
                 .request
                 .space
@@ -1335,7 +1337,7 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
                 .is_none_or(|space| space.name != "Renamed Cedar")
     }));
     assert!(matches!(
-        read_person_request_by_id(state, &rig.host, &space_request_id).await,
+        read_person_request_by_id(state, &rig.host, &request_id).await,
         Err(PersonRequestError::NotFound)
     ));
     Ok(())
