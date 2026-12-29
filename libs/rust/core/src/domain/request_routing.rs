@@ -273,7 +273,7 @@ pub(crate) async fn pass_ineligible_requests(
             continue;
         };
         let hold = holds.remove(&row.id);
-        settle_passing_request(write, &mut row, hold, now).await?;
+        settle_passing_request(write, &mut row, hold, (now, cause, person)).await?;
         if row.status != "pending" {
             continue;
         }
@@ -338,10 +338,15 @@ async fn settle_passing_request(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
     hold: Option<space_request_hold::Model>,
-    now: DateTime<Utc>,
+    (now, cause, person): (DateTime<Utc>, &str, Uuid),
 ) -> anyhow::Result<()> {
     if let Some(hold) = hold.filter(|hold| hold.kind == "pick") {
-        settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+        let why = if hold.holder_person_id != person || cause == "role_changed" {
+            "no_longer_allowed"
+        } else {
+            "removed"
+        };
+        settle_or_take_back_hold(write, row, now, HoldAction::Cancel(why), hold).await?;
     }
     if row.take_option_id.is_none() {
         // A task can be shared by several requests and reconciliation sees prior settlements.

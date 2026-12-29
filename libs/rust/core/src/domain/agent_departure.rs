@@ -741,7 +741,7 @@ async fn close_unblocked_host_requests(
             write,
             &mut host_req,
             now,
-            super::request_decide::HoldAction::TakeBack,
+            HoldAction::Cancel("withdrawn"),
         )
         .await
         .map_err(anyhow::Error::from)?;
