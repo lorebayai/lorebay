@@ -538,10 +538,10 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
-              { label: "1 goal loses its agent" },
-              { label: "2 tasks will be canceled" },
-              { label: "1 planned task will be free for others to take" },
-              { label: "1 request will be withdrawn" },
+              { label: "1 goal", outcome: "Loses its agent" },
+              { label: "2 open tasks", outcome: "Canceled" },
+              { label: "1 planned task", outcome: "Free for others" },
+              { label: "1 request", outcome: "Withdrawn" },
             ],
           })),
           goals: world.goals

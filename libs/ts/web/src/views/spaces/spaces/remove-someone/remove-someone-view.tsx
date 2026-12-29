@@ -317,7 +317,9 @@ export function RemoveSomeoneView({
   const singleAffected = !agent && listed.length === 1 ? listed[0] : undefined;
   const agentOutcome = demoting
     ? t("web.spaceManage.removeSomeone.readsOnly")
-    : t("web.spaceManage.removeSomeone.leavesSpace");
+    : t("web.spaceManage.removeSomeone.leavesSpace", {
+        count: Math.max(1, listed.length),
+      });
   const agentRow: ConfirmDialogRow | undefined = singleAffected
     ? [
         <span className={css.agentFact} key={singleAffected.agent.id}>
@@ -556,19 +558,19 @@ export function RemoveSomeoneView({
     if (!agent && !demoting) {
       rows.push([
         affected.name,
-        t("web.spaceManage.removeSomeone.leavesSpace"),
+        t("web.spaceManage.removeSomeone.leavesSpace", { count: 1 }),
         `disc:${affected.id}`,
       ]);
       rows.push([
         t("web.spaceManage.removeSomeone.otherSpacesStay"),
-        t("web.spaceManage.removeSomeone.effects"),
+        "",
         `other:${affected.id}`,
       ]);
     }
     for (const [index, effect] of effects.entries()) {
       rows.push([
         effect.label,
-        effect.outcome ?? t("web.spaceManage.removeSomeone.effects"),
+        effect.outcome ?? "",
         `eff:${affected.id}:${String(index)}`,
       ]);
       for (const record of effect.records ?? []) {

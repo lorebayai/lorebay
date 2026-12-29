@@ -145,7 +145,7 @@
     "effects": "Effects",
     "agentCount": "{count, plural, one {# agent} other {# agents}}",
     "readsOnly": "Can only read too",
-    "leavesSpace": "Leaves this space",
+    "leavesSpace": "{count, plural, one {Leaves this space} other {Leave this space}}",
     "otherSpacesStay": "Other spaces stay connected.",
     "goalsPassingOnCount": "{count, plural, one {# goal passing on} other {# goals passing on}}",
     "openRequestsPassingOn": "Open requests passing on"
