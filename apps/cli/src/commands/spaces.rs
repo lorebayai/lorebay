@@ -265,6 +265,7 @@ async fn join(store: &Store, target: &str) -> Result<Outcome> {
 async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
+    let (space, _) = super::pin_target(&http, &space, None).await?;
     let path = space.path(&["join-as-owner"])?;
     let preview = match http
         .authorized_without_key(
@@ -325,7 +326,6 @@ async fn leave(
     let goals = parse_goal_recipients(&goals)?;
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
-    let path = space.path(&["leave"])?;
     let mut body = json!({});
     if !goals.is_empty() {
         body["goals"] = json!(goals);
@@ -335,11 +335,14 @@ async fn leave(
     }
     // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
     if store.agent.is_some() {
+        let path = space.path(&["leave"])?;
         let answer = http
             .authorized(&space.session, Method::POST, &path, Some(&body))
             .await?;
         return Ok(Outcome::completion_with_body(answer, "Left the space."));
     }
+    let space = super::pin_space_for_retry(&http, &space).await?;
+    let path = space.path(&["leave"])?;
     body["confirm"] = json!(false);
     let preview = preview_leave(&http, &space, &path, &body).await?;
     if let Some(preview) = preview {
@@ -632,9 +635,9 @@ const ARCHIVED: &str = "Space archived and read-only. An Owner can restore it. R
 async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
-    let path = space.path(&["archive"])?;
     // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
     if store.agent.is_some() {
+        let path = space.path(&["archive"])?;
         let answer = http
             .authorized(&space.session, Method::POST, &path, Some(&json!({})))
             .await?;
@@ -643,6 +646,8 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
             "Archive approval requested.",
         ));
     }
+    let (space, _) = super::pin_target(&http, &space, None).await?;
+    let path = space.path(&["archive"])?;
     let response = http
         .authorized_without_key(
             &space.session,
@@ -719,6 +724,7 @@ async fn delete(
 ) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
+    let (space, _) = super::pin_target(&http, &space, None).await?;
     let path = space.path(&[])?;
     let response = http
         .authorized_without_key(
