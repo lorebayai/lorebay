@@ -151,6 +151,35 @@ async fn withdrawing_block_without_reason_keeps_history_complete() {
 }
 
 #[tokio::test]
+async fn departing_agent_clears_blocked_health() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        f.state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        super::pursuit::disconnect(f, f.agent.agent().unwrap()).await;
+        let goal = read(&f.state, &f.person, "G-1").await;
+        assert!(goal.waiting.is_empty());
+        assert_ne!(goal.health.health, Some(GoalHealthValue::BlockedGoal));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn blocked_period_preserves_named_wait_in_health_history() {
     databases(async |f| {
         f.space().await;

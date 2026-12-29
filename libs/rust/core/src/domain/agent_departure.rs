@@ -657,14 +657,8 @@ async fn apply_departure_with_reasons(
         .build()
         .withdraw_requests(&requests, actor, input.now)
         .await?;
-    withdraw_departure_requests(
-        write.transaction(),
-        &rows,
-        input,
-        actor,
-        (space_reasons, archive_reason),
-    )
-    .await?;
+    withdraw_departure_requests(write, &rows, input, actor, (space_reasons, archive_reason))
+        .await?;
     queue_departure_withdrawals(write, &rows, input)?;
     end_memberships(write, tenant, input, &rows.members).await?;
     if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
@@ -799,7 +793,7 @@ fn pending_attachment_survives(
 }
 
 async fn withdraw_departure_requests(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
@@ -815,11 +809,20 @@ async fn withdraw_departure_requests(
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build();
     requests
         .withdraw_with_reasons(&groups, actor, input.now, &input.cause)
         .await?;
+    let goals = rows
+        .requests
+        .iter()
+        .filter(|row| row.kind == "blocked_goal")
+        .filter_map(|row| row.goal_id)
+        .collect::<Vec<_>>();
+    super::goals::refresh_reopened_many(write, &goals)
+        .await
+        .map_err(anyhow::Error::from)?;
     Ok(())
 }
 
