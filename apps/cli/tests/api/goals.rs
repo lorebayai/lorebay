@@ -6,7 +6,7 @@ use std::process::Output;
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
-    list_items, space_path, task_context,
+    list_items, next_command, space_path, task_context,
 };
 
 #[tokio::test]
@@ -1175,6 +1175,44 @@ async fn file_remove_refuses_versioned_short_link() {
         .await;
     assert_success(&still_there);
     assert!(body(&still_there)["tombstone"].is_null());
+}
+
+#[tokio::test]
+async fn goal_history_prints_chapters_and_json_events() {
+    let (server, space, token) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let id = find_agent_id(&server, "Task agent").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "history").await;
+    assert_success(&spend_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let update = [
+        "goal",
+        "update",
+        "G-1",
+        "--headline",
+        "Ready",
+        "--health",
+        "on_track",
+    ];
+    assert_success(&spend_shell(&server, &env, &update).await);
+    let path = format!("{}/goals/G-1/history?limit=1", space_path(&space));
+    let web = get(&server, &path).await;
+    let output = goal_command(&server, &space, "history", &["--limit", "1", "--json"]).await;
+    assert_success(&output);
+    assert_eq!(list_items(&output)[0], web);
+    assert!(
+        next_command(&output)
+            .unwrap()
+            .starts_with("lorebay goal history ")
+    );
+    let cursor = web["next_cursor"].as_str().unwrap();
+    let older = goal_command(&server, &space, "history", &["--cursor", cursor, "--json"]).await;
+    assert_success(&older);
+    assert_eq!(body(&older)["items"][0]["number"], 1);
+    let text = goal_command(&server, &space, "history", &["--chapter", "1"]).await;
+    assert_success(&text);
+    let shown = String::from_utf8_lossy(&text.stdout);
+    assert!(shown.contains("Chapter 1"));
+    assert!(shown.contains("Terms v1"));
 }
 
 #[tokio::test]

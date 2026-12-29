@@ -1,3 +1,6 @@
+use sea_orm::QueryOrder;
+use sea_orm::QueryTrait;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::ExprTrait;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
@@ -42,5 +45,23 @@ impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
             condition = condition.add(Column::GoalId.eq(goal).and(Column::Version.eq(version)));
         }
         Entity::find().filter(condition).all(self.connection).await
+    }
+}
+
+impl<C: ConnectionTrait> GoalTermsRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        tenant: Uuid,
+        goal: Uuid,
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .apply_if(through, |q, at| q.filter(Column::MadeAt.lte(at)))
+            .order_by_asc(Column::MadeAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
     }
 }

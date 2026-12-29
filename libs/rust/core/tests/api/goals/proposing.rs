@@ -1,10 +1,11 @@
 use lorebay_core::{
-    Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
-    TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
-    list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
+    ActorChannel, Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
+    ProposedGoal, TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals,
+    get_goal, list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
 };
 use serde_json::json;
 
+use super::confirming::RelayTeam;
 use super::pursuit::at;
 use super::{databases, member};
 use crate::helpers::{SPACE, title};
@@ -290,6 +291,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         assert_eq!(achievement["reason_values"], json!({"goal":goal.key}));
         assert_previous_version_refused(&r, &read).await;
         assert_returned_notice(&r, &read).await;
+        assert_returned_history(&r, &read).await;
     })
     .await;
 }
@@ -416,4 +418,49 @@ async fn open_achievement(r: &super::confirming::RelayTeam, goal: &Goal) -> Stri
         .unwrap()
         .request
         .key
+}
+
+async fn assert_returned_history(r: &RelayTeam, goal: &Goal) {
+    let owner = Caller {
+        channel: Some(ActorChannel::Web),
+        ..r.sam.clone()
+    };
+    let before = lorebay_core::get_goal_history(
+        &r.state,
+        &r.sam,
+        at(&goal.key),
+        lorebay_core::GoalHistoryInput::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        before.items[0]
+            .events
+            .iter()
+            .any(|e| e.kind == "returned_to_proposed")
+    );
+    approve(
+        &r.state,
+        &owner,
+        goal,
+        None,
+        goal.proposed.as_ref().unwrap().version,
+    )
+    .await
+    .unwrap();
+    let after = lorebay_core::get_goal_history(
+        &r.state,
+        &r.sam,
+        at(&goal.key),
+        lorebay_core::GoalHistoryInput::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.items[0].heading.number, 2);
+    assert!(
+        after.items[0]
+            .events
+            .iter()
+            .any(|e| e.kind == "approved_again")
+    );
 }
