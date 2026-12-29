@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem,
+    ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem,
     create_password_session_for, namespace_space_path, request, request_body,
 };
 use crate::idempotency;
@@ -59,7 +59,7 @@ async fn viewer_reports_and_replays_link_report() {
     let (server, owner, agent) = setup().await;
     let link = create_link(&server, &agent).await;
     space_member(&server, &owner, Method::POST, "viewer").await;
-    let viewer = create_password_session_for(&server, "bob", crate::helpers::DEVICE_A).await;
+    let viewer = create_password_session_for(&server, "bob", DEVICE_A).await;
     let file_path = format!(
         "{}/files/{}",
         namespace_space_path(SPACE),

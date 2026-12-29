@@ -15,7 +15,7 @@ use super::file_scan::classify_file_kind;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::names_and_former;
 use super::request_arrivals::NewArrival;
-use super::space_access::{READ_ROLES, check_space};
+use super::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use super::space_files::{FileVisibility, file_history, file_summary, mark_former};
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::turned_down::TurnedDown;
@@ -127,12 +127,7 @@ pub async fn report_file_link(
     let space = check_space(write.access(), caller, at.space, READ_ROLES)
         .await
         .map_err(|error| unknown_file(error.into()))?;
-    let identity = SpaceIdentity::builder()
-        .id(space.space.id.to_string())
-        .slug(space.slug.clone())
-        .name(space.space.name.clone())
-        .state(space.space.state.clone())
-        .build();
+    let identity = active_space_identity(&space);
     let (file, task) = lock_live_file(write.transaction(), space.space.id, at.file).await?;
     if file.link_address.is_none() {
         return Err(AgentFileError::NotLinkFile);
@@ -184,12 +179,7 @@ pub async fn withdraw_file_report(
     let space = check_space(write.access(), caller, at.space, READ_ROLES)
         .await
         .map_err(|error| unknown_file(error.into()))?;
-    let identity = SpaceIdentity::builder()
-        .id(space.space.id.to_string())
-        .slug(space.slug.clone())
-        .name(space.space.name.clone())
-        .state(space.space.state.clone())
-        .build();
+    let identity = active_space_identity(&space);
     let (file, task) = lock_live_file(write.transaction(), space.space.id, at.file).await?;
     if file.link_address.is_none() {
         write.finish_without_record();
@@ -202,24 +192,7 @@ pub async fn withdraw_file_report(
         .await;
     }
     let task = task.ok_or(AgentFileError::NotFound)?;
-    let deleted = AgentFileReportRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .delete_one(file.tenant_id, file.id, reporter_id)
-        .await?;
-    if deleted {
-        if let Some(agent_id) = file.agent_id {
-            AgentArrivalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .delete_unacknowledged_link_reports(
-                    file.tenant_id,
-                    agent_id,
-                    file.id,
-                    Some(reporter_id),
-                )
-                .await?;
-        }
+    if delete_report_and_arrival(write, &file, reporter_id).await? {
         record_link_report_event(write, caller, WriteOperation::WithdrawReport, &file, &task);
     } else {
         write.finish_without_record();
@@ -231,6 +204,40 @@ pub async fn withdraw_file_report(
         (file, Some(task), identity),
     )
     .await
+}
+
+fn active_space_identity(space: &AuthorizedSpace) -> SpaceIdentity {
+    SpaceIdentity::builder()
+        .id(space.space.id.to_string())
+        .slug(space.slug.clone())
+        .name(space.space.name.clone())
+        .state(space.space.state.clone())
+        .build()
+}
+
+async fn delete_report_and_arrival(
+    write: &mut Write<'_>,
+    file: &agent_file::Model,
+    reporter_id: Uuid,
+) -> Result<bool, DbErr> {
+    let deleted = AgentFileReportRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_one(file.tenant_id, file.id, reporter_id)
+        .await?;
+    if deleted && let Some(agent_id) = file.agent_id {
+        AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .delete_unacknowledged_link_reports(
+                file.tenant_id,
+                agent_id,
+                file.id,
+                Some(reporter_id),
+            )
+            .await?;
+    }
+    Ok(deleted)
 }
 
 /// Reads the current file state for idempotent replay of `ReportFile` or `WithdrawReport`.

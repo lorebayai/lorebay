@@ -55,54 +55,62 @@ async fn admit_agent(write: &mut Write<'_>, agent: &Caller, space: &str) -> Resu
     Ok(())
 }
 
+async fn record_reported_link(
+    db: &TestDatabase,
+    harness: &InboxHarness,
+) -> Result<(Caller, Caller, lorebay_core::AgentFileLinkOutcome)> {
+    harness.space("alice").await?;
+    let alice = person_caller(db, harness, "alice").await?;
+    let bob = person_caller(db, harness, "bob").await?;
+    add_space_member(&db.library, &alice, "alice", "bob", SpaceRole::Owner).await?;
+    let agent = Caller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .person_id(alice.person_id())
+        .agent(Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "link-agent".to_owned(),
+        }))
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .build();
+    db.library
+        .run_write(async |write| admit_agent(write, &agent, "alice").await)
+        .await?;
+    let title = TaskTitle::try_from("Link work".to_owned())?;
+    let task = db
+        .library
+        .run_write(async |write| create_task(write, &agent, "alice", title).await)
+        .await?;
+    let link = db
+        .library
+        .run_write(async |write| {
+            let target = TaskTarget::builder()
+                .path_space(None)
+                .task_id(task.task_id.expose().as_str())
+                .build();
+            let input = NewAgentFileLink::builder()
+                .address(LinkAddress::try_from("https://example.com/doc".to_owned())?)
+                .title(Some(LinkText::try_from("Design doc".to_owned())?))
+                .build();
+            Ok::<_, anyhow::Error>(link_agent_file(write, &agent, target, input).await?)
+        })
+        .await?;
+    let at = FileAt {
+        space: "alice",
+        file: &link.file.key,
+    };
+    db.library
+        .run_write(async |write| report_file_link(write, &bob, at).await)
+        .await?;
+    Ok((alice, bob, link))
+}
+
 #[tokio::test]
 async fn file_reported_creates_sponsor_inbox_update_and_hides_when_removed() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
-        harness.space("alice").await?;
-        let alice = person_caller(db, &harness, "alice").await?;
-        let bob = person_caller(db, &harness, "bob").await?;
-        add_space_member(&db.library, &alice, "alice", "bob", SpaceRole::Owner).await?;
-        let agent = Caller::builder()
-            .tenant_id(harness.tenant.to_string())
-            .person_id(alice.person_id())
-            .agent(Some(AgentIdentity {
-                id: Uuid::now_v7().to_string(),
-                name: "link-agent".to_owned(),
-            }))
-            .agent_sign_in_id(None)
-            .tenant_kind(TenantKind::Org)
-            .org_role(Some(OrgRole::Member))
-            .build();
-        db.library
-            .run_write(async |write| admit_agent(write, &agent, "alice").await)
-            .await?;
-        let title = TaskTitle::try_from("Link work".to_owned())?;
-        let task = db
-            .library
-            .run_write(async |write| create_task(write, &agent, "alice", title).await)
-            .await?;
-        let link = db
-            .library
-            .run_write(async |write| {
-                let target = TaskTarget::builder()
-                    .path_space(None)
-                    .task_id(task.task_id.expose().as_str())
-                    .build();
-                let input = NewAgentFileLink::builder()
-                    .address(LinkAddress::try_from("https://example.com/doc".to_owned())?)
-                    .title(Some(LinkText::try_from("Design doc".to_owned())?))
-                    .build();
-                Ok::<_, anyhow::Error>(link_agent_file(write, &agent, target, input).await?)
-            })
-            .await?;
-        let at = FileAt {
-            space: "alice",
-            file: &link.file.key,
-        };
-        db.library
-            .run_write(async |write| report_file_link(write, &bob, at).await)
-            .await?;
+        let (_, bob, link) = record_reported_link(db, &harness).await?;
         let events = until(async || {
             let mut events = read_events(db.database.connection(), Position::START, 100).await?;
             events.retain(|event| event.kind == FILE_REPORTED.name);

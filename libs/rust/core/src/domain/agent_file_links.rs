@@ -271,25 +271,13 @@ async fn save_link(
     input: NewAgentFileLink,
     now: i64,
 ) -> Result<(agent_file::Model, bool, Vec<String>), AgentFileError> {
-    let repo = AgentFileRepository::builder()
+    let existing = AgentFileRepository::builder()
         .connection(write.transaction())
-        .build();
-    let existing = repo
+        .build()
         .by_task_and_link_address(task.id, input.address.as_str())
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
-    let link_token = if existing.is_none() {
-        Some(
-            reserve_link_token(
-                write.transaction(),
-                LinkKind::File,
-                write.state().settings().core.short_link_tries,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
+    let link_token = reserve_if_new(write, existing.is_none()).await?;
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
     let most = write.state().settings().core.files.link_people;
@@ -302,6 +290,9 @@ async fn save_link(
         &texts,
     )?;
     let previous_agent_id = existing.as_ref().and_then(|row| row.agent_id);
+    let repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
     let (row, created) = persist_link(
         &repo,
         existing,
@@ -320,20 +311,47 @@ async fn save_link(
     .await?;
     // Clear after persist_link locks `space_agent_file` so lock order matches report/withdraw.
     if !created {
-        AgentFileReportRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .clear_for_file(task.tenant_id, row.id)
-            .await?;
-        if let Some(previous_agent_id) = previous_agent_id {
-            AgentArrivalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .delete_unacknowledged_link_reports(task.tenant_id, previous_agent_id, row.id, None)
-                .await?;
-        }
+        clear_reports_for_link(write, task.tenant_id, previous_agent_id, row.id).await?;
     }
     Ok((row, created, cleaned.removed))
+}
+
+async fn reserve_if_new(
+    write: &mut Write<'_>,
+    is_new: bool,
+) -> Result<Option<String>, AgentFileError> {
+    if !is_new {
+        return Ok(None);
+    }
+    Ok(Some(
+        reserve_link_token(
+            write.transaction(),
+            LinkKind::File,
+            write.state().settings().core.short_link_tries,
+        )
+        .await?,
+    ))
+}
+
+async fn clear_reports_for_link(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+    previous_agent_id: Option<Uuid>,
+    file_id: Uuid,
+) -> Result<(), DbErr> {
+    AgentFileReportRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_for_file(tenant_id, file_id)
+        .await?;
+    if let Some(previous_agent_id) = previous_agent_id {
+        AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .delete_unacknowledged_link_reports(tenant_id, previous_agent_id, file_id, None)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Reads a committed link record for idempotent write replay.

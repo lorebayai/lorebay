@@ -1438,13 +1438,7 @@ async fn complete(
             agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
-            if kind == MEMBER_ADDED
-                && changed_person(event).and_then(|person| roles.get(&person))
-                    == Some(&SpaceRole::Owner)
-            {
-                event.metadata.insert(ROLE.into(), Value::from("owner"));
-            }
-            member_moment(event, record.operation);
+            complete_member_event(kind, event, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1458,14 +1452,7 @@ async fn complete(
         }
         REQUEST_PASSED_ON => take_passed_on_request(event),
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED
-            if matches!(
-                event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left" | "person_left" | "person_removed")
-            ) =>
-        {
-            take_owner(event)
-        }
+        GOAL_OWNER_CHANGED if is_departure_owner_change(event) => take_owner(event),
         PERSON_ADDED => {
             person_moment(transaction, event).await?;
             Ok(())
@@ -1478,6 +1465,27 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn complete_member_event(
+    kind: EventKind,
+    event: &mut Event,
+    operation: WriteOperation,
+    roles: &Roles,
+) {
+    if kind == MEMBER_ADDED
+        && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
+    {
+        event.metadata.insert(ROLE.into(), Value::from("owner"));
+    }
+    member_moment(event, operation);
+}
+
+fn is_departure_owner_change(event: &Event) -> bool {
+    matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("role_changed" | "member_left" | "person_left" | "person_removed")
+    )
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {

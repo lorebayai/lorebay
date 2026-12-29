@@ -1988,16 +1988,7 @@ fn row_reaches_caller(
         "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
-        "link_reported" => {
-            reads_task(lookups, row.task_id)
-                && row
-                    .source_id
-                    .zip(row.actor_person_id)
-                    .is_some_and(|(file_id, person_id)| {
-                        lookups.readable_files.contains(&file_id)
-                            && lookups.active_reports.contains(&(file_id, person_id))
-                    })
-        }
+        "link_reported" => link_report_reaches_caller(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),
         "not_in_plan" => {
             reads_task(lookups, row.task_id)
@@ -2015,6 +2006,17 @@ fn row_reaches_caller(
         "decline" => has_verdict(lookups, row),
         _ => false,
     }
+}
+
+fn link_report_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    reads_task(lookups, row.task_id)
+        && row
+            .source_id
+            .zip(row.actor_person_id)
+            .is_some_and(|(file_id, person_id)| {
+                lookups.readable_files.contains(&file_id)
+                    && lookups.active_reports.contains(&(file_id, person_id))
+            })
 }
 
 fn has_verdict(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
@@ -2142,14 +2144,13 @@ fn is_hold_expired(req: &space_person_request::Model, expired_picks: &HashSet<Uu
     req.host_kind.is_none() && expired_picks.contains(&req.id)
 }
 
-fn assemble_items(
-    settings: &LibrarySettings,
-    context: &ArrivalContext,
-    lookups: &LoadedLookups,
-    filtered: Vec<agent_arrival::Model>,
+fn arrival_lookups<'a>(
+    settings: &'a LibrarySettings,
+    context: &'a ArrivalContext,
+    lookups: &'a LoadedLookups,
     zone: TimeZone,
-) -> Result<RenderedArrivals, PersonRequestError> {
-    let format_lookups = ArrivalLookups {
+) -> ArrivalLookups<'a> {
+    ArrivalLookups {
         settings,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
@@ -2173,7 +2174,17 @@ fn assemble_items(
         audience: context.audience,
         concealed: context.concealed,
         zone,
-    };
+    }
+}
+
+fn assemble_items(
+    settings: &LibrarySettings,
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
+) -> Result<RenderedArrivals, PersonRequestError> {
+    let format_lookups = arrival_lookups(settings, context, lookups, zone);
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;
     let mut ordered: Vec<(i64, ArrivalItem)> = Vec::new();
