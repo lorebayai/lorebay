@@ -548,6 +548,8 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -575,6 +577,8 @@ notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline

@@ -89,6 +89,9 @@ pub(in crate::domain) async fn reopen(
     mut row: space_person_request::Model,
     actor: Uuid,
 ) -> Result<space_person_request::Model, PersonRequestError> {
+    if row.kind == "ownership" {
+        return super::offer::reopen_offer(write, row, actor).await;
+    }
     if row.kind == "achievement" {
         return super::not_me::reopen_achievement(write, row, actor).await;
     }
@@ -147,7 +150,10 @@ pub(super) async fn close_for_ended_goal(
         .build()
         .open_on_goal(goal.id, super::health::now(write)?)
         .await?;
-    for mut row in rows.into_iter().filter(|row| row.kind == "blocked_goal") {
+    for mut row in rows
+        .into_iter()
+        .filter(|row| matches!(row.kind.as_str(), "blocked_goal" | "ownership"))
+    {
         row.status = "withdrawn".into();
         row.waits_on = None;
         let reason = StoredReason::coded(
@@ -240,7 +246,10 @@ pub(super) async fn add_blocks(
         .await?
         .remove(&row.id)
         .unwrap_or_default();
-    waits.extend(open.into_iter().filter(|wait| wait.kind == "blocked_goal"));
+    waits.extend(
+        open.into_iter()
+            .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership")),
+    );
     *health = word_blocks(health.clone(), waits, state.read_time());
     Ok(())
 }

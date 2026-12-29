@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::input::{deciding_person, invalid, is_target_sentence, validate};
 use super::propose::{ProposedGoal, ProposedGoalCheck};
 use super::read::render;
-use super::{GoalCheckKind, GoalError, GoalWrite, NewGoal};
+use super::{GoalCheckKind, GoalError, GoalOffer, GoalWrite, NewGoal};
 use super::{GoalState, NewGoalCheck};
 use crate::domain::id::primary_key;
 use crate::domain::request_decide::channel;
@@ -34,28 +34,7 @@ pub async fn set_goal(
     write
         .begin_operation(caller, WriteOperation::SetGoal, CallTarget::Space(space))
         .await??;
-    let mut authorized =
-        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    caller.person()?;
-    let member = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .share_person(authorized.space.id, caller.person_id())
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
-    if authorized.role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::GoalRoleRequired {
-            space: authorized.space.name.clone(),
-        }
-        .into());
-    }
-    authorized.space = open_space(
-        write,
-        authorized.space.id,
-        SpaceEntry::Target(authorized.role),
-    )
-    .await?;
+    let authorized = authorize_setting(write, caller, space, input.offer_to.is_some()).await?;
     let now = stored_time(write.now_millis()?)?;
     validate(
         &mut input,
@@ -80,6 +59,15 @@ pub async fn set_goal(
         vec![object_refs("goal", row.id, Some(row.space_id))],
         [("version".into(), json!(1))].into(),
     );
+    if let Some(to) = input.offer_to {
+        super::offer::open_offer(
+            write,
+            caller,
+            (&authorized, &row),
+            GoalOffer { to, quote: None },
+        )
+        .await?;
+    }
     render(
         (write.transaction(), write.state(), caller),
         row,
@@ -87,6 +75,51 @@ pub async fn set_goal(
         None,
     )
     .await
+}
+
+async fn authorize_setting(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    offering: bool,
+) -> Result<AuthorizedSpace, GoalError> {
+    let mut authorized =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
+    caller.person()?;
+    if offering {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&authorized.space.id.to_string())
+            .await?;
+    }
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let member = if offering {
+        members
+            .by_space_and_account(&authorized.space.id.to_string(), caller.person_id())
+            .await?
+    } else {
+        members
+            .share_person(authorized.space.id, caller.person_id())
+            .await?
+    }
+    .ok_or(GoalError::NotFound)?;
+    authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    if authorized.role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::GoalRoleRequired {
+            space: authorized.space.name.clone(),
+        }
+        .into());
+    }
+    authorized.space = open_space(
+        write,
+        authorized.space.id,
+        SpaceEntry::Target(authorized.role),
+    )
+    .await?;
+    Ok(authorized)
 }
 
 pub(super) async fn resolve_people(

@@ -141,6 +141,8 @@ request-approval-rule-step-up = { $request } changes a Rule, so it steps up. App
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
     [accept_task] acceptance
     [answer_goal] answer
     [answer_request] answer

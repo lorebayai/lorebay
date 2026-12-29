@@ -36,9 +36,10 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        command @ (GoalCommand::Block { .. } | GoalCommand::Answer { .. }) => {
-            block_command(command, store).await
-        }
+        command @ (GoalCommand::Block { .. }
+        | GoalCommand::Answer { .. }
+        | GoalCommand::Offer { .. }
+        | GoalCommand::Accept { .. }) => block_command(command, store).await,
         GoalCommand::Propose(options) => {
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
@@ -61,13 +62,7 @@ pub(super) async fn run(
             reason,
             quote,
         } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            decide_proposal(
-                (&space, &goal),
-                None,
-                ("decline", version, Some(reason.as_str()), quote.as_deref()),
-            )
-            .await
+            decline_named(store, &target, (version, reason, quote)).await
         }
         GoalCommand::History {
             target,
@@ -87,8 +82,53 @@ pub(super) async fn run(
     }
 }
 
+async fn decline_named(store: &Store, target: &GoalReference, (version, reason, quote): (Option<i64>, String, Option<String>)) -> Result<Outcome> {
+            let (space, goal) = goal_named(store, target).await?;
+            let read = Http::new()?
+                .authorized(
+                    &space.session,
+                    Method::GET,
+                    &space.path(&[GOALS, &goal])?,
+                    None,
+                )
+                .await?;
+            if read["waiting"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership"))
+            {
+                let mut input = json!({"reason":reason,"quote":quote});
+                if let Some(version) = version {
+                    input["version"] = json!(version);
+                }
+                return block_action((&space, &goal), "decline", input).await;
+            }
+            decide_proposal(
+                (&space, &goal),
+                None,
+                ("decline", version, Some(reason.as_str()), quote.as_deref()),
+            )
+            .await
+}
+
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
     match command {
+        GoalCommand::Offer { target, to, quote } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "offer", json!({"to":to,"quote":quote})).await
+        }
+        GoalCommand::Accept {
+            target,
+            request,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "accept",
+                json!({"request":request,"quote":quote}),
+            )
+            .await
+        }
         GoalCommand::Block { target, on, needs } => {
             let (space, goal) = goal_named(store, &target).await?;
             block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
@@ -119,6 +159,8 @@ async fn run_existing(
 ) -> Result<Outcome> {
     match command {
         GoalCommand::Block { .. }
+        | GoalCommand::Offer { .. }
+        | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
@@ -1349,6 +1391,9 @@ async fn set_goal_input(
     let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
+    if let Some(to) = options.offer_to {
+        request["offer_to"] = json!(people.resolve(&space, &to).await?);
+    }
     if let GoalCreation::Proposed(inferred) = &creation {
         prepare_proposal(&mut request, inferred, generated_title)?;
     }
@@ -1952,6 +1997,7 @@ async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> R
         return propose_change(store, options, matches).await;
     }
     let input = GoalSet {
+        offer_to: None,
         space: options.space,
         outcome: options
             .outcome

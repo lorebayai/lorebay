@@ -65,6 +65,13 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Accept {
+            space,
+            person_request,
+            quote,
+        } => {
+            accept_asked(store, space.as_deref(), &person_request, quote).await
+        }
         PersonRequestCommand::Answer {
             space,
             person_request,
@@ -287,6 +294,22 @@ pub(super) async fn placed(
 }
 
 /// The goal an Achievement request asks about, with its space and the request's ID.
+async fn accept_asked(store: &Store, space: Option<&str>, person_request: &str, quote: Option<String>) -> Result<Outcome> {
+            let (space, goal, id) = asked_goal(
+                store,
+                space,
+                person_request,
+                ("ownership", "accept"),
+            )
+            .await?;
+            goals::block_action(
+                (&space, &goal),
+                "accept",
+                json!({"request":id,"quote":quote}),
+            )
+            .await
+}
+
 async fn decline(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
@@ -299,6 +322,24 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(invalid_response)?;
+        let RequestPlace::Space(space) = place else {
+            return Err(invalid_response());
+        };
+        let reason = input["text"]
+            .as_str()
+            .or_else(|| input["reason"].as_str())
+            .unwrap_or_default();
+        return goals::block_action(
+            (&space, goal),
+            "decline",
+            json!({"request":current["id"],"reason":reason}),
+        )
+        .await;
+    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()

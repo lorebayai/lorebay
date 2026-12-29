@@ -1,0 +1,302 @@
+use uuid::Uuid;
+
+use lorebay_core::{
+    Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState, SpaceRole,
+    accept_goal, decline_goal, offer_goal, read_person_request,
+};
+
+use super::confirming::{confirm_not_me, relay_setup};
+use super::findings::{pass, pass_fail, record, start, team};
+use super::pursuit::at;
+use super::*;
+use crate::helpers::{Gates, Pause, Records, change_space_member_role, next_pid};
+
+async fn offer(
+    state: &LibraryState,
+    caller: &Caller,
+    to: &Caller,
+    quote: Option<&str>,
+) -> Result<Goal, GoalError> {
+    let input = GoalOffer {
+        to: to.person_id().into(),
+        quote: quote.map(str::to_owned),
+    };
+    state
+        .run_write(async |w| offer_goal(w, caller, at("G-1"), input).await)
+        .await
+}
+
+async fn accept(
+    state: &LibraryState,
+    caller: &Caller,
+    quote: Option<&str>,
+) -> Result<Goal, GoalError> {
+    let input = GoalAccept {
+        request: None,
+        quote: quote.map(str::to_owned),
+    };
+    state
+        .run_write(async |w| accept_goal(w, caller, at("G-1"), input).await)
+        .await
+}
+
+#[tokio::test]
+async fn accepting_offer_moves_owner_and_open_achievement() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        record(&t, &t.dana, "C-1", pass()).await;
+        let offered = offer(&t.state, &f.person, &t.ana, None).await.unwrap();
+        assert_eq!(offered.owner.id.to_string(), f.person.person_id());
+        let ownership = offered
+            .waiting
+            .iter()
+            .find(|r| r.kind == "ownership")
+            .unwrap();
+        let view = read_person_request(&t.state, &t.ana, SPACE, &ownership.request.key)
+            .await
+            .unwrap();
+        let view = serde_json::to_value(view).unwrap();
+        assert_eq!(view["decisions"][0]["bound"], json!({"goal":offered.id}));
+        assert!(
+            view["words"]["ask"]
+                .as_str()
+                .unwrap()
+                .contains("stays the owner")
+        );
+        let refused = accept(&t.state, &t.sam, None).await.unwrap_err();
+        assert_eq!(refused.problem().unwrap().code.code, "request.not_decider");
+        let accepted = accept(&t.state, &t.ana, None).await.unwrap();
+        assert_eq!(accepted.owner.id.to_string(), t.ana.person_id());
+        assert_eq!(accepted.next_update_due, offered.next_update_due);
+        assert!(accepted.waiting.iter().all(|r| r.kind != "ownership"));
+        assert!(
+            accepted
+                .waiting
+                .iter()
+                .any(|r| r.kind == "achievement" && r.waits_on.id.to_string() == t.ana.person_id())
+        );
+        let history = super::history::history(&t.state, &f.person, Some(1)).await;
+        assert!(
+            history.items[0].events.iter().any(
+                |event| event.kind == "owner_changed" && event.words.contains("took over from")
+            )
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let viewer = member(f, "viewer", SpaceRole::Viewer).await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        for (caller, to, code) in [
+            (&sam, &viewer, "access.role_not_allowed"),
+            (&f.person, &viewer, "goal.offer_not_allowed"),
+            (&f.person, &f.person, "goal.offer_not_allowed"),
+        ] {
+            assert_eq!(
+                offer(&f.state, caller, to, None)
+                    .await
+                    .unwrap_err()
+                    .problem()
+                    .unwrap()
+                    .code
+                    .code,
+                code
+            );
+        }
+        offer(&f.state, &f.person, &sam, None).await.unwrap();
+        assert_eq!(
+            offer(&f.state, &f.person, &sam, None)
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "goal.offer_not_allowed"
+        );
+        let decline = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: None,
+            reason: "Capacity this week".into(),
+            quote: None,
+        };
+        let kept = f
+            .state
+            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline).await)
+            .await
+            .unwrap();
+        assert_eq!(kept.owner.id.to_string(), f.person.person_id());
+        assert!(kept.waiting.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_acceptance_returns_to_longest_owner_when_previous_owner_left() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("Ready")], (false, false)).await;
+        let successor = member(f, "ana", SpaceRole::Owner).await;
+        offer(&r.state, &r.sam, &f.person, None).await.unwrap();
+        accept(&r.state, &f.person, None).await.unwrap();
+        offer(&r.state, &f.person, &r.sam, None).await.unwrap();
+        accept(&r.state, &r.quill, Some("I will own this goal"))
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, "R-2").await;
+        remove_space_member(
+            &r.state,
+            &f.person,
+            SPACE,
+            f.person.person_id(),
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+        .unwrap();
+        confirm_not_me(&r, "R-2", decision).await;
+        let goal = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(goal.owner.id.to_string(), successor.person_id());
+        assert!(
+            goal.waiting
+                .iter()
+                .any(|row| row.kind == "ownership"
+                    && row.waits_on.id.to_string() == r.sam.person_id())
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_offer_withdraws_open_offer_and_keeps_accepted_offer() {
+    for accepted in [false, true] {
+        databases(async |f| {
+            let mut r = relay_setup(f, vec![pass_fail("Ready")], (false, false)).await;
+            let records = Records::default();
+            r.state = f.state_with(Gates {
+                caller: Some(r.resolver.clone()),
+                clock: Some(r.clock.clone()),
+                records: Some(records.clone()),
+                ..Gates::default()
+            });
+            let offered = offer(
+                &r.state,
+                &r.quill,
+                &f.person,
+                Some("Please ask them to own it"),
+            )
+            .await
+            .unwrap();
+            let decision = {
+                let records = records.lock().unwrap();
+                let record = records
+                    .iter()
+                    .flatten()
+                    .rev()
+                    .find(|r| r.event_kind.is_some_and(|k| k.name == "goal.offered"))
+                    .unwrap();
+                record.metadata["decision"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<Uuid>()
+                    .unwrap()
+            };
+            if accepted {
+                accept(&r.state, &f.person, None).await.unwrap();
+            }
+            confirm_not_me(&r, &offered.waiting[0].request.key, decision).await;
+            let read = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
+                .await
+                .unwrap()
+                .goal;
+            assert!(read.waiting.is_empty());
+            assert_eq!(
+                read.owner.id.to_string(),
+                if accepted {
+                    f.person.person_id()
+                } else {
+                    r.sam.person_id()
+                }
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn ownership_offer_passes_or_withdraws_when_recipient_becomes_viewer() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        set(f, &sam, SPACE, input()).await.unwrap();
+        offer(&f.state, &sam, &dana, None).await.unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "dana", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let passed = read_person_request(&f.state, &f.person, SPACE, "R-1")
+            .await
+            .unwrap();
+        let passed = serde_json::to_value(passed).unwrap();
+        assert_eq!(passed["waits_on"]["id"], f.person.person_id());
+        let mut terms = input();
+        terms.offer_to = Some(sam.person_id().into());
+        set(f, &f.person, SPACE, terms).await.unwrap();
+        change_space_member_role(&f.state, &f.person, SPACE, "sam", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let withdrawn = read_person_request(&f.state, &f.person, SPACE, "R-2")
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(withdrawn).unwrap()["state"],
+            "withdrawn"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn accepting_waits_for_change_to_viewer_and_refuses_it() {
+    with_postgres(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        offer(&f.state, &f.person, &sam, None).await.unwrap();
+        let pause = Pause::default();
+        let held = f.state_with(Gates {
+            before_commit: Some(pause.gate()),
+            ..Gates::default()
+        });
+        let owner = f.person.clone();
+        let changing = tokio::spawn(async move {
+            change_space_member_role(&held, &owner, SPACE, "sam", SpaceRole::Viewer).await
+        });
+        pause.reached().await;
+        let (watched, mut pid) = f.state_reporting_pid();
+        let accepting = tokio::spawn(async move { accept(&watched, &sam, None).await });
+        f.wait_for_lock(next_pid(&mut pid).await).await;
+        pause.release();
+        changing.await.unwrap().unwrap();
+        assert_eq!(
+            accepting
+                .await
+                .unwrap()
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "goal.offer_not_allowed"
+        );
+    })
+    .await;
+}

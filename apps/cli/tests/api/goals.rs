@@ -1288,3 +1288,52 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     assert_eq!(saved["terms"]["version"], 2);
     assert_eq!(saved["title"], "Small launch");
 }
+
+#[tokio::test]
+async fn goal_set_offer_to_and_request_accept_or_decline() {
+    let (server, space) = knowledge_context().await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    assert_success(&set(&server, &space, &["--offer-to", SECOND_USERNAME]).await);
+    let offered = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    let request = offered["waiting"][0]["request"]["key"].as_str().unwrap();
+    let accepted = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "accept", request, "--space", &space, "--json"],
+        )
+        .await;
+    assert_success(&accepted);
+    assert_ne!(body(&accepted)["owner"]["id"], offered["owner"]["id"]);
+    assert_success(&set(&server, &space, &["--offer-to", SECOND_USERNAME]).await);
+    let declined = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "request",
+                "decline",
+                "R-2",
+                "--space",
+                &space,
+                "--text",
+                "Capacity this week",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&declined);
+    let kept = get(&server, &format!("{}/goals/G-2", space_path(&space))).await;
+    assert_eq!(kept["owner"]["id"], offered["owner"]["id"]);
+}
