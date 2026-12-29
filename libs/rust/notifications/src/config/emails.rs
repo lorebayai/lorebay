@@ -2,9 +2,7 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use chrono::TimeDelta;
-use lorebay_config::{
-    Checked, CountText, DURATION_RANGE, DurationText, Group, SizeText, format_duration,
-};
+use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group, SizeText, format_duration};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
@@ -95,8 +93,8 @@ pub struct CapacityConfig {
     pub emails_batch: Option<i64>,
     pub fan_out: Option<i64>,
     pub inbox_scan: Option<i64>,
-    pub digest_page: Option<CountText>,
-    pub notification_clean_up_batch: Option<CountText>,
+    pub digest_page: Option<i64>,
+    pub notification_clean_up_batch: Option<i64>,
 
     pub email_claim: Option<DurationText>,
     pub digest_plan: Option<DurationText>,
@@ -397,21 +395,19 @@ impl CapacityConfig {
         ]);
         let mut batches = advanced.group("batches");
         batches.counts([("fan_out", self.fan_out, &mut settings.fan_out, 10..=1000)]);
-        settings.digest_page = batches
-            .count_text(
+        batches.counts([
+            (
                 "digest_page",
-                self.digest_page.as_ref(),
-                settings.digest_page,
+                self.digest_page,
+                &mut settings.digest_page,
                 10..=1000,
-            )
-            .value;
-        settings.notification_clean_up_batch = batches
-            .count_text(
+            ),
+            (
                 "notification_clean_up",
-                self.notification_clean_up_batch.as_ref(),
-                settings.notification_clean_up_batch,
+                self.notification_clean_up_batch,
+                &mut settings.notification_clean_up_batch,
                 10..=1000,
-            )
-            .value;
+            ),
+        ]);
     }
 }

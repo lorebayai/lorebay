@@ -24,7 +24,6 @@ pub struct InProcessLiveBus {
     sender: broadcast::Sender<LiveMessage>,
     draining: Arc<Mutex<()>>,
     drain_retry: Duration,
-    outbox_batch: u64,
 }
 
 impl InProcessLiveBus {
@@ -34,45 +33,12 @@ impl InProcessLiveBus {
         self
     }
 
-    /// Sets how many outbox hints one drain step reads and sends.
-    pub fn with_outbox_batch(mut self, batch: u64) -> Self {
-        self.outbox_batch = batch;
-        self
-    }
-
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(queued_changes: usize) -> Self {
-        let settings = Settings::default();
         Self {
             sender: broadcast::channel(bus_capacity(queued_changes)).0,
             draining: Arc::default(),
-            drain_retry: settings.local_drain,
-            outbox_batch: settings.outbox_batch,
-        }
-    }
-
-    async fn drain_step_at(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<bool> {
-        let draining = self.draining.clone().lock_owned().await;
-        if !has_rows(database.connection(), cutoff).await? {
-            return Ok(false);
-        }
-        let database = database.clone();
-        let sender = self.sender.clone();
-        let batch = self.outbox_batch;
-        // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
-        let progress = tokio::spawn(async move {
-            let _draining = draining;
-            handoff_batch(&database, &sender, cutoff, batch).await
-        })
-        .await??;
-
-        match progress {
-            DrainProgress::Complete => Ok(false),
-            DrainProgress::Locked => {
-                sleep(self.drain_retry).await;
-                Ok(true)
-            }
-            DrainProgress::More => Ok(true),
+            drain_retry: Settings::default().local_drain,
         }
     }
 }
@@ -98,17 +64,27 @@ impl LiveBus for InProcessLiveBus {
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let cutoff = drain_cutoff(age)?;
-            while self.drain_step_at(database, cutoff).await? {}
-            Ok(())
-        })
-    }
+            loop {
+                let draining = self.draining.clone().lock_owned().await;
+                if !has_rows(database.connection(), cutoff).await? {
+                    return Ok(());
+                }
+                let database = database.clone();
+                let sender = self.sender.clone();
+                // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
+                let progress = tokio::spawn(async move {
+                    let _draining = draining;
+                    handoff_batch(&database, &sender, cutoff).await
+                })
+                .await??;
 
-    fn drain_step<'a>(
-        &'a self,
-        database: &'a Database,
-        cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.drain_step_at(database, cutoff).await })
+                match progress {
+                    DrainProgress::Complete => return Ok(()),
+                    DrainProgress::Locked => sleep(self.drain_retry).await,
+                    DrainProgress::More => {}
+                }
+            }
+        })
     }
 
     fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>> {
@@ -139,9 +115,7 @@ pub fn default_live_bus(
 ) -> Result<Arc<dyn LiveBus>> {
     match config.bus {
         LiveBusBackend::InProcess => Ok(Arc::new(
-            InProcessLiveBus::new(settings.queued_changes)
-                .with_drain_retry(settings.local_drain)
-                .with_outbox_batch(settings.outbox_batch),
+            InProcessLiveBus::new(settings.queued_changes).with_drain_retry(settings.local_drain),
         )),
         LiveBusBackend::Postgres => postgres_bus(database, database_url, settings),
     }
@@ -156,8 +130,7 @@ fn postgres_bus(
     let url = url.ok_or_else(|| anyhow::anyhow!("live.bus = postgres requires database_url"))?;
     Ok(Arc::new(
         crate::PostgresLiveBus::new(database, url, settings.queued_changes)
-            .with_paces(settings.outbox_drain, settings.bus_reconnect)
-            .with_outbox_batch(settings.outbox_batch),
+            .with_paces(settings.outbox_drain, settings.bus_reconnect),
     ))
 }
 
@@ -208,10 +181,9 @@ async fn handoff_batch(
     database: &Database,
     sender: &broadcast::Sender<LiveMessage>,
     cutoff: DateTime<Utc>,
-    batch: u64,
 ) -> Result<DrainProgress> {
     let batch = database
-        .write(async |transaction| claim_batch(transaction, cutoff, batch).await)
+        .write(async |transaction| claim_batch(transaction, cutoff).await)
         .await?;
     Ok(match batch {
         DrainBatch::Complete => DrainProgress::Complete,
@@ -226,9 +198,8 @@ async fn handoff_batch(
 async fn claim_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<Utc>,
-    batch: u64,
 ) -> Result<DrainBatch, DbErr> {
-    let hints = take_rows(transaction, cutoff, batch).await?;
+    let hints = take_rows(transaction, cutoff).await?;
     if !hints.is_empty() {
         return Ok(DrainBatch::Hints(hints));
     }

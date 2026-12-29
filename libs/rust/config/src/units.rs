@@ -2,8 +2,7 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::{RangeBounds, RangeInclusive};
 use std::time::Duration;
 
-use serde::de::{Error as DeError, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::checks::{Checked, Group, Written, sealed};
 
@@ -13,76 +12,6 @@ pub const DURATION_RANGE: RangeInclusive<Duration> =
 /// The longest time anything is kept; a longer setting keeps it this long.
 // A cutoff further back falls before the dates the databases and `chrono` can compare.
 pub const LONGEST_KEPT: Duration = Duration::from_secs(1_000 * 365 * 86_400);
-
-/// A non-negative or signed integer as written; `Group::count_text` checks it so overflow reports alongside other problems.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CountText(String);
-
-impl CountText {
-    /// Returns the written integer text.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&str> for CountText {
-    fn from(text: &str) -> Self {
-        Self(text.to_owned())
-    }
-}
-
-impl From<i64> for CountText {
-    fn from(value: i64) -> Self {
-        Self(value.to_string())
-    }
-}
-
-impl From<u64> for CountText {
-    fn from(value: u64) -> Self {
-        Self(value.to_string())
-    }
-}
-
-impl<'de> Deserialize<'de> for CountText {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct CountVisitor;
-
-        impl Visitor<'_> for CountVisitor {
-            type Value = CountText;
-
-            fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a whole number")
-            }
-
-            fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(CountText(value.to_string()))
-            }
-
-            fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
-                Ok(CountText(value.to_string()))
-            }
-
-            fn visit_i128<E: DeError>(self, value: i128) -> Result<Self::Value, E> {
-                Ok(CountText(value.to_string()))
-            }
-
-            fn visit_u128<E: DeError>(self, value: u128) -> Result<Self::Value, E> {
-                Ok(CountText(value.to_string()))
-            }
-
-            fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(CountText(value.to_owned()))
-            }
-
-            fn visit_f64<E: DeError>(self, _value: f64) -> Result<Self::Value, E> {
-                // Keep floats invalid (even `1.0` formats without a decimal point) without aborting combined checks.
-                Ok(CountText(".".to_owned()))
-            }
-        }
-
-        deserializer.deserialize_any(CountVisitor)
-    }
-}
 
 /// A duration as written: a whole number with `ms`, `s`, `m`, `h` or `d`; `Group::duration` reads it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

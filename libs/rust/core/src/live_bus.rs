@@ -2,11 +2,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use lorebay_database::Database;
-use lorebay_jobs::JobContext;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -28,24 +26,6 @@ pub trait LiveBus: Send + Sync {
 
     /// Hands outbox rows older than `age` to every process once each; a publisher calls it after its commit with `Duration::ZERO`.
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>>;
-
-    /// Hands at most one paced batch of outbox rows at or before `cutoff` to every process;
-    /// returns `true` when callers should call again (may include after the last batch on in-process).
-    /// Implementations without per-batch draining fall back to a full `drain` and return `Ok(false)`.
-    fn drain_step<'a>(
-        &'a self,
-        database: &'a Database,
-        cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool>> {
-        let age = Utc::now()
-            .signed_duration_since(cutoff)
-            .to_std()
-            .unwrap_or(Duration::ZERO);
-        Box::pin(async move {
-            self.drain(database, age).await?;
-            Ok(false)
-        })
-    }
 
     /// Hands a presence to every process, with no row.
     fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>>;
@@ -150,22 +130,4 @@ pub enum Scope {
     Tenant {
         tenant_id: Uuid,
     },
-}
-
-/// Drains outbox rows at or before `cutoff` with one bounded `context.step` per paced claim.
-/// Returns `true` when drained, or `false` if the job began stopping before finishing.
-pub async fn drain_in_steps(
-    bus: &dyn LiveBus,
-    context: &JobContext,
-    cutoff: DateTime<Utc>,
-) -> Result<bool> {
-    while !context.is_stopping() {
-        if !context
-            .step(bus.drain_step(context.database(), cutoff))
-            .await?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

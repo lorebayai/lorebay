@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Checked, CountText, DurationText, Group, SizeText};
+use lorebay_config::{Checked, DurationText, Group, SizeText};
 use lorebay_types::DEFAULT_RETRY_BUSY;
 use typed_builder::TypedBuilder;
 
@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 pub struct CapacityConfig {
     pub purge_step: Option<i64>,
     pub deletion_journal: Option<i64>,
-    pub deletion_journal_page: Option<CountText>,
+    pub deletion_journal_page: Option<i64>,
     pub deletion_split: Option<i64>,
     pub deletion_chunks: Option<i64>,
 
@@ -241,9 +241,9 @@ impl CapacityConfig {
         ]);
         settings.deletion_journal_page = advanced
             .group("batches")
-            .count_text(
+            .count(
                 "deletion_journal_page",
-                self.deletion_journal_page.as_ref(),
+                self.deletion_journal_page,
                 settings.deletion_journal_page,
                 1..=1000,
             )

@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_database::Database;
-use lorebay_jobs::{JobContext, LeaseKey};
+use lorebay_jobs::LeaseKey;
 use lorebay_types::Parts;
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
@@ -75,20 +75,6 @@ pub trait LogHandler: Send + Sync {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Runs `committed` inside the job, returning `true` when publication finished and can be acknowledged.
-    fn committed_in_job<'a>(
-        &'a self,
-        context: &'a JobContext,
-        events: &'a [Event],
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            context
-                .step(self.committed(context.database(), events))
-                .await?;
-            Ok(true)
-        })
-    }
-
     /// Reconstructs scoped resyncs from unpublished progress after a failed publication or on takeover, even after outbox rows are gone.
     /// On takeover, inherited log and parked publication recover before the handler applies more events.
     /// A skipped range can include kinds the handler passes by. Their scopes still need resyncs.
@@ -98,20 +84,6 @@ pub trait LogHandler: Send + Sync {
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>>;
-
-    /// Runs `resync` inside the job, returning `true` when recovery finished.
-    fn resync_in_job<'a>(
-        &'a self,
-        context: &'a JobContext,
-        events: &'a [Event],
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            context
-                .step(self.resync(context.database(), events))
-                .await?;
-            Ok(true)
-        })
-    }
 
     /// The key its `LogConsumerJob` runs under, fixed for the handler's lease key; `None` gives `events.<consumer name>`.
     fn job_key(&self) -> Option<&str> {

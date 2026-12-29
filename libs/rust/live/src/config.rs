@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Checked, CountText, DurationText, Group, format_duration};
+use lorebay_config::{Checked, DurationText, Group, format_duration};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
@@ -64,16 +64,14 @@ pub struct ReloadConfig {
     pub at_most_every: Option<DurationText>,
 }
 
-/// The pace and batch keys in the server capacity tables.
+/// The pace keys in the server capacity tables.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
     pub outbox_check: Option<DurationText>,
-    pub outbox_age: Option<DurationText>,
     pub outbox_drain: Option<DurationText>,
     pub bus_reconnect: Option<DurationText>,
     pub local_drain: Option<DurationText>,
-    pub outbox_batch: Option<CountText>,
 }
 
 /// The `live` section's checked numbers.
@@ -82,16 +80,12 @@ pub struct CapacityConfig {
 pub struct Settings {
     #[builder(default = Duration::from_secs(1))]
     pub outbox_check: Duration,
-    #[builder(default = crate::OUTBOX_AGE)]
-    pub outbox_age: Duration,
     #[builder(default = Duration::from_millis(100))]
     pub outbox_drain: Duration,
     #[builder(default = Duration::from_secs(1))]
     pub bus_reconnect: Duration,
     #[builder(default = Duration::from_millis(20))]
     pub local_drain: Duration,
-    #[builder(default = 500)]
-    pub outbox_batch: u64,
     #[builder(default = Replay::default())]
     pub replay: Replay,
     #[builder(default = Duration::from_secs(30))]
@@ -275,31 +269,15 @@ impl AdvancedConfig {
 }
 
 impl CapacityConfig {
-    /// Checks the pace and batch keys in the server capacity tables.
+    /// Checks the pace keys in the server capacity tables.
     pub fn check_paces(&self, group: &mut Group<'_>, settings: &mut Settings) {
-        let mut advanced = group.group("advanced");
-        let mut paces = advanced.group("paces");
-        let check = paces.duration(
-            "outbox_check",
-            self.outbox_check.as_ref(),
-            settings.outbox_check,
-            OUTBOX_CHECK_RANGE,
-        );
-        // Keep the 1 s default for existing configurations; stay within the 3 s live recovery bound.
-        let age = paces.duration(
-            "outbox_age",
-            self.outbox_age.as_ref(),
-            settings.outbox_age,
-            OUTBOX_AGE_RANGE,
-        );
-        if age.value.saturating_add(check.value) > MAX_OUTBOX_WAIT {
-            let max_age = MAX_OUTBOX_WAIT.saturating_sub(check.value);
-            let allowed = format!("{} or less", format_duration(max_age));
-            paces.refuse_number(&age, allowed, &[&check]);
-        }
-        settings.outbox_check = check.value;
-        settings.outbox_age = age.value;
-        paces.durations([
+        group.group("advanced").group("paces").durations([
+            (
+                "outbox_check",
+                self.outbox_check.as_ref(),
+                &mut settings.outbox_check,
+                Duration::from_millis(100)..=Duration::from_secs(2),
+            ),
             (
                 "outbox_drain",
                 self.outbox_drain.as_ref(),
@@ -319,24 +297,10 @@ impl CapacityConfig {
                 Duration::from_millis(1)..=Duration::from_secs(1),
             ),
         ]);
-        settings.outbox_batch = advanced
-            .group("batches")
-            .count_text(
-                "live_outbox",
-                self.outbox_batch.as_ref(),
-                settings.outbox_batch,
-                10..=1000,
-            )
-            .value;
     }
 }
 
 const DEFAULT_RELOAD_AFTER: Duration = Duration::from_secs(10);
-const MAX_OUTBOX_WAIT: Duration = Duration::from_secs(3);
-const OUTBOX_AGE_RANGE: RangeInclusive<Duration> =
-    Duration::from_millis(100)..=Duration::from_secs(2);
-const OUTBOX_CHECK_RANGE: RangeInclusive<Duration> =
-    Duration::from_millis(100)..=Duration::from_secs(2);
 const KEEP_ALIVE_RANGE: RangeInclusive<Duration> = Duration::from_secs(5)..=Duration::from_secs(60);
 const QUEUED_CHANGES_RANGE: RangeInclusive<usize> = 10..=10_000;
 const RECHECK_ACCESS_RANGE: RangeInclusive<Duration> =

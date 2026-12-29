@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{CountText, DurationText, Group};
+use lorebay_config::{DurationText, Group};
 use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
@@ -65,7 +65,6 @@ pub struct Settings {
     pub previous_email_clean_up_batch: u64,
     pub device_code_tries: usize,
     pub key_rotation_tries: u32,
-    pub key_rotation_retry: Duration,
 
     pub account_changes: Duration,
     pub sign_in_clean_up: Duration,
@@ -120,10 +119,9 @@ pub struct Settings {
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
     pub accounts_batch: Option<i64>,
-    pub previous_email_clean_up_batch: Option<CountText>,
+    pub previous_email_clean_up_batch: Option<i64>,
     pub device_code_tries: Option<i64>,
     pub key_rotation_tries: Option<i64>,
-    pub key_rotation_retry: Option<DurationText>,
 
     pub account_changes: Option<DurationText>,
     pub sign_in_clean_up: Option<DurationText>,
@@ -245,7 +243,6 @@ impl Default for Settings {
             previous_email_clean_up_batch: DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH,
             device_code_tries: 5,
             key_rotation_tries: 5,
-            key_rotation_retry: Duration::from_millis(200),
 
             browser_idle: Duration::from_secs(400 * 86_400),
             cli_idle: Duration::from_secs(90 * 86_400),
@@ -421,12 +418,6 @@ impl CapacityConfig {
                 &mut settings.sign_in_clean_up,
                 Duration::from_secs(10)..=Duration::from_secs(3600),
             ),
-            (
-                "key_rotation_retry",
-                self.key_rotation_retry.as_ref(),
-                &mut settings.key_rotation_retry,
-                Duration::from_millis(10)..=Duration::from_secs(10),
-            ),
         ]);
     }
 }
@@ -434,21 +425,20 @@ impl CapacityConfig {
 impl CapacityConfig {
     fn check_batches(&self, group: &mut Group<'_>, settings: &mut Settings) {
         let mut advanced = group.group("advanced");
-        let mut batches = advanced.group("batches");
-        batches.counts([(
-            "accounts",
-            self.accounts_batch,
-            &mut settings.accounts_batch,
-            1..=1000,
-        )]);
-        settings.previous_email_clean_up_batch = batches
-            .count_text(
+        advanced.group("batches").counts([
+            (
+                "accounts",
+                self.accounts_batch,
+                &mut settings.accounts_batch,
+                1..=1000,
+            ),
+            (
                 "previous_email_clean_up",
-                self.previous_email_clean_up_batch.as_ref(),
-                settings.previous_email_clean_up_batch,
+                self.previous_email_clean_up_batch,
+                &mut settings.previous_email_clean_up_batch,
                 10..=1000,
-            )
-            .value;
+            ),
+        ]);
         advanced.group("tries").counts([(
             "key_rotation",
             self.key_rotation_tries,

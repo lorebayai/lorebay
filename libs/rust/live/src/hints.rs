@@ -5,17 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Utc;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::notification_accounts_in;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
     LogHandler, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
     REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start, TASK_VERDICT_VOIDED,
-    drain_in_steps,
 };
 use lorebay_database::{Database, WriteError};
-use lorebay_jobs::{JobContext, LeaseKey};
+use lorebay_jobs::LeaseKey;
 use lorebay_types::Parts;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::Value;
@@ -121,42 +119,33 @@ impl LogHandler for LiveHintConsumer {
         self.bus.drain(database, Duration::ZERO)
     }
 
-    fn committed_in_job<'a>(
-        &'a self,
-        context: &'a JobContext,
-        _events: &'a [Event],
-    ) -> BoxFuture<'a, Result<bool>> {
-        let cutoff = Utc::now();
-        Box::pin(async move { drain_in_steps(&*self.bus, context, cutoff).await })
-    }
-
     fn resync<'a>(
         &'a self,
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if !self.publish_resync(database, events).await? {
+            let accounts = affected_accounts(database.connection(), events).await?;
+            let scopes: BTreeSet<_> = events
+                .iter()
+                .flat_map(|event| targets(event, &accounts))
+                .collect();
+            let hints: Vec<_> = scopes
+                .into_iter()
+                .map(|scope| hint(scope, RESYNC_KIND))
+                .collect();
+            if hints.is_empty() {
                 return Ok(());
             }
+            database
+                .write(async |tx| self.bus.publish(tx, &hints).await.map_err(PublishFailure))
+                .await
+                .map_err(|error| match error {
+                    WriteError::Database(error) => error.into(),
+                    WriteError::Operation(PublishFailure(error)) => error,
+                    WriteError::Timeout(error) => error.into(),
+                })?;
             self.bus.drain(database, Duration::ZERO).await
-        })
-    }
-
-    fn resync_in_job<'a>(
-        &'a self,
-        context: &'a JobContext,
-        events: &'a [Event],
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move {
-            if !context
-                .step(self.publish_resync(context.database(), events))
-                .await?
-            {
-                return Ok(true);
-            }
-            let cutoff = Utc::now();
-            drain_in_steps(&*self.bus, context, cutoff).await
         })
     }
 
@@ -258,32 +247,6 @@ fn event_people(event: &Event) -> Vec<Uuid> {
 
 fn person_id(value: &Value) -> Option<Uuid> {
     Uuid::parse_str(value.as_str()?).ok()
-}
-
-impl LiveHintConsumer {
-    async fn publish_resync(&self, database: &Database, events: &[Event]) -> Result<bool> {
-        let accounts = affected_accounts(database.connection(), events).await?;
-        let scopes: BTreeSet<_> = events
-            .iter()
-            .flat_map(|event| targets(event, &accounts))
-            .collect();
-        let hints: Vec<_> = scopes
-            .into_iter()
-            .map(|scope| hint(scope, RESYNC_KIND))
-            .collect();
-        if hints.is_empty() {
-            return Ok(false);
-        }
-        database
-            .write(async |tx| self.bus.publish(tx, &hints).await.map_err(PublishFailure))
-            .await
-            .map_err(|error| match error {
-                WriteError::Database(error) => error.into(),
-                WriteError::Operation(PublishFailure(error)) => error,
-                WriteError::Timeout(error) => error.into(),
-            })?;
-        Ok(true)
-    }
 }
 
 fn added_member_person(event: &Event) -> Option<Uuid> {

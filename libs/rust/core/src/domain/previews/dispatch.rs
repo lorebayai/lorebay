@@ -24,7 +24,7 @@ use super::csv_table;
 use super::extract;
 use super::image_process;
 use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
-use super::outage::{Outage, Probe};
+use super::outage::Outage;
 use super::page_text;
 use super::plain_text;
 use super::renditions::{
@@ -48,7 +48,7 @@ pub(super) enum AttemptFailure {
     Refused,
     /// The source passes the renderer's limit, so no later attempt can render it.
     SourceTooLarge,
-    /// The renderer is down, so the attempt doesn't count and the job waits a minute by default.
+    /// The renderer is down, so the attempt doesn't count and the job waits a minute.
     Unreached(anyhow::Error),
 }
 
@@ -69,21 +69,17 @@ impl Job for PreviewDispatchJob {
         Box::pin(async move {
             // Dropping the set, as a restarted job does, aborts its attempts.
             let attempts = Arc::new(Mutex::new(JoinSet::new()));
+            let outage = Arc::new(Mutex::new(Outage::default()));
             let (tick_context, tick_attempts) = (context.clone(), attempts.clone());
             let library = context
                 .parts()
                 .get::<LibraryState>()
                 .context("Core state is missing")?;
-            let paces = library.settings().core.paces;
-            let probe_limit = library.settings().core.files.preview_time;
-            let outage = Arc::new(Mutex::new(Outage::new(
-                paces.preview_outage_pause,
-                paces.preview_warning_gap,
-                probe_limit,
-            )));
-            let result = every(context, paces.preview_claim, async move || {
-                tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
-            })
+            let result = every(
+                context,
+                library.settings().core.paces.preview_claim,
+                async move || tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await,
+            )
             .await;
             attempts.lock().await.shutdown().await;
             result
@@ -111,6 +107,8 @@ impl From<StorageError> for AttemptFailure {
 }
 
 const CLAIM: Duration = Duration::from_secs(60);
+// Fixed with `PAUSE` so the active probe finishes before the failed job is tried again.
+const DOWN_WAIT: Duration = Duration::from_secs(60);
 
 enum Claimed {
     Attempt(render_job::Model, Uuid, Location, Secret<String>),
@@ -127,8 +125,8 @@ struct Attempt {
     location: Location,
     grant: Secret<String>,
     outage: Arc<Mutex<Outage>>,
-    /// The probe token, when this is the one try a passed pause let through.
-    probe: Option<Probe>,
+    /// The outage's epoch, when this is the one try a passed pause let through.
+    probe: Option<u64>,
     /// Whether the renderer was asked, without which the attempt says nothing about it.
     called: AtomicBool,
 }
@@ -262,20 +260,17 @@ impl Attempt {
     /// Tells the outage what the attempt found out about the renderer.
     async fn report(&self, failure: Option<&AttemptFailure>) {
         if let Some(AttemptFailure::Unreached(error)) = failure {
-            if self.outage.lock().await.down(Instant::now(), self.probe) {
+            if self.outage.lock().await.down(Instant::now()) {
                 tracing::warn!(
                     key = "previews.renderer_url",
                     %error,
                     "the preview renderer is down; its files wait"
                 );
             }
-        } else if let Some(probe) = self.probe {
-            let mut outage = self.outage.lock().await;
-            if self.called.load(Ordering::Relaxed) {
-                outage.answered(probe);
-            } else {
-                outage.probe_ended(probe);
-            }
+        } else if let Some(epoch) = self.probe
+            && self.called.load(Ordering::Relaxed)
+        {
+            self.outage.lock().await.answered(epoch);
         }
     }
 }
@@ -439,11 +434,7 @@ impl Attempt {
             AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
             AttemptFailure::SourceTooLarge => (true, Reason::SourceTooLarge),
-            AttemptFailure::Unreached(_) => {
-                return self
-                    .hand_back(self.state.settings().core.paces.preview_down_wait)
-                    .await;
-            }
+            AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
         };
         let failing = Failing::Attempt {
             id: self.id,
@@ -621,7 +612,7 @@ fn spawn_attempt(
         &Arc<Mutex<Outage>>,
     ),
     (job, id, location, grant): (render_job::Model, Uuid, Location, Secret<String>),
-    probe: Option<Probe>,
+    probe: Option<u64>,
 ) {
     attempts.spawn(
         Attempt {

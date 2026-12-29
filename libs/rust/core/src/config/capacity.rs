@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use lorebay_config::{Checked, CountText, DurationText, Group};
+use lorebay_config::{Checked, DurationText, Group};
 use typed_builder::TypedBuilder;
 
 use crate::Settings;
@@ -12,10 +12,10 @@ use crate::Settings;
 pub struct CapacityConfig {
     pub lapse_batch: Option<i64>,
     pub export_batch: Option<i64>,
-    pub export_index_batch: Option<CountText>,
+    pub export_index_batch: Option<i64>,
     pub events_batch: Option<i64>,
     pub feed_batch: Option<i64>,
-    pub preview_backfill_batch: Option<CountText>,
+    pub preview_backfill_batch: Option<i64>,
     pub preview_tries: Option<i64>,
     pub write_tries: Option<i64>,
     pub new_name_tries: Option<i64>,
@@ -31,9 +31,6 @@ pub struct CapacityConfig {
     pub export_retry: Option<DurationText>,
     pub preview_claim: Option<DurationText>,
     pub preview_retry: Option<DurationText>,
-    pub preview_down_wait: Option<DurationText>,
-    pub preview_outage_pause: Option<DurationText>,
-    pub preview_warning_gap: Option<DurationText>,
     pub preview_backfill: Option<DurationText>,
     pub extract_retry: Option<DurationText>,
     pub office_report_poll: Option<DurationText>,
@@ -45,7 +42,7 @@ pub struct CapacityConfig {
     /// Previews one process renders side by side, 1 to 64; 4 by default.
     pub previews_at_once: Option<i64>,
     /// Searches one process runs side by side, 1 to 64; 2 by default.
-    pub searches_at_once: Option<CountText>,
+    pub searches_at_once: Option<i64>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
     /// IDs in a people filter, Feed read or preview batch, 100 to 500; 100 by default.
@@ -74,12 +71,6 @@ pub struct Paces {
     pub preview_claim: Duration,
     #[builder(default = Duration::from_secs(1))]
     pub preview_retry: Duration,
-    #[builder(default = Duration::from_secs(60))]
-    pub preview_down_wait: Duration,
-    #[builder(default = Duration::from_secs(55))]
-    pub preview_outage_pause: Duration,
-    #[builder(default = Duration::from_secs(60))]
-    pub preview_warning_gap: Duration,
     #[builder(default = Duration::from_secs(24 * 60 * 60))]
     pub preview_backfill: Duration,
     #[builder(default = Duration::from_secs(30))]
@@ -120,9 +111,9 @@ impl CapacityConfig {
             settings.exports_at_once.get(),
             1..=EXPORTS_AT_ONCE_MAX,
         );
-        let searches = advanced.count_text(
+        let searches = advanced.count(
             "searches_at_once",
-            self.searches_at_once.as_ref(),
+            self.searches_at_once,
             settings.searches_at_once.get(),
             1..=SEARCHES_AT_ONCE_MAX,
         );
@@ -216,24 +207,6 @@ impl CapacityConfig {
     fn check_preview_paces(&self, advanced: &mut Group<'_>, settings: &mut Settings) {
         advanced.group("paces").durations([
             (
-                "preview_down_wait",
-                self.preview_down_wait.as_ref(),
-                &mut settings.paces.preview_down_wait,
-                Duration::from_secs(1)..=Duration::from_secs(3600),
-            ),
-            (
-                "preview_outage_pause",
-                self.preview_outage_pause.as_ref(),
-                &mut settings.paces.preview_outage_pause,
-                Duration::from_secs(1)..=Duration::from_secs(3600),
-            ),
-            (
-                "preview_warning_gap",
-                self.preview_warning_gap.as_ref(),
-                &mut settings.paces.preview_warning_gap,
-                Duration::from_secs(1)..=Duration::from_secs(3600),
-            ),
-            (
                 "preview_backfill",
                 self.preview_backfill.as_ref(),
                 &mut settings.paces.preview_backfill,
@@ -326,6 +299,12 @@ impl CapacityConfig {
                 1..=1000,
             ),
             (
+                "preview_backfill",
+                self.preview_backfill_batch,
+                &mut settings.preview_backfill_batch,
+                1..=1000,
+            ),
+            (
                 "events",
                 self.events_batch,
                 &mut settings.events_batch,
@@ -333,19 +312,11 @@ impl CapacityConfig {
             ),
             ("feed", self.feed_batch, &mut settings.feed_batch, 25..=1000),
         ]);
-        let mut batches = advanced.group("batches");
-        settings.preview_backfill_batch = batches
-            .count_text(
-                "preview_backfill",
-                self.preview_backfill_batch.as_ref(),
-                settings.preview_backfill_batch,
-                1..=1000,
-            )
-            .value;
-        settings.export_index_batch = batches
-            .count_text(
+        settings.export_index_batch = advanced
+            .group("batches")
+            .count(
                 "export_index",
-                self.export_index_batch.as_ref(),
+                self.export_index_batch,
                 settings.export_index_batch,
                 1..=1000,
             )

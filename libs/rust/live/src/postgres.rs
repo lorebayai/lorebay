@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
@@ -42,12 +42,6 @@ impl PostgresLiveBus {
         self
     }
 
-    /// Sets how many outbox hints one drain step reads and sends.
-    pub fn with_outbox_batch(mut self, batch: u64) -> Self {
-        self.drains.batch = batch;
-        self
-    }
-
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(database: Database, url: Secret<String>, queued_changes: usize) -> Self {
         Self {
@@ -81,14 +75,6 @@ impl LiveBus for PostgresLiveBus {
 
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.drains.drain(database, drain_cutoff(age)?).await })
-    }
-
-    fn drain_step<'a>(
-        &'a self,
-        database: &'a Database,
-        cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.drains.drain_step(database, cutoff).await })
     }
 
     fn publish<'a>(
@@ -126,17 +112,14 @@ const LISTENER_STOPPED: &str = "PostgreSQL live listener stopped; create a new P
 
 struct DrainPace {
     every: Duration,
-    batch: u64,
     last_claim: Arc<AsyncMutex<Option<Instant>>>,
     pending: Mutex<Vec<DrainRequest>>,
 }
 
 impl Default for DrainPace {
     fn default() -> Self {
-        let settings = Settings::default();
         Self {
-            every: settings.outbox_drain,
-            batch: settings.outbox_batch,
+            every: Settings::default().outbox_drain,
             last_claim: Arc::default(),
             pending: Mutex::default(),
         }
@@ -145,25 +128,23 @@ impl Default for DrainPace {
 
 impl DrainPace {
     async fn drain(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<()> {
-        while self.drain_step(database, cutoff).await? {}
-        Ok(())
-    }
-
-    async fn drain_step(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<bool> {
-        let mut receipt = self.request(cutoff);
-        let outcome = tokio::select! {
-            biased;
-            outcome = &mut receipt => outcome,
-            guard = self.wait_to_claim() => {
-                self.start_claim(database.clone(), guard);
-                receipt.await
+        loop {
+            let mut receipt = self.request(cutoff);
+            let outcome = tokio::select! {
+                biased;
+                outcome = &mut receipt => outcome,
+                guard = self.wait_to_claim() => {
+                    self.start_claim(database.clone(), guard);
+                    receipt.await
+                }
+            };
+            match outcome
+                .context("PostgreSQL live outbox claim stopped before reporting its outcome")??
+            {
+                ClaimProgress::Complete => return Ok(()),
+                ClaimProgress::More => {}
             }
-        };
-        Ok(matches!(
-            outcome
-                .context("PostgreSQL live outbox claim stopped before reporting its outcome")??,
-            ClaimProgress::More
-        ))
+        }
     }
 
     fn request(&self, cutoff: DateTime<Utc>) -> oneshot::Receiver<ClaimOutcome> {
@@ -181,12 +162,10 @@ impl DrainPace {
         let Some(cutoff) = requests.iter().map(|request| request.cutoff).max() else {
             return;
         };
-        let batch = self.batch;
-        let every = self.every;
         // A started claim owns the pace through commit and handoff even if its caller is cancelled.
         tokio::spawn(async move {
             *guard = Some(Instant::now());
-            let outcome = claim_page(&database, cutoff, batch, every).await;
+            let outcome = claim_page(&database, cutoff).await;
             for request in requests {
                 request.finish(&outcome);
             }
@@ -277,26 +256,16 @@ impl Drop for ListenerTask {
 async fn claim_page(
     database: &Database,
     cutoff: DateTime<Utc>,
-    batch: u64,
-    every: Duration,
 ) -> Result<Option<DateTime<Utc>>, WriteError<DbErr>> {
     database
         .write(async |transaction| {
-            let hints = take_rows(transaction, cutoff, batch).await?;
-            // SKIP LOCKED can miss a row that a concurrent transaction later rolls back.
-            let oldest = oldest_row(transaction, cutoff).await?;
-            let late_next = oldest.is_some_and(|at| {
-                Utc::now() + TimeDelta::from_std(every).unwrap_or(TimeDelta::MAX)
-                    >= at + TimeDelta::seconds(3)
-            });
-            if late_next {
-                // Send one covering resync inside the 3 s recovery window when paced batches cannot finish in time.
-                notify(transaction, r#"{"resync":"all"}"#).await?;
-            } else if !hints.is_empty() {
+            let hints = take_rows(transaction, cutoff).await?;
+            if !hints.is_empty() {
                 // NOTIFY is delivered at commit, so a rolled-back drain publishes nothing and a row is published once.
                 notify(transaction, &pack(hints)).await?;
             }
-            Ok(oldest)
+            // SKIP LOCKED can miss a row that a concurrent transaction later rolls back.
+            oldest_row(transaction, cutoff).await
         })
         .await
 }
