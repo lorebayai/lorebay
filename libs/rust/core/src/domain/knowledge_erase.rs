@@ -135,11 +135,10 @@ pub(super) async fn erase_knowledge_locked(
     caller: &Caller,
     space: &str,
     input: EraseKnowledgeInput,
-) -> Result<(), KnowledgeError> {
+) -> Result<EraseKnowledgeResult, KnowledgeError> {
     let entry = lock_erase_entry(write, caller, space, &input.target).await?;
     confirm_erase(write.transaction(), &entry, &input).await?;
-    erase_selected(write, caller, entry, input.version).await?;
-    Ok(())
+    erase_selected(write, caller, entry, input.version).await
 }
 
 pub(super) fn require_erase_owner(

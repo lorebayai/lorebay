@@ -29,3 +29,4 @@ knowledge-move-effect =
         [one] [qaa] 1 entry links here; its links redirect to the new path.
        *[other] [qaa] { $count } entries link here; their links redirect to the new path.
     }
+knowledge-erase-outcome = [qaa] Outcome

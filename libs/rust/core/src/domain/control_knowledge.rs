@@ -1,6 +1,6 @@
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_messages::message;
-use sea_orm::DatabaseTransaction;
+use lorebay_messages::{Message, message};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -14,11 +14,14 @@ use super::knowledge_erase::{
     confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
 };
 use super::knowledge_erase_version::remaining_content;
+use super::person_request_list::approval_values;
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
 use crate::entity::space_knowledge;
 use crate::messages;
-use crate::repository::{KnowledgeRepository, MemberRepository, PinLockRepository};
+use crate::repository::{
+    KnowledgeRepository, MemberRepository, PersonRequestRepository, PinLockRepository,
+};
 use crate::{
     ApprovalValue, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, KnowledgeTarget,
     PersonRequestEntry, PersonRequestError, StoredReason, TextSanitizer, Write, WriteOperation,
@@ -202,7 +205,7 @@ impl ControlOperation for EraseKnowledge {
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             let args = stored_arguments(row)?;
-            erase_knowledge_locked(
+            let result = erase_knowledge_locked(
                 write,
                 approver,
                 &row_space(row)?.to_string(),
@@ -215,10 +218,40 @@ impl ControlOperation for EraseKnowledge {
                 },
             )
             .await?;
+            if let Some(notice) = result.notice {
+                save_erasure_notice(write, row, notice).await?;
+            }
             Ok(())
         }
         .boxed()
     }
+}
+
+async fn save_erasure_notice(
+    write: &Write<'_>,
+    row: &ControlRequest,
+    notice: Message,
+) -> Result<(), PersonRequestError> {
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let stored = requests
+        .by_id(&row.id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let mut values = approval_values(stored.values.as_ref()).map_err(anyhow::Error::from)?;
+    values.push(
+        ApprovalValue::builder()
+            .name(message!(messages, "knowledge-erase-outcome").english())
+            .value(notice.english())
+            .build(),
+    );
+    let mut active = stored.into_active_model();
+    active.values = Set(Some(
+        serde_json::to_value(values).map_err(anyhow::Error::from)?,
+    ));
+    requests.update(active).await?;
+    Ok(())
 }
 
 fn stored_arguments(row: &ControlRequest) -> Result<StoredEraseArguments, PersonRequestError> {

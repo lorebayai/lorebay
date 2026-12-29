@@ -2807,7 +2807,7 @@ async fn resolve_immediate(
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
         control_operations::make_change(write, (control.as_ref(), approver), row).await?;
-        reload_leave_row(write, row).await?;
+        reload_control_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
@@ -2816,12 +2816,15 @@ async fn resolve_immediate(
     Ok(())
 }
 
-// Reload labels updated by `approve_leave` so the response and saved request keep what was approved.
-async fn reload_leave_row(
+// Control changes can store outcome words that the decision response must also carry.
+async fn reload_control_row(
     write: &Write<'_>,
     row: &mut space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
-    if row.operation.as_deref() != Some("leave_space") {
+    if !matches!(
+        row.operation.as_deref(),
+        Some("erase_knowledge" | "leave_space")
+    ) {
         return Ok(());
     }
     let repo = PersonRequestRepository::builder()

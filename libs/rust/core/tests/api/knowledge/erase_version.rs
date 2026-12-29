@@ -1,8 +1,9 @@
 use lorebay_core::{
-    Caller, DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges,
-    KnowledgeError, KnowledgeInputError, KnowledgeTarget, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, RequestWords, VersionedKnowledgeTarget,
-    approve_person_request, delete_knowledge_entry, erase_knowledge, knowledge_version_kept,
+    ApproveRequestOutcome, AskControlOperation, Caller, DisplayNameChange, EraseKnowledgeInput,
+    EraseKnowledgeResult, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, RequestApproval, RequestWords,
+    VersionedKnowledgeTarget, approve_person_request, approve_request_in_namespace,
+    ask_control_operation, delete_knowledge_entry, erase_knowledge, knowledge_version_kept,
     list_knowledge_rules, list_knowledge_versions, read_knowledge_entry, read_knowledge_version,
     read_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
 };
@@ -316,8 +317,12 @@ async fn rules_fallback(f: &Fixture, current_rule: bool) {
     if !current_rule {
         erase(f, 3).await.unwrap();
     }
-    let result = erase(f, number).await.unwrap();
-    assert!(result.notice.unwrap().english().contains("plain entry"));
+    if current_rule {
+        approve_rule_erasure(f, number).await;
+    } else {
+        let result = erase(f, number).await.unwrap();
+        assert!(result.notice.unwrap().english().contains("plain entry"));
+    }
     let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
         .await
         .unwrap();
@@ -434,4 +439,51 @@ async fn set_rule(f: &Fixture, caller: &Caller, key: &str, version: i64, rule: b
         })
         .await
         .unwrap();
+}
+
+async fn approve_rule_erasure(f: &Fixture, version: i64) {
+    let input: AskControlOperation = serde_json::from_value(serde_json::json!({
+        "operation":"erase_knowledge",
+        "arguments":{"entry":"K-1","name":"Guide","version":version}
+    }))
+    .unwrap();
+    let asked = f
+        .state
+        .run_write(async |w| ask_control_operation(w, &f.agent, Some(SPACE), input).await)
+        .await
+        .unwrap();
+    let outcome = f
+        .state
+        .run_write(async |w| {
+            approve_request_in_namespace(
+                w,
+                &browser(&f.person),
+                &asked.request.details.id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let ApproveRequestOutcome::Done(decided) = outcome else {
+        panic!("expected approved erasure");
+    };
+    for request in [
+        decided.request,
+        read_person_request(&f.state, &f.agent, SPACE, &asked.request.details.id)
+            .await
+            .unwrap(),
+    ] {
+        let Some(RequestWords::Approval(words)) = request.details.words else {
+            panic!("expected approval words");
+        };
+        assert!(
+            words
+                .values
+                .iter()
+                .any(|value| value.value.contains("plain entry")),
+            "{:?}",
+            words.values
+        );
+    }
 }
