@@ -79,7 +79,7 @@ pub(super) async fn tasks(
     let Some(live) = chapters
         .iter()
         .find(|c| c.end.is_none())
-        .or_else(|| changed.and_then(|_| chapters.last()))
+        .or_else(|| changed.and_then(|_| chapters.first()))
     else {
         return Ok(());
     };

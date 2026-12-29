@@ -178,6 +178,21 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
         assert_eq!(before.chapters[0].checks[0].state, "passed");
         assert_eq!(before.chapters[0].tasks.open, 2);
         drop_key(&t.state, &f.person, "G-1").await;
+        let delta = outline(
+            &t.state,
+            &f.person,
+            at("G-1"),
+            Input::builder()
+                .since(Some(Text(before.revision.clone())))
+                .build(),
+        )
+        .await
+        .unwrap();
+        let canceled = delta.objects.iter().find(|o| {
+            matches!(&o.content,
+            Content::Task(task) if task.state == TaskState::Canceled)
+        });
+        assert_eq!(canceled.unwrap().chapter, 2);
         let after = outline(&t.state, &f.person, at("G-1"), input)
             .await
             .unwrap();
