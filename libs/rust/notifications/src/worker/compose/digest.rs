@@ -23,8 +23,8 @@ use crate::{
     DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
-    added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
-    open_label, readable_fields, with_moment_facts,
+    UpdateKind, added_to, addition, delivered_result, email_quote, format_email_quote, is_erased,
+    messages, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -842,10 +842,11 @@ fn readable<'a>(
 
 /// The space a row may link: the read names it only for a reader who may see it now.
 fn linkable_space(update: &StoredUpdate, facts: &NotificationFacts) -> Option<Uuid> {
-    update
-        .row
-        .space_id
-        .filter(|space| update.row.type_key != SPACES_REMOVED && facts.names.contains_key(space))
+    update.row.space_id.filter(|space| {
+        (update.row.type_key != SPACES_REMOVED
+            || update.row.kind.as_deref() == Some(UpdateKind::Org.key()))
+            && facts.names.contains_key(space)
+    })
 }
 
 fn row_paths(
