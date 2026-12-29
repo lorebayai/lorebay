@@ -80,6 +80,7 @@ Both approval commands can edit a single Knowledge creation or change with `--pa
 Approving a join opens the browser (`--no-wait` exits 5). Approvals return a browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
 Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`; agents use session keys.
 `request list`, `agent ok`, `goal list` and `feed list` cover the namespace. Request IDs need no space; `open` checks requests first.
+`request list --relayed` lists decisions agents recorded in your name, optionally narrowed by `--space` or `--agent`.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.

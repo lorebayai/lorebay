@@ -839,7 +839,7 @@ impl Arguments {
         Ok(())
     }
 
-    fn refuse_fields(&self, names: &[&str]) -> Result<(), ToolError> {
+    pub(crate) fn refuse_fields(&self, names: &[&str]) -> Result<(), ToolError> {
         let errors: Vec<_> = names
             .iter()
             .copied()

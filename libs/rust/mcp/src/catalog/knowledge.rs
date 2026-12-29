@@ -111,9 +111,12 @@ pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn list_person_requests() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ListPersonRequests,
-        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page.",
+        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page. Use view relayed to read decisions recorded in your person's name, newest first. For relayed, omit space_id to read across admitted spaces. Narrow by kind or by the relaying agent's UUID in agent.",
         paged(json!({
             "space_id":space_id(), "keyword":keyword(),
+            "view":{"type":"string", "enum":["all", "relayed"]},
+            "agent":{"type":"string", "format":"uuid", "description":"Relaying agent filter for view relayed."},
+            "kind":{"type":"string", "enum":["achievement", "proposal", "question", "approval", "result"]},
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
                 PersonRequestStatus::Resolved.as_str()]}
         })),

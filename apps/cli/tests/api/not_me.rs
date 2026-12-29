@@ -10,8 +10,8 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
-    create_task, knowledge_context, result_page, show_entry, show_person_request, space_path, team,
-    terminal, terminal_answer,
+    create_task, knowledge_context, list_items, result_page, show_entry, show_person_request,
+    space_path, team, terminal, terminal_answer,
 };
 use crate::network::{DROP_TASK_NOT_ME, LOSE_TASK_NOT_ME, Proxy};
 
@@ -182,6 +182,95 @@ async fn asking(server: &Server, args: &[&str]) -> (Child, File, Lines<BufReader
     let asked = async { while !shown.next_line().await.unwrap().unwrap().ends_with("[y/N]") {} };
     timeout(WAIT, asked).await.unwrap();
     (child, keyboard, shown)
+}
+
+#[tokio::test]
+async fn request_list_relayed_shows_answer_and_recorded_words() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let key = team.relayed_answer().await;
+
+    let output = server
+        .run(&[
+            "request",
+            "list",
+            "--relayed",
+            "--space",
+            &team.space,
+            "--agent",
+            "Juno",
+        ])
+        .await;
+    assert_success(&output);
+    let words = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        words.contains(&key) && words.contains("The first"),
+        "{words}"
+    );
+    assert_eq!(
+        words.matches("Release the first one.").count(),
+        1,
+        "{words}"
+    );
+    assert!(words.contains("lorebay request not-me"), "{words}");
+}
+
+#[tokio::test]
+async fn request_list_relayed_names_exact_standalone_verdict() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let (task, _, decision) = team
+        .delivered_verdict("Check the guide", &team.juno, "accept")
+        .await;
+
+    let output = server
+        .run(&["request", "list", "--relayed", "--json"])
+        .await;
+
+    assert_success(&output);
+    let items = list_items(&output);
+    assert!(items[0]["request"].is_null());
+    assert_eq!(items[0]["target"]["id"], task);
+    assert_eq!(items[0]["not_me"]["task"]["task_id"], task);
+    assert_eq!(items[0]["not_me"]["decision"], decision);
+    let command = items[0]["not_me_command"].as_str().unwrap();
+    assert!(
+        command.starts_with(&format!(
+            "lorebay task not-me {task} --decision {decision} "
+        )),
+        "{command}"
+    );
+}
+
+#[tokio::test]
+async fn request_list_relayed_names_exact_knowledge_mark() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let entry = create_entry(&server, &team.space, "guide.md", "Guide", "Original").await;
+    team.post(
+        &team.juno,
+        "knowledge/guide.md/up-to-date",
+        json!({"version":1, "quote":"The guide is current."}),
+    )
+    .await;
+
+    let output = server
+        .run(&["request", "list", "--relayed", "--json"])
+        .await;
+
+    assert_success(&output);
+    let items = list_items(&output);
+    assert_eq!(items[0]["target"]["id"], entry["id"]);
+    assert_eq!(items[0]["target"]["version"], 1);
+    assert_eq!(items[0]["not_me"]["entry"]["id"], entry["id"]);
+    assert_eq!(items[0]["not_me"]["mark"], items[0]["id"]);
+    let command = items[0]["not_me_command"].as_str().unwrap();
+    let id = entry["id"].as_str().unwrap();
+    let mark = items[0]["id"].as_str().unwrap();
+    assert!(
+        command.starts_with(&format!("lorebay knowledge not-me {id} --mark {mark} ")),
+        "{command}"
+    );
 }
 
 #[tokio::test]
