@@ -145,26 +145,39 @@ function recipientLabel(
   recipients: Map<string, string>,
   hasPrivateOwner: boolean,
   privateSpaces: number,
+  inline = false,
 ) {
   const entries = [...recipients.values()].map((name) => isolate(t, name));
-  if (entries.length === 0) {
-    return t("web.people.memberEffects.goToPrivateOwners", {
-      spaces: Math.max(1, privateSpaces),
-    });
+  const firstEntry = entries[0];
+  if (!firstEntry) {
+    return inline
+      ? t("web.people.memberEffects.goToPrivateOwnersInline", { total })
+      : t("web.people.memberEffects.goToPrivateOwners", {
+          spaces: Math.max(1, privateSpaces),
+        });
   }
   if (entries.length === 1 && !hasPrivateOwner) {
-    return t("web.people.memberEffects.goToOne", { total, name: entries[0] });
+    return t(
+      inline
+        ? "web.people.memberEffects.goToOneInline"
+        : "web.people.memberEffects.goToOne",
+      { total, name: firstEntry },
+    );
   }
   if (entries.length === 1 && hasPrivateOwner) {
-    return t("web.people.memberEffects.goToOthers", {
-      total,
-      name: entries[0],
-    });
+    return t(
+      inline
+        ? "web.people.memberEffects.goToOthersInline"
+        : "web.people.memberEffects.goToOthers",
+      { total, name: firstEntry },
+    );
   }
-  return t("web.people.memberEffects.goToPeople", {
-    total,
-    count: entries.length + (hasPrivateOwner ? 1 : 0),
-  });
+  return t(
+    inline
+      ? "web.people.memberEffects.goToPeopleInline"
+      : "web.people.memberEffects.goToPeople",
+    { total, count: entries.length + (hasPrivateOwner ? 1 : 0) },
+  );
 }
 
 function buildDetailSections(
@@ -644,6 +657,7 @@ export function MemberEffects({
         impact.privateGoals?.spaces ?? 0,
         impact.privateRequests?.spaces ?? 0,
       ),
+      true,
     );
     extraSentences.push(
       t(

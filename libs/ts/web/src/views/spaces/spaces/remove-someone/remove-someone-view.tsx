@@ -82,8 +82,14 @@ export function RemoveSomeoneView({
   onConfirm,
 }: RemoveSomeoneViewProps) {
   const t = useTranslations();
-  const { agents, goals, requests, requestGroups, previewUnavailable, refusal } =
-    data;
+  const {
+    agents,
+    goals,
+    requests,
+    requestGroups,
+    previewUnavailable,
+    refusal,
+  } = data;
   // Only an agent's own role change lists the subject among its agents.
   const agent = agents.find((entry) => entry.agent.id === person.id)?.agent;
   const listed = agent
@@ -272,41 +278,40 @@ export function RemoveSomeoneView({
   const recipientValues = [...recipientNames.values()].map(
     (name) => `\u2068${name}\u2069`,
   );
-  const handoffTargetText =
-    recipientValues.length === 0
-      ? t("web.spaceManage.removeSomeone.goToFallback")
-      : recipientValues.length === 1 && !hasFallbackRecipient
-        ? t("web.spaceManage.removeSomeone.goToOne", {
+  const firstRecipient = recipientValues[0];
+  const handoffTargetText = !firstRecipient
+    ? t("web.spaceManage.removeSomeone.goToFallback")
+    : recipientValues.length === 1 && !hasFallbackRecipient
+      ? t("web.spaceManage.removeSomeone.goToOne", {
+          total: handoffTotal,
+          name: firstRecipient,
+        })
+      : recipientValues.length === 1
+        ? t("web.spaceManage.removeSomeone.goToOthers", {
             total: handoffTotal,
-            name: recipientValues[0],
+            name: firstRecipient,
           })
-        : recipientValues.length === 1
-          ? t("web.spaceManage.removeSomeone.goToOthers", {
-              total: handoffTotal,
-              name: recipientValues[0],
-            })
-          : t("web.spaceManage.removeSomeone.goToPeople", {
-              total: handoffTotal,
-              count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
-            });
+        : t("web.spaceManage.removeSomeone.goToPeople", {
+            total: handoffTotal,
+            count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
+          });
 
-  const handoffTargetInline =
-    recipientValues.length === 0
-      ? t("web.spaceManage.removeSomeone.goToFallbackInline")
-      : recipientValues.length === 1 && !hasFallbackRecipient
-        ? t("web.spaceManage.removeSomeone.goToOneInline", {
+  const handoffTargetInline = !firstRecipient
+    ? t("web.spaceManage.removeSomeone.goToFallbackInline")
+    : recipientValues.length === 1 && !hasFallbackRecipient
+      ? t("web.spaceManage.removeSomeone.goToOneInline", {
+          total: handoffTotal,
+          name: firstRecipient,
+        })
+      : recipientValues.length === 1
+        ? t("web.spaceManage.removeSomeone.goToOthersInline", {
             total: handoffTotal,
-            name: recipientValues[0],
+            name: firstRecipient,
           })
-        : recipientValues.length === 1
-          ? t("web.spaceManage.removeSomeone.goToOthersInline", {
-              total: handoffTotal,
-              name: recipientValues[0],
-            })
-          : t("web.spaceManage.removeSomeone.goToPeopleInline", {
-              total: handoffTotal,
-              count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
-            });
+        : t("web.spaceManage.removeSomeone.goToPeopleInline", {
+            total: handoffTotal,
+            count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
+          });
 
   const singleAffected = !agent && listed.length === 1 ? listed[0] : undefined;
   const agentOutcome = demoting
@@ -548,11 +553,7 @@ export function RemoveSomeoneView({
       ]);
     }
     for (const [index, effect] of effects.entries()) {
-      rows.push([
-        effect.label,
-        "",
-        `eff:${affected.id}:${String(index)}`,
-      ]);
+      rows.push([effect.label, "", `eff:${affected.id}:${String(index)}`]);
       for (const record of effect.records ?? []) {
         rows.push([record.title, "", `rec:${affected.id}:${record.id}`]);
       }

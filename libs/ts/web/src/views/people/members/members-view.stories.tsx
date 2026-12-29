@@ -485,9 +485,7 @@ export const RoleResumedChangedPreview: Story = {
         name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     ).toBeVisible();
-    await userEvent.click(
-      inside.getByRole("button", { name: "Make Reader" }),
-    );
+    await userEvent.click(inside.getByRole("button", { name: "Make Reader" }));
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
 };

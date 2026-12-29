@@ -250,7 +250,12 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     };
   }, [container, open, presentation]);
   const forwardOpenChange: OpenChange = (nextOpen, details) => {
-    if (!nextOpen && sheet && viewingDetails && details.reason === "escape-key") {
+    if (
+      !nextOpen &&
+      sheet &&
+      viewingDetails &&
+      details.reason === "escape-key"
+    ) {
       details.cancel();
       setViewingDetails(false);
       return;
@@ -421,26 +426,28 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 }
 
 function renderDetailSections(sections: readonly ConfirmDialogSection[]) {
-  return sections.map(({ heading, id = heading, content, contentStyle, rows }) => (
-    <section
-      key={id}
-      className={styles.detailSection}
-      data-content-style={contentStyle}
-    >
-      {heading && <h4>{heading}</h4>}
-      {content}
-      {rows && rows.length > 0 && (
-        <dl className={styles.detailRows}>
-          {rows.map(([label, value, rowId]) => (
-            <div key={typeof label === "string" ? (rowId ?? label) : rowId}>
-              <InlineOverflow as="dt">{label}</InlineOverflow>
-              <InlineOverflow as="dd">{value}</InlineOverflow>
-            </div>
-          ))}
-        </dl>
-      )}
-    </section>
-  ));
+  return sections.map(
+    ({ heading, id = heading, content, contentStyle, rows }) => (
+      <section
+        key={id}
+        className={styles.detailSection}
+        data-content-style={contentStyle}
+      >
+        {heading && <h4>{heading}</h4>}
+        {content}
+        {rows && rows.length > 0 && (
+          <dl className={styles.detailRows}>
+            {rows.map(([label, value, rowId]) => (
+              <div key={typeof label === "string" ? (rowId ?? label) : rowId}>
+                <InlineOverflow as="dt">{label}</InlineOverflow>
+                <InlineOverflow as="dd">{value}</InlineOverflow>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+    ),
+  );
 }
 
 function ConfirmDialogBody(

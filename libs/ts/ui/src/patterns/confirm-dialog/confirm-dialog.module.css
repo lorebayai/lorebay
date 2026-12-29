@@ -51,7 +51,10 @@
     var(--confirm-dialog-sheet-rounded) 0 0;
   padding-block: 10px
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-bottom));
-  padding-inline: max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-left))
+  padding-inline: max(
+      var(--confirm-dialog-sheet-padding),
+      env(safe-area-inset-left)
+    )
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-right));
 }
 
@@ -161,6 +164,10 @@
   min-inline-size: 0;
 }
 
+.facts + .disclosure {
+  margin-block-start: -8px;
+}
+
 .disclosureTrigger[data-variant="detail"] {
   display: flex;
   align-items: center;
@@ -259,6 +266,13 @@
   color: var(--color-on-surface-muted);
   font: 500 0.9375rem / 1.35 var(--font-instrument-sans);
   cursor: pointer;
+  transition: color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheetDetailsTrigger:hover {
+    color: var(--color-on-surface);
+  }
 }
 
 .sheetDetailsTrigger:focus-visible {

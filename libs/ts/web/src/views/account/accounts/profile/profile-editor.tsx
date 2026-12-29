@@ -94,7 +94,11 @@ function profileFieldLabel(t: Translate, field: ProfileField) {
   }
 }
 
-function sheetTitle(t: Translate, field: Exclude<ProfileField, "zone">, compact?: boolean) {
+function sheetTitle(
+  t: Translate,
+  field: Exclude<ProfileField, "zone">,
+  compact?: boolean,
+) {
   switch (field) {
     case "name":
       return t(

@@ -6,10 +6,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function firstWord(name: string): string {
-  return name.split(" ")[0] ?? name;
-}
-
 /** A space's Members page, with its person record and removal dialog. */
 export class SpaceMembersPage {
   constructor(
@@ -164,17 +160,13 @@ export class SpaceMembersPage {
 
   async keepMember(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
-    await dialog
-      .getByRole("button", { name: "Cancel", exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
 
   async confirmRemove(): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
-    await dialog
-      .getByRole("button", { name: "Remove", exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
 

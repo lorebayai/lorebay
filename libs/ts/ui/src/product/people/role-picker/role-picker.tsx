@@ -533,7 +533,10 @@ export function RoleImpactDialog({
   const details: ConfirmDialogSection[] = [];
   if (showStops && totalAgents > 0) {
     const agentRows: ConfirmDialogRow[] = impact.agents.map((agent, index) => [
-      <span className={styles.impactAgent} key={`${String(index)}:${agent.name}`}>
+      <span
+        className={styles.impactAgent}
+        key={`${String(index)}:${agent.name}`}
+      >
         <AgentMark
           name={agent.name}
           harness={agent.harness}

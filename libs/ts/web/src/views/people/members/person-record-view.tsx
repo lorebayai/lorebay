@@ -810,7 +810,9 @@ function Record({
     : undefined;
   const showRoleReturns = Boolean(roleDirections?.raised);
   const showRolePasses = Boolean(
-    roleDirections?.lowered && roleReview && roleReview.change.preview.length > 0,
+    roleDirections?.lowered &&
+    roleReview &&
+    roleReview.change.preview.length > 0,
   );
   const roleHostLines =
     roleReview && roleReview.change.hostLines.length > 0 ? (
