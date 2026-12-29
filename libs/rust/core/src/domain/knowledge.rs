@@ -1100,6 +1100,7 @@ pub(super) async fn append_version(
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
+            file_ids: Set(None),
             applied_by: Set(require_stored_id(&caller.person_id)?),
             person_request_id: Set(person_request_id
                 .map(str::to_owned)

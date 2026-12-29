@@ -1565,6 +1565,8 @@ async fn proposed_model(
         text_folded: String::new(),
         new_content: changes.content,
         new_rule: changes.rule,
+        attached_file_ids: None,
+        removed_file_ids: None,
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
