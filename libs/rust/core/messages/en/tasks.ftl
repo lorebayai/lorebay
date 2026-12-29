@@ -227,9 +227,13 @@ task-goal-proposed-refusal = { $action ->
 } { $reason }
 
 work-end-became-viewer = { $name } became a Viewer of { $space }
+work-end-became-viewer-no-space = { $name } became a Viewer, so this isn't needed any more.
 work-end-member-left = { $name } left { $place }
+work-end-member-left-no-space = { $name } left, so this isn't needed any more.
 work-end-member-removed = { $name } was removed from { $place }
+work-end-member-removed-no-space = { $name } was removed, so this isn't needed any more.
 work-end-member-removed-by = { $name } was removed from { $place } by { $actor }
+work-end-member-removed-by-no-space = { $name } was removed by { $actor }, so this isn't needed any more.
 work-end-nothing-recorded = Ended without a result: nothing recorded for { $count } { $unit }
 work-end-disconnected = disconnected by { $name }
 work-end-dropped-from-plan = dropped from { $agent }'s plan
