@@ -337,6 +337,9 @@ pub async fn deliver_session(
             run_delivery_write(state, &selected_caller, keys, plan).await?
         }
     };
+    if let Some(ref delivered) = delivery {
+        record_delivered_rules(state, &selected_caller, delivered).await;
+    }
     if request.news
         && let Some(SessionDelivery::Start(start)) = &mut delivery
     {
@@ -344,6 +347,21 @@ pub async fn deliver_session(
         Box::pin(add_space_news(state, &selected_caller, start)).await;
     }
     Ok(delivery)
+}
+
+async fn record_delivered_rules(state: &LibraryState, caller: &Caller, delivery: &SessionDelivery) {
+    let (space_id, rules) = match delivery {
+        SessionDelivery::Start(start) => (&start.space_id, start.rules.as_slice()),
+        SessionDelivery::Context(part5) => (&part5.space.id, part5.rules.as_slice()),
+    };
+    let Some(space_uuid) = stored_id(space_id) else {
+        return;
+    };
+    let ids: Vec<Uuid> = rules
+        .iter()
+        .filter_map(|rule| stored_id(&rule.id))
+        .collect();
+    super::record_knowledge_reads(state, caller, space_uuid, &ids).await;
 }
 
 /// Adds others' work to a committed start, ahead of the space's own part.

@@ -342,6 +342,19 @@ pub(super) enum SpaceKnowledgeMarkOutcome {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceKnowledgeRead {
+    ByAgent,
+    CreatedAt,
+    Day,
+    KnowledgeId,
+    ReaderId,
+    SpaceId,
+    Table,
+    TaskKey,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpaceCheckpoint {
     AgentId,
     Body,

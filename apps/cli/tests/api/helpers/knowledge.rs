@@ -57,6 +57,7 @@ pub fn without_health_fields(mut value: Value) -> Value {
         object.remove("review_date");
         object.remove("can_mark");
         object.remove("linked_from");
+        object.remove("agent_reads");
     }
     value
 }
