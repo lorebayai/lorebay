@@ -362,14 +362,18 @@ async fn reworded_check_needs_a_step_up() {
 async fn not_me_restores_terms_while_version_is_current() {
     databases(async |f| {
         let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
-        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
+        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","due":"2026-11-30","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
         let key = request(&proposed);
         approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        assert_eq!(read(&r.state, &r.sam).await.health.health, Some(GoalHealthValue::OffTrack));
         let decision = super::proposing::relayed_decision(&r, &key).await;
         super::confirming::confirm_not_me(&r, &key, decision).await;
         let restored = read(&r.state, &r.sam).await;
         assert_eq!(restored.terms.version, 3);
         assert_eq!(restored.title, "Launch plan");
+        assert_eq!(restored.state, GoalState::Active);
+        assert!(restored.health.health.is_none());
+        super::health::assert_recipients(f, "NotMeRequest", &[restored.owner.id]).await;
         assert_eq!(restored.terms.checks.len(), 1);
         assert!(restored.terms.made.taken_back.is_some());
         assert_eq!(
@@ -513,6 +517,43 @@ async fn file_and_offer(
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn proposed_drop_and_not_me_name_no_health_recipient() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        r.clock.advance(25 * 3600);
+        super::health::tick(&r.state).await;
+        assert_eq!(
+            read(&r.state, &r.sam).await.health.health,
+            Some(GoalHealthValue::AtRisk)
+        );
+        let proposed = propose(
+            &r.state,
+            &r.quill,
+            change(1, json!({"drop":"No launch is needed"})),
+        )
+        .await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Drop it"))
+            .await
+            .unwrap();
+        let dropped = read(&r.state, &r.sam).await;
+        assert_eq!(dropped.state, GoalState::Dropped);
+        assert!(dropped.health.health.is_none());
+        super::health::assert_recipients(f, "ApproveGoal", &[]).await;
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        assert_eq!(read(&r.state, &r.sam).await.state, GoalState::Active);
+        super::health::assert_recipients(f, "NotMeRequest", &[]).await;
+    })
+    .await;
 }
 
 #[tokio::test]
