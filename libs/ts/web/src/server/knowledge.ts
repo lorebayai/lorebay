@@ -250,10 +250,8 @@ export function projectEntry(
 ): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
+  const credit = entryCredit(t, locale, entry, timeZone);
   const mark = entry.provenance?.marked_up_to_date;
-  const markDate = mark
-    ? formats(locale, timeZone).date(mark.at, Date.now())
-    : undefined;
   return {
     id: entry.id,
     key: entry.key,
@@ -275,11 +273,11 @@ export function projectEntry(
     brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
       ?.count,
     markedUpToDate:
-      mark && markDate
+      mark && credit.markedUpToDateBy
         ? {
             by: mark.by.name,
             former: mark.by.former,
-            date: markDate,
+            date: credit.markedUpToDateBy.date,
             isoDate: mark.at,
             ownPartyMark: mark.own_party_mark,
             relayedBy: mark.relayed_by
@@ -293,7 +291,7 @@ export function projectEntry(
             notMe: mark.not_me,
           }
         : undefined,
-    ...entryCredit(t, locale, entry, timeZone),
+    ...credit,
     dailyReads: [],
   };
 }
@@ -386,7 +384,6 @@ function entryCredit(
             marked_up_to_date.at,
             Date.now(),
           ),
-          isoDate: marked_up_to_date.at,
           note: markNotes.length ? markNotes.join(" · ") : undefined,
         }
       : undefined,

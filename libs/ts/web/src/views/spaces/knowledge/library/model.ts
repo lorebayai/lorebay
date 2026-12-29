@@ -407,6 +407,21 @@ export function displayDate(locale: string, date: string) {
     : date;
 }
 
+/** Formats a calendar-only YYYY-MM-DD date in the interface locale, including year when requested or outside the current year. */
+export function displayCalendarDate(
+  locale: string,
+  iso: string,
+  alwaysYear = false,
+) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return iso;
+  const year = Number(match[1]);
+  const formatted = formats(locale, "UTC");
+  return alwaysYear || year !== new Date().getUTCFullYear()
+    ? formatted.dateTime(iso, { month: "short", day: "numeric", year: "numeric" })
+    : formatted.monthDay(iso);
+}
+
 export function provenanceFor(
   t: Translate,
   locale: string,
@@ -438,7 +453,11 @@ export function provenanceFor(
           {
             ...fact,
             label,
-            date: displayDate(locale, fact.isoDate ?? fact.date),
+            date: fact.date
+              ? displayDate(locale, fact.date)
+              : fact.isoDate
+                ? displayDate(locale, fact.isoDate)
+                : "",
           },
         ]
       : [],

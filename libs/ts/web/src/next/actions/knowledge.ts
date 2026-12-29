@@ -676,13 +676,19 @@ function isPreviewLines(items: unknown): items is string[] {
 export async function notMeKnowledgeAction(
   input: z.input<typeof notMeKnowledgeSchema>,
 ) {
+  const isMark = input.target?.kind === "mark";
   return runWritableAction(
     notMeKnowledgeSchema,
     input,
-    {
-      detail: "Lorebay couldn’t take this approval back. Try again.",
-      messageKey: "web.knowledge.refusal.notMe",
-    },
+    isMark
+      ? {
+          detail: "Lorebay couldn’t take this back. Try again.",
+          messageKey: "web.knowledge.refusal.notMeMark",
+        }
+      : {
+          detail: "Lorebay couldn’t take this approval back. Try again.",
+          messageKey: "web.knowledge.refusal.notMe",
+        },
     async ({
       idempotencyKey,
       namespace,

@@ -25,7 +25,7 @@ export function normalizeHealthFlag(
 }
 
 export function normalizeHealthFolder(raw?: string): string | undefined {
-  if (!raw || raw === "all") return undefined;
+  if (!raw) return undefined;
   const trimmed = raw.trim().replace(/^\/+|\/+$/g, "");
   return trimmed || undefined;
 }
@@ -62,8 +62,6 @@ export type KnowledgeHealthViewData = {
 
 export type KnowledgeHealthSummary = {
   flagged: number;
-  entries: number;
-  waitsTotal: number;
 };
 
 export function toWaitsView(
@@ -155,7 +153,5 @@ export async function readKnowledgeHealthSummary({
   });
   return {
     flagged: health.flagged,
-    entries: health.entries,
-    waitsTotal: health.waits.total,
   };
 }
