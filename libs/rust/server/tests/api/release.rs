@@ -18,7 +18,9 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 
 use crate::auth_boundary::with_auth;
-use crate::helpers::{Fixture, sign_in, sign_in_config, users_file_builder, write_users_file};
+use crate::helpers::{
+    Fixture, sign_in, sign_in_config, users_file_builder, verbatim, write_users_file,
+};
 use crate::sign_in_cleanup::{approve_code, exchange_code, register_client, sign_in_session};
 
 pub(super) const CORE_SURFACES: &[&str] = &[
@@ -342,7 +344,7 @@ async fn callback_router_with(
                     .exit_code(3_u8)
                     .build(),
             )
-            .detail("The callback signature is missing or invalid.")
+            .detail(verbatim("The callback signature is missing or invalid."))
             .build())
     });
     let calls = Arc::new(AtomicUsize::new(0));

@@ -27,7 +27,7 @@ use lorebay_core::{
     PersonRequestSource, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceAccessError,
     SpaceChanges, SpaceHoldInput, SpaceHoldScope, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
     TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
-    add_person, approve_request_in_namespace, change_space, create_knowledge_entry,
+    add_person, approve_request_in_namespace, change_person, change_space, create_knowledge_entry,
     create_space_as_owner, get_space_join_prompt, join_space_in, list_waiting_requests, read_space,
     rotate_space_join_code, rule_knowledge, submit_person_request,
 };
@@ -47,7 +47,8 @@ use super::helpers::{
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
     authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
     join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
-    resolve_agent, response_json, token, token_sid, until, wait_for_events, with_database,
+    resolve_agent, response_json, token, token_sid, until, verbatim, wait_for_events,
+    with_database,
 };
 use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
@@ -97,6 +98,25 @@ async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()
             alpha
         );
         assert_eq!(event.metadata["member_state"], "active");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn first_join_refuses_name_that_looks_like_org_person() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice", "nina"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let bearer = token(&tool)?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let expected = StatusCode::UNPROCESSABLE_ENTITY;
+        for name in ["\u{039d} i n a", "\u{039d}INA"] {
+            let refused = join(&auth, bearer, target, name, expected).await?;
+            assert_eq!(refused["code"], "validation.failed");
+        }
         Ok(())
     })
     .await
@@ -233,6 +253,49 @@ pub(super) async fn share_connection(
             .context("Beta ID")?
             .to_owned(),
     ))
+}
+
+#[tokio::test]
+async fn second_agent_approval_refuses_name_that_became_confusable() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let pending = join_new_agent(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "\u{0415}ve",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (_, request, details) = read_hand_off(&auth, token(&browser)?, &pending).await?;
+        let sponsor = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let renamed = PersonDetails::new("alice".into(), "Eve".into())?;
+        auth.library
+            .run_write(async |write| {
+                change_person(write, &sponsor.tenant_id, &sponsor.person_id, renamed).await
+            })
+            .await?;
+
+        let approval = json!({
+            "request": request, "decision": "connect", "name": details["name"], "posts": false,
+        });
+        let refusal = auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            approval,
+            Some(token(&browser)?),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "validation.failed");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -441,7 +504,7 @@ impl TaskReadPolicy {
                 lorebay_core::Refusal::builder()
                     .kind(lorebay_core::RefusalKind::Rule)
                     .code("test.admin_control_refused")
-                    .sentence("Admins may not run sponsored controls.")
+                    .sentence(verbatim("Admins may not run sponsored controls."))
                     .build(),
             ));
         }
@@ -453,7 +516,7 @@ impl TaskReadPolicy {
                 lorebay_core::Refusal::builder()
                     .kind(lorebay_core::RefusalKind::Rule)
                     .code("access.role_not_allowed")
-                    .sentence("Only admins may create spaces.")
+                    .sentence(verbatim("Only admins may create spaces."))
                     .build(),
             ));
         }
@@ -2358,7 +2421,7 @@ impl lorebay_core::Entitlements for JoinLimit {
                     lorebay_core::Refusal::builder()
                         .kind(lorebay_core::RefusalKind::Limit)
                         .code("test.join_limit")
-                        .sentence("Ask your person about the space limit.")
+                        .sentence(verbatim("Ask your person about the space limit."))
                         .build(),
                 ));
             }

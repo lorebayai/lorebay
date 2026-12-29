@@ -11,6 +11,7 @@ use lorebay_core::{
 };
 use lorebay_http::{IdempotencyKey, KeyedWrite, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
+use lorebay_messages::Message;
 use lorebay_problem::InvalidField;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -72,7 +73,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
                 validation_failure(vec![invalid_field(
                     "idempotency_key",
                     "invalid",
-                    "`idempotency_key` must be a UUID.",
+                    agent_only("`idempotency_key` must be a UUID."),
                 )])
             })?;
             let call = RouteCall::builder()
@@ -145,7 +146,7 @@ pub(crate) fn invalid_input(_error: serde_json::Error) -> anyhow::Error {
     validation_failure(vec![invalid_field(
         "body",
         "invalid",
-        "`body` must be a JSON object.",
+        agent_only("`body` must be a JSON object."),
     )])
 }
 
@@ -193,10 +194,16 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     }
 }
 
+/// A sentence only an agent reads, which stays English.
+pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "agent-only text stays English")]
+    Message::verbatim(sentence.into())
+}
+
 pub(crate) fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
-    detail: impl Into<lorebay_messages::Message>,
+    detail: impl Into<Message>,
 ) -> InvalidField {
     InvalidField::builder()
         .field(field)
@@ -495,7 +502,7 @@ async fn org_join_call(state: &AuthState, caller: Caller, value: Value) -> anyho
                 validation_failure(vec![invalid_field(
                     "idempotency_key",
                     "invalid",
-                    "`idempotency_key` must be a UUID.",
+                    agent_only("`idempotency_key` must be a UUID."),
                 )])
             })?;
             let call = RouteCall::builder()

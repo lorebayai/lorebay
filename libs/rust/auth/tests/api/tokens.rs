@@ -55,7 +55,8 @@ use super::helpers::{
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
     person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    settings, timers_with_retention, token, token_sid, until, verify_token, with_database,
+    settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
+    with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -1695,7 +1696,7 @@ impl CallerPolicy for RefuseOrgCount {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.count_refused")
-                    .sentence("Waiting count is refused.")
+                    .sentence(verbatim("Waiting count is refused."))
                     .build(),
             )
         } else {
@@ -1959,7 +1960,7 @@ impl CallerPolicy for RefuseOrgPerson {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.invitation_refused")
-                    .sentence("Org invitation refused.")
+                    .sentence(verbatim("Org invitation refused."))
                     .build(),
             )
         } else {

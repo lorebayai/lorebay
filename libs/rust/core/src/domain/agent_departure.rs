@@ -3334,7 +3334,9 @@ fn count_sponsored_withdrawals(
     }
 }
 
-fn agent_removal_previews(members: &[member::Model]) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
+pub(super) fn agent_removal_previews(
+    members: &[member::Model],
+) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
     members
         .iter()
         .filter_map(|row| {

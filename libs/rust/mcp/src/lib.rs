@@ -34,7 +34,7 @@ use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
 
 use arguments::Arguments;
-use error::{ToolError, timeout_notice_response, timeout_response};
+use error::{ToolError, agent_only, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use address::verify_call;
@@ -619,7 +619,7 @@ impl McpServer {
                 InvalidField::builder()
                     .field("namespace")
                     .code("other_namespace")
-                    .detail(detail)
+                    .detail(agent_only(detail))
                     .build(),
             ])),
             None => Ok(()),
@@ -661,18 +661,11 @@ impl McpServer {
                 request.name.as_ref(),
                 "get_link" | "get_request" | "list_arrivals" | "withdraw_request"
             )
-            && let Some(ref notice) = notice
+            && let Some(notice) = notice
         {
             return Err(ToolError::from_host(
                 request.name.as_ref(),
-                &lorebay_core::CallerError::Refused(
-                    lorebay_core::Refusal::builder()
-                        .kind(lorebay_core::RefusalKind::Rule)
-                        .code(notice.code)
-                        .sentence(notice.sentence.clone())
-                        .build(),
-                )
-                .into(),
+                &notice.into_refusal().into(),
             ));
         }
         Ok(notice.map(|notice| notice.sentence))
@@ -957,7 +950,7 @@ fn selectors<'a>(
                 InvalidField::builder()
                     .field(name)
                     .code("invalid")
-                    .detail(format!("`{name}` must be a string."))
+                    .detail(agent_only(format!("`{name}` must be a string.")))
                     .build()
             })
             .collect::<Vec<_>>();

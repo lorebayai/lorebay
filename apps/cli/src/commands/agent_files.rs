@@ -63,11 +63,7 @@ pub(super) async fn run(
             list(store, space.as_deref(), task, page).await
         }
         AgentFileCommand::Remove { space, file, yes } => {
-            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
-            if let Credential::Agent(agent) = &space.session.sign_in.credential {
-                return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
-            }
-            remove(&space, store, &file, (yes, mode)).await
+            remove_command(store, space.as_deref(), &file, (yes, mode)).await
         }
         AgentFileCommand::Restore {
             space,
@@ -370,6 +366,27 @@ fn search_line(row: &Value) -> String {
         display_value(&row["title"]),
         display_value(&matched["snippet"])
     )
+}
+
+async fn remove_command(
+    store: &Store,
+    space: Option<&str>,
+    file: &str,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let (space, file, link_version) = locate(store, space, file).await?;
+    if let Some(version) = link_version {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!(
+                "This link names version {version}; file remove deletes the whole file, not one version. Pass the file key or ID, or a link without ?v=."
+            ),
+        ));
+    }
+    if let Credential::Agent(agent) = &space.session.sign_in.credential {
+        return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+    }
+    remove(&space, store, &file, (yes, mode)).await
 }
 
 async fn remove(

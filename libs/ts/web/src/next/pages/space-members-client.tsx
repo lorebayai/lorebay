@@ -3,8 +3,15 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useTranslations } from "#translator";
 import { Opening } from "../../shell/opening";
-import { useRouter } from "next/navigation";
-import { startTransition, useRef, useState, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  startTransition,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   droppedWrite,
@@ -52,6 +59,9 @@ import {
 } from "./space-members-data";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
+import type { AgentMemberSpace } from "./agents-data";
+import type { ConnectCheck } from "./use-join-control";
+import { useSpaceJoin } from "./use-space-join";
 import { useAppRefresh } from "../../shell/navigation";
 
 const noop = () => {};
@@ -72,6 +82,7 @@ export function SpaceMembersClient({
   reader,
   navigation,
   webBase,
+  connectCheck,
   rows,
   query,
   add,
@@ -93,10 +104,13 @@ export function SpaceMembersClient({
     closed?: WritesClosed;
     holdSentence?: string;
     visibility?: "Open" | "Private";
+    /** The reader's own role. */
+    role: AgentMemberSpace["role"];
   };
   reader?: string;
   navigation: RouteNavigation;
   webBase: string;
+  connectCheck: ConnectCheck;
   rows: readonly RosterPerson[];
   query: MembersQuery;
   add?: {
@@ -115,6 +129,19 @@ export function SpaceMembersClient({
   const refresh = useAppRefresh();
   const phone = usePhone();
   const compact = useAppFrameCompact();
+  const join = useSpaceJoin({
+    namespace,
+    space: {
+      id: space.id,
+      slug: space.slug,
+      name: space.name,
+      role: space.role,
+    },
+    webBase,
+    check: connectCheck,
+    navigation,
+    phone,
+  });
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
   const [agentOffsets, setAgentOffsets] =
@@ -790,6 +817,28 @@ export function SpaceMembersClient({
       ? reader
       : undefined;
 
+  // The sidebar's actions come here as `?open=`, which goes once acted on, so a reload stays shut.
+  const asked = useSearchParams().get("open");
+  const openAsked = useEffectEvent((what: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("open");
+    // Pass null, not history.state, or Next's router never learns the URL.
+    window.history.replaceState(null, "", url);
+    if (what === "join") join.open();
+    const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+    if (what === "leave" && self) void openLeaveDialog(self);
+  });
+  useEffect(() => {
+    if (!asked) return;
+    // On a document load Next patches replaceState in an effect that runs after this one.
+    const timer = window.setTimeout(() => {
+      openAsked(asked);
+    });
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [asked]);
+
   const view = (
     <MembersView
       phone={phone}
@@ -852,6 +901,7 @@ export function SpaceMembersClient({
         object={{ kind: "space", id: space.id }}
       />
       {view}
+      {join.aside}
       {showPhoneAddDock && (
         <PhoneWorkspaceFooter>
           <MembersAddDock
