@@ -902,7 +902,7 @@ async fn suggest(
             .suggestions
             .into_iter()
             .find(|sent| first_id(&outcome).is_ok_and(|id| id.to_string() == sent.id))
-            .ok_or_else(|| ToolError::internal())?,
+            .ok_or_else(ToolError::internal)?,
     };
     let mut response = value(sent)?;
     response["outcome"] = json!("done");
