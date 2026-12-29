@@ -6,12 +6,12 @@ host's own tool registered through the server builder.
 
 ## Usage
 
-Enable the same database feature as core. `state(&Parts)` reads Core's
-library state and file streams, the database, the bases, the released
-surfaces and the host's tools, builds the tool registry and the transport,
-and reports missing state, an invalid public URL, or a host tool whose name
-is a duplicate or has no prefix. Mount `transport_routes()` under the MCP
-base, `slug_routes()` beside it, and `metadata_routes()` under
+Enable Core's database feature. `state(&Parts)` reads Core state, file streams,
+`RequestSizes`, the database, bases, released surfaces and Host tools; it
+refuses missing state, invalid public URLs or duplicate/unprefixed tool names.
+At the MCP base, wrap `transport_routes()` in `lorebay_http::apply_body_limit`
+with `RequestSizes.mcp`; share `LargeBodies` in `ProblemSettings` with Web API.
+Mount `slug_routes()` beside it and `metadata_routes()` under
 `/.well-known/oauth-protected-resource` plus the MCP base, into a router
 whose state supplies `McpState` via `FromRef`. Wrap all three routers and any
 path returning `verify_call` refusals with `lorebay_http::apply_problems`, using

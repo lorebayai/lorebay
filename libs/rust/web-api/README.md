@@ -8,6 +8,9 @@ upload and content routes under `/v1` with streaming limits and download
 security headers. They take a bearer token, and a part of an agent's store also
 takes the key in its `upload` address, where the Host's `CallerResolver` answers
 `signed_in_agent_in_transaction`.
+`routes()`, `file_routes()` and `comment_routes()` take `RequestSizes`, computed
+from Core's settings and the ordinary body limit. Share one `LargeBodies` in
+`ProblemSettings` with MCP so both transports use the same large-body allowance.
 `comment_routes()` serves people’s comment threads on files, Knowledge proposals,
 and task results. `routes()` also serves Knowledge entry threads by `K-n` key.
 People can read comment threads in archived spaces. Adding, editing, or
