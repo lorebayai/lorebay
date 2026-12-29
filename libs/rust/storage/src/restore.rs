@@ -72,13 +72,16 @@ impl RestoreMarks {
 
     /// Counts stored objects newer than the restore point. An unknown point counts every object.
     pub async fn newer_objects(&self, point: Option<SystemTime>) -> Result<u64> {
+        let root = self.root.prefix();
         let marks = self.root.marks_prefix();
-        self.pages(&self.root.prefix())
+        let staging = format!("{root}.writes/");
+        self.pages(&root)
             .try_fold(0, |count, objects| {
                 let newer = objects
                     .iter()
                     .filter(|object| {
                         !object.location.starts_with(&marks)
+                            && !object.location.starts_with(&staging)
                             && point.is_none_or(|point| object.modified_at > point)
                     })
                     .count();
