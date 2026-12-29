@@ -107,11 +107,8 @@ export const Compare: Story = {
     await expect(preview).toHaveTextContent("center[U+200B] reach");
     const source = canvas.getByRole("button", { name: "Source" });
     await userEvent.click(source);
-    const [before, after] = [1, 2].map((version) =>
-      canvas.getByRole("heading", { name: `File v${version}` }),
-    );
-    await expect(before).toBeVisible();
-    await expect(after).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "File v1" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "File v2" })).toBeVisible();
     await expect(preview).toHaveTextContent(
       /\+.*<!-- Confirm the help address with Support\. -->/u,
     );
@@ -126,8 +123,8 @@ export const CompareCsv: Story = {
   name: "Compare CSV versions",
   play: async ({ canvas }) => {
     const preview = canvas.getByRole("region", { name: "File preview" });
-    await expect(preview).toHaveTextContent(/- Troubleshooting,.*phone/u);
-    await expect(preview).toHaveTextContent(/\+ Troubleshooting,.*email/u);
+    await expect(preview).toHaveTextContent(/- .*Troubleshooting,.*phone/u);
+    await expect(preview).toHaveTextContent(/\+ .*Troubleshooting,.*email/u);
     await expect(preview).not.toHaveTextContent("[U+000D]");
   },
 };

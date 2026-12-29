@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 
 import { at } from "../address";
 import { expect, test } from "../fixtures";
@@ -49,6 +50,15 @@ function uploadText(
   });
 }
 
+function canRecordFiles(scene: Parameters<typeof needsWithRefusals>[0]) {
+  return needsWithRefusals(
+    scene,
+    ...signInNeeds,
+    "surface.web_api",
+    ...agentNeeds,
+  );
+}
+
 test("core/spaces/files: Attach the files my work made to my task", async ({
   target,
   discovery,
@@ -57,16 +67,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
   connect,
 }, testInfo) => {
   const org = await target.makeOrg(1);
-  if (
-    !(await needsWithRefusals(
-      { discovery, page, org },
-      ...signInNeeds,
-      "surface.web_api",
-      ...agentNeeds,
-    ))
-  ) {
-    return;
-  }
+  if (!(await canRecordFiles({ discovery, page, org }))) return;
 
   const person = personAt(org, 0);
   const session = await signIn(org, person);
@@ -291,25 +292,34 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
       title: "Publish the weekly report",
     }),
   );
-  toolRecord(
-    await uploadText(
-      agent,
-      task_id,
-      name,
-      "Weekly bug counts",
-      "# Weekly report\n\nDraft count: 12\n",
-    ),
-  );
-  const file = toolRecord<{ id: string; version: number }>(
-    await uploadText(
-      agent,
-      task_id,
-      name,
-      "Weekly bug counts",
-      "# Weekly report\n\nPublished count: 9\n\n",
-    ),
-  );
+  const versions = [];
+  for (const [description, line] of [
+    ["Draft weekly counts", "Draft count: 12"],
+    ["Published weekly counts", "Published count: 9"],
+  ] as const) {
+    versions.push(
+      toolRecord<{ id: string; version: number; short_link?: string }>(
+        await uploadText(
+          agent,
+          task_id,
+          name,
+          description,
+          `# Weekly report\n\n${line}\n`,
+        ),
+      ),
+    );
+  }
+  const [draft, file] = versions;
+  expect(draft?.version).toBe(1);
+  if (!file) throw new Error("The published upload returned no file");
   expect(file.version).toBe(2);
+  const link = toolRecord<{ id: string }>(
+    await toolWrite(agent, "link_file", {
+      task_id,
+      address: "https://reports.example.com/weekly",
+      title: "Weekly reports archive",
+    }),
+  );
   toolRecord(
     await toolWrite(agent, "finish_task", {
       task_id,
@@ -317,7 +327,76 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
       result: { headline: "Published the weekly report." },
     }),
   );
-  return { ...file, key };
+  return { ...file, key, linkId: link.id };
+}
+
+async function restoreAfterLosingReply(page: Page, address: URL) {
+  const versions = page.getByRole("region", { name: "Versions" });
+  const restore = versions.getByRole("button", { name: "Restore v1…" });
+  await restore.click();
+  const dialog = page.getByRole("alertdialog", { name: "Restore file v1?" });
+  const confirm = dialog.getByRole("button", { name: "Restore version" });
+  let submission: string | null | undefined;
+  await page.route(
+    address.href,
+    async (route) => {
+      submission = route.request().postData();
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await confirm.click();
+  await expect(dialog.getByText(/No answer came back/u)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await restore.click();
+  const [retry] = await Promise.all([
+    page.waitForRequest(
+      (request) =>
+        request.url() === address.href && request.method() === "POST",
+    ),
+    confirm.click(),
+  ]);
+  expect(submission).toBeTruthy();
+  expect(retry.postData()).toBe(submission);
+  await expect(versions).toContainText(/Restored by .+ from v1/u);
+  await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
+  await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
+    0,
+  );
+}
+
+async function readPublishedComparison(reader: Page, address: URL) {
+  await reader.getByRole("button", { name: "Compare v2 and v3" }).click();
+  await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
+  await reader.goBack();
+  await expect(reader).toHaveURL(address.href);
+  await reader.goto(`${address.href}?compare=1..2&v=bad`);
+  await expect(
+    reader.getByText("Published weekly counts", { exact: true }),
+  ).toBeVisible();
+  const source = reader.getByRole("button", { name: "Source" });
+  await source.click();
+  const preview = reader.getByRole("region", { name: "File preview" });
+  const before = preview.locator('[data-change="removed"]');
+  const after = preview.locator('[data-change="added"]');
+  await expect(before).toContainText(/^- .*Draft.*count:.*12/u);
+  await expect(after).toContainText(/^\+ .*Published.*count:.*9/u);
+  await expect(reader.getByRole("button", { name: /^Restore v/u })).toHaveCount(
+    0,
+  );
+  await reader.reload();
+  await expect(reader).toHaveURL(
+    (url) => url.searchParams.get("compare") === "1..2",
+  );
+  await expect(source).toBeVisible();
+  const secondTab = await reader.context().newPage();
+  await secondTab.goto(reader.url());
+  await expect(
+    secondTab.getByRole("combobox", { name: "To version" }),
+  ).toContainText("File v2");
+  await secondTab.close();
 }
 
 test("web/spaces/files: Restore an earlier version and compare as a member", async ({
@@ -328,15 +407,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   connect,
 }) => {
   const org = await target.makeOrg(2);
-  if (
-    !(await needsWithRefusals(
-      { discovery, page, org },
-      ...signInNeeds,
-      "surface.web_api",
-      ...agentNeeds,
-    ))
-  )
-    return;
+  if (!(await canRecordFiles({ discovery, page, org }))) return;
   const [lead, member] = [personAt(org, 0), personAt(org, 1)];
   const owner = await signIn(org, lead);
   const space = await spaceWith(owner, "Weekly reports", [
@@ -353,41 +424,35 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
     await expectLinkNotice(owner.page);
     return;
   }
-  const versions = owner.page.getByRole("region", { name: "Versions" });
-  await versions.getByRole("button", { name: "Restore v1…" }).click();
-  const confirm = owner.page.getByRole("alertdialog", {
-    name: "Restore file v1?",
-  });
-  await confirm.getByRole("button", { name: "Restore version" }).click();
-  await expect(versions).toContainText(/Restored by .+ from v1/u);
-  await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
-
   const reader = (await signIn(org, member)).page;
-  await reader.goto(address.href);
-  await reader.getByRole("button", { name: "Compare v2 and v3" }).click();
-  await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
-  await reader.goBack();
-  await expect(reader).toHaveURL(address.href);
-  await reader.goto(`${address.href}?compare=1..2&v=bad`);
-  const source = reader.getByRole("button", { name: "Source" });
-  await source.click();
-  const preview = reader.getByRole("region", { name: "File preview" });
-  await expect(preview).toContainText("- Draft count: 12");
-  await expect(preview).toContainText("+ Published count: 9");
-  await expect(reader.getByRole("button", { name: /^Restore v/u })).toHaveCount(
-    0,
-  );
-  await reader.reload();
-  await expect(reader).toHaveURL(
-    (url) => url.searchParams.get("compare") === "1..2",
-  );
-  await expect(source).toBeVisible();
-  const secondTab = await reader.context().newPage();
-  await secondTab.goto(reader.url());
+  const link = at(web, `${org.slug}/${space.slug}/files/${file.linkId}`);
+  await reader.goto(`${link.href}?compare=1..2`);
+  await expect(reader).toHaveURL(link.href);
   await expect(
-    secondTab.getByRole("combobox", { name: "To version" }),
-  ).toContainText("File v2");
-  await secondTab.close();
+    reader.getByRole("heading", { name: "Weekly reports archive" }),
+  ).toBeVisible();
+  await expect(reader.getByText(/reading v/u)).toHaveCount(0);
+  await reader.goto(`${address.href}?compare=2..3`);
+  await expect(reader.getByText(/A version in .* isn’t kept/u)).toBeVisible();
+  await expect(reader).toHaveURL(address.href);
+  await restoreAfterLosingReply(owner.page, address);
+  await reader.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(reader.getByRole("region", { name: "Versions" })).toContainText(
+    /Restored by .+ from v1/u,
+  );
+  await expect(
+    reader.getByRole("combobox", { name: "To version" }),
+  ).toHaveCount(0);
+  await readPublishedComparison(reader, address);
+  if (test.needs("surface.short_links")) {
+    if (!file.short_link) throw new Error("The upload returned no short link");
+    await reader.goto(`${file.short_link}?compare=2..2`);
+    await expect(
+      reader.getByText("Published weekly counts", { exact: true }),
+    ).toBeVisible();
+  }
 
   await new TaskPage(owner.page, web).open(org.slug, space.slug, file.key);
   await owner.page.getByRole("tab", { name, exact: true }).click();

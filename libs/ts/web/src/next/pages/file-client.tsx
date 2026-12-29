@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 
 import {
@@ -273,6 +274,7 @@ export function FileClient({
   const { v, compare } = selection;
   const search = useSearchParams();
   const selector = fileSelection(search);
+  const unanswered = useRef(new Map<string, RestoreAttempt>());
   const [cleared, setCleared] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
   const retry = () => {
@@ -403,6 +405,7 @@ export function FileClient({
         detail.file.id,
       ])}
       pin={matchedPin}
+      unanswered={unanswered}
       file={detail.file}
       siblings={detail.siblings}
       comparison={detail.comparison}
@@ -430,6 +433,7 @@ function FileDetailView({
   timeZone,
   layout,
   missing,
+  unanswered,
   comparison,
   restorable,
   offline,
@@ -446,6 +450,7 @@ function FileDetailView({
   timeZone: string;
   layout: "page" | "panel";
   missing?: { value: string; pair: boolean };
+  unanswered: RefObject<Map<string, RestoreAttempt>>;
   comparison?: FileComparison;
   restorable: boolean;
   offline: boolean;
@@ -497,12 +502,13 @@ function FileDetailView({
 
   const [dialog, setDialog] = useState<FileDialog>();
   const offer = useRef<RestoreAttempt>(undefined);
-  const unanswered = useRef(new Map<number, RestoreAttempt>());
+  const restoreKey = (version: number) =>
+    JSON.stringify([reader, namespaceId, scene.spaceId, file.id, version]);
   function changeDialog(next?: FileDialog) {
     const refreshOnDismiss = !next && offer.current?.refreshOnDismiss;
     const previous =
       next?.action.kind === "restore"
-        ? unanswered.current.get(next.action.version)
+        ? unanswered.current.get(restoreKey(next.action.version))
         : undefined;
     offer.current = previous ?? (next && { id: next.offerId });
     setDialog(next && previous ? { ...next, offerId: previous.id } : next);
@@ -794,8 +800,9 @@ function FileDetailView({
           )
             return refusedAction(t);
           const address = window.location.href;
+          const key = restoreKey(subject.version);
           attempt.key ??= newIdempotencyKey();
-          unanswered.current.set(subject.version, attempt);
+          unanswered.current.set(key, attempt);
           const result = await restoreFileVersionAction({
             namespace: namespaceId,
             space: scene.spaceId,
@@ -811,7 +818,7 @@ function FileDetailView({
             result.value.space_id === scene.spaceId &&
             result.value.restored_from_version === subject.version
           ) {
-            unanswered.current.delete(subject.version);
+            unanswered.current.delete(key);
             if (offer.current === attempt && window.location.href === address) {
               changeDialog();
               if (new URL(recordHref, webBase).href === address) refresh();
@@ -833,7 +840,7 @@ function FileDetailView({
                   : t(noAnswerKey),
             };
           attempt.key = undefined;
-          unanswered.current.delete(subject.version);
+          unanswered.current.delete(key);
           attempt.refreshOnDismiss =
             result.code === "file.version_deleted" ||
             result.code === "task.state_invalid";
