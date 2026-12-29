@@ -796,7 +796,7 @@ async fn relayed(
     agent: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let (session, space_id) = match space {
+    let (session, space_filter) = match space {
         Some(reference) => {
             let space = Space::resolve(store, reference, REQUEST_GROUP).await?;
             let reference = space.reference().to_owned();
@@ -805,7 +805,7 @@ async fn relayed(
         None => (resolve_sign_in(store, REQUEST_GROUP)?, None),
     };
     let mut query = vec![("view", "relayed".to_owned())];
-    query.extend(space_id.map(|value| ("space", value)));
+    query.extend(space_filter.iter().cloned().map(|value| ("space", value)));
     let narrowed_agent = agent.is_some();
     query.extend(agent.map(|value| ("agent", value)));
     let listing = Listing::builder()
@@ -841,7 +841,7 @@ async fn relayed(
                 &session.sign_in.slug,
                 first,
                 cursor,
-                (space, narrowed_agent),
+                (space_filter.as_deref(), narrowed_agent),
             )
         });
     if next.is_some() {
@@ -851,6 +851,7 @@ async fn relayed(
     lines.insert(0, head);
     let mut outcome = Outcome::list(items, output::PlainText(lines.join("\n")));
     outcome.next = next;
+    outcome.delivery = output::extract_delivery(&body);
     Ok(outcome)
 }
 
@@ -864,10 +865,10 @@ fn relayed_next_page(
         "request list --relayed --namespace".into(),
         output::shell_word(ns),
     ];
-    if space.is_some() {
+    if let Some(space) = space {
         args.extend([
             "--space".into(),
-            output::shell_word(&display_value(&first["space"]["id"])),
+            output::shell_word(first["space"]["id"].as_str().unwrap_or(space)),
         ]);
     }
     if agent {
