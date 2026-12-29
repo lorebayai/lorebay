@@ -649,11 +649,15 @@ export function InboxRecord({
         editorKeys={editorKeys}
         actionsSuspended={
           suspended ||
+          Boolean(view.closedCards?.[id]) ||
           heldNote?.kind === "unknown" ||
           writeRetries?.some((retry) => retry.sending)
         }
-        changesDecisions={changesDecisions || undefined}
+        changesDecisions={
+          view.closedCards?.[id] ? undefined : changesDecisions || undefined
+        }
         knowledgeReview={
+          !view.closedCards?.[id] &&
           (allowed || Boolean(knowledgeDraft)) &&
           !view.offline &&
           editorCallbacks &&

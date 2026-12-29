@@ -26,6 +26,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -409,40 +410,65 @@ function InboxContent(projection: InboxViewProps) {
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
   const [allNew, setAllNew] = useState(false);
-  const viewerKey =
-    projection.frame?.viewer.username ?? projection.frame?.viewer.email;
-  const displayKey = viewerKey
-    ? `lorebay.display.inbox.${projection.namespaceId}.${viewerKey}`
+  const displayKey = projection.viewerId
+    ? `lorebay.display.inbox.${projection.namespaceId}.${projection.viewerId}`
     : undefined;
-  const [displayChoice, setDisplayChoice] = useState<InboxDisplayChoice>(() => {
-    if (!displayKey || typeof window === "undefined")
-      return defaultInboxDisplay;
+  const subscribeDisplay = useCallback(
+    (onChange: () => void) => {
+      if (!displayKey) return () => undefined;
+      window.addEventListener("storage", onChange);
+      window.addEventListener("lorebay:display-change", onChange);
+      return () => {
+        window.removeEventListener("storage", onChange);
+        window.removeEventListener("lorebay:display-change", onChange);
+      };
+    },
+    [displayKey],
+  );
+  const storedDisplay = useSyncExternalStore(
+    subscribeDisplay,
+    () => {
+      if (!displayKey) return null;
+      try {
+        return window.localStorage.getItem(displayKey);
+      } catch {
+        return null;
+      }
+    },
+    () => null,
+  );
+  const [memoryDisplay, setMemoryDisplay] =
+    useState<InboxDisplayChoice>(defaultInboxDisplay);
+  let displayChoice: InboxDisplayChoice = displayKey
+    ? defaultInboxDisplay
+    : memoryDisplay;
+  if (storedDisplay) {
     try {
-      const raw = window.localStorage.getItem(displayKey);
-      if (!raw) return defaultInboxDisplay;
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(storedDisplay);
       if (parsed && typeof parsed === "object") {
         const record = parsed as Partial<
           Record<keyof InboxDisplayChoice, unknown>
         >;
-        return {
+        displayChoice = {
           space: Boolean(record.space),
           kind: Boolean(record.kind),
           age: Boolean(record.age),
         };
       }
     } catch {
-      return defaultInboxDisplay;
+      displayChoice = defaultInboxDisplay;
     }
-    return defaultInboxDisplay;
-  });
+  }
   function updateDisplay(next: InboxDisplayChoice) {
-    setDisplayChoice(next);
-    if (!displayKey || typeof window === "undefined") return;
+    if (!displayKey || typeof window === "undefined") {
+      setMemoryDisplay(next);
+      return;
+    }
     try {
       window.localStorage.setItem(displayKey, JSON.stringify(next));
+      window.dispatchEvent(new Event("lorebay:display-change"));
     } catch {
-      // Storage may be unavailable or full in private windows.
+      setMemoryDisplay(next);
     }
   }
   const [viewed, setViewed] = useState<
@@ -1751,7 +1777,9 @@ function InboxContent(projection: InboxViewProps) {
                   }}
                 />
               )}
-              {!problem && (view.count > onePage || hasFilters) && controls}
+              {!problem &&
+                (rows.length > 0 || view.count > onePage || hasFilters) &&
+                controls}
               {problem ??
                 (loading ? (
                   skeleton
@@ -1879,6 +1907,7 @@ function InboxContent(projection: InboxViewProps) {
                         <AllList
                           rows={allRows}
                           phone={phone}
+                          display={displayChoice}
                           actors={view.actors}
                           org={orgActor}
                           spaces={view.spaces}

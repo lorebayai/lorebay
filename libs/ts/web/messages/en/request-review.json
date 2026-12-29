@@ -58,9 +58,9 @@
     "versionInForce": "Version in force when proposed",
     "whyDecline": "Why decline?",
     "duplicatePlaceholder": "Enter the entry key",
-    "declineChange": "Decline change",
+    "declineChange": "Decline",
     "approveChange": "Approve",
-    "declineEllipsis": "Decline…",
+    "declineEllipsis": "Decline",
     "dismiss": "{outdated, select, yes {Dismiss} other {Dismiss proposal}}",
     "inferred": "inferred",
     "goal": {

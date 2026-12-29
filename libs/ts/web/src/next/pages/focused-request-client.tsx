@@ -379,6 +379,7 @@ export function FocusedRequestClient({
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
       let result: Awaited<ReturnType<typeof send>>;
+      let sentLost = false;
       if (intent.kind === "undo") {
         const until = hold?.until ?? 0;
         const sent = await heldNotes.undo(currentModel.id, until, send);
@@ -387,6 +388,7 @@ export function FocusedRequestClient({
       } else {
         const sent = await answerResult(send);
         result = sent.result;
+        sentLost = sent.lost;
         if (sent.lost && (intent.kind === "option" || intent.kind === "text")) {
           heldNotes.note(currentModel.id, "unknown");
           refresh();
@@ -412,7 +414,15 @@ export function FocusedRequestClient({
             ? undefined
             : closedReasonFromCode(result.code);
         if (closedReason && currentModel.status === "pending") {
-          setClosedCard({ id: currentModel.id, reason: closedReason });
+          setClosedCard({
+            id: currentModel.id,
+            reason: closedReason,
+            unsent: !sentLost && result.code !== "request.already_decided",
+            kind:
+              intent.kind === "decline" || intent.kind === "decline_knowledge"
+                ? "decline"
+                : "answer",
+          });
           router.refresh();
           return;
         }

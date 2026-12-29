@@ -62,7 +62,7 @@
 
 .question,
 .longWords {
-  margin: 0;
+  margin-block: 0;
   max-width: var(--space-reading-max);
   color: var(--color-on-surface);
   overflow-wrap: anywhere;

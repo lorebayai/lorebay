@@ -161,8 +161,12 @@ export function InboxControls({
         onMarkAllRead={all ? onMarkAllRead : undefined}
         changed={displayChanged}
         onReset={() => {
-          onFiltersChange({});
-          onOrderChange("default");
+          if (view.onReset) {
+            view.onReset();
+          } else {
+            onFiltersChange({});
+            onOrderChange("default");
+          }
           onDisplayChange?.(defaultInboxDisplay);
         }}
       />

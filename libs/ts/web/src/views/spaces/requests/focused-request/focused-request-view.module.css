@@ -111,6 +111,10 @@
   min-inline-size: 0;
 }
 
+.pageCard > section {
+  max-block-size: calc(100dvh - 6rem);
+}
+
 .recovery {
   display: flex;
   align-items: center;

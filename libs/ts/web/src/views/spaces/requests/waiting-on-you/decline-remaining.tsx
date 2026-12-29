@@ -106,6 +106,7 @@ export function DeclineRemaining({
           render={
             <Button
               variant="secondary"
+              data-decline-remaining=""
               disabled={!choices.length || hasRevised}
             />
           }

@@ -128,7 +128,10 @@ export function WaitingList({
         choose={(keyboard) => {
           pick(row.id, "queue", keyboard);
         }}
-        outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
+        outcomeCue={
+          Boolean(phone && held) ||
+          (view.recentOutcomes.has(row.id) && cues.has(row.id))
+        }
         onUndo={phone ? undefined : held}
       />
     );

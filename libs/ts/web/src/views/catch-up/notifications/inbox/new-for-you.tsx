@@ -1,19 +1,11 @@
 import { Button } from "@lorebay/ui/button";
 import { LoadMore } from "@lorebay/ui/load-more";
-import {
-  useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useContext, useId, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { scrollContainer } from "../../../../shell/list-motion";
 import { allowedRouteHref } from "../../../../shell/route-navigation";
 import type { Activity } from "./activity";
 import { ActivityRow } from "./all";
@@ -41,8 +33,6 @@ export function NewForYou({
   const base = useContext(FrameWebBase);
   const heading = useId();
   const section = useRef<HTMLElement>(null);
-  // Replaced on each window change, even unchanged, so the rows are measured again.
-  const [fit, setFit] = useState({ crowded: false });
   const list = useRef<HTMLUListElement>(null);
   const fmt = useFormats();
   const t = useTranslations();
@@ -54,48 +44,18 @@ export function NewForYou({
       ? 0
       : (view.newWorkTotal ?? loaded.length) - loaded.length;
   const total = rows.length + Math.max(0, unloaded);
-  const baseLimit = view.phone ? phoneLimit : desktopLimit;
+  const limit = view.phone ? phoneLimit : desktopLimit;
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
-  const folded = !all && total > baseLimit;
-  const limit =
-    fit.crowded && view.phone ? Math.max(1, baseLimit - 1) : baseLimit;
+  const folded = !all && total > limit;
   const remaining = Math.max(0, total - limit);
-
-  useEffect(() => {
-    let width = window.innerWidth;
-    function changed() {
-      const screen = section.current && scrollContainer(section.current);
-      // Browser bars and keyboards change only the height, under a reader who may be scrolled.
-      if (window.innerWidth === width && screen?.scrollTop) return;
-      width = window.innerWidth;
-      setFit({ crowded: false });
-    }
-    window.addEventListener("resize", changed);
-    return () => {
-      window.removeEventListener("resize", changed);
-    };
-  }, []);
-
-  // On a short phone, or under long titles, three rows push what waits off the first screen.
-  useLayoutEffect(() => {
-    if (!view.phone || !folded || fit.crowded || !view.count) return;
-    const first =
-      section.current?.parentElement?.querySelector<HTMLElement>(
-        "[data-queue-row]",
-      );
-    const screen = first && scrollContainer(first);
-    if (!screen || screen.scrollTop) return;
-    const { top, height } = first.getBoundingClientRect();
-    const end = screen.getBoundingClientRect().top + screen.clientHeight;
-    if (top + height / 2 > end) setFit({ crowded: true });
-  }, [view.phone, view.count, view.status, folded, fit]);
   if (!rows.length && !more) return null;
 
   function showAll(keyboard: boolean) {
     flushSync(onShowAll);
     // The button leaves with the press; a keyboard reader goes on from the first row it opened.
     if (keyboard)
-      list.current?.children[limit]
+      list.current?.children
+        .item(limit)
         ?.querySelector<HTMLElement>("a, button")
         ?.focus();
   }

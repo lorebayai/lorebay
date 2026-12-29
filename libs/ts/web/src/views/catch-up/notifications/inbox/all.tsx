@@ -32,6 +32,7 @@ import {
   verbLabel,
   verbSelectKey,
 } from "./inbox-model";
+import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
@@ -274,6 +275,7 @@ export function ActivityRow({
   onNavigate,
   titleTask,
   phone,
+  display = defaultInboxDisplay,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -292,6 +294,7 @@ export function ActivityRow({
   onNavigate?: RouteNavigation["onNavigate"];
   titleTask?: boolean;
   phone?: boolean;
+  display?: InboxDisplayChoice;
 }) {
   const t = useTranslations();
   const time = readTime(item.minutes);
@@ -302,7 +305,10 @@ export function ActivityRow({
     : titleTask && item.taskActivity && item.title;
   const taskActivity = taskTitle && item.taskActivity;
   const otherSpace =
-    !item.spaceInText && spaceName !== item.object && spaceName;
+    display.space &&
+    !item.spaceInText &&
+    spaceName !== item.object &&
+    spaceName;
   // The server sends the note as one string of values.
   const actor = item.actorIsYou
     ? t("web.catchUp.inbox.you")
@@ -456,13 +462,18 @@ export function ActivityRow({
           </span>
         )
       )}
-      <time
-        className={css.activityWhen}
-        dateTime={time.dateTime}
-        aria-hidden="true"
-      >
-        {time.label}
-      </time>
+      {(display.age || item.minutes >= 1440) && (
+        <time
+          className={css.activityWhen}
+          dateTime={time.dateTime}
+          aria-hidden="true"
+        >
+          {time.label}
+        </time>
+      )}
+      {display.kind && item.kind && (
+        <span className={css.activityWhen}>{kindLabel(t, item.kind)}</span>
+      )}
       {href ? (
         <a
           className={css.activityTrigger}
@@ -531,6 +542,7 @@ export function ActivityRow({
 export function AllList({
   rows,
   phone,
+  display = defaultInboxDisplay,
   actors,
   org,
   spaces,
@@ -550,6 +562,7 @@ export function AllList({
 }: {
   rows: readonly Activity[];
   phone: boolean;
+  display?: InboxDisplayChoice;
   actors: Readonly<Record<string, KindActor>>;
   org?: KindActor;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
@@ -604,6 +617,7 @@ export function AllList({
                 onNavigate={onNavigate}
                 titleTask
                 phone={phone}
+                display={display}
               />
             ))}
           </ul>

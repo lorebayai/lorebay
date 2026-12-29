@@ -12,7 +12,6 @@
     "answeredBy": "Already answered by {name}",
     "withdrawn": "Request withdrawn",
     "askerWithdrew": "This isn't needed any more.",
-    "keyWithdrawn": "{key} was withdrawn.",
     "noLongerApplies": "Request no longer applies",
     "changed": "{key} changed before this was answered.",
     "targetChanged": "The target changed before this was answered."

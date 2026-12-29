@@ -573,6 +573,7 @@ export function RequestDetail({
       )
     ));
   const declineRemaining = !actionOverride &&
+    !closedState &&
     request.review?.kind === "knowledge" && (
       <DeclineRemaining
         key={request.id}
@@ -601,10 +602,26 @@ export function RequestDetail({
         withdrawnBy: (by) =>
           t("web.requests.requestDetail.closedWithdrawnBy", { by }),
         withdrawn: t("web.requests.requestDetail.closedWithdrawn"),
+        withdrawnNeutral: t(
+          "web.requests.requestDetail.closedWithdrawnNeutral",
+        ),
+        declineWithdrawn: t(
+          "web.requests.requestDetail.closedDeclineWithdrawn",
+        ),
         stale: t("web.requests.requestDetail.closedStale"),
+        declineStale: t("web.requests.requestDetail.closedDeclineStale"),
         resolved: t("web.requests.requestDetail.closedResolved"),
+        resolvedNeutral: t("web.requests.requestDetail.closedResolvedNeutral"),
       })
     : undefined;
+  const closedWords = closedState
+    ? closedState.kind === "decline"
+      ? declineDraft.text || draft
+      : draft || declineDraft.text
+    : "";
+  const closedReasons = closedState
+    ? reasons.entries.map((entry) => entry.value.text.trim()).filter(Boolean)
+    : [];
   const shownActions = closedMessage ? (
     <div className={css.questionActions} data-closed-card="">
       <p
@@ -614,7 +631,10 @@ export function RequestDetail({
       >
         {closedMessage}
       </p>
-      {draft && <UnsentWords words={draft} phone={phone} />}
+      {closedWords && <UnsentWords words={closedWords} phone={phone} />}
+      {closedReasons.map((words, index) => (
+        <UnsentWords key={index} words={words} phone={phone} />
+      ))}
     </div>
   ) : keptAnswer && !actionOverride ? (
     <div className={css.questionActions}>
@@ -781,8 +801,12 @@ export function RequestDetail({
           navigation={navigation}
           spaceName={space?.label}
           phone={phone}
-          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
-          knowledgeSuspended={actionsSuspended}
+          knowledge={
+            waiting && !actionOverride && !closedState
+              ? knowledgeReview
+              : undefined
+          }
+          knowledgeSuspended={actionsSuspended || Boolean(closedState)}
           revised={revised}
           declineDrafts={declineDrafts}
           headShown

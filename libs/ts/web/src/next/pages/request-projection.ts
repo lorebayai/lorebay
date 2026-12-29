@@ -727,10 +727,8 @@ export function projectFocusedRequest(
       detail:
         req.reason ??
         req.cause ??
-        (req.decided_by === null && req.key
-          ? t("web.requestProjection.notice.keyWithdrawn", { key: req.key })
-          : t("web.requestProjection.notice.askerWithdrew")),
-      when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
+        t("web.requestProjection.notice.askerWithdrew"),
+      when: "",
     };
   } else if (req.status === "stale") {
     notice = {
