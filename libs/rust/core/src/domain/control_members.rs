@@ -1605,11 +1605,8 @@ fn effect_values(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<Approva
         let line = format!("{} pass to {} (@{}).", group.count, to.name, to.username);
         value("Open requests", line)
     });
-    let withdrawn = (preview.requests_withdrawn > 0).then(|| {
-        let count = preview.requests_withdrawn;
-        let noun = if count == 1 { "request" } else { "requests" };
-        value("Requests withdrawn", format!("{count} {noun} withdrawn."))
-    });
+    let withdrawn = (preview.requests_withdrawn > 0)
+        .then(|| leave_withdrawn_requests_value(preview.requests_withdrawn));
     goals
         .chain(agents)
         .chain(requests)
