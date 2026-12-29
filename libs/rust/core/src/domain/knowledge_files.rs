@@ -40,7 +40,8 @@ use crate::entity::{
 };
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, PinRepository, published_attachment_condition,
+    readable_attachment_condition,
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, DisplayNameChange,
@@ -478,24 +479,7 @@ pub(super) async fn load_knowledge_attachment(
         .filter(|entry| entry.tenant_id == file.tenant_id)
         .ok_or(AgentFileError::NotFound)?;
     let name = resolved_display_name(&entry);
-    let proposal = if file.knowledge_name.is_none() {
-        let id = file.proposal_id.ok_or(AgentFileError::NotFound)?;
-        let row = KnowledgeProposalRepository::builder()
-            .connection(tx)
-            .build()
-            .in_space(file.space_id, &id.to_string())
-            .await?
-            .filter(|proposal| {
-                proposal.tenant_id == file.tenant_id && proposal.knowledge_id == entry.id
-            })
-            .ok_or(AgentFileError::NotFound)?;
-        Some(AttachmentProposal {
-            id,
-            request_id: row.request_id,
-        })
-    } else {
-        None
-    };
+    let proposal = load_attachment_proposal(tx, file, entry.id).await?;
     let version = version.ok_or(AgentFileError::NotFound)?;
     let person = version.person_id.ok_or(AgentFileError::NotFound)?;
     let (people, former) = names_and_former(tx, &caller.tenant_id, &[person.to_string()]).await?;
@@ -529,6 +513,28 @@ pub(super) async fn load_knowledge_attachment(
         },
         people,
     ))
+}
+
+async fn load_attachment_proposal(
+    tx: &DatabaseTransaction,
+    file: &file::Model,
+    entry: Uuid,
+) -> Result<Option<AttachmentProposal>, AgentFileError> {
+    if file.knowledge_name.is_some() {
+        return Ok(None);
+    }
+    let id = file.proposal_id.ok_or(AgentFileError::NotFound)?;
+    let row = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .in_space(file.space_id, &id.to_string())
+        .await?
+        .filter(|proposal| proposal.tenant_id == file.tenant_id && proposal.knowledge_id == entry)
+        .ok_or(AgentFileError::NotFound)?;
+    Ok(Some(AttachmentProposal {
+        id,
+        request_id: row.request_id,
+    }))
 }
 
 pub(super) async fn place_proposal_files(
@@ -665,7 +671,7 @@ pub(super) async fn unpublish_proposal_files(
         .into_iter()
         .filter(|file| file.proposal_id == Some(proposal.id) && file.knowledge_name.is_some())
     {
-        crate::repository::PinRepository(tx)
+        PinRepository(tx)
             .delete_for_file(row.space_id, row.id)
             .await?;
         let mut model = row.into_active_model();
@@ -732,12 +738,12 @@ pub(super) async fn review_files<'a>(
             .iter()
             .filter_map(|(space, role)| (*role == SpaceRole::Contributor).then_some(*space))
             .collect::<Vec<_>>();
-        crate::repository::readable_attachment_condition(
+        readable_attachment_condition(
             require_stored_id(caller.person_id())?,
             (&leads, &contributors),
         )
     } else {
-        crate::repository::published_attachment_condition()
+        published_attachment_condition()
     };
     let rows = files.in_tenant_with(tenant, &ids, access).await?;
     let visibility = FileVisibility::load(tx, &rows).await?;

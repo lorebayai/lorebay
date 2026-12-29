@@ -21,7 +21,7 @@ use crate::entity::{
     space_tenant,
 };
 use crate::events::{FactsReader, moment_facts, target_scope_kind, tombstone_read_error};
-use crate::repository::PersonRepository;
+use crate::repository::{PersonRepository, published_attachment_condition};
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, SHORT_LINKS_SURFACE, Tenant,
     TenantError, TenantKind, namespace_name, person_by_id, person_by_username, resolve_tenant,
@@ -623,7 +623,7 @@ async fn read_file_names(
         ])
         .join(JoinType::InnerJoin, space_agent_file::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
-        .filter(crate::repository::published_attachment_condition())
+        .filter(published_attachment_condition())
         .filter(space_agent_file::Column::Id.is_in(ids.iter().copied()))
         .into_tuple()
         .all(connection)

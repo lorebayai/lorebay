@@ -217,23 +217,7 @@ pub async fn change_knowledge_entry(
         .await??;
     let (space_id, role, entry) =
         lock_changed_entry(write, caller, space, &target.target, &changes).await?;
-    if changes.path.is_some() {
-        return Err(KnowledgeInputError::PathChange.into());
-    }
-    if changes.rule.is_some() {
-        return Err(KnowledgeInputError::NotAccepted("rule").into());
-    }
-    if let Some(keep) = changes.files.keep.take() {
-        check_version(&entry, target.version)?;
-        changes.files.remove = resolve_removed_files(write.transaction(), &entry, &keep).await?;
-        if !changes.files.changes_files()
-            && changes.display_name == DisplayNameChange::Keep
-            && changes.summary.is_none()
-            && changes.content.is_none()
-        {
-            return Err(KnowledgeInputError::NoChanges.into());
-        }
-    }
+    prepare_entry_changes(write.transaction(), &entry, target.version, &mut changes).await?;
     if role == SpaceRole::Contributor {
         return Box::pin(submit_in_space(
             write,
@@ -267,6 +251,32 @@ pub async fn change_knowledge_entry(
         entry: result,
         removed: sanitizer.into_removals(),
     }))
+}
+
+async fn prepare_entry_changes(
+    tx: &DatabaseTransaction,
+    entry: &entry::Model,
+    version: i64,
+    changes: &mut KnowledgeChanges,
+) -> Result<(), KnowledgeError> {
+    if changes.path.is_some() {
+        return Err(KnowledgeInputError::PathChange.into());
+    }
+    if changes.rule.is_some() {
+        return Err(KnowledgeInputError::NotAccepted("rule").into());
+    }
+    if let Some(keep) = changes.files.keep.take() {
+        check_version(entry, version)?;
+        changes.files.remove = resolve_removed_files(tx, entry, &keep).await?;
+        if !changes.files.changes_files()
+            && changes.display_name == DisplayNameChange::Keep
+            && changes.summary.is_none()
+            && changes.content.is_none()
+        {
+            return Err(KnowledgeInputError::NoChanges.into());
+        }
+    }
+    Ok(())
 }
 
 pub async fn delete_knowledge_entry(
@@ -682,10 +692,15 @@ pub(super) async fn named_entries_bulk(
         .map(|(index, (entry, version))| {
             let provenance = provenances.get(index);
             let attached = files.remove(&entry.id).unwrap_or_default();
+            let entry_state = projected_entry_state(
+                &entry,
+                &version,
+                open_counts.get(&entry.id).copied().unwrap_or(0),
+            );
             let mut named = assemble_named_entry(
                 state,
                 &space,
-                &open_counts,
+                entry_state,
                 (entry, version),
                 (provenance.cloned(), provenance),
             )?;
@@ -698,7 +713,7 @@ pub(super) async fn named_entries_bulk(
 fn assemble_named_entry(
     state: &LibraryState,
     space: &super::SpaceIdentity,
-    open_counts: &HashMap<Uuid, u64>,
+    entry_state: KnowledgeEntryState,
     (entry, version): (entry::Model, version::Model),
     (provenance, removal_prov): (Option<KnowledgeProvenance>, Option<&KnowledgeProvenance>),
 ) -> Result<KnowledgeEntry, KnowledgeError> {
@@ -708,15 +723,6 @@ fn assemble_named_entry(
         .deleted_at
         .and(removal_prov.or(provenance.as_ref()))
         .and_then(removal_from_provenance);
-    let entry_state = if entry.deleted_at.is_some() {
-        KnowledgeEntryState::Removed
-    } else if entry.latest_version != Some(version.version)
-        || open_counts.get(&entry.id).copied().unwrap_or(0) == 0
-    {
-        KnowledgeEntryState::InForce
-    } else {
-        KnowledgeEntryState::ChangeWaiting
-    };
     Ok(KnowledgeEntry {
         space: Some(space.clone()),
         rule: version.rule,
@@ -760,9 +766,7 @@ pub(super) async fn named_entry(
     entry: entry::Model,
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     let space = super::space_identity(handle, &entry.space_id.to_string()).await?;
-    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
     let audience = read_audience(state, handle, caller).await?;
     let mut sources = vec![ProvenanceSource::from(&version)];
     if entry.deleted_at.is_some() && entry.latest_version != Some(version.version) {
@@ -779,10 +783,6 @@ pub(super) async fn named_entry(
     .into_iter();
     let provenance = provenances.next();
     let removal_provenance = provenances.next();
-    let removed = entry
-        .deleted_at
-        .and(removal_provenance.as_ref().or(provenance.as_ref()))
-        .and_then(removal_from_provenance);
     let files = read_entry_files(
         handle.transaction(),
         state.settings(),
@@ -792,41 +792,16 @@ pub(super) async fn named_entry(
     .await?
     .remove(&entry.id)
     .unwrap_or_default();
-    Ok(KnowledgeEntry {
-        space: Some(space),
-        rule: version.rule,
-        rule_notice,
-        not_kept_notice: None,
-        moved_notice: None,
-        id: entry.id.to_string(),
-        key: format_key(KeyKind::Knowledge, entry.number),
-        short_link: entry
-            .deleted_at
-            .is_none()
-            .then(|| {
-                super::short_links::short_link(
-                    state.settings(),
-                    LinkKind::Knowledge,
-                    &entry.link_token,
-                )
-            })
-            .flatten(),
-        state: entry_state(handle.transaction(), &entry, &version).await?,
-        name: resolved_display_name(&entry),
-        path: entry.path,
-        version: Some(version.version),
-        kind: Some(kind),
-        summary: version.summary,
-        content: version.content,
-        files,
-        provenance,
-        removed,
-        linked_from: None,
-        flags: None,
-        review_date: None,
-        can_mark: None,
-        agent_reads: None,
-    })
+    let entry_state = entry_state(handle.transaction(), &entry, &version).await?;
+    let mut named = assemble_named_entry(
+        state,
+        &space,
+        entry_state,
+        (entry, version),
+        (provenance, removal_provenance.as_ref()),
+    )?;
+    named.files = files;
+    Ok(named)
 }
 
 pub(super) fn redact_removed_for_agent(caller: &Caller, entry: &mut KnowledgeEntry) {
@@ -873,18 +848,26 @@ async fn entry_state(
     entry: &entry::Model,
     version: &version::Model,
 ) -> Result<KnowledgeEntryState, KnowledgeError> {
-    if entry.deleted_at.is_some() {
-        return Ok(KnowledgeEntryState::Removed);
-    }
-    if entry.latest_version != Some(version.version) {
-        return Ok(KnowledgeEntryState::InForce);
-    }
-    let count = open_proposal_count(transaction, entry.space_id, entry.id).await?;
-    Ok(if count == 0 {
-        KnowledgeEntryState::InForce
+    let count = if entry.deleted_at.is_none() && entry.latest_version == Some(version.version) {
+        open_proposal_count(transaction, entry.space_id, entry.id).await?
     } else {
+        0
+    };
+    Ok(projected_entry_state(entry, version, count))
+}
+
+fn projected_entry_state(
+    entry: &entry::Model,
+    version: &version::Model,
+    open_proposals: u64,
+) -> KnowledgeEntryState {
+    if entry.deleted_at.is_some() {
+        KnowledgeEntryState::Removed
+    } else if entry.latest_version == Some(version.version) && open_proposals > 0 {
         KnowledgeEntryState::ChangeWaiting
-    })
+    } else {
+        KnowledgeEntryState::InForce
+    }
 }
 
 async fn open_proposal_count(

@@ -1565,15 +1565,6 @@ async fn proposed_model(
     let (version, rationale) = proposal_basis(&content, entries)?;
     let (action, entry, changes) =
         proposal_content((transaction, tries), parent, content, entries).await?;
-    if action == "change" {
-        super::knowledge_rules::check_proposal_rules_limit(
-            transaction,
-            &entry,
-            changes.rule,
-            changes.content.as_deref(),
-        )
-        .await?;
-    }
     let (new_display_name, clear_display_name) = match changes.display_name {
         super::DisplayNameChange::Keep => (None, false),
         super::DisplayNameChange::Clear => (None, true),
@@ -1774,7 +1765,17 @@ async fn proposal_content(
         }
         PersonRequestContent::Change {
             target, changes, ..
-        } => Ok(("change", target_entry(&target.target, entries)?, changes)),
+        } => {
+            let entry = target_entry(&target.target, entries)?;
+            super::knowledge_rules::check_proposal_rules_limit(
+                transaction,
+                &entry,
+                changes.rule,
+                changes.content.as_deref(),
+            )
+            .await?;
+            Ok(("change", entry, changes))
+        }
         PersonRequestContent::Delete { target, .. } => Ok((
             "delete",
             target_entry(&target.target, entries)?,

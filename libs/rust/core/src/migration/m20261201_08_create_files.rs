@@ -885,7 +885,24 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(Version::Multipart))
         .col(timestamp_with_time_zone_null(Version::ExpiresAt))
         .col(text_null(Version::EndCode))
-        .col(json_binary_null(Version::EndValues))
+        .col(json_binary_null(Version::EndValues));
+    store_end_checks(table);
+    table
+        .check((
+            "space_agent_file_version_received_check",
+            Expr::col(Version::Received).gte(0),
+        ))
+        .check((
+            "space_agent_file_version_declared_size_check",
+            Expr::col(Version::DeclaredSize)
+                .is_null()
+                .or(Expr::col(Version::DeclaredSize).gte(0)),
+        ));
+    text_checks(table);
+}
+
+fn store_end_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_agent_file_version_end_values_check",
             Expr::col(Version::EndValues)
@@ -919,18 +936,7 @@ fn store_columns(table: &mut TableCreateStatement) {
             Expr::col(Version::EndCode)
                 .is_null()
                 .or(Expr::col(Version::RefusedAt).is_not_null()),
-        ))
-        .check((
-            "space_agent_file_version_received_check",
-            Expr::col(Version::Received).gte(0),
-        ))
-        .check((
-            "space_agent_file_version_declared_size_check",
-            Expr::col(Version::DeclaredSize)
-                .is_null()
-                .or(Expr::col(Version::DeclaredSize).gte(0)),
         ));
-    text_checks(table);
 }
 
 fn text_checks(table: &mut TableCreateStatement) {

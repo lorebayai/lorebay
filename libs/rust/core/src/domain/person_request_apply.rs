@@ -344,7 +344,7 @@ async fn persist_rejection(
     let (proposal_id, proposer) = (model.id, model.requested_by);
     let from_step_up_page = rejection.from_step_up_page;
     let actor = require_stored_id(caller.person_id())?;
-    super::knowledge_files::end_proposal_files(write, std::slice::from_ref(&model), Some(actor))
+    super::knowledge_files::end_proposal_files(write, slice::from_ref(&model), Some(actor))
         .await
         .map_err(KnowledgeError::from)?;
     let decision = save_decision(

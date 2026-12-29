@@ -140,16 +140,16 @@ pub struct AttachmentCheck {
 #[builder(field_defaults(setter(into)))]
 pub struct FileAttachment {
     pub kind: AttachmentKind,
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<AttachmentGoal>,
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<AttachmentCheck>,
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<AttachmentEntry>,
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<AttachmentProposal>,
     pub attached_by: super::FileAdder,

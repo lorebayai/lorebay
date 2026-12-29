@@ -949,17 +949,10 @@ async fn load_lookups(
     let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
-    let pairs = collect_version_pairs(&proposals, &entries);
-    let versions = KnowledgeVersionRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_pairs(&pairs)
-        .await?;
-    let files = review_files(
-        (transaction, state.settings(), Some(caller)),
-        require_stored_id(tenant_id)?,
-        proposals.values(),
-        &versions,
+    let (versions, files) = load_comparison_material(
+        (transaction, state.settings(), caller),
+        &proposals,
+        &entries,
     )
     .await?;
     let (_, current_rule_chars) = knowledge_repo.rules_usage(&space_id.to_string()).await?;
@@ -987,6 +980,33 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn load_comparison_material(
+    (transaction, settings, caller): (&DatabaseTransaction, &LibrarySettings, &Caller),
+    proposals: &HashMap<Uuid, proposal::Model>,
+    entries: &HashMap<Uuid, entry::Model>,
+) -> Result<
+    (
+        Vec<version::Model>,
+        HashMap<Uuid, KnowledgeProposalEntryFile>,
+    ),
+    PersonRequestError,
+> {
+    let pairs = collect_version_pairs(proposals, entries);
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_pairs(&pairs)
+        .await?;
+    let files = review_files(
+        (transaction, settings, Some(caller)),
+        require_stored_id(&caller.tenant_id)?,
+        proposals.values(),
+        &versions,
+    )
+    .await?;
+    Ok((versions, files))
 }
 
 async fn load_effective_proposals(
