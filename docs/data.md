@@ -14,9 +14,11 @@ what erasure and account deletion remove in code. It makes no legal promise.
 | Erasure journal (`storage.s3.journal_bucket`) | Optional S3-only versioned journal of erasure entries under Object Lock compliance mode (>=42-day default retention) |
 | Client machines | CLI credentials in `LOREBAY_HOME` (`$HOME/.lorebay`), agent shell pointers in `~/.lorebay/agent-shells/`, and plugin data ([antigravity.md](antigravity.md#where-files-are-kept)) |
 
-On local storage, `<data_directory>` and `blobs/` use mode `0700`, and new
+On local storage, `<data_directory>` and `blobs/` are created with mode
+`0700` (existing directories keep their permissions, so verify them), and new
 SQLite files use mode `0600` (WAL mode, `synchronous=NORMAL`). Local blob
-operations never follow symbolic links below `storage.path`.
+reads, listings and deletes never follow symbolic links below `storage.path`;
+writes such as restore marks can follow an existing linked parent directory.
 
 Email addresses in `sign_up_allowlist` are stored only as keyed hashes using
 `identity.hash_key`. After a verified address changes,
@@ -43,10 +45,12 @@ memory are zeroed on drop and redacted in debug output. Keep older masters in
 the key file after rotating `current` so existing keys remain readable.
 
 Personal context text is stored in `space_personal_context.text` with no
-scope key row. `DELETE /v1/namespaces/{namespace}/spaces/{space}/personal-context`
-deletes the current document and its proposals immediately in the request
-transaction, rotates the revision and records erasure for cleanup of the
-retired revision.
+scope key row. Calling
+`DELETE /v1/namespaces/{namespace}/spaces/{space}/personal-context` with the
+current revision returns a preview unless `confirm: true` is sent; when
+confirmed, it deletes the document and its proposals immediately in the request
+transaction, rotates the revision and records a `personal_context` tombstone
+for cleanup of the retired revision.
 
 ## Retention
 
@@ -74,12 +78,13 @@ the next cleanup.
 `erase` supports both replay-only entries (empty scope list, e.g., when
 account deletion starts) and scoped erasures. For a scoped erasure, it writes
 a permanent tombstone (IDs, scope kind, cause `deletion`/`erasure`/`removal`
-and class `hour`/`day`—never removed content), inserts or updates `scope_keys`
-with `wrapped_key` cleared so descendants cannot be opened, and queues
-`purge_rows`. `PurgeJob` runs every `capacity.advanced.paces.purge` (`1s`) in
-each `work` process, deletes cleared key rows only after their descendants are
-gone, and logs overdue deletions past `history.advanced.deletion_late.first`
-(`30m`) or `.urgent` (`12h`).
+and class `hour`/`day`—never removed content) and queues `purge_rows`; for
+keyed scopes (not `personal_context`), it also inserts or updates `scope_keys`
+with `wrapped_key` cleared so descendants cannot be opened. `PurgeJob` runs
+every `capacity.advanced.paces.purge` (`1s`) in each `work` process, deletes
+cleared key rows only after their descendants are gone, and logs overdue
+deletions past `history.advanced.deletion_late.first` (`30m`) or `.urgent`
+(`12h`).
 
 Appending to the S3 erasure journal is an optional post-commit step (skipped
 without journal support); if an append fails after commit, `PurgeJob` retries
@@ -124,9 +129,10 @@ The background account-change job then:
 ## Org deletion and permanent records
 
 Deleting an org clears its root `tenant` scope key, records a tombstone,
-ends sign-ins, runs purge functions (`auth.tenant_rows`, `tenant.1_accounts`
+ends sign-ins, queues purge functions (`auth.tenant_rows`, `tenant.1_accounts`
 and Core's tenant purges), and appends to the journal post-commit when
-configured. `audit_event` has no purge function in `lorebay-audit` (entries
+configured. Physical cleanup runs later in a worker and can outlast the
+response. `audit_event` has no purge function in `lorebay-audit` (entries
 expire with `history.audit_log`, `400d`). `operator_act` records are
 permanent; no retention rule or account deletion removes them
 ([operator.md](operator.md)).

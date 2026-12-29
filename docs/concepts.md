@@ -36,10 +36,11 @@ tasks move through states such as Planned, Working, Waiting, Done, Failed and
 Canceled as agents hold them under a claim lease, post checkpoints and attach
 results and files.
 
-Open a task or goal's **outline** to scan its history by chapter. A task
-outline opens with a starting chapter followed by checkpoint chapters, each
-containing sections such as asked and decided, checked and found, and files
-and links; a goal outline groups periods into chapters.
+Open a task or goal's **outline** to scan its history by chapter. A Planned
+task that has never started has no chapters yet; once work starts, its outline
+opens with a starting chapter followed by checkpoint chapters, each containing
+sections such as asked and decided, checked and found, and files and links. A
+goal outline groups periods into chapters.
 
 ## Share Knowledge, files and requests
 
@@ -61,7 +62,7 @@ Records use short human-readable **keys** scoped to their parent: `G-1` (goal),
 a space, `C-1` (check) within its goal (so two goals in one space can each
 have `C-1`), and `V-1` (verified item) within its task result.
 
-When passing an identifier to the API or CLI, use the item's key (or slug) or
-the exact ID returned by the server—for example, the space task endpoint takes
-a task key or its returned 26-character `task_id`, not a conventional UUID
-string.
+Use a key where the call identifies its parent (for example, a space task route
+accepts `T-1`), and use the exact ID returned by the server otherwise (for
+example, `GET /v1/namespaces/{namespace}/tasks/{task_id}` takes the
+26-character `task_id` rather than `T-1` or a conventional UUID string).

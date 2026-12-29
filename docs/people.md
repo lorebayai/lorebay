@@ -19,7 +19,6 @@ line ending and accepts no password argument):
 ```bash
 lorebayd hash-password < /path/to/password.txt
 ```
-
 ```yaml
 - username: alice
   password_hash: '$argon2id$v=19$m=19456,t=2,p=1$...'
@@ -53,14 +52,11 @@ entry; when `users_file` is set, every listed username must exist in the file.
 
 - Each start joins or promotes listed accounts as org admins and demotes no
   one. A listed Server admin cannot be demoted or removed.
-- On database accounts, startup creates missing accounts (refusing a username
-  held by another account) and prints a one-time setup link on standard output
-  for each admin who has no password and no live link.
-- On database accounts only (skipped for `users_file`), listing a Server admin
-  in `resets` removes their password, ends browser sessions, CLI sign-ins and
-  approved device requests, and issues a new setup link once. Agents stay
-  connected and must be disconnected separately. Removing the name forgets the
-  reset.
+- On database accounts, startup creates missing accounts (refusing a taken
+  username) and prints a one-time setup link for each admin without a password
+  or live link; skipped for `users_file`, `resets` removes their password, ends
+  browser sessions, CLI sign-ins and approved device requests (agents stay
+  connected), and issues a new link once (removing the name forgets the reset).
 - Every org admin holds `takes_ownerless = first`; while `reach` is `true`
   (default `false`), every org admin also holds reach into every space.
 
@@ -72,15 +68,16 @@ without consulting it):
 | Mode | Sign-up requests allowed |
 | --- | --- |
 | `open` | Anyone |
-| `invite_only` (default) | Live setup link or active org admin invitation |
-| `allowlist` | Setup link, org admin invitation or allowlisted email |
+| `invite_only` (default) | Org invitation setup link or `invite_org_person` |
+| `allowlist` | Org invitation setup link, `invite_org_person` or allowlisted email |
 | `closed` | None |
 
 Even with `closed`, an org admin can provision an unfinished database account
 for an available username with `lorebay person add 'Lee Park' --username lee`.
-Self-sign-up, confirmation links, recovery links and email changes require a
-notifier configured for Security email (`notifier.security_from` and delivery
-credentials); without it, sign-up requires a setup link.
+Self-sign-up, confirmation, recovery and email changes require a notifier for
+Security email (`notifier.security_from` and credentials); without it, sign-up
+requires an org invitation link. `invite_org_person` supplies the separate
+admin-invitation allowance outside the built-in sign-up request.
 
 Manage the allowlist with `lorebayd allowlist` (addresses are trimmed,
 lowercased and stored as keyed hashes using `identity.hash_key`):
@@ -99,13 +96,15 @@ lorebay person add 'Lee Park' --username lee
 ```
 `POST /v1/namespaces/{namespace}/people` accepts either a direct add (`name`,
 optionally `id` or `username`, no `setup_link`) or acceptance of an existing
-link (`setup_link` and `revision`, optional `code` and `spaces`); it rejects
-role, email and space-offer fields on direct adds. A CLI add returns a setup
-link once only when it creates an account or brings back a stopped former
-member who never signed in and has no password or linked sign-in. Setup links
-default to `sign_in.setup_link` (`72h`, capped at
-`sign_in.advanced.links.longest_setup`, `30d`), and confirm codes work once
-within `sign_in.advanced.links.confirm` (`24h`) while the link lives.
+org invitation link (`setup_link` and `revision`, optional `code` and `spaces`);
+it rejects role, email and space-offer fields on direct adds. A CLI direct add
+already adds the person and returns an account link once only when it creates
+an account or brings back a stopped former member who never signed in and has
+no password or linked sign-in: tell them to open it and set a password (using
+that code on `POST /v1/me/account` returns `sign_up.not_allowed`, and the
+people endpoint rejects account links). Setup links default to
+`sign_in.setup_link` (`72h`, capped at `sign_in.advanced.links.longest_setup`,
+`30d`); confirm codes work once within `sign_in.advanced.links.confirm` (`24h`).
 
 **Resetting an existing person's sign-in (destructive):**
 ```bash
@@ -120,13 +119,14 @@ command to invite someone.
 
 ## Bot check
 
-`bot_check.provider` accepts `none` (default), `turnstile` or `hcaptcha`, each
-requiring `site_key` and `secret_key` (invalid settings disable checks). Among
-built-in flows, tokens (<=`4096` bytes) are checked on **password sign-in**,
-**sign-up** and **recovery-link requests**; confirmation resends,
-email-confirmation exchanges and recovery-code exchanges do not verify a token.
-Upstream calls use `sign_in.advanced.provider.timeout` (`5s`) and cap replies
-at `sign_in.advanced.provider.reply` (`16KiB`).
+`bot_check.provider` defaults to `none` (no keys required; verification
+skipped). When set to `turnstile` or `hcaptcha`, both `site_key` and
+`secret_key` are required (invalid settings disable checks), and tokens
+(<=`4096` bytes) are checked on **password sign-in**, **sign-up** and
+**recovery-link requests**; confirmation resends, email-confirmation exchanges
+and recovery-code exchanges do not verify a token. Upstream calls use
+`sign_in.advanced.provider.timeout` (`5s`) and cap replies at
+`sign_in.advanced.provider.reply` (`16KiB`).
 
 ## Roles and outside OIDC issuers
 

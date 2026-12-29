@@ -16,7 +16,7 @@ the optional skill plugin and hooks, see [skill/README.md](../skill/README.md).
    single pasteable message.
 3. Paste that message into a chat in your agent tool.
 4. Follow the tool's sign-in and reload prompts: complete consent in your
-   browser, and when the instructions ask you to run `/reload-plugins` (Claude
+   browser, and when the instructions ask you to reload plugins (Claude
    Code) or paste the same message into a new chat (Codex after sign-in, or
    Claude Code if its tools are not yet loaded), do that to finish creating or
    joining the space.
@@ -27,9 +27,10 @@ report what was refused in one sentence, continue any steps that do not need
 it, and stop only when none are left. It also tells the agent to keep what it
 learns out of other organizations.
 
-For tools without a one-message flow (**Claude**, **Cursor**, **Copilot CLI**,
-**Gemini CLI** or **Other**), the Agents page shows the connector name and MCP
-address to paste into that tool's connector settings.
+For tools without a one-message flow, the Agents page shows manual values to
+paste into that tool's connector settings: **Claude** shows a connector name
+and MCP address, while **Cursor**, **Copilot CLI** and **Another tool** show
+the MCP address alone.
 
 ## MCP address per namespace
 
@@ -53,8 +54,10 @@ returns `404` to MCP calls.
 Every new tool connection asks you to confirm in the browser before it gets a
 token. On the consent screen you see:
 
-- The tool's name, shown with a verified mark, an **unverified** label, or as
-  a name reported by an already connected tool.
+- The tool's name, shown with a verified mark, an **unverified** label, or
+  **Unverified tool** with the requesting tool's supplied name in Details. On
+  a second sign-in, the already connected tool's reported name appears as a
+  separate field.
 - Which account and namespace it will act for (each org connects separately).
 - Where the tool posts its replies: **Only to you** or **In a shared team
   channel** (shared-channel sign-ins receive generic text and links without
@@ -76,9 +79,11 @@ taken by another vendor).
 
 New spaces default to `agent_ok = false`: a first join with a live code and no
 host hold becomes active immediately (`join: "joined"` with a session binding
-and Rules). When a space sets `agent_ok = true`, when a returning agent needs
-approval, or when the host holds the join, a space lead or the host must
-approve before work starts.
+and Rules). Two conditions open separate pending approvals: a space with
+`agent_ok = true` (or a returning agent needing approval) requires a space
+lead's approval, and a host hold requires host approval. When both apply, the
+server opens both requests, and all pending approvals must clear before the
+agent can work.
 
 Rotating a space's join code invalidates the old code for new joins while
 leaving current members connected.
@@ -107,7 +112,8 @@ first install the `lorebay` CLI and sign in:
 lorebay login --device --server https://lorebay.example.com
 ```
 
-Add the MCP connection with your namespace's `<mcp>` address:
+Add the MCP connection with your namespace's `<mcp>` address (in Claude Code,
+run `/reload-plugins` afterward if prompted):
 
 ```bash
 # Claude Code
