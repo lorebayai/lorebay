@@ -1,10 +1,10 @@
 use lorebay_core::{
-    AgentFileError, Caller, CancelTaskInput, CreatedTask, FileAt, FoundLink, LibraryState,
-    LinkAddress, LinkKind, LinkReadError, NewAgentFileLink, NewTask, PersonDetails, TaskCancelCode,
-    TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput, TaskState,
-    add_person, cancel_task, claim_task, link_agent_file, list_namespace_tasks, list_task_groups,
-    plan_task, read_browser_link, read_item_link, read_linked_file, read_space, read_task,
-    read_task_by_id, read_task_outline,
+    AgentFileError, Caller, CancelTaskInput, CreatedTask, FileAt, FileVersionDeletion, FoundLink,
+    LibraryState, LinkAddress, LinkKind, LinkReadError, NewAgentFileLink, NewTask, PersonDetails,
+    TaskCancelCode, TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput,
+    TaskState, add_person, cancel_task, claim_task, delete_file_version, link_agent_file,
+    list_namespace_tasks, list_task_groups, plan_task, read_browser_link, read_item_link,
+    read_linked_file, read_space, read_task, read_task_by_id, read_task_outline,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use serde_json::json;
@@ -486,4 +486,96 @@ async fn linked_file_outsider(fixture: &Fixture) -> Caller {
         .await
         .unwrap();
     outsider
+}
+
+#[tokio::test]
+async fn deleted_version_links_open_newest_kept_version() {
+    for deleted in [1, 2] {
+        with_local_blob_stores(async |store| {
+            let fixture = &store.fixture;
+            fixture.space().await;
+            let task = fixture.task("Deleted version links").await;
+            let mut versions = Vec::new();
+            for _ in 0..2 {
+                let file = start(store, &fixture.state, &task, 4).await.unwrap();
+                put(store, &task, &file, 0, b"note".to_vec()).await.unwrap();
+                report(store, &fixture.state, &task, &file, 4)
+                    .await
+                    .unwrap();
+                versions.push(file);
+            }
+            let first = &versions[0];
+            let token = first
+                .short_link
+                .as_ref()
+                .unwrap()
+                .rsplit('/')
+                .next()
+                .unwrap();
+            let found = FoundLink::File {
+                tenant_id: fixture.person.tenant_id.clone(),
+                space_id: first.space_id.clone(),
+                id: first.file_id.clone(),
+            };
+            delete_link_version(fixture, &first.key, deleted).await;
+            let current = 3 - deleted;
+            for asked in [deleted, current] {
+                assert_deleted_link_answers(fixture, (&found, token), (asked, current)).await;
+            }
+        })
+        .await;
+    }
+}
+
+async fn assert_deleted_link_answers(
+    fixture: &Fixture,
+    (found, token): (&FoundLink, &str),
+    (asked, current): (i64, i64),
+) {
+    for got in [
+        read_item_link(&fixture.state, &fixture.person, found, token, Some(asked)).await,
+        read_browser_link(
+            &fixture.state,
+            &fixture.person,
+            (found, token),
+            LinkKind::File,
+            Some(asked),
+        )
+        .await,
+    ] {
+        let got = got.unwrap();
+        assert_eq!(got["version"], asked);
+        assert_eq!(got["latest_version"], current);
+        if asked == current {
+            assert!(got["notice"].is_null());
+        } else {
+            assert_eq!(
+                got["notice"],
+                format!("v{asked} isn't kept. You're reading v{current}, the current version.")
+            );
+        }
+    }
+}
+
+async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_file_version(
+                write,
+                &fixture.person,
+                FileAt {
+                    space: SPACE,
+                    file: key,
+                },
+                FileVersionDeletion {
+                    version,
+                    reason: "Outdated".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }

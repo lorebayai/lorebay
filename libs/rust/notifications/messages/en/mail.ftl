@@ -483,6 +483,13 @@ notifications-answer-subject-target-words = { $kind ->
 notifications-answer-context = This request is in { $place }.
 notifications-answer-context-target = This request is on { $title } in { $place }.
 notifications-answer-context-keyed = This request is on { $key } { $title } in { $place }.
+notifications-answer-not-sent = Your answer to { $request } wasn't sent: { $reason ->
+        [withdrawn] the request was withdrawn
+        [task_ended] its task was canceled or deleted
+        [space_archived] the space was archived
+        [removed] you were removed from the space
+       *[no_longer_allowed] you can no longer answer in the space
+    }.
 
 # Requests waiting on the reader, gathered in one mail or counted on one.
 notifications-batched-subject = More from { $agent } are waiting

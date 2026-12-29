@@ -136,14 +136,6 @@ impl<C: ConnectionTrait> CommentRepository<'_, C> {
             .ok_or_else(|| DbErr::RecordNotFound("Comment".to_owned()))
     }
 
-    pub async fn delete_record(&self, key: CommentRecordKey) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(scoped(key))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
     pub async fn delete_outer(&self, tenant_id: Uuid, outer_id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
