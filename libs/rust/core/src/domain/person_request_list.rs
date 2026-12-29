@@ -4,7 +4,7 @@ use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -500,6 +500,36 @@ impl Serialize for ProposalEditState {
     }
 }
 
+/// Who erased a proposal's words and when; a restored backup may not retain that person.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeProposalErasure {
+    pub line: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<PersonRequestPerson>,
+    pub at: ApiTime,
+}
+
+impl KnowledgeProposalErasure {
+    /// A read's replacement for the erased words, including after a backup restore.
+    pub fn words(&self) -> Message {
+        let date = self.at.0.format("%b %-d").to_string();
+        match &self.by {
+            Some(by) => message!(
+                messages,
+                "knowledge-proposal-erased",
+                person = MessageValue::Text(by.name.clone()),
+                date = MessageValue::Text(date)
+            ),
+            None => message!(
+                messages,
+                "knowledge-proposal-erased-unknown",
+                date = MessageValue::Text(date)
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[expect(
@@ -507,6 +537,9 @@ impl Serialize for ProposalEditState {
     reason = "each flag is an independent field of the answer"
 )]
 pub struct KnowledgeProposal {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased: Option<KnowledgeProposalErasure>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back_by: Option<String>,
@@ -1607,7 +1640,12 @@ fn projection_people(
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
     }
     for (child, _) in children {
-        people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
+        people.extend([
+            Some(child.requested_by),
+            child.revised_by,
+            child.decided_by,
+            child.erased_by,
+        ]);
     }
     for assignment in assignments {
         people.extend([assignment.from_person_id, assignment.to_person_id]);
@@ -2754,9 +2792,14 @@ impl RequestProjection<'_> {
                     && v.kind == "content"
             })
             .max_by_key(|v| v.version);
-        let hash = super::knowledge_hash::proposal_hash(child, entry, base_version)?;
-        let proposed_title =
-            super::knowledge_hash::resolved_proposal_title(child, entry, base_version);
+        let (hash, proposed_title) = if child.erased_at.is_some() {
+            (String::new(), String::new())
+        } else {
+            (
+                super::knowledge_hash::proposal_hash(child, entry, base_version)?,
+                super::knowledge_hash::resolved_proposal_title(child, entry, base_version),
+            )
+        };
         let reason = child
             .decline_reason
             .as_deref()
@@ -2799,6 +2842,20 @@ impl RequestProjection<'_> {
         person_name(self.names, relay.voided_by?).ok()
     }
 
+    fn erased_proposal(&self, child: &proposal::Model) -> Option<KnowledgeProposalErasure> {
+        child.erased_at.map(|at| {
+            let erased = KnowledgeProposalErasure {
+                line: String::new(),
+                by: child.erased_by.and_then(|id| self.marked_person(id).ok()),
+                at: ApiTime(at.to_utc()),
+            };
+            KnowledgeProposalErasure {
+                line: erased.words().english(),
+                ..erased
+            }
+        })
+    }
+
     /// The name and former flag of whoever decided a proposal.
     fn proposal_decider(
         &self,
@@ -2838,6 +2895,7 @@ impl RequestProjection<'_> {
         let (decided_by, decided_by_former) = self.proposal_decider(child, row)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
+            erased: self.erased_proposal(child),
             taken_back_by: self.proposal_taken_back_by(child),
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
@@ -2896,6 +2954,9 @@ impl RequestProjection<'_> {
         hash: &str,
         reverses: Option<Uuid>,
     ) -> Vec<RequestDecision> {
+        if child.erased_at.is_some() {
+            return Vec::new();
+        }
         let Some(caller) = self.caller else {
             return Vec::new();
         };

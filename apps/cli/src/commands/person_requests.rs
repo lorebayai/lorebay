@@ -1071,6 +1071,9 @@ fn ask_text(request: &Value) -> String {
     let words = &request["words"];
     let proposals = listed_proposals(request)
         .map(|proposal| {
+            if proposal["erased"].is_object() {
+                return erased_proposal(proposal);
+            }
             format!(
                 "{} {}",
                 display_value(&proposal["action"]),
@@ -2078,6 +2081,9 @@ fn utc_clock(timestamp: &str) -> Option<String> {
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
+    if proposal["erased"].is_object() {
+        return erased_proposal_fields(proposal);
+    }
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -2130,4 +2136,27 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     })
     .flatten()
     .collect()
+}
+
+fn erased_proposal(proposal: &Value) -> String {
+    output::safe(proposal["erased"]["line"].as_str().unwrap_or_default())
+}
+
+fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
+    let mut fields = vec![
+        Field::SingleLine("Proposal", display_value(&proposal["id"])),
+        Field::SingleLine("Change", erased_proposal(proposal)),
+    ];
+    fields.extend(
+        [
+            ("Action", "action"),
+            ("Status", "status"),
+            ("Submitting agent", "requester_agent_name"),
+            ("Decided by", "decided_by"),
+            ("Decided at", "decided_at"),
+            ("Decline reason", "reject_reason"),
+        ]
+        .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
+    );
+    fields
 }
