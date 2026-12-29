@@ -724,3 +724,40 @@ async fn profile_request(server: &Server, person: &Value, method: Method, body: 
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
 }
+
+#[tokio::test]
+async fn admin_rename_refuses_name_over_limit() {
+    let server = Server::configured(|config| {
+        config["server_admins"] = json!([{"name": "Alice", "username": "alice"}])
+    })
+    .await;
+    let admin = server.tokens().await;
+    let people = list_page(
+        &server,
+        &admin,
+        &namespace_path("/people"),
+        &[("find", "alice")],
+    )
+    .await;
+    let person_id = people["items"][0]["id"].as_str().unwrap();
+    let problem = assert_problem(
+        request(
+            &server,
+            &admin,
+            Method::PATCH,
+            &namespace_path(&format!("/people/{person_id}")),
+            json!({"name": "n".repeat(101)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("101") && detail.contains("100"),
+        "{problem}"
+    );
+    server.stop().await;
+}

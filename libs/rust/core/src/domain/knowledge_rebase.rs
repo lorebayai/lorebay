@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_messages::{Value as MessageValue, message};
+use lorebay_types::TEXT_CEILING;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::{Value, json};
@@ -12,7 +13,6 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::knowledge::{check_version, readable_entries};
 use super::knowledge_files::removes_only_published_files;
-use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
@@ -540,11 +540,12 @@ pub(super) async fn check_edit_version(
             merge_body_passages(&base, &current, draft, merge_words)
         }
         Some(ref draft) => Some(draft.clone()),
-        None => Some(current),
+        None => Some(current.clone()),
     };
-    let Some(merged) =
-        merged.filter(|text| text.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)
-    else {
+    let Some(merged) = merged.filter(|text| {
+        text == &current
+            || text.chars().count() <= write.state().settings().core.texts.knowledge_entry
+    }) else {
         return Err(error);
     };
     let mut cleaned = merged.clone();
@@ -708,13 +709,14 @@ pub(super) fn rebased(
     if after.content != before.content
         && let Some(body) = &proposal.new_content
     {
+        let ceiling = usize::try_from(TEXT_CEILING).unwrap_or(usize::MAX);
         let merged = merge_body_passages(
             before.content.as_deref().unwrap_or_default(),
             after.content.as_deref().unwrap_or_default(),
             body,
             merge_words,
         )
-        .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
+        .filter(|merged| merged.chars().count() <= ceiling)?;
         proposal.new_content = Some(merged);
     }
     proposal.base_version = after.version;

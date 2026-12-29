@@ -1,15 +1,11 @@
 use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
-use lorebay_types::{Reference, is_id_shaped};
+use lorebay_types::{INDEXED_LINE_CEILING, Reference, is_id_shaped};
 use thiserror::Error;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
-use crate::messages;
-
-pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
-pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 120;
-pub const KNOWLEDGE_CONTENT_MAX_CHARACTERS: usize = 50_000;
+use crate::{check_changed, messages};
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KnowledgeInputError {
@@ -334,7 +330,9 @@ impl ApprovalEdit {
 }
 
 pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("path", path, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if path.is_empty() {
+        return Err(KnowledgeInputError::Empty("path"));
+    }
     if path.split('/').any(|level| {
         level.is_empty()
             || matches!(level, "." | "..")
@@ -377,23 +375,17 @@ pub(crate) fn validate_rationale(value: &str) -> Result<String, KnowledgeInputEr
     Ok(value.to_owned())
 }
 
-fn validate_characters(
+pub(super) fn check_knowledge_length(
     field: &'static str,
     value: &str,
-    maximum: usize,
+    stored: Option<&str>,
+    limit: usize,
 ) -> Result<(), KnowledgeInputError> {
-    if value.is_empty() {
-        return Err(KnowledgeInputError::Empty(field));
-    }
-    let actual = value.chars().count();
-    if actual > maximum {
-        return Err(KnowledgeInputError::TooManyCharacters {
-            field,
-            actual,
-            limit: maximum,
-        });
-    }
-    Ok(())
+    check_changed(value, stored, limit).map_err(|over| KnowledgeInputError::TooManyCharacters {
+        field,
+        actual: over.actual,
+        limit: over.limit,
+    })
 }
 
 fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInputError> {
@@ -401,12 +393,16 @@ fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInpu
 }
 
 fn validate_summary(summary: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("summary", summary, KNOWLEDGE_SUMMARY_MAX_CHARACTERS)?;
+    if summary.is_empty() {
+        return Err(KnowledgeInputError::Empty("summary"));
+    }
     reject_nul_byte("summary", summary)
 }
 
 fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("content", content, KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
+    if content.is_empty() {
+        return Err(KnowledgeInputError::Empty("content"));
+    }
     reject_nul_byte("content", content)
 }
 
@@ -429,7 +425,9 @@ impl From<Option<Option<String>>> for DisplayNameChange {
 }
 
 fn validate_display_name(name: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("name", name, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if name.is_empty() {
+        return Err(KnowledgeInputError::Empty("name"));
+    }
     if name.trim() != name || name.chars().any(char::is_control) {
         return Err(KnowledgeInputError::DisplayName);
     }
@@ -455,7 +453,7 @@ pub(super) fn derive_knowledge_title(path: &str, content: Option<&str>) -> Strin
         return fallback;
     };
     let caseless = CaseMapper::new();
-    if heading.chars().count() <= KNOWLEDGE_NAME_MAX_CHARACTERS
+    if heading.chars().count() <= INDEXED_LINE_CEILING as usize
         && caseless.fold_string(heading) == caseless.fold_string(&fallback)
     {
         heading.to_owned()

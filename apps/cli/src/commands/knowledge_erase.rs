@@ -3,13 +3,14 @@ use std::io::{self, IsTerminal, Write};
 use reqwest::Method;
 use serde_json::{Value, json};
 
+use crate::addressing::Space;
 use crate::args::OutputMode;
 use crate::constants::{
     CLI_CANCELLED, KNOWLEDGE_CONFIRM_MISMATCH, KNOWLEDGE_GROUP, VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::Outcome;
 
 pub(super) async fn erase(
@@ -20,8 +21,12 @@ pub(super) async fn erase(
 ) -> Result<Outcome> {
     let (space, entry, _) =
         super::knowledge::entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
-    let path = space.knowledge_path(&entry, Some("history"))?;
     let http = Http::new()?;
+    let (space, entry) = match store.agent {
+        Some(_) => (space, entry),
+        None => pinned(&http, &space, &entry).await?,
+    };
+    let path = space.knowledge_path(&entry, Some("history"))?;
     let name = if store.agent.is_some() {
         match name {
             Some(name) => name,
@@ -56,6 +61,14 @@ pub(super) async fn erase(
         )
         .await?;
     Ok(Outcome::completion_with_body(body, "Knowledge erased."))
+}
+
+// Another person can reuse the path while the prompt is open, so preview and erase name IDs.
+async fn pinned(http: &Http, space: &Space, entry: &str) -> Result<(Space, String)> {
+    let current = super::knowledge::read(space, entry, None).await?.body;
+    let space_id = required_text(&current["space"], "id")?;
+    let space = super::knowledge_health::space_by_ids(http, space, space_id).await?;
+    Ok((space, required_text(&current, "id")?.to_owned()))
 }
 
 async fn read_preview(http: &Http, session: &Session, path: &str) -> Result<Value> {
