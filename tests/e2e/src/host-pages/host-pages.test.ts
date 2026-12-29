@@ -604,6 +604,8 @@ prefixTest.describe("mounted web base", () => {
         "aria-current",
         "page",
       );
+      await expect(shell.settingsItem("Calendars")).toBeHidden();
+      await expect(shell.settingsItem("Export")).toBeHidden();
     },
   );
 });

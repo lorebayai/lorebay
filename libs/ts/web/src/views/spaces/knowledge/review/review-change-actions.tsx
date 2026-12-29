@@ -228,6 +228,8 @@ export function ReviewChangeActions({
     );
   }
 
+  if (change.erasure) return null;
+
   const rule = ruleIds.has(id);
   const viewed = isViewed(id);
   const mustView = revised && !viewed;

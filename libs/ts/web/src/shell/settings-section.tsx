@@ -45,6 +45,7 @@ export type SettingsSectionProps = Pick<
   SettingsFrameProps,
   | "title"
   | "width"
+  | "count"
   | "description"
   | "hideHeading"
   | "unavailable"

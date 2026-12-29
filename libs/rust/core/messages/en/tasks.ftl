@@ -248,9 +248,15 @@ work-end-stopped = stopped by { $name }
 work-end-task-canceled = not needed: { $task } was canceled
 work-end-wont-do = { $agent } won't do this
 
+core-feed-former-member = { $name } · former member
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }
+export-task-decision = - Decision: { $choice }
+export-task-decision-alternatives = Alternatives ruled out: { $text }
+export-task-decision-dead-ends = Dead ends: { $text }
+export-task-decision-reason = Reason: { $text }
 export-task-deliverable = - Deliverable: { $name } ({ $path })
 export-task-deliverable-link = - Deliverable link: { $name } ({ $url })
 export-task-deliverable-missing = - Deliverable: { $name } (not in archive)

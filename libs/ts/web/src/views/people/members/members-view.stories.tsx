@@ -501,9 +501,11 @@ export const RoleResumedChangedPreview: Story = {
     await userEvent.click(
       inside.getByRole("button", { name: "See what changes" }),
     );
-    await expect(
-      inside.getByText(/^1 goal and 2 requests in 1 private space/u),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        inside.getByText(/^1 goal and 2 requests in 1 private space/u),
+      ).toBeVisible(),
+    );
     if (args.phone) {
       await userEvent.click(inside.getByRole("button", { name: "Back" }));
     }
@@ -600,9 +602,11 @@ export const GiveRoleCappingSpaceRoles: Story = {
     await context.userEvent.click(
       details.getByRole("button", { name: "See what changes" }),
     );
-    await expect(
-      details.getByText("Admin", { selector: "bdi" }).closest("li"),
-    ).toHaveTextContent("Crew launch · Admin → Viewer");
+    await waitFor(() =>
+      expect(
+        details.getByText("Admin", { selector: "bdi" }).closest("li"),
+      ).toHaveTextContent("Crew launch · Admin → Viewer"),
+    );
     await expect(
       details.getByText("G-3", { selector: "bdi" }).parentElement,
     ).toHaveTextContent("G-3 · passes to Crew launch’s Owner");
@@ -704,9 +708,11 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
     await context.userEvent.click(
       details.getByRole("button", { name: "See what changes" }),
     );
-    await expect(
-      details.getByText(/^1 goal and 2 requests in 1 private space/u),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        details.getByText(/^1 goal and 2 requests in 1 private space/u),
+      ).toBeVisible(),
+    );
     await expect(
       details.getByText("They leave the Weekly digest list."),
     ).toBeVisible();

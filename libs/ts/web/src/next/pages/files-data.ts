@@ -1,13 +1,10 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { Formats } from "@lorebay/ui/format";
 import { notFound } from "next/navigation";
-import type { z } from "zod";
 
 import type {
-  FileGroup,
   LatestResultAnswer,
   LinkAudience,
-  listSpaceFiles,
   SpaceFileSummary,
 } from "../../api/files";
 import { matchRoute } from "../../routes";
@@ -21,12 +18,15 @@ import {
 const actorTones = ["tint-1", "tint-2", "tint-3"] as const;
 
 export type FilesSearch = Record<string, string | string[] | undefined>;
-export type FilesAnswer = z.output<typeof listSpaceFiles.answer>;
 
 export interface FilesQuery {
-  readonly all: boolean;
+  readonly legacyView?: boolean;
+  readonly explicitQ?: boolean;
+  readonly q?: string;
+  readonly sort?: "best" | "newest";
   readonly task?: string;
   readonly name?: string;
+  readonly cursor?: string;
 }
 
 function singleSearchParam(
@@ -38,27 +38,39 @@ function singleSearchParam(
 
 export function parseFilesQuery(search: FilesSearch): FilesQuery {
   const view = singleSearchParam(search.view);
+  const rawQ = singleSearchParam(search.q);
+  const rawSort = singleSearchParam(search.sort);
   const rawTask = singleSearchParam(search.task);
   const rawName = singleSearchParam(search.name);
+  const rawCursor = singleSearchParam(search.cursor);
   if (view !== undefined && view !== "all") notFound();
-  const task = rawTask ? rawTask : undefined;
-  const name = rawName ? rawName : undefined;
+  const trimmedQ = rawQ?.trim();
   return {
-    all: view === "all" || task !== undefined || name !== undefined,
-    task,
-    name,
+    legacyView: view === "all",
+    explicitQ: rawQ !== undefined,
+    q: trimmedQ ? trimmedQ : undefined,
+    sort:
+      rawSort === "newest" ? "newest" : rawSort === "best" ? "best" : undefined,
+    task: rawTask ? rawTask : undefined,
+    name: rawName ? rawName : undefined,
+    cursor: rawCursor ? rawCursor : undefined,
   };
 }
 
 export function filesSearchParams(query: {
-  all?: boolean;
+  q?: string;
+  sort?: "best" | "newest";
   task?: string;
   name?: string;
+  cursor?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
-  if (query.all) params.set("view", "all");
+  const trimmedQ = query.q?.trim();
+  if (trimmedQ) params.set("q", trimmedQ);
+  if (trimmedQ && query.sort === "newest") params.set("sort", "newest");
   if (query.task) params.set("task", query.task);
   if (query.name) params.set("name", query.name);
+  if (query.cursor) params.set("cursor", query.cursor);
   return params;
 }
 
@@ -200,36 +212,6 @@ export function resultState({
 }
 
 const probeOrigin = "https://lorebay.example.com";
-
-export function countFileItems(
-  t: Translate,
-  items: readonly { readonly link?: unknown }[],
-): string {
-  let files = 0;
-  let links = 0;
-  for (const item of items) {
-    if (item.link) links += 1;
-    else files += 1;
-  }
-  const parts: string[] = [];
-  if (files > 0) {
-    parts.push(t("web.files.filesData.fileCount", { count: files }));
-  }
-  if (links > 0) {
-    parts.push(t("web.files.filesData.linkCount", { count: links }));
-  }
-  return parts.join(" · ");
-}
-
-export function countFilesSummary(
-  t: Translate,
-  groups: readonly FileGroup[],
-): string {
-  return countFileItems(
-    t,
-    groups.flatMap((group) => group.files),
-  );
-}
 
 export function spaceFileRoleLabel(
   t: Translate,

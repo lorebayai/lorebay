@@ -4,10 +4,12 @@ Storybook draws these frames under **Account / Accounts / Setup link**.
 
 ## Offer
 
-The standalone frame shows the organization mark and asks whether to join.
-The role, signed-in address when available, and exact expiration appear below.
-Accept joins at the role shown. An original link for the person's verified
-address accepts by ID. An unaddressed link or confirm link accepts with its code.
+The standalone cardless 412 px frame shows the organization mark and names the
+organization in the heading. The role, signed-in address when available, and
+exact expiration appear below. Ended and unavailable states center the 184 px
+seal, title, sentence and Sign in action. Accept joins at the role shown. An
+original link for the person's verified address accepts by ID. An unaddressed
+link or confirm link accepts with its code.
 
 ## Offer on a phone
 

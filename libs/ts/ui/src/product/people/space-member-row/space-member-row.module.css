@@ -83,6 +83,11 @@ span.button {
   color: var(--color-on-surface-muted);
 }
 
+.row[data-former] .mark {
+  --avatar-background-color: var(--color-surface-sunken);
+  --avatar-text-color: var(--color-on-surface-muted);
+}
+
 .button:focus-visible {
   outline-offset: calc(-1 * var(--space-focus-ring));
 }

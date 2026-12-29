@@ -470,6 +470,8 @@ export function SetupLinkView(props: SetupLinkViewProps) {
     case "personal_namespace":
       return (
         <AccountFocused
+          align="center"
+          trust={<Seal pose="not-found" size="moment" />}
           title={t(refusalTitleKeys[props.state])}
           titleSize="section"
           actionLayout="stack"

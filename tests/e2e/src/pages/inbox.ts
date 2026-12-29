@@ -38,11 +38,16 @@ export class InboxPage {
     return this.page.getByLabel("Selected record");
   }
 
-  async open(namespace: string, view?: "waiting" | "all"): Promise<void> {
+  async open(
+    namespace: string,
+    view?: "waiting" | "all" | "relayed",
+    agent?: string,
+  ): Promise<void> {
     this.namespace = namespace;
     const address = at(this.web, "inbox");
     address.searchParams.set("namespace", namespace);
     if (view) address.searchParams.set("view", view);
+    if (agent) address.searchParams.set("agent", agent);
     for (let attempt = 0; ; attempt += 1) {
       try {
         await this.page.goto(address.href);

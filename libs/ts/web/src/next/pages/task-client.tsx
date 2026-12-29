@@ -284,6 +284,21 @@ export function TaskClient({
   const completed = selectedRow !== undefined || task.state === "done";
   const fileVersion = version > 0 ? version : undefined;
   const fileData = useTaskFiles(source, fileVersion, task);
+  const manifestFailed = completed && fileData === null;
+  const failedDocuments = useMemo(
+    () =>
+      manifestFailed
+        ? [
+            {
+              id: `manifest:${String(fileVersion ?? 0)}`,
+              key: task.key,
+              name: task.title,
+              version: fileVersion ?? 0,
+            },
+          ]
+        : (fileData?.failedFiles ?? []),
+    [manifestFailed, fileVersion, task.key, task.title, fileData?.failedFiles],
+  );
   const shownResult = result && {
     ...result,
     deliverables: fileData?.result?.deliverables ?? [],
@@ -518,6 +533,8 @@ export function TaskClient({
     downloadUrl,
     placedNotes: read?.placed,
     documents: read?.documents,
+    hiddenRuns: fileData?.hiddenRuns,
+    unavailableHidden: fileData?.unavailableHidden,
   });
   const visibleFileIds = new Set(projected.files.map(({ id }) => id));
   const retireUploads = uploads.retire;
@@ -561,15 +578,19 @@ export function TaskClient({
       onVerdictApplied: (applied) => {
         setSavedVerdict(applied);
       },
-      onVersionChanged: (fromVersion) => {
-        if (fromVersion > 0) pinVersion(fromVersion);
+      onVersionChanged: (fromVersion, direct) => {
+        if (direct) selectLatest();
+        else if (fromVersion > 0) pinVersion(fromVersion);
       },
       onRefresh: refresh,
     },
   );
   const versionConflict = verdicts.conflict;
   const staleVersion =
-    versionConflict?.kind === "version_changed" ? versionConflict : undefined;
+    versionConflict?.kind === "version_changed" &&
+    versionConflict.fromVersion === version
+      ? versionConflict
+      : undefined;
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion
@@ -814,16 +835,18 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
-        initialDetails={
-          detailsDecision?.earlier && detailsDecision.id === notMeTarget?.id
-        }
+        initialDetails={Boolean(
+          detailsDecision &&
+          detailsDecision.id === notMeTarget?.id &&
+          (detailsDecision.earlier || phone),
+        )}
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
         quietPrompt={sponsorQuestion.prompt(task, shortLink)}
-        quietSponsor={sponsorQuestion.action(task)}
+        quietSponsor={sponsorQuestion.action(task, phone ? "primary" : "ghost")}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{
@@ -895,6 +918,7 @@ export function TaskClient({
         onRetry={refresh}
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
+        failedDocuments={failedDocuments}
         reviewers={[]}
         documents={read?.documents ?? []}
         reading={read?.reading}
@@ -941,6 +965,23 @@ export function TaskClient({
                     req.status === "pending" &&
                     req.decisions.some(
                       ({ operation }) => operation === "answer_request",
+                    )
+                    ? [req.id]
+                    : [];
+                },
+              )
+            : []
+        }
+        openDeclineIds={
+          canAct
+            ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
+                ({ id }) => {
+                  const req = waitingRequests?.[id];
+                  if (!req) return [id];
+                  return req.kind === "approval" &&
+                    req.status === "pending" &&
+                    req.decisions.some(
+                      ({ operation }) => operation === "decline_request",
                     )
                     ? [req.id]
                     : [];

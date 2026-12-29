@@ -6,15 +6,30 @@ import {
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
 import { useFormats, type Formats } from "@lorebay/ui/format";
+import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
+import { FrameWebBase } from "../../../shell/app-frame";
 import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
 } from "../../../shell/confirm-dialog-presence";
+import {
+  followRouteLink,
+  isPlainLinkClick,
+  relayedDecisionsHref,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import styles from "./disconnect-dialog.module.css";
 
 type Work = {
@@ -30,6 +45,8 @@ type Work = {
 type DisconnectScope = {
   namespaceId: string;
   namespace: string;
+  showRelayedLink?: boolean;
+  relayedAgentId?: string;
   work?: Work;
 };
 
@@ -200,10 +217,12 @@ export function DisconnectDialog({
   selection,
   phone,
   offline,
+  navigation,
 }: {
   selection?: DisconnectSelection;
   phone: boolean;
   offline: boolean;
+  navigation?: RouteNavigation;
 }) {
   return (
     <ConfirmDialogPresence
@@ -217,6 +236,7 @@ export function DisconnectDialog({
           {...presence}
           phone={phone}
           offline={offline}
+          navigation={navigation}
         />
       )}
     </ConfirmDialogPresence>
@@ -227,14 +247,17 @@ function DisconnectConfirmation({
   selection,
   phone,
   offline,
+  navigation,
   ...presence
 }: ConfirmationPresence & {
   selection: DisconnectSelection;
   phone: boolean;
   offline: boolean;
+  navigation?: RouteNavigation;
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const base = useContext(FrameWebBase);
   const { subject, onClose, onConfirm } = selection;
   const open = presence.open;
   const [dialog, setDialog] = useState<{
@@ -316,6 +339,34 @@ function DisconnectConfirmation({
       : isAll
         ? t("web.agentPages.disconnect.confirmAll")
         : t("web.agentPages.disconnect.confirmAgent", { name: isolatedName });
+  const relayedHref =
+    subject.showRelayedLink && navigation
+      ? relayedDecisionsHref(base, navigation, subject.relayedAgentId)
+      : undefined;
+  const relayedAgentName =
+    subject.kind === "agent" || subject.kind === "space"
+      ? subject.name
+      : subject.kind === "sign-in" && subject.agents.length === 1
+        ? subject.agents[0]?.name
+        : undefined;
+  const relayedLink = relayedHref ? (
+    <p>
+      <Link
+        href={relayedHref}
+        onClick={(event) => {
+          if (isPlainLinkClick(event)) onClose();
+          followRouteLink(event, relayedHref, navigation?.onNavigate);
+        }}
+      >
+        {relayedAgentName
+          ? t.rich("web.agentPages.disconnect.seeRecordedByAgent", {
+              name: relayedAgentName,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.agentPages.disconnect.seeRecordedByAgents")}
+      </Link>
+    </p>
+  ) : null;
 
   return (
     <ConfirmDialog
@@ -414,6 +465,14 @@ function DisconnectConfirmation({
                 }),
               },
               ...workSummary(t, format, subject.work),
+              ...(relayedLink
+                ? [
+                    {
+                      heading: t("web.agentPages.disconnect.whatStays"),
+                      content: relayedLink,
+                    },
+                  ]
+                : []),
             ]
           : [
               {
@@ -482,6 +541,7 @@ function DisconnectConfirmation({
                               v: (chunks) => <bdi>{chunks}</bdi>,
                             })}
                     </p>
+                    {relayedLink}
                   </>
                 ),
               },

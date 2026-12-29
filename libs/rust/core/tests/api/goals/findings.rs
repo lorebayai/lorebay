@@ -196,6 +196,7 @@ async fn add_finding_sets_check_state_count_and_health() {
                 .await
                 .unwrap();
         }
+        super::health::assert_recipients(f, "AddFinding", &[uid(f.person.person_id())]).await;
     })
     .await;
 }
