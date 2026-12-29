@@ -561,7 +561,7 @@ async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
             words.contains("New owners in Team")
                 && words.contains("alice (@alice)")
                 && words.contains("Private space owners")
-                && words.contains("1 spaces; 1 yours"),
+                && words.contains("You become the owner of 1 private space"),
             "{words}"
         );
         assert!(

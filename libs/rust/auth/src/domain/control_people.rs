@@ -534,10 +534,28 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
     if let Some(private) = &preview.private_space_owners {
         values.push(value(
             "Private space owners",
-            format!("{} spaces; {} yours", private.spaces, private.yours),
+            private_owner_text(private.spaces, private.yours),
         ));
     }
     values
+}
+
+fn private_owner_text(spaces: u64, yours: u64) -> String {
+    let mut lines = Vec::new();
+    if yours > 0 {
+        let noun = if yours == 1 {
+            "private space"
+        } else {
+            "private spaces"
+        };
+        lines.push(format!("You become the owner of {yours} {noun}"));
+    }
+    match spaces.saturating_sub(yours) {
+        0 => {}
+        1 => lines.push("1 private space gets a new owner".to_owned()),
+        others => lines.push(format!("{others} private spaces get new owners")),
+    }
+    lines.join(" · ")
 }
 
 fn person_error(error: PersonError) -> PersonRequestError {
