@@ -1696,17 +1696,18 @@ function MembersScenario({
       formerAgents: person.formerAgents?.map(enrichAgent),
     }));
     if (state !== "over-20" || !baseRows.length) return baseRows;
-    const extras: RosterPerson[] = Array.from({ length: 22 }, (_, index) => {
-      const source = baseRows[index % baseRows.length] ?? baseRows[0];
-      if (!source) return null;
-      return {
+    const extras: RosterPerson[] = [];
+    for (let index = 0; index < 22; index++) {
+      const source = baseRows[index % baseRows.length];
+      if (!source) continue;
+      extras.push({
         ...source,
         id: `extra-${String(index + 1)}`,
         name: `${source.name} ${String(index + 2)}`,
         agents: [],
         formerAgents: undefined,
-      };
-    }).filter((row): row is RosterPerson => row !== null);
+      });
+    }
     return [...baseRows, ...extras];
   })();
   const storyWaiting: readonly WaitingMemberItem[] =

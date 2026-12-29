@@ -1242,7 +1242,6 @@ function Roster({
         ) : (
           <NoListMatches
             message={t("web.spaceManage.members.noMatch")}
-            clearLabel={t("web.spaceManage.members.clear")}
             onClear={() => {
               onAddress({ ...address, query: "", filters: {}, page: 0 });
               section.current?.querySelector("input")?.focus();
@@ -1303,7 +1302,6 @@ function Roster({
       ) : hasFilters ? (
         <NoListMatches
           message={t("web.spaceManage.members.noMatch")}
-          clearLabel={t("web.spaceManage.members.clear")}
           onClear={() => {
             onAddress({ ...address, query: "", filters: {}, page: 0 });
             section.current?.querySelector("input")?.focus();
