@@ -199,7 +199,7 @@ pub(in crate::domain) fn format_outcome_line_capped(
     Marked::from(format!("- {key} {status} by {decider} · ")).then(time)
 }
 
-fn cap_one_line(text: &str, max: usize) -> String {
+pub(in crate::domain) fn cap_one_line(text: &str, max: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&line, max)
 }

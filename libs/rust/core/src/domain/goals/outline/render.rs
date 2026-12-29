@@ -14,8 +14,9 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{
-    AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line_capped,
-    format_outcome_line_capped, format_waiting_request_whole, truncate_chars,
+    AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, cap_one_line,
+    format_asked_request_line_capped, format_outcome_line_capped, format_waiting_request_whole,
+    truncate_chars,
 };
 use crate::domain::person_request_list::RequestWords;
 use crate::{TaskState, TaskVerdict};
@@ -59,7 +60,9 @@ fn health_words(text: &str, data: &Loaded, cuts: &Cuts) -> String {
             .requests
             .iter()
             .filter_map(|r| match r.details.words.as_ref() {
-                Some(RequestWords::BlockedGoal { needs }) => Some((needs.as_str(), usize::MAX)),
+                Some(RequestWords::BlockedGoal { needs }) => {
+                    Some((needs.as_str(), BOUNDED_TITLE_CHARS))
+                }
                 _ => None,
             }),
     );
@@ -283,7 +286,7 @@ pub(super) fn object(
     let request_cap = compact_requests.then_some(BOUNDED_TITLE_CHARS);
     match content {
         Content::Round(r) => round_excerpt(r, round_cap),
-        Content::Event(e) => event_line(e),
+        Content::Event(e) => event_line(e, request_cap),
         Content::Finding(f) => finding_line(data, f),
         Content::Request(r) => format_asked_request_line_capped(r, forms, request_cap),
         Content::Outcome(r) => format_outcome_line_capped(r, forms, request_cap),
@@ -328,14 +331,30 @@ pub(super) fn object(
     }
 }
 
-fn event_line(e: &GoalChapterEvent) -> Marked {
+fn event_line(e: &GoalChapterEvent, max_request_words: Option<usize>) -> Marked {
     let date = format_month_day(e.at.0.fixed_offset());
-    if matches!(e.kind.as_str(), "request" | "outcome") && !e.by.is_empty() {
-        format!("{} · {} · {date}", e.words, cap(&e.by, 100))
+    if matches!(e.kind.as_str(), "request" | "outcome") {
+        let words = max_request_words
+            .map_or_else(|| e.words.clone(), |max| cap_event_request_words(e, max));
+        if e.by.is_empty() {
+            format!("{words} · {date}")
+        } else {
+            format!("{words} · {} · {date}", cap(&e.by, 100))
+        }
     } else {
         format!("{} · {date}", e.words)
     }
     .into()
+}
+
+fn cap_event_request_words(e: &GoalChapterEvent, max: usize) -> String {
+    const WAITING_SUFFIX: &str = " · still waiting when the chapter closed";
+    if e.kind == "request"
+        && let Some(body) = e.words.strip_suffix(WAITING_SUFFIX)
+    {
+        return format!("{}{WAITING_SUFFIX}", cap_one_line(body, max));
+    }
+    cap_one_line(&e.words, max)
 }
 
 fn finding_line(data: &Loaded, f: &GoalFinding) -> Marked {
@@ -535,7 +554,10 @@ fn section(content: &Content) -> u8 {
 fn cap_round_line(text: &str, number: i64) -> (String, bool) {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() > 200 {
-        (format!("{} · ask for round {number}", cap(&line, 200)), true)
+        (
+            format!("{} · ask for round {number}", cap(&line, 200)),
+            true,
+        )
     } else {
         (line, false)
     }
@@ -850,7 +872,12 @@ fn chapter_group(
                 Content::Round(r) => round_excerpt_cap(ch, r, oldest_full, query),
                 _ => None,
             };
-            group.push(object(data, content, forms, (excerpt, query.chapter.is_none())));
+            group.push(object(
+                data,
+                content,
+                forms,
+                (excerpt, query.chapter.is_none()),
+            ));
             if let Content::Round(r) = content
                 && excerpt == Some(0)
             {

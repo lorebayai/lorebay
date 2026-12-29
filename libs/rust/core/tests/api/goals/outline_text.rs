@@ -1,8 +1,9 @@
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, DecisionInput, GoalError, GoalHealthValue, GoalOutlineTextInput as Input,
-    NewPlanItem, NewPlanRevision, NewRoundFound, ProposedGoalChange, RequestAnswer, answer_request,
-    ask_question, get_goal_bearings, propose_goal_change, read_goal_outline_text as outline,
+    AskQuestion, DecisionInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
+    GoalOutlineTextInput as Input, NewPlanItem, NewPlanRevision, NewRoundFound, ProposedGoalChange,
+    RequestAnswer, answer_goal, answer_request, ask_question, block_goal, get_goal_bearings,
+    propose_goal_change, read_goal_outline_text as outline,
 };
 use serde_json::json;
 
@@ -321,27 +322,31 @@ async fn long_check_wordings_keep_rounds_in_whole_outline() {
     .await;
 }
 
+async fn seed_rounds(t: &super::findings::Team, decisions: usize) {
+    for n in 1..=6 {
+        let headline = if n == 1 {
+            "Launch round".into()
+        } else {
+            format!("Progress round {n}")
+        };
+        let mut round = round_input(&headline);
+        round.decisions = (1..=decisions)
+            .map(|d| {
+                DecisionInput::builder()
+                    .choice(format!("Step {d} {}", "detail ".repeat(24)))
+                    .build()
+            })
+            .collect();
+        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn waiting_goal_change_shows_rationale_and_difference() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
-        for n in 1..=6 {
-            let headline = if n == 1 {
-                "Launch round".into()
-            } else {
-                format!("Progress round {n}")
-            };
-            let mut round = round_input(&headline);
-            round.decisions = (1..=4)
-                .map(|d| {
-                    DecisionInput::builder()
-                        .choice(format!("Step {d} {}", "detail ".repeat(24)))
-                        .build()
-                })
-                .collect();
-            send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
-        }
+        seed_rounds(&t, 4).await;
         let reworded = "Reworded check ".repeat(120);
         let change: ProposedGoalChange = serde_json::from_value(json!({
             "version": 1,
@@ -377,6 +382,88 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
         .await
         .unwrap();
         assert!(ch.text.contains(&reworded), "{}", ch.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn long_goal_block_in_live_chapter_keeps_rounds_in_whole_outline() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        seed_rounds(&t, 2).await;
+        let needs = "Vendor access ".repeat(260);
+        let block = GoalBlock {
+            on: t.sam.person_id().into(),
+            needs: needs.clone(),
+        };
+        t.state
+            .run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await)
+            .await
+            .unwrap();
+        let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(whole.text.chars().count() <= 8_000);
+        assert!(whole.text.contains(&needs), "{}", whole.text);
+        assert!(whole.text.contains("Launch round"), "{}", whole.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn long_goal_block_in_closed_chapter_keeps_rounds_in_whole_outline() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        seed_rounds(&t, 2).await;
+        let answer = "Vault token ".repeat(300);
+        let resolved = GoalBlock {
+            on: t.dana.person_id().into(),
+            needs: "Short block".into(),
+        };
+        t.state
+            .run_write(async |w| block_goal(w, &t.quill, at("G-1"), resolved).await)
+            .await
+            .unwrap();
+        let reply = GoalAnswer {
+            request: None,
+            answer: answer.clone(),
+            quote: None,
+        };
+        t.state
+            .run_write(async |w| answer_goal(w, &t.dana, at("G-1"), reply).await)
+            .await
+            .unwrap();
+        let needs = "Vendor access ".repeat(260);
+        let waiting = GoalBlock {
+            on: t.sam.person_id().into(),
+            needs: needs.clone(),
+        };
+        t.state
+            .run_write(async |w| block_goal(w, &t.quill, at("G-1"), waiting).await)
+            .await
+            .unwrap();
+        send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(whole.text.contains("Launch round"), "{}", whole.text);
+        assert!(
+            whole.text.contains("still waiting when the chapter closed"),
+            "{}",
+            whole.text
+        );
+        assert!(whole.text.contains(&needs), "{}", whole.text);
+        assert!(!whole.text.contains(&answer), "{}", whole.text);
+        let selector = Input::builder().chapter(Some(Json(json!(1)))).build();
+        let ch = outline(&t.state, &t.ana, at("G-1"), selector.clone())
+            .await
+            .unwrap();
+        let ch_text = read_all_parts(&t, &t.ana, selector, &ch).await;
+        assert!(ch_text.contains(&needs) && ch_text.contains(&answer));
     })
     .await;
 }
