@@ -3,6 +3,7 @@ use std::path::Path;
 
 use chrono::DateTime;
 use clap::ArgMatches;
+use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -1108,7 +1109,7 @@ fn verifier_lines(body: &Value) -> Vec<String> {
             let mut agent = display_value(&verifier["agent"]["name"]);
             if let Some(vendor) = verifier["agent"]["vendor"]
                 .as_str()
-                .filter(|vendor| !vendor.is_empty())
+                .and_then(|vendor| tool_beside(&agent, vendor))
             {
                 agent = format!("{agent} ({vendor})");
             }
@@ -1338,6 +1339,10 @@ async fn set_goal_input(
     ];
     if matches!(creation, GoalCreation::Proposed(_)) {
         lines = goal_lines(&body);
+    } else {
+        let checks = body["terms"]["checks"].as_array().into_iter().flatten();
+        let targets = checks.filter(|check| check["target"].is_object());
+        lines.extend(targets.map(|check| check_line(check, false)));
     }
     Ok(Outcome::new(
         body,
@@ -1565,16 +1570,42 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .join("")
 }
 
-fn check_lines(terms: &Value) -> Vec<String> {
+fn check_line(check: &Value, proposed: bool) -> String {
+    let mut words = attributed_text(&check["wording"]);
+    let target = &check["target"];
+    if target.is_object() {
+        let unit = display_value(&target["unit"]);
+        let side = if target["direction"] == "at_most" {
+            "at most"
+        } else {
+            "at least"
+        };
+        let sentence = target_sentence(
+            &display_value(&target["name"]),
+            side,
+            target["target"].as_f64().unwrap_or_default(),
+            &unit,
+        );
+        // Lorebay's own sentence isn't an agent's inference; a proposal keeps its marks.
+        if !proposed && words == format!("[inferred: {sentence}]") {
+            words = sentence;
+        }
+        let baseline = target["baseline"].as_f64().unwrap_or_default();
+        words = format!("{words} · baseline {baseline} {unit}");
+    }
+    format!(
+        "{} · {words} · {} · wording version {}",
+        display_value(&check["key"]),
+        display_value(&check["state_line"]),
+        display_value(&check["wording_version"])
+    )
+}
+
+fn check_lines(body: &Value) -> Vec<String> {
+    let proposed = body["proposed"].is_object();
     let mut lines = Vec::new();
-    for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "{} · {} · {} · wording version {}",
-            display_value(&check["key"]),
-            attributed_text(&check["wording"]),
-            display_value(&check["state_line"]),
-            display_value(&check["wording_version"])
-        ));
+    for check in body["terms"]["checks"].as_array().into_iter().flatten() {
+        lines.push(check_line(check, proposed));
         for finding in check["findings"].as_array().into_iter().flatten() {
             let file = &finding["evidence"]["file"];
             if file.is_object() {
@@ -1607,9 +1638,12 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
-    lines.extend(check_lines(terms));
+    lines.extend(check_lines(body));
     lines.extend(gate_lines(body));
-    lines.push(health_line(&body["health"]));
+    // A proposed goal's health reason is the proposal's credit, which is printed above.
+    if body["proposed"]["words"].is_null() || body["health"]["health"] != "proposed" {
+        lines.push(health_line(&body["health"]));
+    }
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }

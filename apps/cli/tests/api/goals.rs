@@ -327,6 +327,7 @@ async fn goal_release_takes_an_agent_off_from_the_terminal() {
     let shown = goal_command(&server, &space, "show", &[]).await;
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(text.contains(" · verifying G-1 since "), "{text}");
+    assert!(!text.contains(") · verifying G-1 since "), "{text}");
     assert!(
         !text.contains(&format!(" for {} · verifying G-1 since ", server.username)),
         "{text}"
@@ -345,7 +346,13 @@ async fn goal_check_records_findings_from_the_terminal() {
     let target = ["--target", "Load time at most 120 ms from 180 ms"];
     let judgment = ["--check", "Reads right", "--decided-by", SECOND_USERNAME];
     let checks = [&target[..], &judgment[..], &["--check", "Legal agrees"]].concat();
-    assert_success(&set(&server, &space, &checks).await);
+    let recorded = set(&server, &space, &checks).await;
+    assert_success(&recorded);
+    let receipt = String::from_utf8_lossy(&recorded.stdout);
+    assert!(
+        receipt.contains("C-1 · Load time at most 120 ms · baseline 180 ms · "),
+        "{receipt}"
+    );
     let me = &server.username;
     for (check, flags, start) in [
         ("C-3", vec!["--pass"], format!("C-3 · {me} checked this · ")),
@@ -732,7 +739,9 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
     assert_eq!(goal["state"], "proposed");
     let shown = run_shell(&server, &env, &["goal", "show", "G-1"]).await;
     assert_success(&shown);
-    assert!(String::from_utf8_lossy(&shown.stdout).contains("inferred"));
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("inferred"));
+    assert_eq!(text.matches("Proposed by").count(), 1, "{text}");
     assert_json_error(
         &run_shell(&server, &env, &["goal", "pursue", "G-1", "--json"]).await,
         1,

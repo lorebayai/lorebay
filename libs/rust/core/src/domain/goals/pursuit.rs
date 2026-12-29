@@ -42,7 +42,7 @@ use crate::repository::{
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
     SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
-    WriteOperation, check_changed, messages, open_space,
+    WriteOperation, check_changed, messages, open_space, tool_beside,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -86,10 +86,9 @@ pub(super) struct Pursuit {
 impl GoalAgent {
     /// The agent's name with its vendor, such as `Quill (Codex)`.
     pub(in crate::domain) fn label(&self) -> String {
-        if self.vendor.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{} ({})", self.name, self.vendor)
+        match tool_beside(&self.name, &self.vendor) {
+            Some(vendor) => format!("{} ({vendor})", self.name),
+            None => self.name.clone(),
         }
     }
 }

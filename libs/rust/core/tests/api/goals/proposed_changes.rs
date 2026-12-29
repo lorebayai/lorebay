@@ -4,7 +4,7 @@ use lorebay_core::{
     NewFinding, NewGoalUpdate, PersonRequestStatus, PersonRequestTarget, ProposedGoalChange,
     SpaceRole, StepUpTarget, add_finding, add_goal_update, approve_goal, change_goal,
     create_step_up, decline_goal, deliver_ordinary_arrivals, get_goal, propose_goal_change,
-    read_person_request, set_goal, withdraw_person_request,
+    read_agent_waiting, read_person_request, set_goal, withdraw_person_request,
 };
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -87,7 +87,31 @@ async fn approved_change_becomes_next_terms_version() {
         assert_eq!(saved.terms.version, 2);
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.changes_waiting.is_none());
+        let approved = read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap();
+        assert!(approved.details.resolution.unwrap().drops_goal.is_none());
     }).await;
+}
+
+#[tokio::test]
+async fn waiting_line_says_who_decides_change_to_which_goal() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let proposed = propose(
+            &f.state,
+            &f.agent,
+            change(1, json!({"title":"Smaller scope"})),
+        )
+        .await;
+        let other = f.agent_named(&f.person, "Listener").await;
+        let waiting = read_agent_waiting(&f.state, &other, false).await.unwrap();
+        let line = format!(
+            "{} decides a change to G-1 Launch plan · asked by research",
+            proposed.owner.name
+        );
+        assert!(waiting.text.contains(&line), "{}", waiting.text);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -553,6 +577,10 @@ async fn proposed_drop_says_what_approving_does() {
                 .any(|e| e.as_str().unwrap().contains("cancels"))
         );
         approve(&f.state, &f.person, &key, 1, None).await.unwrap();
+        let approved = read_person_request(&f.state, &f.person, SPACE, &key)
+            .await
+            .unwrap();
+        assert_eq!(approved.details.resolution.unwrap().drops_goal, Some(true));
         let dropped = read(&f.state, &f.person).await;
         assert_eq!(dropped.state, GoalState::Dropped);
         assert!(dropped.pursuer.is_none());

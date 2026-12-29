@@ -1,6 +1,8 @@
 use typed_builder::TypedBuilder;
 use url::Url;
 
+pub use lorebay_types::{tool_base_name, tool_beside};
+
 /// Pinned vendor table keyed by vendor `code`.
 pub const VENDORS: &[VendorSpec] = &[
     VendorSpec {
@@ -150,25 +152,6 @@ pub fn derive_vendor_mark(
         .strength(VendorStrength::SelfDescribed)
         .data_terms(None)
         .build()
-}
-
-/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
-pub fn tool_base_name(name: &str) -> &str {
-    let name = name.trim();
-    name.strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once(" ("))
-        .map(|(base, part)| (base.trim_end(), part))
-        // A name that is nothing but brackets would be cut down to another such name.
-        .filter(|(base, part)| {
-            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
-        })
-        .map_or(name, |(base, _)| base)
-}
-
-/// The tool to name beside an agent: none when the agent is already named after it.
-pub fn tool_beside<'a>(agent: &str, vendor: &'a str) -> Option<&'a str> {
-    (!vendor.trim().is_empty() && agent != vendor && agent != tool_base_name(vendor))
-        .then_some(vendor)
 }
 
 fn matches_origin(uri: &str, origins: &[&str]) -> bool {
