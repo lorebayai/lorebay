@@ -315,11 +315,15 @@ fn replayed_request(
 }
 
 /// Registers source-row cleanup replayed before serving a restored database.
-pub fn knowledge_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    vec![Arc::new(KnowledgeErasureReplay)]
+pub fn knowledge_erasure_purge_functions(rules_limit: u64) -> Vec<Arc<dyn PurgeFunction>> {
+    vec![Arc::new(KnowledgeErasureReplay { rules_limit })]
 }
 
-struct KnowledgeErasureReplay;
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct KnowledgeErasureReplay {
+    rules_limit: u64,
+}
 
 impl PurgeFunction for KnowledgeErasureReplay {
     fn name(&self) -> &'static str {
@@ -368,7 +372,7 @@ impl PurgeFunction for KnowledgeErasureReplay {
                         .map_err(anyhow::Error::from)?;
                     rows.remove(tx).await.map_err(anyhow::Error::from)?;
                 }
-                SourceErasure::Version(row) => row.replay(tx).await?,
+                SourceErasure::Version(row) => row.replay(tx, self.rules_limit).await?,
             }
             Ok(())
         }
@@ -408,7 +412,7 @@ impl KnowledgeVersionErasure {
         Ok(id)
     }
 
-    async fn replay(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
+    async fn replay(&self, tx: &DatabaseTransaction, rules_limit: u64) -> anyhow::Result<()> {
         let Some(version) = version::Entity::find_by_id(self.version).one(tx).await? else {
             return Ok(());
         };
@@ -424,6 +428,7 @@ impl KnowledgeVersionErasure {
             &version,
             &entry,
             (self.by, self.at),
+            rules_limit,
         )
         .await
         {

@@ -145,6 +145,7 @@ pub(super) async fn erase_version(
         &selected,
         &entry,
         (replay.by, replay.at),
+        write.state().settings().core.texts.rules as u64,
     )
     .await?;
     let entry_id = replay.record(write, &entry).await?;
@@ -169,12 +170,13 @@ pub(super) async fn erase_version_rows(
     selected: &version::Model,
     entry: &entry::Model,
     (by, at): (Uuid, DateTime<Utc>),
+    rules_limit: u64,
 ) -> Result<Option<Message>, KnowledgeError> {
     let remaining = remaining_content(tx, selected.knowledge_id, selected.version)
         .await?
         .ok_or(KnowledgeError::NotFound)?;
     let notice = if entry.deleted_at.is_none() && entry.latest_version == Some(selected.version) {
-        bring_back(tx, entry, remaining).await?
+        bring_back(tx, entry, remaining, rules_limit).await?
     } else {
         None
     };
@@ -191,6 +193,7 @@ async fn bring_back(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
     remaining: version::Model,
+    rules_limit: u64,
 ) -> Result<Option<Message>, KnowledgeError> {
     let body = remaining
         .content
@@ -199,7 +202,7 @@ async fn bring_back(
     let mut rule = remaining.rule;
     let mut notice = None;
     if rule {
-        match check_rules_limit(tx, entry, true, body).await {
+        match check_rules_limit(tx, entry, true, body, rules_limit).await {
             Ok(()) => {}
             Err(KnowledgeError::RulesLimitReached { .. }) => {
                 rule = false;
