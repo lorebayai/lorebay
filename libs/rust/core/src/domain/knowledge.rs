@@ -538,18 +538,22 @@ async fn apply_direct_move(
     entry: entry::Model,
     to: String,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let context = LinkContext {
-        tenant_id: entry.tenant_id,
-        space_id: entry.space_id,
-        web_base: Url::parse(&write.state().settings().web_base).ok(),
+    let count = if entry.path != to {
+        let context = LinkContext {
+            tenant_id: entry.tenant_id,
+            space_id: entry.space_id,
+            web_base: Url::parse(&write.state().settings().web_base).ok(),
+        };
+        read_entry_backlinks(
+            (write.state(), write.transaction(), caller),
+            &context,
+            entry.id,
+        )
+        .await?
+        .len()
+    } else {
+        0
     };
-    let count = read_entry_backlinks(
-        (write.state(), write.transaction(), caller),
-        &context,
-        entry.id,
-    )
-    .await?
-    .len();
     let current = latest(write.transaction(), &entry).await?;
     let changes = KnowledgeChanges::new(
         Some(to),

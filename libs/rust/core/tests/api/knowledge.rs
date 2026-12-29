@@ -758,6 +758,25 @@ async fn change(
 }
 
 #[tokio::test]
+async fn move_to_current_path_omits_redirect_notice() {
+    with_sqlite(async |fixture, _| assert_same_path_move(fixture).await).await;
+    with_postgres(assert_same_path_move).await;
+}
+
+async fn assert_same_path_move(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, person) = (&fixture.state, &fixture.person);
+    create(state, person, "guide", "Guide", "# Guide")
+        .await
+        .unwrap();
+    create(state, person, "index", "Index", "[Guide](entry:guide)")
+        .await
+        .unwrap();
+    let unchanged = rename_entry(state, person, "guide", 1).await.unwrap();
+    assert!(unchanged.effect.is_none());
+}
+
+#[tokio::test]
 async fn derived_title_follows_heading_and_path_while_author_name_stays() {
     with_sqlite(async |fixture, _| assert_derived_title_rules(fixture).await).await;
     with_postgres(assert_derived_title_rules).await;
