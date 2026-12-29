@@ -123,6 +123,11 @@ export const RecordedTextCopyRefused: Story = {
   beforeEach: clipboard.beforeEach,
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const details = canvas.queryByRole("button", {
+      name: /^Details\b/u,
+      expanded: false,
+    });
+    if (details) await userEvent.click(details);
     await userEvent.click(canvas.getByRole("button", { name: /^Copy as of/ }));
     await userEvent.click(
       await page.findByRole("button", { name: "Copy text" }),
@@ -140,18 +145,18 @@ export const ReportAndWithdraw: Story = {
   ...story("link-card"),
   name: "Report and withdraw access on the same recorded link",
   play: async ({ canvas, userEvent }) => {
-    const report = canvas.getByRole("button", { name: "I can't open this" });
+    const report = canvas.getByRole("button", { name: "Can’t open" });
     await userEvent.click(report);
     const withdraw = await canvas.findByRole("button", {
-      name: "Withdraw my report",
+      name: "Withdraw",
     });
     await expect(withdraw).toHaveAttribute("aria-pressed", "true");
     await expect(
-      canvas.getByRole("link", { name: /^Open in Google Docs/ }),
+      canvas.getByRole("link", { name: /^Open\b/ }),
     ).toHaveAttribute("href", recorded.href);
     await userEvent.click(withdraw);
     await expect(
-      await canvas.findByRole("button", { name: "I can't open this" }),
+      await canvas.findByRole("button", { name: "Can’t open" }),
     ).toHaveAttribute("aria-pressed", "false");
   },
 };
@@ -180,10 +185,10 @@ export const LinkReportReadOnly: Story = {
   name: "Link reporting in a read-only space",
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("link", { name: /^Open in Google Docs/ }),
+      canvas.getByRole("link", { name: /^Open\b/ }),
     ).toHaveAttribute("href", recorded.href);
     await expect(
-      canvas.queryByRole("button", { name: "I can't open this" }),
+      canvas.queryByRole("button", { name: "Can’t open" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -276,8 +281,7 @@ export const AcceptedReportSurvivesVersionChange: Story = {
   name: "Keep one accepted link report as its version changes",
   render: () => <HeldLinkReport />,
   play: async ({ canvas, userEvent }) => {
-    const report = () =>
-      canvas.getByRole("button", { name: "I can't open this" });
+    const report = () => canvas.getByRole("button", { name: "Can’t open" });
     const original = report();
     flushSync(() => {
       original.click();
@@ -307,7 +311,7 @@ export const AcceptedReportSurvivesVersionChange: Story = {
       canvas.getByRole("button", { name: "Open the original link version" }),
     );
     await expect(
-      await canvas.findByRole("button", { name: "Withdraw my report" }),
+      await canvas.findByRole("button", { name: "Withdraw" }),
     ).toHaveAttribute("aria-pressed", "true");
     await expect(canvas.getByLabelText("Report deliveries")).toHaveTextContent(
       /^1$/,
@@ -341,14 +345,12 @@ export const RefusedStaleReport: Story = {
   name: "Refuse a report after its recorded version changes",
   render: () => <ConcurrentLinkReport />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "I can't open this" }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: "Can’t open" }));
     await expect(
       await canvas.findByText("The change was refused."),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("button", { name: "Withdraw my report" }),
+      canvas.queryByRole("button", { name: "Withdraw" }),
     ).not.toBeInTheDocument();
   },
 };

@@ -643,6 +643,7 @@ export function PinMenuItems({
       {targets.map((target) => (
         <MenuCheckboxItem
           key={target.id}
+          value={target.id}
           checked={target.pinned}
           disabled={target.disabled}
           onCheckedChange={(checked) => {

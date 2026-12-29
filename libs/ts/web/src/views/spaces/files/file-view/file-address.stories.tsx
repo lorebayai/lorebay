@@ -178,13 +178,23 @@ function MountedFileAddress({ routes }: { routes: readonly RouteId[] }) {
   );
 }
 
+async function openDisclosure(
+  scope: ReturnType<typeof within>,
+  name: RegExp,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const trigger = scope.queryByRole("button", { name, expanded: false });
+  if (trigger) await userEvent.click(trigger);
+}
+
 export const FileOnlyRoute: Story = {
   name: "File-only navigation with task and goal withheld",
   render: () => <MountedFileAddress routes={["file"]} />,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     const file = await canvas.findByRole("article", { name: previewTitle });
     await expect(file).toBeVisible();
     const details = within(file);
+    await openDisclosure(details, /^Details\b/u, userEvent);
     await expect(details.getByText("Task", { exact: true })).toBeVisible();
     await expect(
       details.getByText("Crew launch", { exact: true }),
@@ -204,6 +214,7 @@ export const FileTaskAtOverlappingMount: Story = {
   play: async ({ canvas, userEvent }) => {
     const file = await canvas.findByRole("article", { name: previewTitle });
     const details = within(file);
+    await openDisclosure(details, /^Details\b/u, userEvent);
     await expect(
       details.getByRole("link", { name: "Crew launch" }),
     ).toBeVisible();
@@ -301,10 +312,11 @@ function CatalogueAddress({
 export const CatalogueFileOnly: Story = {
   name: "The Crew FAQ remains readable with only File admitted",
   render: () => <CatalogueAddress />,
-  async play({ canvas }) {
+  async play({ canvas, userEvent }) {
     const file = within(
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
+    await openDisclosure(file, /^Versions\b/u, userEvent);
     await expect(file.getByText("File v2", { exact: true })).toBeVisible();
     await expect(
       file.queryByRole("link", { name: "Crew FAQ and emails" }),
@@ -325,6 +337,7 @@ export const CatalogueTaskRetires: Story = {
     const file = within(
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
+    await openDisclosure(file, /^Details\b/u, userEvent);
     const task = file.getByRole("link", { name: "Crew FAQ and emails" });
     await expect(task).toHaveAttribute(
       "href",
@@ -358,6 +371,7 @@ export const CatalogueTaskRetires: Story = {
     const current = within(
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
+    await openDisclosure(current, /^Versions\b/u, userEvent);
     await expect(current.getByText("File v2", { exact: true })).toBeVisible();
     await expect(
       current.queryByRole("link", { name: "Crew FAQ and emails" }),
@@ -373,6 +387,7 @@ export const CataloguePhysicalVersions: Story = {
     const historical = within(
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
+    await openDisclosure(historical, /^Versions\b/u, userEvent);
     await expect(
       historical.getByText("File v1", { exact: true }),
     ).toBeVisible();

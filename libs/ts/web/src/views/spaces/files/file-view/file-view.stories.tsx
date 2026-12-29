@@ -150,10 +150,22 @@ export const CompareDeleted: Story = {
   ...story("compare-deleted"),
   name: "Comparison with a deleted version",
 };
+async function openVersions(
+  scope: ReturnType<typeof within>,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const trigger = scope.queryByRole("button", {
+    name: /^Versions\b/u,
+    expanded: false,
+  });
+  if (trigger) await userEvent.click(trigger);
+}
+
 export const RestoredVersionListPhone: Story = {
   ...story("restored-list", true),
   name: "Version history on a phone",
   play: async ({ canvas, canvasElement, userEvent }) => {
+    await openVersions(canvas, userEvent);
     const menu = canvas.getByRole("button", {
       name: "More actions for file v1",
     });
@@ -185,6 +197,7 @@ export const RestoreWithDeletedLatest: Story = {
   ...story("restore-deleted-latest"),
   name: "Restore the newest live copy after the latest version was deleted",
   play: async ({ canvas, canvasElement, userEvent }) => {
+    await openVersions(canvas, userEvent);
     await userEvent.click(canvas.getByRole("button", { name: "Restore v2…" }));
     const dialog = within(canvasElement.ownerDocument.body).getByRole(
       "alertdialog",
@@ -202,6 +215,7 @@ export const RefusedRestore: Story = {
   ...story("restore-refused"),
   name: "Restore refused by a storage limit",
   play: async ({ args, canvas, canvasElement, userEvent }) => {
+    await openVersions(canvas, userEvent);
     if (args.phone) {
       await userEvent.click(
         canvas.getByRole("button", { name: "More actions for file v1" }),
@@ -385,7 +399,7 @@ export const RestoreTheOlderCopy: Story = {
     );
     await expect(await canvas.findByText("Restored v1 as v3")).toBeVisible();
     const file = within(canvas.getByRole("article", { name: "Crew FAQ" }));
-    await expect(file.getByText("crew-faq.md")).toBeVisible();
+    await openVersions(file, userEvent);
     await expect(
       file.getByRole("region", { name: "Versions" }),
     ).toHaveTextContent(/Restored by .+ from v1/u);
@@ -586,6 +600,7 @@ export const AcceptedRestoreSurvivesRecordChange: Story = {
     const original = within(
       await canvas.findByRole("article", { name: opening.title }),
     );
+    await openVersions(original, userEvent);
     await expect(
       original.getByRole("region", { name: "Versions" }),
     ).toHaveTextContent(/Restored by .+ from v1/u);

@@ -200,7 +200,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
           session.page.getByRole("button", { name: "Display", exact: true }),
         ).toBeVisible();
         await expect(
-          session.page.getByRole("button", { name: "All files", exact: true }),
+          session.page.getByRole("button", { name: "Files", exact: true }),
         ).toBeHidden();
         await expect(
           session.page.getByRole("list", { name: "Latest results" }),
@@ -329,8 +329,19 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
   return { ...file, key, linkId: link.id };
 }
 
+async function openVersions(page: Page) {
+  const trigger = page.getByRole("button", {
+    name: /^Versions\b/u,
+    expanded: false,
+  });
+  if ((await trigger.count()) > 0) {
+    await trigger.first().click();
+  }
+  return page.getByRole("region", { name: "Versions" });
+}
+
 async function restoreAfterLosingReply(page: Page, address: URL) {
-  const versions = page.getByRole("region", { name: "Versions" });
+  const versions = await openVersions(page);
   const restore = versions.getByRole("button", { name: "Restore v1…" });
   await restore.click();
   const dialog = page.getByRole("alertdialog", { name: "Restore file v1?" });
@@ -368,14 +379,16 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     failRead.resolve(undefined);
   }
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(versions).toContainText(/Restored by .+ from v1/u);
-  await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
-  await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
+  const reloaded = await openVersions(page);
+  await expect(reloaded).toContainText(/Restored by .+ from v1/u);
+  await expect(reloaded.getByRole("link", { name: /^File v3/u })).toBeVisible();
+  await expect(reloaded.getByRole("link", { name: /^File v4/u })).toHaveCount(
     0,
   );
 }
 
 async function readPublishedComparison(reader: Page, address: URL) {
+  await openVersions(reader);
   await reader.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
   await reader.goBack();
@@ -453,7 +466,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await reader.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(reader.getByRole("region", { name: "Versions" })).toContainText(
+  await expect(await openVersions(reader)).toContainText(
     /Restored by .+ from v1/u,
   );
   await expect(
@@ -463,10 +476,9 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   else {
     await reader.goto(`${address.href}?compare=1..2`);
     await expect(reader).toHaveURL(address.href);
+    const readerVersions = await openVersions(reader);
     await expect(
-      reader
-        .getByRole("region", { name: "Versions" })
-        .getByRole("link", { name: /^File v3/u }),
+      readerVersions.getByRole("link", { name: /^File v3/u }),
     ).toBeVisible();
     await expect(
       reader.getByRole("button", { name: "Compare", exact: true }),
