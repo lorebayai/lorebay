@@ -97,6 +97,14 @@ pub(in crate::domain) fn format_waiting_request_whole(
         Some(RequestWords::Result(r)) => {
             lines.push(format!("  Result review v{}: {}", r.version, r.headline))
         }
+        Some(RequestWords::Proposal(p)) => {
+            for item in p.proposals.iter().filter(|item| item.target.kind == "goal") {
+                let label = goal_proposal_label(&req.details.kind);
+                lines.push(format!("  {label} ({}):", item.target.key));
+                lines.extend(item.rationale.as_ref().map(|r| format!("  Rationale: {r}")));
+                lines.extend(item.difference.iter().map(|d| format!("  - {d}")));
+            }
+        }
         _ => {}
     }
     lines
@@ -121,6 +129,23 @@ pub(in crate::domain) fn format_asked_request_line(
         Some(RequestWords::Approval(a)) => format!("Approval: {}", a.action),
         Some(RequestWords::Result(r)) => format!("Result review v{}: {}", r.version, r.headline),
         Some(RequestWords::BlockedGoal { needs }) => format!("Needs: {needs}"),
+        Some(RequestWords::Proposal(p))
+            if p.proposals.iter().any(|item| item.target.kind == "goal") =>
+        {
+            let label = goal_proposal_label(&req.details.kind);
+            let details = p
+                .proposals
+                .iter()
+                .filter(|item| item.target.kind == "goal")
+                .flat_map(|item| item.difference.iter().cloned())
+                .collect::<Vec<_>>()
+                .join("; ");
+            if details.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label}: {details}")
+            }
+        }
         _ => req.details.kind.clone(),
     };
     Marked::from(format!("- {key} · {summary} · asked by "))
@@ -205,4 +230,12 @@ pub(in crate::domain) fn truncate_chars(text: &str, max: usize) -> String {
         "{}…",
         text.chars().take(max.saturating_sub(1)).collect::<String>()
     )
+}
+
+fn goal_proposal_label(kind: &str) -> &'static str {
+    if kind == "goal_proposal" {
+        "Proposed goal"
+    } else {
+        "Proposed change"
+    }
 }

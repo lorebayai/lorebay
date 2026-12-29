@@ -1,8 +1,8 @@
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     AskQuestion, DecisionInput, GoalError, GoalHealthValue, GoalOutlineTextInput as Input,
-    NewPlanItem, NewPlanRevision, RequestAnswer, answer_request, ask_question, get_goal_bearings,
-    read_goal_outline_text as outline,
+    NewPlanItem, NewPlanRevision, ProposedGoalChange, RequestAnswer, answer_request, ask_question,
+    get_goal_bearings, propose_goal_change, read_goal_outline_text as outline,
 };
 use serde_json::json;
 
@@ -304,6 +304,39 @@ async fn long_check_wordings_keep_rounds_in_whole_outline() {
         .await
         .unwrap();
         assert!(ch.text.contains("Check 1 word"), "{}", ch.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn waiting_goal_change_shows_rationale_and_difference() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let change: ProposedGoalChange = serde_json::from_value(json!({
+            "version": 1,
+            "title": "Partner launch",
+            "rationale": "Match partner rollout scope"
+        }))
+        .unwrap();
+        t.state
+            .run_write(async |w| propose_goal_change(w, &t.quill, at("G-1"), change).await)
+            .await
+            .unwrap();
+        let owner = outline(&t.state, &f.person, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        let agent = outline(&t.state, &t.quill, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert_eq!(owner.revision, agent.revision);
+        assert_eq!(agent.text.replace(" (you)", ""), owner.text);
+        assert!(
+            owner.text.contains("Match partner rollout scope"),
+            "{}",
+            owner.text
+        );
+        assert!(owner.text.contains("Partner launch"), "{}", owner.text);
     })
     .await;
 }

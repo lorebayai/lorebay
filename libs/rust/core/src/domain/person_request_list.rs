@@ -2893,7 +2893,12 @@ impl RequestProjection<'_> {
                         goal: None,
                         effects: None,
                         preview: None,
-                        rationale: None,
+                        rationale: row
+                            .values
+                            .as_ref()
+                            .and_then(|v| v.get("rationale"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned),
                         base_version: None,
                         target: ProposalWordTarget {
                             kind: "goal".into(),
