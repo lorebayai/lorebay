@@ -14,7 +14,9 @@ lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd allowlist add you@example.com --config /path/to/lorebayd.json
 lorebayd rotate-signing-key --config /path/to/lorebayd.json
-lorebayd restore hold|status --config /path/to/lorebayd.json
+HOLD_ID=$(lorebayd restore hold --config /path/to/lorebayd.json)
+lorebayd restore status --config /path/to/lorebayd.json
+lorebayd restore release "$HOLD_ID" --config /path/to/lorebayd.json
 lorebayd account export|act list --config /path/to/lorebayd.json
 ```
 
@@ -25,9 +27,7 @@ the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (no API
 edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
-After restoring a database, run `restore hold` before starting and use
-`restore status` to inspect the hold. Held servers pass health probes and answer
-other requests with `503 server.restored`. If marks cannot be listed, startup answers health probes and exits so its service manager can retry.
+After restoring a database, run `restore hold` before starting, inspect with `restore status`, and lift it with `restore release "$HOLD_ID"`. Held servers answer health probes and return `503 server.restored` for other requests; restart them after release. If marks cannot be listed, startup exits after answering health probes so the service manager can retry.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 

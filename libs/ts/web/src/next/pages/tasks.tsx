@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { personLabel } from "@lorebay/ui/person-label";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -110,8 +111,14 @@ async function readChosenPerson(
   address: string,
 ) {
   if (!value) return undefined;
+  const t = await getTranslations();
   const [row] = items;
-  if (row) return { value: row.person_id, label: row.person };
+  if (row) {
+    return {
+      value: row.person_id,
+      label: personLabel(t, { name: row.person, former: row.person_former }),
+    };
+  }
   // An old address holds a username, which reads well as it is.
   if (!idShaped.test(value)) return { value, label: value };
   const label = canonicalId.test(value)
@@ -121,13 +128,20 @@ async function readChosenPerson(
         former: true,
         limit: 1,
       })
-        .then((people) => people.items[0]?.name)
+        .then((people) => {
+          const person = people.items[0];
+          return person
+            ? personLabel(t, {
+                name: person.name,
+                former: person.removed_at !== null,
+              })
+            : undefined;
+        })
         .catch((error: unknown) => {
           endSessionOnRefusal(error, address);
           return undefined;
         })
     : undefined;
-  const t = await getTranslations();
   return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 
