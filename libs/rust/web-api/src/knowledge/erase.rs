@@ -92,9 +92,14 @@ pub(crate) struct ProposalTextPath {
     operation_id = "erase_knowledge_proposal",
     params(("namespace" = String, Path), ("space" = String, Path), ("proposal" = String, Path, format = "uuid"), ("Idempotency-Key" = Option<String>, Header)),
     request_body = EraseKnowledgeRequest,
-    responses((status = 200, body = EraseKnowledgeResponse), (status = 202, description = "Owner Approval waiting"),
-        (status = 409, description = "knowledge.proposal_open", body = ProblemDocument),
-        (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch", body = ProblemDocument))
+    responses(
+        (status = 200, body = EraseKnowledgeResponse),
+        (status = 202, description = "Agent's Approval is waiting for its Owner"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_open", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+    )
 )]
 pub(crate) async fn erase_proposal<S: WebApiState>(
     State(state): State<S>,
