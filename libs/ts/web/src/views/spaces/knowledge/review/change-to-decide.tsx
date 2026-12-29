@@ -18,7 +18,6 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
-import { Icon } from "@lorebay/ui/icon";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { SheetBand } from "@lorebay/ui/sheet-band";
@@ -315,11 +314,15 @@ export function ChangeToDecide({
         <Dialog presentation="sheet">
           <DialogTrigger
             render={
-              <Button variant="ghost" size="sm" className={css.phoneDetails} />
+              <Button
+                variant="ghost"
+                size="sm"
+                trailingIcon={ChevronRight}
+                className={css.phoneDetails}
+              />
             }
           >
-            <span>{phoneTriggerLabel}</span>
-            <Icon icon={ChevronRight} />
+            {phoneTriggerLabel}
           </DialogTrigger>
           <DialogBackdrop />
           <DialogContent layout="divided">

@@ -64,13 +64,13 @@ export function LanguageMenu({
             }}
           >
             <MenuRadioItem value="" closeOnSelect>
-              <MenuItemIndicator keepMounted />
               {t("web.account.appearance.automaticLanguage")}
+              <MenuItemIndicator keepMounted />
             </MenuRadioItem>
             {options.map(({ tag, name }) => (
               <MenuRadioItem key={tag} value={tag} lang={tag} closeOnSelect>
-                <MenuItemIndicator keepMounted />
                 {name}
+                <MenuItemIndicator keepMounted />
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
