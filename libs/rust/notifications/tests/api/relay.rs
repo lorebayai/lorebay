@@ -202,29 +202,7 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
         }
         let first = relay.event(PROMPT, at - TimeDelta::seconds(2), ACCOUNT);
         let second = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
-        let mut single = relay.event("goal.offered", at, MARKER);
-        single.operation = "OfferGoal".into();
-        single.actor = Some(
-            Actor::builder()
-                .kind(ActorKind::Agent)
-                .person_id(relay.person(MARKER))
-                .agent_id(Some(Uuid::now_v7()))
-                .channel(ActorChannel::Mcp)
-                .build(),
-        );
-        single.refs.space_id = Some(Uuid::from_u128(121));
-        single.refs.record = Some(
-            RecordRef::builder()
-                .kind("goal")
-                .id(Uuid::now_v7())
-                .key(Some("G-4".into()))
-                .build(),
-        );
-        single.metadata.extend([
-            ("recorded_for".into(), json!(relay.person(MARKER))),
-            ("request".into(), json!(Uuid::now_v7())),
-            ("decision".into(), json!(Uuid::now_v7())),
-        ]);
+        let single = ownership_offer(&relay, at);
         for (account, event, name, decision) in [
             (ACCOUNT, &first, "Juno", "Approved annual plans"),
             (ACCOUNT, &second, "Orion", "Answered budget review"),
@@ -237,6 +215,8 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
                 let decision = facts.decision.as_mut().context("missing decision")?;
                 decision.decision = Some("offer_goal".into());
                 decision.request_kind = "ownership".into();
+                decision.target_key = Some("G-4".into());
+                decision.target_title = Some("Partner onboarding".into());
             }
             relay.directory.current.insert((account, event.id), facts);
         }
@@ -269,6 +249,33 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn ownership_offer(relay: &RelayScenario, at: DateTime<Utc>) -> Event {
+    let mut single = relay.event("goal.offered", at, MARKER);
+    single.operation = "OfferGoal".into();
+    single.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(relay.person(MARKER))
+            .agent_id(Some(Uuid::now_v7()))
+            .channel(ActorChannel::Mcp)
+            .build(),
+    );
+    single.refs.space_id = Some(Uuid::from_u128(121));
+    single.refs.record = Some(
+        RecordRef::builder()
+            .kind("goal")
+            .id(Uuid::now_v7())
+            .key(Some("G-4".into()))
+            .build(),
+    );
+    single.metadata.extend([
+        ("recorded_for".into(), json!(relay.person(MARKER))),
+        ("request".into(), json!(Uuid::now_v7())),
+        ("decision".into(), json!(Uuid::now_v7())),
+    ]);
+    single
 }
 
 fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {

@@ -3,14 +3,14 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
 use super::{open_ownership, transfer_owner, withdraw_offer};
-use crate::domain::people::people_names;
-use crate::entity::space_goal;
 use crate::domain::goals::departure::goal_successor;
+use crate::domain::people::people_names;
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, finish_preview_not_me, not_me_result, prepare_preview_not_me,
     record_void,
 };
 use crate::domain::stored::stored_id;
+use crate::entity::space_goal;
 use crate::entity::{space_person_request as request, space_request_relay as relay};
 use crate::members::goal_departure_roster;
 use crate::repository::{GoalRepository, PersonRequestRepository};
