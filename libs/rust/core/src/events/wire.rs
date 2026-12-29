@@ -157,6 +157,11 @@ pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
     name: "goal.offer_declined",
     version: 1,
 };
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
+    version: 1,
+};
 /// A goal passed to its next eligible owner.
 pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
@@ -611,6 +616,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_APPROVED,
     GOAL_DECLINED,
     GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -917,10 +923,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
         WriteOperation::AcceptGoal => None,
-        WriteOperation::OfferGoal => Some(EventKind {
-            name: "goal.offered",
-            version: 1,
-        }),
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,

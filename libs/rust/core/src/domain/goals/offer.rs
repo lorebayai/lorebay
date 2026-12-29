@@ -25,8 +25,8 @@ use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{
-    Caller, EventKind, GOAL_OFFER_DECLINED, GOAL_OWNER_CHANGED, SpaceRole, Write, WriteOperation,
-    messages,
+    Caller, GOAL_OFFER_DECLINED, GOAL_OFFERED, GOAL_OWNER_CHANGED, SpaceRole, Write,
+    WriteOperation, messages,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema, TypedBuilder)]
@@ -143,10 +143,7 @@ async fn record_offer(
         write
             .current_operation()
             .ok_or_else(|| anyhow::anyhow!("Missing offer operation"))?,
-        EventKind {
-            name: "goal.offered",
-            version: 1,
-        },
+        GOAL_OFFERED,
         &caller.tenant_id,
         (vec![goal_refs(goal)], metadata),
     );
