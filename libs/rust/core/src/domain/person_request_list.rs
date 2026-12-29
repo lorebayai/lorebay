@@ -884,12 +884,12 @@ async fn project_nonempty_requests(
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
-    let mut people = projection_people(rows, &children, &assignments, &approvals);
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
+    let mut people = projection_people(rows, &children, &assignments, &approvals, &goals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
-    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let data = ProjectionData {
@@ -1493,10 +1493,18 @@ fn projection_people(
     children: &[(proposal::Model, Option<entry::Model>)],
     assignments: &[assignment::Model],
     approvals: &[space_agent_approval::Model],
+    goals: &HashMap<Uuid, space_goal::Model>,
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
+        if row.kind == "ownership" {
+            people.push(
+                row.goal_id
+                    .and_then(|id| goals.get(&id))
+                    .map(|goal| goal.owner_person_id),
+            );
+        }
         people.push(
             row.values
                 .as_ref()

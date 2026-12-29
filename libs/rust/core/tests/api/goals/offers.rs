@@ -130,6 +130,16 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             );
         }
         offer(&f.state, &lead, &sam, None).await.unwrap();
+        let read = read_person_request(&f.state, &sam, SPACE, "R-1")
+            .await
+            .unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        assert!(
+            read["words"]["ask"]
+                .as_str()
+                .unwrap()
+                .contains("stays the owner")
+        );
         assert_eq!(
             offer(&f.state, &f.person, &sam, None)
                 .await
