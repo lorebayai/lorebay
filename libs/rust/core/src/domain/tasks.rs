@@ -68,7 +68,7 @@ use super::{
     TaskLink, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
     TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
-use crate::StoredReason;
+use crate::{StoredReason, TaskFlag};
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
@@ -2668,13 +2668,7 @@ async fn read_full_task(
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
     let goals = goal_references(&goal_rows);
-    let holding = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .effective_open_for_tasks(&[task.id], db_now)
-        .await?;
-    let open_result = open_result_for_done(tx, &task).await?;
-    let latest_offer = latest_offer(tx, &task, db_now).await?;
+    let (holding, open_result, latest_offer) = load_full_task_requests(tx, &task, db_now).await?;
     let refs = FullTaskRequestRefs::builder()
         .holding(holding.as_slice())
         .open_result(open_result.as_ref())
@@ -2682,17 +2676,16 @@ async fn read_full_task(
         .build();
     let (names, former) = full_task_names(caller, handle, &task, refs).await?;
     let person_former = former.contains(&task.person_id.to_string());
-    let space = space_identity(handle, &task.space_id.to_string()).await?;
-    let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
-    let silent_flag =
-        waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
-    let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
+    let (space, files, silent_flag, result, episodes) = load_full_task_extras(
+        (state, caller),
+        tx,
+        handle,
+        &task,
+        (now, timers.stalled_after),
+    )
+    .await?;
     let task_id = task.id;
     let filing = (task.space_id, task_id, task.goal_id);
-    let episodes = task_episodes(tx, from_ref(&task))
-        .await?
-        .remove(&task.space_id)
-        .unwrap_or_default();
     let (mut task, claim) = named_task(
         task,
         &names,
@@ -2725,6 +2718,54 @@ async fn read_full_task(
     )
     .await?;
     Ok(read)
+}
+
+type FullTaskExtras = (
+    SpaceIdentity,
+    Vec<AgentFile>,
+    Option<TaskFlag>,
+    Option<TaskResult>,
+    HoldEpisodes,
+);
+
+async fn load_full_task_extras(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
+    task: &task::Model,
+    silence: (i64, Duration),
+) -> Result<FullTaskExtras, TaskError> {
+    let space = space_identity(handle, &task.space_id.to_string()).await?;
+    let files = completed_agent_files(tx, state.settings(), caller, task).await?;
+    let silent_flag = waiting_silent_flag(tx, &caller.tenant_id, task, silence).await?;
+    let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), task)).await?;
+    let episodes = task_episodes(tx, from_ref(task))
+        .await?
+        .remove(&task.space_id)
+        .unwrap_or_default();
+    Ok((space, files, silent_flag, result, episodes))
+}
+
+async fn load_full_task_requests(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    db_now: chrono::DateTime<chrono::Utc>,
+) -> Result<
+    (
+        Vec<space_person_request::Model>,
+        Option<space_person_request::Model>,
+        Option<space_person_request::Model>,
+    ),
+    TaskError,
+> {
+    let holding = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .effective_open_for_tasks(&[task.id], db_now)
+        .await?;
+    let open_result = open_result_for_done(tx, task).await?;
+    let latest = latest_offer(tx, task, db_now).await?;
+    Ok((holding, open_result, latest))
 }
 
 fn task_offering(
@@ -3677,7 +3718,7 @@ pub(super) async fn namespace_task_items(
     let words = task_request_words((state, handle.transaction()), caller).await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
-    let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
+    let waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
     let (names, former) = names_for_with_former(
         caller,
         handle,
@@ -3688,41 +3729,79 @@ pub(super) async fn namespace_task_items(
     )
     .await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
-    let empty = HoldEpisodes::default();
     let mut blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
+    let mut context = NamespaceTaskBuild {
+        spaces,
+        words,
+        parents,
+        goals,
+        waiting_holding,
+        names,
+        former,
+        episodes,
+        empty: HoldEpisodes::default(),
+        now,
+        timers,
+        settings: state.settings(),
+    };
     records
         .into_iter()
         .map(|row| {
             let id = row.id;
-            let space = spaces
-                .get(&row.space_id)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
-            let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let (mut task, _) = named_task(
-                row,
-                &names,
-                (now, pause, timers, state.settings()),
-                false,
-                (&parents, &goals),
-            )?;
-            if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request = Some(waiting_request_record(
-                    request,
-                    (&names, &former),
-                    state.settings(),
-                )?);
-            }
-            if let (Some(words), Some(request)) = (&words, &mut task.waiting_request) {
-                conceal_task_request(request, words, &space.slug);
-            }
-            task.flags.extend(blocked.remove(&id).into_iter().flatten());
-            Ok(NamespaceTaskSummary {
-                space,
-                summary: TaskSummary::from(task),
-            })
+            build_namespace_task_summary(row, &mut context, blocked.remove(&id))
         })
         .collect()
+}
+
+struct NamespaceTaskBuild<'a> {
+    spaces: HashMap<Uuid, SpaceIdentity>,
+    words: Option<ServerWordsInput>,
+    parents: HashMap<Uuid, ParentTask>,
+    goals: HashMap<Uuid, TaskGoal>,
+    waiting_holding: HashMap<Uuid, space_person_request::Model>,
+    names: HashMap<String, String>,
+    former: HashSet<String>,
+    episodes: HashMap<Uuid, HoldEpisodes>,
+    empty: HoldEpisodes,
+    now: i64,
+    timers: &'a TaskSettings,
+    settings: &'a LibrarySettings,
+}
+
+fn build_namespace_task_summary(
+    row: task::Model,
+    ctx: &mut NamespaceTaskBuild<'_>,
+    blocked: Option<Vec<TaskFlag>>,
+) -> Result<NamespaceTaskSummary, TaskError> {
+    let id = row.id;
+    let space = ctx
+        .spaces
+        .get(&row.space_id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
+    let pause = ctx.episodes.get(&row.space_id).unwrap_or(&ctx.empty);
+    let (mut task, _) = named_task(
+        row,
+        &ctx.names,
+        (ctx.now, pause, ctx.timers, ctx.settings),
+        false,
+        (&ctx.parents, &ctx.goals),
+    )?;
+    if let Some(request) = ctx.waiting_holding.remove(&id) {
+        task.waiting_request = Some(waiting_request_record(
+            request,
+            (&ctx.names, &ctx.former),
+            ctx.settings,
+        )?);
+    }
+    if let (Some(words), Some(request)) = (&ctx.words, &mut task.waiting_request) {
+        conceal_task_request(request, words, &space.slug);
+    }
+    task.flags.extend(blocked.into_iter().flatten());
+    Ok(NamespaceTaskSummary {
+        space,
+        summary: TaskSummary::from(task),
+    })
 }
 
 fn clean_checkpoint(

@@ -562,23 +562,8 @@ pub(super) async fn file_history(
     let tenant = file.tenant_id.to_string();
     // A link has no versions.
     let Some(latest) = file.latest_version else {
-        let marks = vendor_marks(
-            state,
-            tx,
-            file.tenant_id,
-            shown.as_slice(),
-            state.read_time(),
-        )
-        .await?;
-        let found = shown.and_then(|id| marks.get(&id));
-        let sponsor: Vec<_> = found
-            .map(|mark| mark.sponsor_id)
-            .into_iter()
-            .chain(file.recorded_for_person_id)
-            .map(|id| id.to_string())
-            .collect();
-        let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
-        return Ok((Vec::new(), agent_mark(found, &people, &former)?, former));
+        let (mark, former) = link_history_mark(state, tx, (file, shown), &tenant).await?;
+        return Ok((Vec::new(), mark, former));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -608,15 +593,7 @@ pub(super) async fn file_history(
         .map(|id| id.to_string())
         .collect();
     let people_map = people_with_former(tx, &tenant, &people).await?;
-    let former: HashSet<String> = people_map
-        .iter()
-        .filter(|(_, (_, left))| *left)
-        .map(|(id, _)| id.clone())
-        .collect();
-    let names_only: HashMap<String, String> = people_map
-        .iter()
-        .map(|(id, (name, _))| (id.clone(), name.clone()))
-        .collect();
+    let (names_only, former) = split_people_map(&people_map);
     let mark = agent_mark(shown_mark, &names_only, &former)?;
     let versions = versions
         .into_iter()
@@ -627,6 +604,45 @@ pub(super) async fn file_history(
         })
         .collect::<Result<_, AgentFileError>>()?;
     Ok((versions, mark, former))
+}
+
+async fn link_history_mark(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    (file, shown): (&space_agent_file::Model, Option<Uuid>),
+    tenant: &str,
+) -> Result<(Option<Box<AgentMark>>, HashSet<String>), AgentFileError> {
+    let marks = vendor_marks(
+        state,
+        tx,
+        file.tenant_id,
+        shown.as_slice(),
+        state.read_time(),
+    )
+    .await?;
+    let found = shown.and_then(|id| marks.get(&id));
+    let sponsor: Vec<_> = found
+        .map(|mark| mark.sponsor_id)
+        .into_iter()
+        .chain(file.recorded_for_person_id)
+        .map(|id| id.to_string())
+        .collect();
+    let (people, former) = names_and_former(tx, tenant, &sponsor).await?;
+    Ok((agent_mark(found, &people, &former)?, former))
+}
+
+fn split_people_map(
+    people_map: &HashMap<String, (String, bool)>,
+) -> (HashMap<String, String>, HashSet<String>) {
+    let mut names_only = HashMap::with_capacity(people_map.len());
+    let mut former = HashSet::new();
+    for (id, (name, left)) in people_map {
+        names_only.insert(id.clone(), name.clone());
+        if *left {
+            former.insert(id.clone());
+        }
+    }
+    (names_only, former)
 }
 
 async fn history_tombstones<'a>(

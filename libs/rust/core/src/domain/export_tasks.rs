@@ -506,21 +506,7 @@ impl TaskResults {
             .map(|row| row.version);
         let id = row.random_id;
         let link_token = row.link_token.clone();
-        let (mut task, _) = named_task(
-            row.clone(),
-            &context.names,
-            (
-                context.now,
-                &context.episodes,
-                context.timers,
-                context.settings,
-            ),
-            true,
-            (&context.parents, &context.goals),
-        )?;
-        task.person_former = context.former.contains(&task.person_id);
-        self.apply_task_state(
-            &mut task,
+        let task = self.build_base_task(
             (&row, &rows),
             (open_result.as_ref(), last_accepted),
             (last_call, context),
@@ -532,31 +518,8 @@ impl TaskResults {
             open_result: open_result.as_ref(),
             last_accepted,
         };
-        let export_person = |id: Uuid| {
-            let (name, former) = people_map.get(&id.to_string())?;
-            Some(
-                ExportPerson::builder()
-                    .id(id)
-                    .name(name.clone())
-                    .former(*former)
-                    .build(),
-            )
-        };
-        let sponsor_of = |id: Option<&str>| {
-            let id = Uuid::parse_str(id?).ok()?;
-            let person = context.agent_sponsors.get(&id)?;
-            export_person(*person)
-        };
-        let agent_sponsor = sponsor_of(task.agent_id.as_deref());
-        let planner_agent_sponsor = sponsor_of(task.planner_agent_id.as_deref());
-        let planner_person = row
-            .planner_person_id
-            .filter(|_| row.planner_agent_id.is_none())
-            .and_then(export_person);
-        let state_changed_person = row
-            .state_changed_by
-            .filter(|_| row.state_changed_agent_id.is_none())
-            .and_then(export_person);
+        let (agent_sponsor, planner_agent_sponsor, planner_person, state_changed_person) =
+            task_export_actors(&row, &task, people_map, &context.agent_sponsors);
         let extras = self.take_task_extras(row.id, &rows, people_map);
         let result_ids = rows.iter().map(|row| row.id).collect();
         let results = self.project_versions(&row, rows, &version_context)?;
@@ -582,6 +545,34 @@ impl TaskResults {
             open_questions: extras.open_questions,
             links: extras.links,
         })
+    }
+
+    fn build_base_task(
+        &self,
+        (row, rows): (&task::Model, &[result::Model]),
+        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (last_call, context): (Option<DateTimeWithTimeZone>, &TaskContext<'_>),
+    ) -> Result<Task> {
+        let (mut task, _) = named_task(
+            row.clone(),
+            &context.names,
+            (
+                context.now,
+                &context.episodes,
+                context.timers,
+                context.settings,
+            ),
+            true,
+            (&context.parents, &context.goals),
+        )?;
+        task.person_former = context.former.contains(&task.person_id);
+        self.apply_task_state(
+            &mut task,
+            (row, rows),
+            (open_result, last_accepted),
+            (last_call, context),
+        )?;
+        Ok(task)
     }
 
     fn apply_task_state(
@@ -750,6 +741,46 @@ async fn load_export_verdicts(
         }
     }
     Ok((verdicts, latest))
+}
+
+type TaskExportActors = (
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+    Option<ExportPerson>,
+);
+
+fn task_export_actors(
+    row: &task::Model,
+    task: &Task,
+    people_map: &HashMap<String, (String, bool)>,
+    agent_sponsors: &HashMap<Uuid, Uuid>,
+) -> TaskExportActors {
+    let export_person = |id: Uuid| {
+        let (name, former) = people_map.get(&id.to_string())?;
+        Some(
+            ExportPerson::builder()
+                .id(id)
+                .name(name.clone())
+                .former(*former)
+                .build(),
+        )
+    };
+    let sponsor_of = |id: Option<&str>| {
+        let id = Uuid::parse_str(id?).ok()?;
+        let person = agent_sponsors.get(&id)?;
+        export_person(*person)
+    };
+    (
+        sponsor_of(task.agent_id.as_deref()),
+        sponsor_of(task.planner_agent_id.as_deref()),
+        row.planner_person_id
+            .filter(|_| row.planner_agent_id.is_none())
+            .and_then(export_person),
+        row.state_changed_by
+            .filter(|_| row.state_changed_agent_id.is_none())
+            .and_then(export_person),
+    )
 }
 
 fn collect_task_person_ids(

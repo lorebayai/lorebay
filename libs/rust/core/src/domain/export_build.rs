@@ -2283,20 +2283,7 @@ fn request_entry(
     }
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
-        scopes: once((ScopeKind::Record, row.id))
-            .chain(
-                row.from_task_id
-                    .filter(|id| task_keys.contains_key(id))
-                    .map(|id| (ScopeKind::Record, id)),
-            )
-            .chain(
-                proposals
-                    .iter()
-                    .flat_map(KnowledgeRequestProposal::sources)
-                    .map(|id| (ScopeKind::Record, id)),
-            )
-            .map(ExportContent::from)
-            .collect(),
+        scopes: request_scopes(&row, task_keys, proposals),
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
@@ -2304,6 +2291,27 @@ fn request_entry(
         comment_target: None,
         people,
     })))
+}
+
+fn request_scopes(
+    row: &request::Model,
+    task_keys: &HashMap<Uuid, String>,
+    proposals: &[KnowledgeRequestProposal],
+) -> Vec<ExportContent> {
+    once((ScopeKind::Record, row.id))
+        .chain(
+            row.from_task_id
+                .filter(|id| task_keys.contains_key(id))
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .chain(
+            proposals
+                .iter()
+                .flat_map(KnowledgeRequestProposal::sources)
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .map(ExportContent::from)
+        .collect()
 }
 
 fn request_markdown(

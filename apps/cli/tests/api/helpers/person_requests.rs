@@ -432,30 +432,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         ("revised_by", _) if record["reviser_agent_name"].is_string() => {
             record["reviser_agent_name"].as_str().unwrap().to_owned()
         }
-        ("assignment", _) => {
-            let format_person = |person: &Value| {
-                if person.is_null() {
-                    "Unassigned".to_owned()
-                } else {
-                    let name = person["name"].as_str().unwrap();
-                    if person["former"] == true {
-                        format!("{name} · former member")
-                    } else {
-                        name.to_owned()
-                    }
-                }
-            };
-            let reason = record["reason"]
-                .as_str()
-                .or_else(|| record["cause"].as_str())
-                .unwrap();
-            format!(
-                "{} -> {}: {reason} at {}",
-                format_person(&record["from"]),
-                format_person(&record["to"]),
-                human_time(&record["at"])
-            )
-        }
+        ("assignment", _) => expected_assignment(record),
         ("rationale", Value::String(value)) => format!(
             "\"{value}\" — {}",
             record["requester_agent_name"].as_str().unwrap()
@@ -491,6 +468,31 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_assignment(record: &Value) -> String {
+    let format_person = |person: &Value| {
+        if person.is_null() {
+            "Unassigned".to_owned()
+        } else {
+            let name = person["name"].as_str().unwrap();
+            if person["former"] == true {
+                format!("{name} · former member")
+            } else {
+                name.to_owned()
+            }
+        }
+    };
+    let reason = record["reason"]
+        .as_str()
+        .or_else(|| record["cause"].as_str())
+        .unwrap();
+    format!(
+        "{} -> {}: {reason} at {}",
+        format_person(&record["from"]),
+        format_person(&record["to"]),
+        human_time(&record["at"])
+    )
 }
 
 fn expected_proposal_decisions(record: &Value) -> String {
