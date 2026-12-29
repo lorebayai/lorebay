@@ -836,7 +836,7 @@ function HomePageContent({
     allowedSpace(space),
   );
   const roster = projectedRoster.filter((agent) =>
-    agentInSpace(agent, allowedSpace),
+    agentInSpace(agent, allowedSpace, true),
   );
   const seen = isReleased("seen_state", navigation.released);
   const recentChanges = seen
@@ -1633,7 +1633,8 @@ function HomePageContent({
     const sortedAgents = roster
       .filter(
         (entry) =>
-          agentInSpace(entry, scoped) && matchesAgent(entry, preference),
+          agentInSpace(entry, scoped, !scopes.length) &&
+          matchesAgent(entry, preference),
       )
       .sort((a, b) => compareAgents(a, b, preference.order));
     const current =
@@ -1879,7 +1880,9 @@ function HomePageContent({
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
           prefs={preference}
-          {...widgetOptions(t, kind, optionData, format.compare)}
+          {...widgetOptions(t, kind, optionData, format.compare, {
+            agentScope: scopes,
+          })}
           showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
@@ -2117,7 +2120,7 @@ function HomePageContent({
               items={roster
                 .filter(
                   (item) =>
-                    agentInSpace(item, scoped) &&
+                    agentInSpace(item, scoped, !scope?.length) &&
                     matchesAgent(item, preference),
                 )
                 .sort((a, b) => compareAgents(a, b, preference.order))}
@@ -2234,6 +2237,10 @@ function HomePageContent({
       return view;
   }
   const read = currentView(selectedRead);
+  const readPreferences =
+    read && "kind" in read
+      ? (prefs[read.itemId ?? read.kind] ?? defaultPreferences)
+      : defaultPreferences;
   const readGoalSpace =
     read && "kind" in read && read.kind === "changes"
       ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
@@ -2702,9 +2709,7 @@ function HomePageContent({
                         ? []
                         : spaces
                     }
-                    prefs={
-                      prefs[read.itemId ?? read.kind] ?? defaultPreferences
-                    }
+                    prefs={readPreferences}
                     savedScopes={read.scopes}
                     onPrefs={(preference) => {
                       changePreferences(read.itemId ?? read.kind, preference);
@@ -2714,7 +2719,15 @@ function HomePageContent({
                       read.kind,
                       optionData,
                       format.compare,
-                      true,
+                      {
+                        fullList: true,
+                        agentScope:
+                          readPreferences.space === undefined
+                            ? read.scopes
+                            : readPreferences.space
+                              ? [readPreferences.space]
+                              : [],
+                      },
                     )}
                   />
                 )}

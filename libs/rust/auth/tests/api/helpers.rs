@@ -52,7 +52,7 @@ use lorebay_http::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
+use lorebay_messages::{Catalogs, Locale, Message, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -1415,6 +1415,12 @@ pub(super) async fn with_database_fixture(
     .await;
     guard.remove().await?;
     result
+}
+
+/// Test fixture text that reads the same in every language.
+pub(crate) fn verbatim(text: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
+    Message::verbatim(text.into())
 }
 
 #[expect(
