@@ -1054,6 +1054,18 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
             .into(),
         )
     }));
+    if preview.requests_withdrawn > 0 {
+        items.push(PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("withdrawn_requests")),
+                (
+                    "count".into(),
+                    serde_json::json!(preview.requests_withdrawn),
+                ),
+            ]
+            .into(),
+        ));
+    }
     items
 }
 
