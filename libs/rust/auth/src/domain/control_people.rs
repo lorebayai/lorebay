@@ -516,26 +516,27 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
 }
 
 fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
-    let mut values: Vec<_> = preview
-        .space_owners
-        .iter()
-        .map(|space| {
-            value(
-                message!(
-                    messages,
-                    "person-remove-space-owners-label",
-                    space = MessageValue::Text(space.space_name.clone())
-                )
-                .english(),
-                space
-                    .owners
-                    .iter()
-                    .map(|person| format!("{} (@{})", person.name, person.username))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )
-        })
-        .collect();
+    let mut values = Vec::<ApprovalValue>::new();
+    for space in &preview.space_owners {
+        let name = message!(
+            messages,
+            "person-remove-space-owners-label",
+            space = MessageValue::Text(space.space_name.clone())
+        )
+        .english();
+        let owners = space
+            .owners
+            .iter()
+            .map(|person| format!("{} (@{})", person.name, person.username))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if let Some(line) = values.iter_mut().find(|line| line.name == name) {
+            line.value.push_str("; ");
+            line.value.push_str(&owners);
+        } else {
+            values.push(value(name, owners));
+        }
+    }
     if let Some(private) = &preview.private_space_owners {
         values.push(value(
             message!(messages, "person-remove-private-owners-label").english(),
