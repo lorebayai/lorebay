@@ -242,6 +242,7 @@ async fn mark_missing(
     settled.outcome = Some(if missing { "missing" } else { "skipped" }.into());
     finish_result(write, row, &settled).await?;
     if missing {
+        let number = report_number(write.transaction(), row.id, period, health::now(write)?).await?;
         write.record_kind_metadata(
             write
                 .current_operation()
@@ -250,7 +251,7 @@ async fn mark_missing(
             &row.tenant_id.to_string(),
             (
                 vec![object_refs("goal", row.id, Some(row.space_id))],
-                [("period".into(), serde_json::json!(period.number))].into(),
+                [("period".into(), serde_json::json!(number))].into(),
             ),
         );
     }
