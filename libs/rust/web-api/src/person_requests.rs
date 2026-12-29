@@ -116,15 +116,24 @@ pub(crate) struct WithdrawRequest {
     proposal: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct WithdrawResponse {
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    #[schema(example = "done")]
-    outcome: WriteOutcome,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    notice: Option<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum WithdrawResponse {
+    Full {
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[schema(example = "done")]
+        outcome: WriteOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
 }
 
 /// A proposal UUID.
@@ -561,6 +570,18 @@ pub(crate) struct ReadRequestResponse {
     request: PersonRequestResponse,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ControlWaitingResponse {
+    Full(WaitingApprovalResponse),
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
@@ -614,20 +635,29 @@ impl From<StepUpWait> for WaitingApprovalResponse {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct SubmittedResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    address: Option<String>,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    proposal_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    task_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum SubmittedResponse {
+    Full {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        proposal_ids: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_title: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        say: String,
+        address: String,
+        proposal_ids: Vec<String>,
+    },
 }
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -637,8 +667,8 @@ pub(crate) struct SubmittedBatchResponse {
 }
 
 impl SubmittedBatchResponse {
-    pub(crate) fn from_submitted(
-        submitted: Vec<SubmittedPersonRequest>,
+    pub(crate) fn from_submitted<R: Into<RequestRead<PersonRequest>>>(
+        submitted: Vec<SubmittedPersonRequest<R>>,
     ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
@@ -649,20 +679,30 @@ impl SubmittedBatchResponse {
         })
     }
 }
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct RevisedResponse {
-    outcome: WriteOutcome,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    proposal_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    was_outdated: Option<bool>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum RevisedResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        proposal_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        was_outdated: Option<bool>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 4)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+        proposal_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1132,32 +1172,50 @@ impl PersonRequestResponse {
         })
     }
 }
-impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
+impl<R: Into<RequestRead<PersonRequest>>> TryFrom<SubmittedPersonRequest<R>> for SubmittedResponse {
     type Error = ApiProblem;
-    fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
-            say: submitted.say,
-            address: submitted.address,
-            request: submitted.person_request.try_into()?,
-            removed: submitted.removed,
-            proposal_ids: submitted.proposal_ids,
-            task_title: submitted.task_title,
+    fn try_from(submitted: SubmittedPersonRequest<R>) -> Result<Self, Self::Error> {
+        Ok(match submitted.person_request.into() {
+            RequestRead::Full(request) => Self::Full {
+                say: submitted.say,
+                address: submitted.address,
+                request: Box::new(request.try_into()?),
+                removed: submitted.removed,
+                proposal_ids: submitted.proposal_ids,
+                task_title: submitted.task_title,
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                say,
+                address,
+                proposal_ids: submitted.proposal_ids,
+            },
         })
     }
 }
 impl RevisedResponse {
-    fn replayed(
-        settings: &LibrarySettings,
-        request: PersonRequest,
+    async fn replayed(
+        state: &lorebay_core::LibraryState,
+        caller: &lorebay_core::Caller,
         proposal_id: String,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
-            outcome: WriteOutcome::Done,
-            say: rule_words(settings, &request).map(str::to_owned),
-            request: request.try_into()?,
-            proposal_id,
-            was_outdated: None,
-            removed: Vec::new(),
+        let (request, _) = read_person_request_by_proposal_id(state, caller, &proposal_id).await?;
+        let request = present_person_request(state, caller, request).await?;
+        let settings = state.settings();
+        Ok(match request {
+            RequestRead::Full(request) => Self::Full {
+                outcome: WriteOutcome::Done,
+                say: rule_words(settings, &request).map(str::to_owned),
+                request: Box::new(request.try_into()?),
+                proposal_id,
+                was_outdated: None,
+                removed: Vec::new(),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+                proposal_id,
+            },
         })
     }
 
@@ -1165,10 +1223,10 @@ impl RevisedResponse {
         settings: &LibrarySettings,
         revised: RevisedPersonRequest,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
+        Ok(Self::Full {
             outcome: WriteOutcome::Done,
             say: rule_words(settings, &revised.person_request).map(str::to_owned),
-            request: revised.person_request.try_into()?,
+            request: Box::new(revised.person_request.try_into()?),
             removed: revised.removed,
             proposal_id: revised.proposal_id,
             was_outdated: Some(revised.was_outdated),
@@ -1502,15 +1560,12 @@ pub(crate) async fn submit<S: WebApiState>(
     })
     .await?
     {
-        Written::First(submitted) => submitted,
-        Written::Repeated(outcome) => {
-            read_submitted_person_requests(state.library(), &caller, &outcome.result_ids).await?
-        }
+        Written::First(submitted) => SubmittedBatchResponse::from_submitted(submitted)?,
+        Written::Repeated(outcome) => SubmittedBatchResponse::from_submitted(
+            read_submitted_person_requests(state.library(), &caller, &outcome.result_ids).await?,
+        )?,
     };
-    Ok((
-        StatusCode::CREATED,
-        Json(SubmittedBatchResponse::from_submitted(submitted)?),
-    ))
+    Ok((StatusCode::CREATED, Json(submitted)))
 }
 
 #[utoipa::path(
@@ -1641,10 +1696,8 @@ pub(crate) async fn revise<S: WebApiState>(
             RevisedResponse::from_revised(state.library().settings(), revised)?
         }
         Written::Repeated(outcome) => {
-            let id = outcome.result_ids[0].to_string();
-            let (request, _) =
-                read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
-            RevisedResponse::replayed(state.library().settings(), request, id)?
+            RevisedResponse::replayed(state.library(), &caller, outcome.result_ids[0].to_string())
+                .await?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1863,16 +1916,18 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
-    response.say = append_say(
-        response.say,
-        lorebay_core::relay_copy_say(
-            state.library(),
-            caller,
-            WriteOperation::ApprovePersonRequest,
-            proposal,
-        )
-        .await?,
-    );
+    if let DeclinedRequestResponse::Full { say, .. } = &mut response {
+        *say = append_say(
+            say.take(),
+            lorebay_core::relay_copy_say(
+                state.library(),
+                caller,
+                WriteOperation::ApprovePersonRequest,
+                proposal,
+            )
+            .await?,
+        );
+    }
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
@@ -1882,6 +1937,20 @@ async fn finish_repeated_approve<S: WebApiState>(
     outcome: &RecordedOutcome,
 ) -> Result<DeclinedRequestResponse, ApiProblem> {
     let written = repeated_write(state.library(), caller, outcome).await?;
+    let request = match written {
+        RequestRead::Full(request) => request,
+        RequestRead::Waiting { say, address } => {
+            return Ok(DeclinedRequestResponse::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            });
+        }
+    };
+    let written = PersonRequestWrite {
+        request,
+        removed: Vec::new(),
+    };
     let applied = if outcome.result_ids.len() >= 2 {
         lorebay_core::read_applied_knowledge_version(
             state.library(),
@@ -1904,13 +1973,10 @@ async fn repeated_write(
     state: &LibraryState,
     caller: &lorebay_core::Caller,
     outcome: &RecordedOutcome,
-) -> Result<PersonRequestWrite, ApiProblem> {
+) -> Result<RequestRead<PersonRequest>, ApiProblem> {
     let id = outcome.result_ids[0].to_string();
     let (request, _) = read_person_request_by_proposal_id(state, caller, &id).await?;
-    Ok(PersonRequestWrite {
-        request,
-        removed: Vec::new(),
-    })
+    Ok(present_person_request(state, caller, request).await?)
 }
 
 pub(crate) enum ApproveExit {
@@ -2444,17 +2510,38 @@ async fn withdraw_in<S: WebApiState>(
     })
     .await?
     {
-        Written::First(request) => request,
+        Written::First(request) => RequestRead::Full(request),
         Written::Repeated(outcome) => {
             let id = outcome.result_ids[0].to_string();
-            read_person_request_after_withdrawal(state.library(), caller, &id).await?
+            present_person_request(
+                state.library(),
+                caller,
+                read_person_request_after_withdrawal(state.library(), caller, &id).await?,
+            )
+            .await?
         }
     };
-    Ok(Json(WithdrawResponse {
-        request: request.try_into()?,
-        outcome: WriteOutcome::Done,
-        notice: notice.map(str::to_owned),
-    }))
+    Ok(Json(WithdrawResponse::from_read(request, notice)?))
+}
+
+impl WithdrawResponse {
+    fn from_read(
+        request: RequestRead<PersonRequest>,
+        notice: Option<&str>,
+    ) -> Result<Self, ApiProblem> {
+        Ok(match request {
+            RequestRead::Full(request) => Self::Full {
+                request: Box::new(request.try_into()?),
+                outcome: WriteOutcome::Done,
+                notice: notice.map(str::to_owned),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            },
+        })
+    }
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -2566,19 +2653,28 @@ impl From<AppliedKnowledgeVersion> for AppliedVersionResponse {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct DeclinedRequestResponse {
-    outcome: WriteOutcome,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    applied: Option<AppliedVersionResponse>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum DeclinedRequestResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        applied: Option<AppliedVersionResponse>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
 }
 
 impl DeclinedRequestResponse {
@@ -2587,10 +2683,10 @@ impl DeclinedRequestResponse {
         written: PersonRequestWrite,
         applied: Option<AppliedKnowledgeVersion>,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
+        Ok(Self::Full {
             outcome: WriteOutcome::Done,
             say: rule_words(settings, &written.request).map(str::to_owned),
-            request: written.request.try_into()?,
+            request: Box::new(written.request.try_into()?),
             removed: written.removed,
             applied: applied.map(Into::into),
         })

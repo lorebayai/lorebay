@@ -1319,9 +1319,7 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
-    if request.get("id").is_none()
-        && let Some(say) = request["say"].as_str()
-    {
+    if let Some(say) = output::notice_say(request) {
         return say.to_owned();
     }
     let base = format!(

@@ -1,3 +1,5 @@
+use crate::idempotency::send;
+use crate::requests::person_requests::arrivals::shared_sign_in_of;
 use anyhow::{Context, Result, ensure};
 use lorebay_testkit::MailStub;
 use reqwest::Method;
@@ -205,4 +207,53 @@ async fn relay_response(response: reqwest::Response) -> Result<Value> {
     let body: Value = response.json().await?;
     ensure!(status.is_success(), "{status}: {body}");
     Ok(done_result(body))
+}
+
+#[tokio::test]
+async fn shared_decision_repeat_keeps_notice_instead_of_relay_copy() -> Result<()> {
+    for channel in ["http", "mcp"] {
+        let (server, _issuer, _stub, private, asked) = email_relay().await?;
+        let key = Uuid::now_v7().to_string();
+        let args = json!({"request_id":asked["id"],"text":"Refund $500", "quote":"Refund $500", "idempotency_key":key});
+        let path = format!(
+            "{}/requests/{}/answer",
+            namespace_space_path(asked["space"]["slug"].as_str().unwrap()),
+            asked["id"].as_str().unwrap()
+        );
+        let input = json!({"text":"Refund $500", "quote":"Refund $500"});
+        if channel == "http" {
+            send(
+                &server,
+                &private,
+                (Method::POST, &path, &key),
+                input.clone(),
+            )
+            .await
+            .error_for_status()?;
+        } else {
+            call(&server, &private, "answer_request", args.clone()).await;
+        }
+        let person = server.tokens().await;
+        let shared = shared_sign_in_of(&server, &person, &private).await;
+        let mut repeated = if channel == "http" {
+            let response = send(&server, &shared, (Method::POST, &path, &key), input).await;
+            let text = response.error_for_status()?.text().await?;
+            assert_eq!(text.matches("\"say\":").count(), 1, "{text}");
+            serde_json::from_str::<Value>(&text)?
+        } else {
+            call(&server, &shared, "answer_request", args).await
+        };
+        repeated.as_object_mut().unwrap().remove("next_calls");
+        repeated.as_object_mut().unwrap().remove("space_context");
+        assert_eq!(repeated.as_object().unwrap().len(), 3, "{repeated}");
+        assert!(
+            repeated["say"]
+                .as_str()
+                .unwrap()
+                .starts_with("A request has ended · open in Lorebay: "),
+            "{repeated}"
+        );
+        server.stop().await;
+    }
+    Ok(())
 }

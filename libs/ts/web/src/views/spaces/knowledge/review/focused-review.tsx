@@ -967,18 +967,20 @@ export function FocusedReview({
       <>
         {held && (
           <Notice className={css.held} tone="warning" role="status">
-            {revisionsOf(proposal) === revisionsOf(latestProposal)
-              ? t("web.knowledgeReview.focusedReview.entryChanged")
-              : t.rich("web.knowledgeReview.focusedReview.revisedSince", {
-                  name: () => <bdi>{latestProposal.agent}</bdi>,
-                  when: () =>
-                    revisedSince && (
-                      <RelativeTime
-                        dateTime={revisedSince}
-                        variant="sentence"
-                      />
-                    ),
-                })}{" "}
+            <span className={css.heldMessage}>
+              {revisionsOf(proposal) === revisionsOf(latestProposal)
+                ? t("web.knowledgeReview.focusedReview.entryChanged")
+                : t.rich("web.knowledgeReview.focusedReview.revisedSince", {
+                    name: () => <bdi>{latestProposal.agent}</bdi>,
+                    when: () =>
+                      revisedSince && (
+                        <RelativeTime
+                          dateTime={revisedSince}
+                          variant="sentence"
+                        />
+                      ),
+                  })}
+            </span>{" "}
             <Link render={<button type="button" />} onClick={showNewVersion}>
               {t("web.knowledgeReview.focusedReview.showNewVersion")}
             </Link>

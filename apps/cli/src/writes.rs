@@ -127,10 +127,11 @@ impl WriteKey {
         })
     }
 
-    /// Copies this command line's unanswered write key and target together without locking it.
+    /// Copies the unanswered key and target for the same command and input.
     pub async fn saved_with_target(
         store: &Store,
         sign_in: &SignIn,
+        input_digest: Option<&str>,
     ) -> Result<Option<(Self, WriteTarget)>> {
         let _lock = store.lock().await?;
         store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
@@ -139,6 +140,7 @@ impl WriteKey {
                 let pending = state.pending.iter().find(|pending| {
                     pending.command == command
                         && pending.kept_space == sign_in.kept_space
+                        && pending.input_digest.as_deref() == input_digest
                         && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
                 })?;
                 let write = Self::builder().sign_in(sign_in.id).key(pending.key).build();
