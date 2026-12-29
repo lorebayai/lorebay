@@ -4,9 +4,9 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 
 ## Entry page
 
-Under the summary, the Byline shows the approver, or the writer of a version written directly, plus aggregate agent reads when returned. Details holds the review date (with set/clear for Owners and Admins), who wrote the version and for whom, who approved it and how, and who marked it up to date (including `relayed by` and `Not me` for the recorded person). A way of approving that isn't known is left out.
+Under the summary, the Byline shows the approver, or the writer of a version written directly. Details holds aggregate agent reads when returned, the review date (with set/clear for Owners and Admins), who wrote the version and for whom, who approved it and how, who marked it up to date (including `relayed by` and `Not me` for the recorded person), and the owner/admin explanation for an own-party Contributor. A way of approving that isn't known is left out.
 
-Returned flags appear on one line under the Byline with the most severe reason in words and additional flags behind `+N more`. Overdue review dates draw neutral gray and show `Mark up to date` only while the flag asks for it and `can_mark` is true; otherwise `Mark up to date` sits in `⋯`. An own-party Contributor sees why they may not mark it up to date without a dead button. A relayed mark offers a quiet one-line notice with `Not me` for the recorded person.
+Returned flags appear on one line under the Byline with the most severe reason in words and additional flags behind `+N more` (a waiting change combines its count with the waiting line and review link so it is announced once). Overdue review dates draw neutral gray and show `Mark up to date` only while the flag asks for it and `can_mark` is true; otherwise `Mark up to date` sits in `⋯`. An own-party Contributor sees why they may not mark it up to date in Details and on an overdue line without a dead button. A relayed mark offers a quiet one-line notice with `Not me` for the recorded person.
 
 Stories in Storybook
 

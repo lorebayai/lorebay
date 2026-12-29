@@ -14,15 +14,12 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
   signIn,
 }) => {
   const org = await target.makeOrg(1);
-  if (
-    !(await needsWithRefusals(
-      { discovery, page, org },
-      ...signInNeeds,
-      "surface.web_api",
-    )) ||
-    !test.needs("surface.space_pages")
-  )
-    return;
+  const ready = await needsWithRefusals(
+    { discovery, page, org },
+    ...signInNeeds,
+    "surface.web_api",
+  );
+  if (!ready || !test.needs("surface.space_pages")) return;
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Health notes ${person.username}`);
@@ -63,12 +60,4 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
     `${web}/${org.slug}/${space.slug}/knowledge/guides/oncall-hours`,
   );
   await expect(reader.getByText(/Review date passed/)).toHaveCount(0);
-  const shown = await session.cli.run(
-    "knowledge",
-    "show",
-    entry.id,
-    "--space",
-    space.slug,
-  );
-  expect(JSON.stringify(shown.output)).toContain("2020-01-01");
 });

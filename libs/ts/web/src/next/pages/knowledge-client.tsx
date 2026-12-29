@@ -1,7 +1,7 @@
 "use client";
 
 import type { WritesClosed } from "../../api/space-settings";
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
@@ -128,6 +128,7 @@ import {
   type KnowledgeFocusStore,
 } from "../../views/spaces/knowledge/library/knowledge-view";
 import {
+  displayCalendarDate,
   entriesIn,
   folderPathLabel,
   knowledgeFolderOptions,
@@ -387,6 +388,35 @@ type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   focusStore: KnowledgeFocusStore | undefined;
 };
 
+function formatMarkSummary(
+  t: Translate,
+  marked: readonly { cleared: readonly string[] }[],
+  refused: readonly { message: string }[],
+  outcome: "done" | "partly_done",
+): { kind: "done" | "partly_done"; message: string } {
+  if (outcome === "partly_done" || refused.length > 0) {
+    return {
+      kind: "partly_done",
+      message: t("web.library.health.markedPartlySummary", {
+        marked: marked.length,
+        refused: refused.length,
+        details: refused
+          .map((item) => item.message)
+          .filter(Boolean)
+          .join(" "),
+      }),
+    };
+  }
+  const cleared = marked.reduce((sum, item) => sum + item.cleared.length, 0);
+  return {
+    kind: "done",
+    message: t("web.library.health.markedSummary", {
+      marked: marked.length,
+      cleared,
+    }),
+  };
+}
+
 function HealthWorkspace({
   scene,
   webBase,
@@ -401,6 +431,7 @@ function HealthWorkspace({
 > & {
   healthData: KnowledgeHealthViewData;
 }) {
+  const locale = useLocale();
   const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -485,38 +516,16 @@ function HealthWorkspace({
     keysRef.current.delete(submissionKey);
     const { outcome, marked, refused } = result.value;
     const clearedIds = marked.map(({ id }) => id);
-    const totalCleared = marked.reduce(
-      (sum, item) => sum + item.cleared.length,
-      0,
-    );
     const staleIds = refused.flatMap((item) => {
       if (item.code !== "knowledge.version_changed") return [];
       const fallback = targets[item.index]?.id;
       return item.entryId ? [item.entryId] : fallback ? [fallback] : [];
     });
     refresh();
-    if (outcome === "partly_done") {
-      const details = refused
-        .map((item) => item.message)
-        .filter(Boolean)
-        .join(" ");
-      return {
-        kind: "partly_done",
-        message: t("web.library.health.markedPartlySummary", {
-          marked: marked.length,
-          refused: refused.length,
-          details,
-        }),
-        clearedIds,
-        staleIds,
-      };
-    }
+    const summary = formatMarkSummary(t, marked, refused, outcome);
     return {
-      kind: "done",
-      message: t("web.library.health.markedSummary", {
-        marked: marked.length,
-        cleared: totalCleared,
-      }),
+      kind: summary.kind,
+      message: summary.message,
       clearedIds,
       staleIds,
     };
@@ -551,6 +560,9 @@ function HealthWorkspace({
       }}
       onFolderChange={(folder) => {
         updateFilters(healthData.activeFlag, folder);
+      }}
+      onFiltersChange={(next) => {
+        updateFilters(next.flag, next.folder);
       }}
       onLoadMore={handleLoadMore}
       onMark={handleMark}
@@ -661,6 +673,7 @@ function KnowledgeWorkspace({
   hostBanner,
   focusStore,
 }: WorkspaceProps) {
+  const locale = useLocale();
   const t = useTranslations();
   const format = useFormats();
   const rootName = knowledgeRootName(t);
@@ -788,7 +801,6 @@ function KnowledgeWorkspace({
     | {
         entryId: string;
         value: string | null;
-        initial: string | null;
         pending: boolean;
         outcome?: WriteOutcome;
       }
@@ -986,6 +998,14 @@ function KnowledgeWorkspace({
     (!canEditHere || notKeptVersion || (role !== "owner" && role !== "admin"))
   ) {
     setReviewDateDialog(undefined);
+  }
+  if (
+    takeBackDialog &&
+    takeBackDialog.target.kind === "mark" &&
+    !takeBackDialog.pending &&
+    (!canEditHere || notKeptVersion)
+  ) {
+    setTakeBackDialog(undefined);
   }
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -1478,32 +1498,16 @@ function KnowledgeWorkspace({
         return;
       }
       attemptRef.current = undefined;
-      const { marked, refused, outcome } = result.value;
-      const cleared = marked.reduce(
-        (sum, item) => sum + item.cleared.length,
-        0,
+      const summary = formatMarkSummary(
+        t,
+        result.value.marked,
+        result.value.refused,
+        result.value.outcome,
       );
-      if (outcome === "partly_done" || refused.length > 0) {
-        setReceipt({
-          tone: "warning",
-          title: t("web.library.health.markedPartlySummary", {
-            marked: marked.length,
-            refused: refused.length,
-            details: refused
-              .map((item) => item.message)
-              .filter(Boolean)
-              .join(" "),
-          }),
-        });
-      } else {
-        setReceipt({
-          tone: "success",
-          title: t("web.library.health.markedSummary", {
-            marked: marked.length,
-            cleared,
-          }),
-        });
-      }
+      setReceipt({
+        tone: summary.kind === "partly_done" ? "warning" : "success",
+        title: summary.message,
+      });
       router.refresh();
     } catch {
       setReceipt({
@@ -1531,11 +1535,9 @@ function KnowledgeWorkspace({
     ) {
       return;
     }
-    const initial = entry.reviewBy ?? null;
     setReviewDateDialog({
       entryId: entry.id,
-      value: initial,
-      initial,
+      value: entry.reviewBy ?? null,
       pending: false,
     });
   }
@@ -1592,7 +1594,22 @@ function KnowledgeWorkspace({
       }
       attemptRef.current = undefined;
       setReviewDateDialog(undefined);
-      router.refresh();
+      const currentPath =
+        currentEntry && currentEntry.id === current.entryId
+          ? [...(currentEntry.canonicalPath ?? []), currentEntry.slug ?? ""]
+              .filter(Boolean)
+              .join("/")
+          : "";
+      if (
+        result.value.path &&
+        currentPath &&
+        result.value.path.toLowerCase() !== currentPath.toLowerCase()
+      ) {
+        setLeaving("away");
+        navigate(entryRouteHref(result.value.path));
+      } else {
+        router.refresh();
+      }
     } catch {
       setReviewDateDialog((state) =>
         state?.entryId === current.entryId
@@ -1678,7 +1695,9 @@ function KnowledgeWorkspace({
     if (
       !takeBackDialog ||
       takeBackDialog.confirmDisabled ||
-      takeBackRef.current
+      takeBackRef.current ||
+      (takeBackDialog.target.kind === "mark" &&
+        (!canEditHere || notKeptVersion))
     )
       return;
     const current = takeBackDialog;
@@ -3293,6 +3312,7 @@ function KnowledgeWorkspace({
               {t("web.library.reading.reviewDateDescription")}
             </DialogDescription>
             <DatePicker
+              mode="review"
               value={
                 reviewDateDialog.value &&
                 /^\d{4}-\d{2}-\d{2}$/u.test(reviewDateDialog.value)
@@ -3308,7 +3328,9 @@ function KnowledgeWorkspace({
                 input: t("web.library.reading.reviewDateInput"),
               }}
               triggerLabel={(value) =>
-                value ?? t("web.library.reading.noReviewDate")
+                value
+                  ? displayCalendarDate(locale, value, true)
+                  : t("web.library.reading.noReviewDate")
               }
               onValueChange={(next) => {
                 setReviewDateDialog((state) =>

@@ -415,7 +415,9 @@ export function Byline({
                 {detailReads && (
                   <li className={styles.detailRow}>
                     <span className={styles.detailValue}>
-                      <strong>{t("ui.knowledge.byline.agentReadsLabel")}</strong>
+                      <strong>
+                        {t("ui.knowledge.byline.agentReadsLabel")}
+                      </strong>
                       <small>{detailReads}</small>
                     </span>
                   </li>

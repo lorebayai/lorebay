@@ -5,7 +5,7 @@ import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { knowledgeSample } from "../../../../sample/knowledge";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { KnowledgeView } from "./knowledge-view";
-import { entriesIn, type Entry } from "./model";
+import { entriesIn, type Entry as LibraryEntry } from "./model";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import {
   SpaceStoryDestination,
@@ -217,14 +217,14 @@ const relayedAgent = requiredFixture(world.agents[0], "A sample agent");
 const leadPerson = requiredFixture(world.people[0], "A sample person");
 
 function entryFlagStory(
-  entryOverride: Partial<Entry>,
+  entryOverride: Partial<LibraryEntry>,
   opts: {
     phone?: boolean;
     role?: "owner" | "admin" | "contributor" | "viewer";
     provenanceOpen?: boolean;
   } = {},
 ): Story {
-  const entry: Entry = { ...baseEntry, ...entryOverride };
+  const entry: LibraryEntry = { ...baseEntry, ...entryOverride };
   const root = {
     ...baseSample.root,
     entries: [entry],

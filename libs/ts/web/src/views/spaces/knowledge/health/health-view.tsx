@@ -11,12 +11,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "@lorebay/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
@@ -250,8 +245,7 @@ function HealthContents({
   const isDriftActive =
     activeFlag !== undefined &&
     !coreHealthFlags.some(({ id }) => id === activeFlag);
-  const effectiveFlag =
-    isDriftActive && !driftVisible ? undefined : activeFlag;
+  const effectiveFlag = isDriftActive && !driftVisible ? undefined : activeFlag;
   const canBulkHere = mayWrite && isBulkMarkableFlag(effectiveFlag);
   const eligibleItems = canBulkHere
     ? items.filter((item) => item.can_mark)
@@ -306,10 +300,7 @@ function HealthContents({
     })),
   ];
 
-  function updateFilters(next: {
-    flag?: KnowledgeFlagCode;
-    folder?: string;
-  }) {
+  function updateFilters(next: { flag?: KnowledgeFlagCode; folder?: string }) {
     setSelected([]);
     setSelecting(false);
     setFiltersOpen(false);
@@ -623,7 +614,11 @@ function HealthContents({
     </>
   );
 
-  const removableChip = (label: string, value: string, onRemove: () => void) => (
+  const removableChip = (
+    label: string,
+    value: string,
+    onRemove: () => void,
+  ) => (
     <Button
       variant="secondary"
       size={phone ? "touch" : "sm"}
@@ -799,7 +794,9 @@ function HealthContents({
                         render={
                           <MoreFiltersChip
                             label={t("web.library.health.moreFilters")}
-                            count={isDriftActive ? undefined : driftItems.length}
+                            count={
+                              isDriftActive ? undefined : driftItems.length
+                            }
                           />
                         }
                       />
@@ -827,7 +824,10 @@ function HealthContents({
                       healthFlagLabel(t, effectiveFlag),
                       format.number(counts[effectiveFlag] ?? 0),
                       () => {
-                        updateFilters({ flag: undefined, folder: activeFolder });
+                        updateFilters({
+                          flag: undefined,
+                          folder: activeFolder,
+                        });
                       },
                     )}
                   {activeFolder !== undefined &&

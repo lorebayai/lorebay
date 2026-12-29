@@ -13,6 +13,7 @@ import { type RouteNavigation } from "../../../../shell/route-navigation";
 import {
   availableMarkNotMe,
   compareNames,
+  displayCalendarDate,
   displayDate,
   entryFlag,
   knowledgeBacklinks,
@@ -34,6 +35,8 @@ export interface ChangeLink {
 function readingFlagText(
   t: Translate,
   flag: KnowledgeFlag,
+  locale: string,
+  reviewDate?: string,
 ): {
   word: string;
   tone: ReadingFlagSummary["tone"];
@@ -57,6 +60,15 @@ function readingFlagText(
         icon: TriangleAlert,
       };
     case "review_date_passed":
+      if (reviewDate) {
+        return {
+          word: t("web.library.reading.flagReasonReviewDatePassedOn", {
+            date: displayCalendarDate(locale, reviewDate),
+          }),
+          tone: "neutral",
+          icon: Clock,
+        };
+      }
       return {
         word: flag.label || t("web.library.reading.flagReasonReviewDatePassed"),
         tone: "neutral",
@@ -185,16 +197,36 @@ export function KnowledgeReading({
     isLive && canWrite && (role === "owner" || role === "admin");
   const notMeMark = isLive && canWrite ? availableMarkNotMe(entry) : undefined;
   const serverFlags = entry.flags;
+  const waitingFlag = serverFlags?.find(
+    ({ flag }) => flag === "change_waiting",
+  );
+  const showChangeWaiting =
+    !entry.proposed &&
+    (entry.changeWaiting ??
+      Boolean(entry.waitingChanges) ??
+      Boolean(waitingFlag));
+  const changeWaitingText =
+    showChangeWaiting && waitingFlag
+      ? t("web.library.reading.changeWaitingCount", {
+          count: waitingFlag.count ?? 1,
+        })
+      : undefined;
+  const displayFlags =
+    showChangeWaiting && serverFlags
+      ? serverFlags.filter(({ flag }) => flag !== "change_waiting")
+      : serverFlags;
   const hasReviewDatePassed = Boolean(
-    serverFlags?.some(({ flag }) => flag === "review_date_passed"),
+    displayFlags?.some(({ flag }) => flag === "review_date_passed"),
   );
   const flagsSummary: ReadingFlagSummary | undefined =
-    serverFlags && serverFlags.length > 0
+    displayFlags && displayFlags.length > 0
       ? (() => {
-          const [primary, ...extra] = serverFlags;
+          const [primary, ...extra] = displayFlags;
           if (!primary) return undefined;
-          const mapped = readingFlagText(t, primary);
-          const extraTexts = extra.map((item) => readingFlagText(t, item).word);
+          const mapped = readingFlagText(t, primary, locale, entry.reviewBy);
+          const extraTexts = extra.map(
+            (item) => readingFlagText(t, item, locale, entry.reviewBy).word,
+          );
           return {
             word: mapped.word,
             tone: mapped.tone,
@@ -300,7 +332,7 @@ export function KnowledgeReading({
       ? {
           label: t("web.library.reading.setReviewDate"),
           value: entry.reviewBy
-            ? displayDate(locale, entry.reviewBy)
+            ? displayCalendarDate(locale, entry.reviewBy, true)
             : undefined,
           emptyLabel: t("web.library.reading.noReviewDate"),
           action:
@@ -358,6 +390,9 @@ export function KnowledgeReading({
         putBack,
         provenance: provenanceRows,
         reviewDate: reviewDateDetail,
+        detailsNote: showOwnPartyNote
+          ? t("web.library.reading.ownPartyRefusal")
+          : undefined,
         defaultProvenanceOpen: provenanceOpen,
         activity: bylineActivity,
         proposer:
@@ -368,10 +403,8 @@ export function KnowledgeReading({
       entries={markdown}
       rule={entry.rule && !entry.proposed}
       spaceName={spaceName}
-      changeWaiting={
-        !entry.proposed &&
-        (entry.changeWaiting ?? Boolean(entry.waitingChanges))
-      }
+      changeWaiting={showChangeWaiting}
+      changeWaitingText={changeWaitingText}
       changeLink={
         changeLink && { label: changeLink.label, href: changeLink.href }
       }

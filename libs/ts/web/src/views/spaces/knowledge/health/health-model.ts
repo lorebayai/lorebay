@@ -25,7 +25,10 @@ export const driftHealthFlags = [
   { id: "unused", tone: "neutral" },
 ] as const;
 
-export const allHealthFlags = [...coreHealthFlags, ...driftHealthFlags] as const;
+export const allHealthFlags = [
+  ...coreHealthFlags,
+  ...driftHealthFlags,
+] as const;
 
 export type HealthFlagTone = "info" | "warning" | "neutral";
 
@@ -65,9 +68,7 @@ export function visibleDriftFlags(counts: KnowledgeHealthCounts) {
   if (!hasHealthDrift(counts)) return [];
   return driftHealthFlags.flatMap((flag) => {
     const count = counts[flag.id];
-    return typeof count === "number" && count > 0
-      ? [{ ...flag, count }]
-      : [];
+    return typeof count === "number" && count > 0 ? [{ ...flag, count }] : [];
   });
 }
 
@@ -104,10 +105,7 @@ export function healthFlagReason(
   }
 }
 
-export function healthFlagLabel(
-  t: Translate,
-  code: KnowledgeFlagCode,
-): string {
+export function healthFlagLabel(t: Translate, code: KnowledgeFlagCode): string {
   switch (code) {
     case "change_waiting":
       return t("web.library.health.flagChangeWaiting");
@@ -124,10 +122,7 @@ export function healthFlagLabel(
   }
 }
 
-export function folderBarParts(
-  t: Translate,
-  counts: KnowledgeHealthCounts,
-) {
+export function folderBarParts(t: Translate, counts: KnowledgeHealthCounts) {
   return allHealthFlags.flatMap(({ id, tone }) => {
     const count = counts[id];
     if (typeof count !== "number" || count <= 0) return [];

@@ -18,7 +18,8 @@
 
 .page[data-phone] {
   gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-md) calc(var(--space-3xl) + var(--space-2xl));
+  padding: var(--space-xs) var(--space-md)
+    calc(var(--space-3xl) + var(--space-2xl));
 }
 
 .emptyWrap {
