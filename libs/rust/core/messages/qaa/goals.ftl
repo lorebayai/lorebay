@@ -192,6 +192,7 @@ goal-history-finished = { $state ->
 
 goal-outline-request-asked = { $kind ->
     [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
    *[other] Asked { $kind } { $key }
     }
 goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
