@@ -61,7 +61,6 @@ import {
   readOnlyRequest,
   WaitingDock,
   ReviewDock,
-  ReviewDockBody,
   ReviewStrip,
   Side,
 } from "./task-waiting";
@@ -746,20 +745,19 @@ function TaskPage({
       resultPage &&
       !view.historyRequest &&
       view.canDecideResult &&
-      view.decisionAsk?.kind === "verdict";
-    const pinnedActions = panelReview ? (
-      <div className={css.panelReview}>
-        <ReviewDockBody view={view} />
-      </div>
-    ) : !view.historyRequest &&
-      (view.decisionAsk ||
-        receipt ||
-        view.taskConflictNotice ||
-        Boolean(readOnlyPanelWaiting)) ? (
-      <Foot view={view} />
-    ) : (
-      retry
-    );
+      view.decisionAsk?.kind === "verdict" &&
+      !view.compareOpen;
+    const pinnedActions = panelReview
+      ? undefined
+      : !view.historyRequest &&
+          (view.decisionAsk ||
+            receipt ||
+            view.taskConflictNotice ||
+            Boolean(readOnlyPanelWaiting))
+        ? (
+            <Foot view={view} />
+          )
+        : retry;
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />

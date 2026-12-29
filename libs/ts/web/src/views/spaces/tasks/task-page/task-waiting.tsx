@@ -650,7 +650,15 @@ export function ReviewStrip({
 }) {
   const t = useTranslations();
   if (view.historyRequest) return null;
-  const bar = showsReviewBar(view) ? reviewBarAction(view, t) : undefined;
+  const inlineDecision =
+    view.decisionAsk?.kind === "verdict" &&
+    view.canDecideResult &&
+    !view.compareOpen;
+  const bar =
+    !inlineDecision && showsReviewBar(view)
+      ? reviewBarAction(view, t)
+      : undefined;
+  const shownAction = inlineDecision ? undefined : (bar ?? action);
   return (
     <section
       className={css.strip}
@@ -672,13 +680,15 @@ export function ReviewStrip({
           />
         </WaitingNotice>
       )}
-      <WaitingCard
-        action={bar ?? action}
-        receipt={receipt}
-        pager={pager}
-        animate={view.animateVerdict}
-        variant={bar ? "bar" : "card"}
-      />
+      {(shownAction || receipt) && (
+        <WaitingCard
+          action={shownAction}
+          receipt={receipt}
+          pager={pager}
+          animate={view.animateVerdict}
+          variant={bar ? "bar" : "card"}
+        />
+      )}
       {retry}
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
@@ -805,7 +815,7 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
 /** The phone dock while a result's review waits on the reader. */
 export function ReviewDock({ view }: { view: TaskView }) {
   const t = useTranslations();
-  if (!showsReviewDock(view)) return null;
+  if (!showsReviewDock(view) || view.layout !== "sheet") return null;
   return (
     <Dock
       id="task-review-dock"

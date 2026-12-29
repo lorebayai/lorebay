@@ -3,7 +3,10 @@
 import { useTranslations } from "#translator";
 import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
-import { TextEnd } from "@lorebay/ui/read-first";
+import { Disclosure, DisclosurePanel } from "@lorebay/ui/disclosure";
+import { Icon } from "@lorebay/ui/icon";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
 import { CommentThread } from "@lorebay/ui/comment-thread";
 import {
   ResultReader,
@@ -22,22 +25,35 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
-import type { ReactNode } from "react";
+import { ChevronDown, ChevronsDown, EyeOff } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
 import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
-import { Mark } from "./frame";
+import { Mark, Pips } from "./frame";
+import {
+  canAcceptResultNow,
+  hiddenTextFilesCount,
+  isResultSummaryPart,
+  resultHasBody,
+  resultReadPartIds,
+  revealUnreadPart,
+  unreadResultPart,
+} from "./result-read";
 import { Headline } from "./tabs";
 import { TaskFilesTab } from "./task-files-tab";
 import { renderTaskCheckpoint } from "./task-result-review";
-import type { TaskView } from "./use-task";
+import { TestedContent } from "./tested-popover";
+import { checkedWords, type TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
 import { VersionSwitcher, resultChoices } from "./version-switcher";
 import css from "./result-page.module.css";
+
+export { isResultSummaryPart, resultReadPartIds };
 
 interface ResultItem {
   id: string;
@@ -47,25 +63,8 @@ interface ResultItem {
   file?: FileRecord;
 }
 
-// Result ids are UUIDs or slugs; the colon keeps the summary tab from naming a file.
 const SUMMARY = ":summary";
-
-export function resultReadPartIds(view: TaskView): string[] {
-  const delivered = view.scene.kind === "delivered";
-  const body = delivered ? view.content.delivered : undefined;
-  const hasBody = Boolean(
-    body?.markdown || body?.document || body?.notices?.length,
-  );
-  const found = resultItems(view);
-  if (hasBody && found.length > 0) return [SUMMARY, ...found.map((i) => i.id)];
-  if (found.length > 0) return found.map((i) => i.id);
-  if (hasBody) return [SUMMARY];
-  return [""];
-}
-
-export function isResultSummaryPart(partId: string): boolean {
-  return partId === SUMMARY;
-}
+const PRESS_GUARD_MS = 600;
 
 function resultItems(view: TaskView): ResultItem[] {
   const requested = view.reading?.fileId;
@@ -289,14 +288,174 @@ function FileThread({ view }: { view: TaskView }) {
   );
 }
 
+function ResultDecisionBar({
+  view,
+  onExpandPhone,
+}: {
+  view: TaskView;
+  onExpandPhone: () => void;
+}) {
+  const t = useTranslations();
+  useReadFirstVersion();
+  const hasFailed = view.tested.some(({ state }) => state === "failed");
+  const [checksOpen, setChecksOpen] = useState(hasFailed);
+  const panelId = useId();
+  const shownAt = useRef(0);
+  const hadUnread = useRef(false);
+  const unread = unreadResultPart(view, view.version);
+  const isUnread = Boolean(unread);
+  const failedDocs = view.failedDocuments ?? [];
+  const hiddenCount = hiddenTextFilesCount(view);
+  const canAcceptNow = canAcceptResultNow(view, view.version);
+  const canShowMain =
+    view.canAccept &&
+    !view.readOnly &&
+    !view.reviewReadOnly &&
+    !view.stale &&
+    !view.compareOpen &&
+    view.version === view.latestVersion &&
+    failedDocs.length === 0;
+
+  useLayoutEffect(() => {
+    if (isUnread) {
+      hadUnread.current = true;
+      shownAt.current = performance.now();
+    } else if (hadUnread.current) {
+      shownAt.current = performance.now();
+    }
+  }, [isUnread]);
+
+  const conflict =
+    view.verdictConflict?.kind === "already_decided" ||
+    view.verdictConflict?.kind === "version_changed"
+      ? view.verdictConflict.message
+      : view.decisionError;
+
+  const checksSummary = view.tested.length
+    ? (view.verifiedCount ?? checkedWords(view.tested, t))
+    : t("web.tasks.taskReview.noChecksAgreed");
+
+  return (
+    <div className={css.pinnedFooter} data-result-decision-bar="">
+      {conflict && (
+        <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
+      )}
+      {hiddenCount > 0 && (
+        <p className={css.hiddenWarning}>
+          <Icon icon={EyeOff} />
+          <span>
+            {t("web.tasks.taskReview.hiddenTextSentence", {
+              count: hiddenCount,
+            })}
+          </span>
+        </p>
+      )}
+      {view.tested.length > 0 ? (
+        <Disclosure open={checksOpen} onOpenChange={setChecksOpen}>
+          <button
+            type="button"
+            className={css.checksTrigger}
+            aria-expanded={checksOpen}
+            aria-controls={panelId}
+            onClick={() => {
+              setChecksOpen((open) => !open);
+            }}
+          >
+            <Pips items={view.tested} />
+            <span>{checksSummary}</span>
+            <Icon icon={ChevronDown} className={css.checksArrow} />
+          </button>
+          <DisclosurePanel id={panelId}>
+            <TestedContent
+              view={view}
+              onOpenEvidence={(file) => {
+                view.openResultFile(file);
+              }}
+            />
+          </DisclosurePanel>
+        </Disclosure>
+      ) : (
+        <p className={css.checksPlain}>{checksSummary}</p>
+      )}
+      {!view.canAccept && view.acceptanceAuthority && (
+        <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
+      )}
+      <div className={css.decisionRow} data-phone={view.phone || undefined}>
+        {view.canRequestChanges && (
+          <Button
+            type="button"
+            variant="secondary"
+            size={view.phone ? "touch" : "lg"}
+            disabled={view.pendingVerdict}
+            onClick={() => {
+              view.openReview("changes");
+            }}
+          >
+            {t("web.tasks.taskReview.requestChanges")}
+          </Button>
+        )}
+        {canShowMain && (
+          <Button
+            type="button"
+            variant="primary"
+            size={view.phone ? "touch" : "lg"}
+            data-main-action=""
+            focusableWhenDisabled
+            loading={view.pendingVerdict}
+            disabled={view.pendingVerdict || (!isUnread && !canAcceptNow)}
+            leadingIcon={isUnread ? ChevronsDown : undefined}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === "Enter" || event.key === " "))
+                event.preventDefault();
+            }}
+            onClick={(event) => {
+              if (unread) {
+                revealUnreadPart(view, unread, view.version, onExpandPhone);
+                return;
+              }
+              if (
+                event.detail > 0 &&
+                hadUnread.current &&
+                performance.now() - shownAt.current < PRESS_GUARD_MS
+              ) {
+                return;
+              }
+              if (canAcceptNow) {
+                view.decide(
+                  "accepted",
+                  undefined,
+                  event.detail > 0,
+                  undefined,
+                  true,
+                );
+              }
+            }}
+          >
+            {isUnread
+              ? t("web.tasks.taskReview.readTheRest")
+              : t("web.tasks.looksGood")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
+  const [phoneExpanded, setPhoneExpanded] = useState(false);
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
-  const hasBody = Boolean(
-    body?.markdown || body?.document || body?.notices?.length,
-  );
+  const hasBody = resultHasBody(view);
   const found = resultItems(view);
+  const failedDocs = view.failedDocuments ?? [];
+  const selectedFailed = Boolean(
+    failedDocs.some(({ id }) => id === (view.previewFile ?? view.resultFile)),
+  );
+  const waitingReview =
+    view.decisionAsk?.kind === "verdict" &&
+    view.canDecideResult &&
+    !view.compareOpen;
   // A finished result's supporting files share one list with the added ones, under one heading.
   const attachments = view.files.filter(
     ({ id, group, addedBy }) =>
@@ -347,7 +506,10 @@ export function ResultPage({ view }: { view: TaskView }) {
   };
   const warning = (id: string) => {
     const file = view.files.find(
-      (candidate) => candidate.id === id && candidate.hiddenRun,
+      (candidate) =>
+        candidate.id === id &&
+        (candidate.hiddenRun ||
+          (candidate.hiddenRuns !== undefined && candidate.hiddenRuns > 0)),
     );
     return file && <FileWarning file={file} />;
   };
@@ -411,6 +573,28 @@ export function ResultPage({ view }: { view: TaskView }) {
         {controls}
       </FilesRow>
     ) : null;
+  const selectedIndex = items.findIndex(({ id }) => id === selected);
+  const clipPhone = view.phone && waitingReview && !phoneExpanded;
+  const textEnd =
+    !view.compareOpen && view.canDecideResult && !selectedFailed && failedDocs.length === 0 ? (
+      <TextEnd
+        clipped={clipPhone}
+        textKey={resultPartReadKey(
+          view.spaceId,
+          view.scene.id,
+          view.version,
+          selected ?? "",
+        )}
+      />
+    ) : null;
+  const wrappedContent = clipPhone ? (
+    <div className={css.previewClip} data-phone-preview-clip="">
+      {content}
+      {textEnd}
+    </div>
+  ) : (
+    content
+  );
   const bodyContent =
     view.compareOpen && compareDoc ? (
       <CompareView
@@ -422,10 +606,25 @@ export function ResultPage({ view }: { view: TaskView }) {
       />
     ) : view.phone || !row ? (
       <>
+        {view.phone && items.length > 0 && selectedIndex >= 0 && (
+          <div className={css.phoneFileBar}>
+            <span className={css.phoneFileName}>
+              {items[selectedIndex]?.title}
+            </span>
+            {items.length > 1 && (
+              <span>
+                {t("web.tasks.taskPage.filePosition", {
+                  current: selectedIndex + 1,
+                  total: items.length,
+                })}
+              </span>
+            )}
+          </div>
+        )}
         {row}
         {!row && controls && <div className={css.controlsOnly}>{controls}</div>}
         {lead}
-        {content}
+        {wrappedContent}
       </>
     ) : (
       <Tabs
@@ -459,6 +658,15 @@ export function ResultPage({ view }: { view: TaskView }) {
           </Button>
         </div>
       )}
+      {failedDocs.length > 0 && (
+        <OutcomeLine
+          outcome={{
+            kind: "failed",
+            message: t("web.tasks.taskPage.readFilesFailed"),
+          }}
+          onRetry={view.onRetry}
+        />
+      )}
       {bodyContent}
       {!view.compareOpen &&
         (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (
@@ -478,7 +686,7 @@ export function ResultPage({ view }: { view: TaskView }) {
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}
-      {!view.compareOpen && view.result && !barShown && (
+      {!view.compareOpen && view.result && !barShown && !waitingReview && (
         <ResultReview
           review={view.result}
           phone={view.phone}
@@ -487,14 +695,13 @@ export function ResultPage({ view }: { view: TaskView }) {
           renderCheckpoint={renderTaskCheckpoint(view)}
         />
       )}
-      {!view.compareOpen && view.canDecideResult && (
-        <TextEnd
-          textKey={resultPartReadKey(
-            view.spaceId,
-            view.scene.id,
-            view.version,
-            selected ?? "",
-          )}
+      {!clipPhone && textEnd}
+      {waitingReview && (
+        <ResultDecisionBar
+          view={view}
+          onExpandPhone={() => {
+            setPhoneExpanded(true);
+          }}
         />
       )}
       {!view.compareOpen && view.resultComments && (

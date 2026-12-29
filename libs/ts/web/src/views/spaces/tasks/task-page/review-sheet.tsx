@@ -5,9 +5,7 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
-  isTextRead,
   ReadFirstButton,
-  showRest,
   useReadFirstVersion,
 } from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
@@ -37,8 +35,11 @@ import {
   type SyntheticEvent,
 } from "react";
 import { useKeptDraft } from "../../../../shell/kept-draft";
-import { resultPartReadKey } from "../../requests/read-first-keys";
-import { isResultSummaryPart, resultReadPartIds } from "./result-page";
+import {
+  hiddenTextFilesCount,
+  revealUnreadPart,
+  unreadResultPart,
+} from "./result-read";
 import {
   changeTags,
   declineResult,
@@ -97,6 +98,8 @@ export interface ReviewSheetBodyProps {
   readOnly?: boolean;
   error?: string;
   phone?: boolean;
+  /** Opened straight from "Ask for changes": show only the reason field and a quiet Decline link. */
+  focusedChanges?: boolean;
   onSubmit: (
     verdict: ResultVerdict,
     reason?: string,
@@ -153,6 +156,7 @@ export function ReviewSheetBody({
   readOnly = false,
   error,
   phone = false,
+  focusedChanges = false,
   onSubmit,
   onCancel,
 }: ReviewSheetBodyProps) {
@@ -214,7 +218,7 @@ export function ReviewSheetBody({
     picked === "accepted"
       ? acceptWords(t, version, true)
       : picked === "changes"
-        ? t("web.tasks.taskReview.sendChanges")
+        ? t("web.tasks.taskReview.sendChanges", { agent })
         : picked === "declined"
           ? t("web.tasks.taskReview.declineAction")
           : undefined;
@@ -449,6 +453,45 @@ export function ReviewSheetBody({
         )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
         <form id={formId} className={css.choices} onSubmit={submit}>
+          {focusedChanges && picked === "changes" ? (
+            <div className={css.reasonFields}>
+              <p className={css.authority}>
+                {t(
+                  hearsNextChat
+                    ? "web.tasks.reviewSheet.hearsNextChat"
+                    : "web.tasks.reviewSheet.hearsNextCall",
+                  { agent },
+                )}
+              </p>
+              <ReasonField
+                label={t("web.tasks.taskReview.whatShouldChange")}
+                variant="required"
+                size={phone ? "phone" : "default"}
+                options={changeTags(t)}
+                placeholder={t("web.tasks.taskReview.inYourOwnWords")}
+                maxLength={2_000}
+                disabled={pending}
+                readOnly={locked}
+                value={changeValue}
+                onValueChange={(changes) => {
+                  onDraftChange({ ...draft, changes });
+                }}
+              />
+              {!locked && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size={phone ? "touch" : "sm"}
+                  disabled={pending}
+                  onClick={() => {
+                    onDraftChange({ ...draft, picked: "declined" });
+                  }}
+                >
+                  {t("web.tasks.taskReview.declineAction")}
+                </Button>
+              )}
+            </div>
+          ) : (
           <RadioGroup
             name="verdict"
             aria-label={t("web.tasks.taskReview.verdictLabel")}
@@ -573,6 +616,7 @@ export function ReviewSheetBody({
               }
             />
           </RadioGroup>
+          )}
           {error && (
             <div className={css.error}>
               <OutcomeLine outcome={{ kind: "refused", message: error }} />
@@ -583,15 +627,6 @@ export function ReviewSheetBody({
       {footer}
     </div>
   );
-}
-
-function hiddenTextCount(view: TaskView) {
-  const ids = new Set(
-    view.files.filter(({ hiddenRun }) => hiddenRun).map(({ id }) => id),
-  );
-  for (const { id, hidden } of view.result?.task.result.deliverables ?? [])
-    if (hidden.length) ids.add(id);
-  return ids.size;
 }
 
 function versionMessage(
@@ -791,24 +826,20 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           decline,
           duplicateKey,
         };
-  const partIds = resultReadPartIds(view);
-  const unreadPart = partIds
-    .map((partId) => ({
-      partId,
-      key: resultPartReadKey(view.spaceId, view.scene.id, version, partId),
-    }))
-    .find(({ key }) => !isTextRead(key));
+  const partUnread = unreadResultPart(view, version);
+  const acceptBlocked =
+    Boolean(partUnread) ||
+    Boolean(view.failedDocuments?.length) ||
+    view.compareOpen ||
+    view.version !== version;
   const revealUnread = () => {
-    view.closeVerdictDialog();
-    if (view.compareOpen) view.closeCompare();
-    if (!unreadPart) return;
-    if (view.version === version && unreadPart.partId) {
-      if (isResultSummaryPart(unreadPart.partId)) view.closeFilePreview();
-      else if (view.hasResultDocument(unreadPart.partId))
-        view.revealInReader(unreadPart.partId);
-      else view.openFilePreview(unreadPart.partId);
+    if (!partUnread) {
+      view.closeVerdictDialog();
+      return;
     }
-    requestAnimationFrame(() => showRest(unreadPart.key));
+    revealUnreadPart(view, partUnread, version, () => {
+      view.closeVerdictDialog();
+    });
   };
   const body = (
     <ReviewSheetBody
@@ -826,12 +857,10 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
-      hiddenText={hiddenTextCount(view)}
+      hiddenText={hiddenTextFilesCount(view)}
       currentTaskKey={view.scene.key}
-      readKey={unreadPart?.key}
-      acceptBlocked={
-        Boolean(unreadPart) || view.compareOpen || view.version !== version
-      }
+      readKey={partUnread?.key}
+      acceptBlocked={acceptBlocked}
       onShowRest={revealUnread}
       summary={
         view.phone &&
@@ -855,6 +884,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       readOnly={view.reviewReadOnly}
       error={view.decisionError}
       phone={view.phone}
+      focusedChanges={view.verdictDialog === "changes"}
       onSubmit={view.decide}
       onCancel={() => {
         setChanges(blankReason);
@@ -866,7 +896,9 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   );
   const sheetTitle = acceptedHere
     ? t("web.tasks.taskReview.statusAccepted")
-    : t("web.tasks.taskReview.reviewVersion", { version });
+    : draft.picked === "changes" && view.verdictDialog === "changes"
+      ? t("web.tasks.taskReview.requestChanges")
+      : t("web.tasks.taskReview.reviewVersion", { version });
   if (view.phone)
     return (
       <PhoneSheet
