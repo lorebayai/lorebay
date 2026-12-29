@@ -108,7 +108,7 @@ pub(super) async fn load_with_terms(
             pursuit,
             agent,
             people: &people,
-            now: now,
+            now,
             redacted,
         };
         let ready = ready_at(&periods, goal, now);

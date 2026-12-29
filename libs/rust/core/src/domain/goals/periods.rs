@@ -242,7 +242,8 @@ async fn mark_missing(
     settled.outcome = Some(if missing { "missing" } else { "skipped" }.into());
     finish_result(write, row, &settled).await?;
     if missing {
-        let number = report_number(write.transaction(), row.id, period, health::now(write)?).await?;
+        let number =
+            report_number(write.transaction(), row.id, period, health::now(write)?).await?;
         write.record_kind_metadata(
             write
                 .current_operation()

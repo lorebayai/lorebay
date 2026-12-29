@@ -328,20 +328,33 @@ pub(super) async fn capture_conversion(
     now: DateTime<Utc>,
 ) -> Result<(), GoalError> {
     let reads = load(write.transaction(), write.state(), from_ref(row)).await?;
-    let ids = reads.periods.get(&row.id).into_iter().flatten()
+    let ids = reads
+        .periods
+        .get(&row.id)
+        .into_iter()
+        .flatten()
         .filter(|p| p.ended_at == Some(now.fixed_offset()) && p.health_reason.is_none())
-        .map(|p| p.id).collect::<Vec<_>>();
+        .map(|p| p.id)
+        .collect::<Vec<_>>();
     if ids.is_empty() {
         return Ok(());
     }
-    let inputs = super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row)).await?;
+    let inputs =
+        super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
+            .await?;
     let reason = capture_reason(write, row, &reads, &inputs, now).await?;
-    GoalPeriodRepository::builder().connection(write.transaction()).build()
-        .update_many(&ids, space_goal_period::ActiveModel {
-            health: Set(row.health.clone()),
-            health_reason: Set(Some(reason)),
-            ..Default::default()
-        }).await?;
+    GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update_many(
+            &ids,
+            space_goal_period::ActiveModel {
+                health: Set(row.health.clone()),
+                health_reason: Set(Some(reason)),
+                ..Default::default()
+            },
+        )
+        .await?;
     Ok(())
 }
 

@@ -2402,9 +2402,16 @@ impl PersonRequestStatus {
 #[derive(Clone, Debug, Default, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into), default = None))]
 pub(crate) struct SpendOptions {
-    #[arg(long, help = "Standing period number, counted from the first repeating period")]
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
     pub spend_period: Option<i64>,
-    #[arg(long, conflicts_with = "spend_unsplit", help = "Spending attributed to this period")]
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
     pub spend_period_amount: Option<f64>,
     #[arg(long, help = "Spending across periods that cannot be split")]
     pub spend_unsplit: Option<f64>,
@@ -2421,9 +2428,16 @@ pub(crate) struct SpendOptions {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSpendOptions {
-    #[arg(long, help = "Standing period number, counted from the first repeating period")]
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
     pub spend_period: Option<i64>,
-    #[arg(long, conflicts_with = "spend_unsplit", help = "Spending attributed to this period")]
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
     pub spend_period_amount: Option<f64>,
     #[arg(long, help = "Spending across periods that cannot be split")]
     pub spend_unsplit: Option<f64>,
