@@ -528,6 +528,7 @@ async fn suggest_task_anchors_track_live_revisions_and_canceled_v1_results() {
         f.space().await;
         let state = released(f);
         assert_file_and_checkpoint_anchors(f, &state).await;
+        assert_erased_historical_file_version_anchor(f, &state).await;
         assert_canceled_v1_anchors(f, &state).await;
     })
     .await;
@@ -579,27 +580,96 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
         sent.on[3].words,
         format!("{request_key} · selected at rev 1")
     );
-    drop_file_v2(f, &file_key).await;
+    drop_file_version(f, &file_key, 2).await;
     let after_erase = f.read(&task).await;
     let erased_anchors = &after_erase.suggestions[0].expect_full().on;
     assert_eq!(erased_anchors[0].words, "F-1 · selected at rev 1");
     assert_eq!(erased_anchors[1].words, "F-1 · outdated");
 }
 
-async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, String) {
-    let task = f.task("Anchor lifecycle").await;
+async fn seed_two_file_versions(f: &Fixture, task: &CreatedTask) -> String {
     let file_v1 = finish_registration(
         f,
-        &task,
-        register(&f.state, &f.streams, &f.agent, &task).await,
+        task,
+        register(&f.state, &f.streams, &f.agent, task).await,
     )
     .await;
     let _file_v2 = finish_registration(
         f,
-        &task,
-        register(&f.state, &f.streams, &f.agent, &task).await,
+        task,
+        register(&f.state, &f.streams, &f.agent, task).await,
     )
     .await;
+    file_v1.key
+}
+
+async fn suggest_file_versions(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    (words, file_key, versions): (&str, &str, &[i64]),
+) -> Result<Suggestion, lorebay_core::SuggestionError> {
+    let on: Vec<_> = versions
+        .iter()
+        .map(|&version| {
+            SuggestionAnchorInput::builder()
+                .record(file_key.to_owned())
+                .revision(Some(version))
+                .build()
+        })
+        .collect();
+    let input = SuggestTaskInput::builder().words(words).on(on).build();
+    state
+        .run_write(async |write| suggest_task(write, caller, target(task), input).await)
+        .await
+}
+
+async fn assert_erased_historical_file_version_anchor(f: &Fixture, state: &LibraryState) {
+    let task = new_task(state, &f.agent, "Erased historical file version").await;
+    let file_key = seed_two_file_versions(f, &task).await;
+    let sent = suggest_file_versions(
+        state,
+        &f.person,
+        &task,
+        ("Compare v1 and v2", &file_key, &[1, 2]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sent.on[0].words,
+        format!("{file_key} · selected at rev 1, now rev 2")
+    );
+    assert_eq!(sent.on[1].words, format!("{file_key} · selected at rev 2"));
+    drop_file_version(f, &file_key, 1).await;
+    let after_erase = f.read(&task).await;
+    let erased_anchors = &after_erase.suggestions[0].expect_full().on;
+    assert_eq!(erased_anchors[0].words, format!("{file_key} · outdated"));
+    assert_eq!(
+        erased_anchors[1].words,
+        format!("{file_key} · selected at rev 2")
+    );
+    let refused = suggest_file_versions(
+        state,
+        &f.person,
+        &task,
+        ("Select erased v1", &file_key, &[1]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code(), "validation.failed");
+    let sent_v2 =
+        suggest_file_versions(state, &f.person, &task, ("Select live v2", &file_key, &[2]))
+            .await
+            .unwrap();
+    assert_eq!(
+        sent_v2.on[0].words,
+        format!("{file_key} · selected at rev 2")
+    );
+}
+
+async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, String) {
+    let task = f.task("Anchor lifecycle").await;
+    let file_key = seed_two_file_versions(f, &task).await;
     let checkpoint = append(&f.state, &f.agent, &task, "First step").await;
     let asked = f
         .state
@@ -620,10 +690,10 @@ async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, Strin
         .await
         .unwrap();
     let request_key = asked.request.details.key.unwrap();
-    (task, file_v1.key, checkpoint.checkpoint.id, request_key)
+    (task, file_key, checkpoint.checkpoint.id, request_key)
 }
 
-async fn drop_file_v2(f: &Fixture, key: &str) {
+async fn drop_file_version(f: &Fixture, key: &str, version: i64) {
     f.state
         .run_write(async |write| {
             delete_file_version(
@@ -634,7 +704,7 @@ async fn drop_file_v2(f: &Fixture, key: &str) {
                     file: key,
                 },
                 FileVersionDeletion {
-                    version: 2,
+                    version,
                     reason: "Drop bad version".into(),
                     confirm: true,
                 },
