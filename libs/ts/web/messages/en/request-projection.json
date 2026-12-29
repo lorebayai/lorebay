@@ -7,7 +7,6 @@
     "decidedWithoutActor": "Nothing new was recorded. {keyed, select, yes {{key}} other {This request}} was already {decision, select, answered {answered} approved {approved} declined {declined} accepted {accepted} requestedChanges {returned} dismissed {dismissed} confirmed {confirmed} notYet {answered Not yet} provided {provided} acknowledged {acknowledged} handedOff {handed off} reassigned {reassigned} other {resolved}}{timed, select, yes { at {when}} other {}}{reasoned, select, yes {: “{reason}”} other {}}."
   },
   "notice": {
-    "earlierDecision": "{outcome} · {takenBack}",
     "answeredByYou": "Already answered by you",
     "answeredBy": "Already answered by {name}",
     "withdrawn": "Request withdrawn",

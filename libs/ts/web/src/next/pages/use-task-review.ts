@@ -1,7 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 
 import type {
   TaskDeclineReason,
@@ -22,6 +28,7 @@ import {
 } from "../actions/task-review";
 import { networkResult } from "./network-result";
 import { oneLine, type TaskSource } from "./task-session";
+import type { VerdictConflict } from "./task-verdicts";
 
 const LINK_MAX_BYTES = 2048;
 
@@ -72,14 +79,7 @@ export type TaskCheckRecovery = {
   message: string;
 };
 
-export type VerdictConflict = {
-  kind: "already_decided" | "version_changed";
-  message: string;
-  fromVersion?: number;
-  direct?: boolean;
-};
-
-type ScopedVerdictState = {
+export type ScopedVerdictState = {
   taskId: string;
   version: number;
   reviewRevision?: number;
@@ -102,6 +102,9 @@ export function useTaskReview(
   viewedVersion: number,
   callbacks: {
     liveResult?: LiveTaskResultBinding;
+    withdrawn: ReadonlySet<string>;
+    verdictState: ScopedVerdictState | undefined;
+    setVerdictState: Dispatch<SetStateAction<ScopedVerdictState | undefined>>;
     onVerified: (
       version: number,
       item: VerifiedItemResponse,
@@ -135,7 +138,7 @@ export function useTaskReview(
   const verdictPendingRef = useRef(false);
   const [verdictPending, setVerdictPending] = useState(false);
   const [decidedNow, setDecidedNow] = useState(false);
-  const [verdictState, setVerdictState] = useState<ScopedVerdictState>();
+  const { verdictState, setVerdictState } = callbacks;
   if (trackedTask !== source.task) {
     setTrackedTask(source.task);
     if (checkRecovery !== undefined) setCheckRecovery(undefined);
@@ -144,7 +147,6 @@ export function useTaskReview(
   } else if (
     verdictState?.conflict?.kind === "version_changed" &&
     !verdictState.conflict.direct &&
-    verdictState.conflict.fromVersion !== undefined &&
     viewedVersion > verdictState.conflict.fromVersion
   ) {
     setVerdictState(undefined);
@@ -402,6 +404,7 @@ export function useTaskReview(
             version: submittedVersion,
             conflict: {
               kind: "already_decided",
+              knownWithdrawn: callbacks.withdrawn,
               message,
               fromVersion: submittedVersion,
               direct,
@@ -493,12 +496,6 @@ export function useTaskReview(
   }
 
   const currentRevision = callbacks.liveResult?.reviewRevision;
-  const activeConflict =
-    verdictState?.taskId === source.task &&
-    (verdictState.version === viewedVersion ||
-      Boolean(verdictState.conflict?.direct))
-      ? verdictState.conflict
-      : undefined;
   const activeError =
     verdictState?.taskId === source.task &&
     verdictState.version === viewedVersion &&
@@ -518,7 +515,6 @@ export function useTaskReview(
     clearDecidedNow: () => {
       setDecidedNow(false);
     },
-    conflict: activeConflict,
     decisionError: activeError,
     clearError: () => {
       setVerdictState((prior) =>
@@ -535,7 +531,6 @@ export function useTaskReview(
     clearConflict: () => {
       setVerdictState((prior) =>
         prior?.conflict?.kind === "version_changed" &&
-        prior.conflict.fromVersion !== undefined &&
         checkVersion <= prior.conflict.fromVersion
           ? {
               taskId: prior.taskId,

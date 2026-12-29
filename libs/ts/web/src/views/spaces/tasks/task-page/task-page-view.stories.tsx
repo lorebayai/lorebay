@@ -2,7 +2,7 @@ import { Button } from "@lorebay/ui/button";
 import { TaskPageView, type TaskPageViewProps } from "./task-page-view";
 import type { Scene } from "./model";
 import type { AnswerRecord, TaskRequestOutcome } from "./use-task";
-import { taskSample } from "../../../../sample/task";
+import { relayedVerdicts, taskSample } from "../../../../sample/task";
 import {
   createRef,
   useImperativeHandle,
@@ -1368,24 +1368,164 @@ export const GateStepUpPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+const phoneViewport = { viewport: { value: "phone", isRotated: false } };
+const takeBackDialogName = "Take back your decision?";
+const notMe = "Not me";
+
+async function openEarlierVerdicts(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(await canvas.findByRole("button", { name: "Details" }));
+  const details = await page.findByRole("dialog", { name: "Details" });
+  await userEvent.click(
+    await within(details).findByRole("button", { name: /^Earlier verdicts/u }),
+  );
+  return within(details);
+}
+
+const takeBackStanding: NonNullable<Story["play"]> = async ({
+  canvas,
+  canvasElement,
+  args,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  const button = await canvas.findByRole("button", { name: notMe });
+  const acceptance = args.state === "relayed-acceptance";
+  const effects = acceptance
+    ? relayedVerdicts.preview.acceptance
+    : relayedVerdicts.preview.returned;
+  await userEvent.click(button);
+  let dialog = await page.findByRole("alertdialog", {
+    name: takeBackDialogName,
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await expect(button).toHaveFocus();
+  await userEvent.click(button);
+  dialog = await page.findByRole("alertdialog", { name: takeBackDialogName });
+  for (const line of effects) await expect(dialog).toHaveTextContent(line);
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Take it back" }),
+  );
+  await expect(
+    canvas.getByText(acceptance ? "Done" : "To review", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    canvas.queryByRole("button", { name: notMe }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(canvas.getByRole("button", { name: "Version 2" }));
+  await waitFor(async () => {
+    await expect(
+      page.getByRole("button", {
+        name: acceptance ? /Version 2.*Done/u : /Version 2.*To review/u,
+      }),
+    ).toBeVisible();
+  });
+  await userEvent.keyboard("{Escape}");
+  const history = await openEarlierVerdicts(canvasElement);
+  const verdict = acceptance
+    ? relayedVerdicts.acceptance
+    : relayedVerdicts.returned;
+  await expect(history.getByText(verdict.relayQuote)).toBeVisible();
+  await expect(
+    history.getByText(/^Accepted · taken back by|^Returned · taken back by/u),
+  ).toBeVisible();
+};
+
 export const RelayedVerdict: Story = {
   name: "Returned · relayed verdict",
   args: { state: "relayed-verdict" },
-  play: async ({ canvas }) => {
-    await expect(
-      canvas.getByText(/in chat, relayed by Lark \(ChatGPT\), which made T-47/),
-    ).toBeVisible();
-    await expect(
-      canvas.getByText(/Link the plan sheet from answer 9 first/),
-    ).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Not me" })).toBeVisible();
-  },
+  play: takeBackStanding,
 };
 
 export const RelayedVerdictPhone: Story = {
+  ...RelayedVerdict,
   name: "Returned · relayed verdict on a phone",
   args: { state: "relayed-verdict", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
+  globals: phoneViewport,
+};
+
+export const RelayedAcceptance: Story = {
+  name: "Accepted · relayed verdict without a request",
+  args: { state: "relayed-acceptance" },
+  play: takeBackStanding,
+};
+
+export const RelayedAcceptancePhone: Story = {
+  ...RelayedAcceptance,
+  name: "Accepted · relayed verdict without a request on a phone",
+  args: { state: "relayed-acceptance", phone: true },
+  globals: phoneViewport,
+};
+
+export const RelayedEarlierVerdict: Story = {
+  name: "Earlier relayed verdict",
+  args: { state: "relayed-verdict-pair" },
+  async play({ canvas, canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const history = await openEarlierVerdicts(canvasElement);
+    await userEvent.click(history.getByRole("button", { name: notMe }));
+    const dialog = await page.findByRole("alertdialog", {
+      name: takeBackDialogName,
+    });
+    for (const line of relayedVerdicts.preview.earlier)
+      await expect(dialog).toHaveTextContent(line);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Take it back" }),
+    );
+    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
+    await expect(
+      history.getByText(relayedVerdicts.acceptance.relayQuote),
+    ).toBeVisible();
+    await expect(
+      history.queryByRole("button", { name: notMe }),
+    ).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.getByText("Returned", { exact: true })).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: notMe }));
+    const next = await page.findByRole("alertdialog", {
+      name: takeBackDialogName,
+    });
+    for (const line of relayedVerdicts.preview.returned)
+      await expect(next).toHaveTextContent(line);
+    await userEvent.click(
+      within(next).getByRole("button", { name: "Take it back" }),
+    );
+    await expect(canvas.getByText("To review", { exact: true })).toBeVisible();
+  },
+};
+
+export const RelayedEarlierVerdictPhone: Story = {
+  ...RelayedEarlierVerdict,
+  name: "Earlier relayed verdict on a phone",
+  args: { state: "relayed-verdict-pair", phone: true },
+  globals: phoneViewport,
+};
+
+export const RelayedVerdictsOtherReader: Story = {
+  name: "Taken-back verdicts seen by another reader",
+  args: { state: "relayed-verdict-reader" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const history = await openEarlierVerdicts(canvasElement);
+    await expect(history.getByText(/^Accepted · taken back by/u)).toBeVisible();
+    await expect(history.getByText(/^Returned · taken back by/u)).toBeVisible();
+    await expect(
+      history.getByText(relayedVerdicts.acceptance.relayQuote),
+    ).toBeVisible();
+    await expect(
+      history.getByText(relayedVerdicts.returned.relayQuote),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: notMe }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const RelayedVerdictsOtherReaderPhone: Story = {
+  ...RelayedVerdictsOtherReader,
+  name: "Taken-back verdicts seen by another reader on a phone",
+  args: { state: "relayed-verdict-reader", phone: true },
+  globals: phoneViewport,
 };
 
 export const RelayedVerdictHistory: Story = {

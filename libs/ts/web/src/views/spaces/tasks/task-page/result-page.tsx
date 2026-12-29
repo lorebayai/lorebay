@@ -29,6 +29,7 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
+import { Notice } from "@lorebay/ui/notice";
 import { ChevronsDown, EyeOff } from "lucide-react";
 import {
   useEffect,
@@ -712,6 +713,10 @@ export function ResultPage({ view }: { view: TaskView }) {
           onRetry={view.onRetry}
         />
       )}
+      {!view.compareOpen &&
+        view.takenBackDecisions?.map(({ id, words }) => (
+          <Notice key={id}>{words}</Notice>
+        ))}
       {bodyContent}
       {!clipPhone && textEnd}
       <ResultDecisionBar

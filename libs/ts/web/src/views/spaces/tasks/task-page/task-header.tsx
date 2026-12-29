@@ -6,7 +6,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
 import { ArrowLeft, X } from "lucide-react";
-import { useRef } from "react";
+import { VersionSwitcher } from "./version-switcher";
 import { routePath } from "../../../../routes";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
@@ -45,30 +45,22 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
           {back}
         </TaskLink>
       )}
-      <span className={css.phoneHeaderActions}>
-        <TitleTools view={view} phoneHeader />
-      </span>
+      {!view.versionPage?.unavailable && (
+        <span className={css.phoneHeaderActions}>
+          <TitleTools view={view} phoneHeader />
+        </span>
+      )}
     </div>
   );
 }
 
-export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
+function HeaderStatus({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const { scene, phone, versionPage } = view;
-  const header = useRef<HTMLElement>(null);
-  const closeFocusVerdicts =
-    phone && view.onCloseFocus && view.supplementVerdicts;
-  const Title = level === 1 ? "h1" : "h2";
+  const { scene, phone } = view;
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
   const relayBy = scene.verdictRelayBy ?? statusName;
-  const notMe =
-    view.canTakeBackVerdict &&
-    view.takeBackVerdict &&
-    scene.standingVerdictId !== undefined &&
-    scene.standingVerdictId === view.takeBackVerdictId
-      ? view.takeBackVerdict
-      : undefined;
+  const notMe = view.takeBackVerdict(scene.standingVerdictId);
   const verdictChannel = scene.verdictChannel;
   const provenance = relayProvenance(
     verdictChannel,
@@ -138,21 +130,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             })}
           </>
         )}
-        {notMe &&
-          (phone ? (
-            <span style={{ display: "block" }}>
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
-            </span>
-          ) : (
-            <>
-              {" "}
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
-            </>
-          ))}
       </>
     ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
@@ -182,36 +159,29 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     (scene.status === "working" || scene.status === "waiting") &&
     Boolean(view.returnReason || view.returnTag);
   return (
-    <header ref={header} className={css.header}>
-      <div className={css.titleRow}>
-        {view.onCloseFocus ? (
-          <>
-            <Title data-task-heading="" tabIndex={-1}>
-              {scene.title}
-            </Title>
-            <IconButton
-              icon={X}
-              label={t("web.tasks.taskPage.closeAction")}
-              size={phone ? "touch" : "md"}
-              onClick={view.onCloseFocus}
-            />
-          </>
-        ) : (
-          <Title data-task-heading="" tabIndex={-1}>
-            {scene.title}
-          </Title>
-        )}
-        {!phone && <TitleTools view={view} />}
-      </div>
-      {closeFocusVerdicts && <TitleTools view={view} />}
+    <>
       <TaskStatus
-        scopeKey={view.selectedChoice ?? String(view.version)}
+        scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
         scene={
           recordedReason
             ? { ...scene, why: `${scene.why} · ${recordedReason}` }
             : scene
         }
         verdict={verdict}
+        action={
+          notMe && (
+            <Button
+              variant="ghost"
+              size={view.buttonSize}
+              onClick={notMe}
+              loading={
+                view.pendingTakeBackVerdictId === scene.standingVerdictId
+              }
+            >
+              {t("web.tasks.taskReview.notMe")}
+            </Button>
+          )
+        }
         phone={phone}
       />
       {showHeadline && scene.headline && (
@@ -253,27 +223,82 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           {view.returnReason && <q>{view.returnReason}</q>}
         </p>
       )}
-      {versionPage?.error && versionPage.loading === undefined && (
-        <OutcomeLine
-          outcome={{ kind: "failed", message: versionPage.error }}
-          onRetry={() => {
-            header.current
-              ?.querySelector<HTMLElement>(
-                "[data-result-version], [data-task-status]",
-              )
-              ?.focus({ preventScroll: true });
-            versionPage.onRetry();
-          }}
-        />
+    </>
+  );
+}
+
+export function Header({
+  view,
+  level = 1,
+  onRetryVersion,
+}: {
+  view: TaskView;
+  level?: 1 | 2;
+  onRetryVersion?: () => void;
+}) {
+  const t = useTranslations();
+  const { scene, phone, versionPage } = view;
+  const unavailable = versionPage?.unavailable;
+  const closeFocusVerdicts =
+    phone && view.onCloseFocus && view.supplementVerdicts;
+  const Title = level === 1 ? "h1" : "h2";
+  return (
+    <header className={css.header}>
+      <div className={css.titleRow}>
+        {view.onCloseFocus ? (
+          <>
+            <Title data-task-heading="" tabIndex={-1}>
+              {scene.title}
+            </Title>
+            <IconButton
+              icon={X}
+              label={t("web.tasks.taskPage.closeAction")}
+              size={phone ? "touch" : "md"}
+              onClick={view.onCloseFocus}
+            />
+          </>
+        ) : (
+          <Title data-task-heading="" tabIndex={-1}>
+            {scene.title}
+          </Title>
+        )}
+        {!phone &&
+          (unavailable ? (
+            <VersionSwitcher view={view} />
+          ) : (
+            <TitleTools view={view} />
+          ))}
+      </div>
+      {!unavailable && closeFocusVerdicts && <TitleTools view={view} />}
+      {phone && !view.onCloseFocus && unavailable && (
+        <div className={css.phoneFactsLine}>
+          <VersionSwitcher view={view} />
+        </div>
       )}
-      {(view.availability === "offline" ||
-        view.availability === "read-only") && (
-        <TaskAvailability
-          offline={view.availability === "offline"}
-          retry={view.onRetry}
-        />
+      {!unavailable && <HeaderStatus view={view} />}
+      {versionPage?.error &&
+        versionPage.loading === undefined &&
+        (!view.detailsOpen || unavailable) && (
+          <OutcomeLine
+            outcome={{ kind: "failed", message: versionPage.error }}
+            onRetry={
+              unavailable && phone
+                ? undefined
+                : (onRetryVersion ?? versionPage.onRetry)
+            }
+          />
+        )}
+      {!unavailable &&
+        (view.availability === "offline" ||
+          view.availability === "read-only") && (
+          <TaskAvailability
+            offline={view.availability === "offline"}
+            retry={view.onRetry}
+          />
+        )}
+      {!unavailable && level === 1 && view.availability !== "offline" && (
+        <FrameOfflineNotice />
       )}
-      {level === 1 && view.availability !== "offline" && <FrameOfflineNotice />}
     </header>
   );
 }

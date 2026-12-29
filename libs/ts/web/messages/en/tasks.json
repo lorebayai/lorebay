@@ -326,6 +326,8 @@
     "historyLabel": "History",
     "historyUpdatedThis": "updated this",
     "howItGotHere": "How it got here",
+    "ifNoAnswer": "If no answer: <v></v>",
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>",
     "ifNoAnswerQuote": "If no answer · <q></q>",
     "knowledgeLabel": "Knowledge",
     "earlierVersionsTitle": "Earlier versions",

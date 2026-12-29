@@ -259,8 +259,10 @@ export interface TaskPageViewProps extends SceneNavigation {
   hearsNextChat?: boolean;
   ownAgentWork?: boolean;
   canAnswer?: boolean;
-  canTakeBackVerdict?: boolean;
-  takeBackVerdictId?: string;
+  takeBackVerdictIds?: readonly string[];
+  focusVerdictId?: string;
+  pendingTakeBackVerdictId?: string;
+  notMeError?: string;
   waitingOnReviewer?: string;
   pendingVerdict?: boolean;
   decisionError?: string;
@@ -302,6 +304,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   versionPage?: {
     /** The version being read. */
     loading?: number;
+    unavailable?: boolean;
     error?: string;
     onRetry: () => void;
   };
@@ -317,6 +320,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   returnReason?: string;
   returnTag?: string;
   earlierVerdicts: readonly EarlierVerdict[];
+  takenBackDecisions?: readonly { id: string; words: string }[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
   tab: TabId;
@@ -371,7 +375,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   keepClosedDrafts?: boolean;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
-  onTakeBackVerdict?: () => void;
+  onTakeBackVerdict?: (id: string) => void;
   taskRecord?: TaskRecord;
   nextAsk?: Ask;
   reviewers: readonly string[];
@@ -633,7 +637,7 @@ export function useTask(
     props.initialDetails ?? false,
   );
   const initialDetailsKey = props.initialDetails
-    ? (props.takeBackVerdictId ?? "initial")
+    ? (props.focusVerdictId ?? "initial")
     : undefined;
   const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
     useState(initialDetailsKey);
@@ -1640,10 +1644,18 @@ export function useTask(
       });
     },
     setStepUp,
-    canTakeBackVerdict:
-      canAct && props.canTakeBackVerdict && !props.voidedVerdict,
-    takeBackVerdictId: props.takeBackVerdictId,
-    takeBackVerdict: canAct ? props.onTakeBackVerdict : undefined,
+    focusVerdictId: props.focusVerdictId,
+    notMeError: props.notMeError,
+    pendingTakeBackVerdictId: props.pendingTakeBackVerdictId,
+    takeBackVerdict: (id?: string) => {
+      if (
+        canAct &&
+        id &&
+        props.takeBackVerdictIds?.includes(id) &&
+        props.onTakeBackVerdict
+      )
+        return () => props.onTakeBackVerdict?.(id);
+    },
     verdict,
     verdictDialog,
     supplementVerdicts,

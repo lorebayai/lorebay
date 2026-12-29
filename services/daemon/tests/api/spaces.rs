@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use api_helpers::{
     DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for, authorize_for_client, call,
-    create_password_session_for, create_space, create_space_with_slug, decode_claims, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people,
-    two_people_with_personal_spaces, walk, without_join_times,
+    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
+    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
+    two_people, two_people_with_personal_spaces, walk, without_join_times,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -1159,4 +1159,88 @@ async fn assert_compare_short_link(
             "{kind} {bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let (long_a, long_b) = ("A".repeat(30), "B".repeat(30));
+    let (slug, ask_id) = setup_long_space_and_ask(&server, &long_a, &long_b).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["name"] = json!(20);
+    })
+    .await;
+    let signed_in = create_password_session_ok(&server, DEVICE_A).await;
+    let spaces = list_page(&server, &owner, &namespace_path("/spaces"), &[]).await;
+    assert!(
+        spaces["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == long_a)
+    );
+    let about = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &namespace_space_path(&slug),
+        json!({"name": long_a, "about": "Updated while name stayed long"}),
+    )
+    .await;
+    assert_eq!(about.status(), StatusCode::OK);
+    assert_eq!(
+        read(&server, &owner, &slug).await["about"],
+        "Updated while name stayed long"
+    );
+    let approved = idempotency::send(
+        &server,
+        &signed_in,
+        (
+            Method::POST,
+            &format!("{}/requests/{ask_id}/approve", namespace_space_path(&slug)),
+            &Uuid::now_v7().to_string(),
+        ),
+        json!({}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert_eq!(read(&server, &owner, &slug).await["name"], long_b);
+    server.stop().await;
+}
+
+async fn setup_long_space_and_ask(server: &Server, long_a: &str, long_b: &str) -> (String, String) {
+    let session = create_password_session_ok(server, DEVICE_A).await;
+    let profile = idempotency::send(
+        server,
+        &session,
+        (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
+        json!({"name": "Alice Long Name Over Twenty"}),
+    )
+    .await;
+    assert_eq!(profile.status(), StatusCode::OK);
+    let agent = server.authorize_agent("Planner").await;
+    let created = call(
+        server,
+        &agent.tokens,
+        "create_space",
+        json!({"name": long_a, "visibility": "open"}),
+    )
+    .await;
+    let slug = created["space"]["slug"].as_str().unwrap().to_owned();
+    let ask = request(
+        server,
+        &agent.tokens,
+        Method::PATCH,
+        &namespace_space_path(&slug),
+        json!({"name": long_b}),
+    )
+    .await;
+    assert_eq!(ask.status(), StatusCode::ACCEPTED);
+    let ask_id = ask.json::<Value>().await.unwrap()["request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (slug, ask_id)
 }

@@ -525,7 +525,7 @@ fn build_open_facts(
 fn is_relayable(row: &spr::Model) -> bool {
     let kind_ok = matches!(
         row.kind.as_str(),
-        "knowledge" | "question" | "approval" | "goal_proposal" | "goal_change"
+        "knowledge" | "question" | "approval" | "goal_proposal" | "goal_change" | "blocked_goal"
     ) || (row.kind == "achievement"
         && AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
     kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()

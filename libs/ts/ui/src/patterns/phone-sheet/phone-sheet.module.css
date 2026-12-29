@@ -135,6 +135,14 @@
   --fade-after-edge: var(--space-xs);
 }
 
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
 .content .title {
   margin: 0;
   padding: 0;

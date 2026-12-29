@@ -1,5 +1,7 @@
 "use client";
 
+import { Notice } from "@lorebay/ui/notice";
+
 import { useTranslations } from "#translator";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -220,6 +222,27 @@ function TaskPage({
   const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
+  const restoreVersionFocus = useRef(false);
+  const versionPage = view.versionPage;
+  const retryVersion = () => {
+    restoreVersionFocus.current = true;
+    versionPage?.onRetry();
+  };
+  useLayoutEffect(() => {
+    if (
+      !restoreVersionFocus.current ||
+      versionPage?.loading !== undefined ||
+      (versionPage?.unavailable && !versionPage.error)
+    )
+      return;
+    restoreVersionFocus.current = false;
+    const root = page.current;
+    const target =
+      root?.querySelector<HTMLElement>(
+        "[data-result-version]:not([disabled])",
+      ) ?? root?.querySelector<HTMLElement>("[data-task-status]");
+    target?.focus({ preventScroll: true });
+  }, [versionPage?.loading, versionPage?.unavailable, versionPage?.error]);
   const foot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     view.bindRoot(page.current);
@@ -362,7 +385,35 @@ function TaskPage({
       />
     );
   }
-  if (view.availability === "loading")
+  if (versionPage?.unavailable && versionPage.error) {
+    return (
+      <article
+        ref={page}
+        className={panel ? css.panelBody : css.page}
+        data-single=""
+        data-phone={phone || undefined}
+        data-page-column={view.layout === "page" ? "wide" : undefined}
+      >
+        <PhoneHeaderRow view={view} />
+        <Header
+          view={view}
+          level={view.layout === "page" ? 1 : 2}
+          onRetryVersion={retryVersion}
+        />
+        {phone && (
+          <Button
+            className={css.versionRetry}
+            variant="primary"
+            size="touch"
+            onClick={retryVersion}
+          >
+            {t("web.tasks.retry")}
+          </Button>
+        )}
+      </article>
+    );
+  }
+  if (view.availability === "loading" || versionPage?.unavailable)
     return (
       <LoadingTask
         phone={phone}
@@ -374,6 +425,11 @@ function TaskPage({
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
+  const notMeNotice = !view.detailsOpen && view.notMeError && (
+    <Notice tone="danger" role="alert">
+      {view.notMeError}
+    </Notice>
+  );
   const action = currentAction(view, t);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
@@ -572,6 +628,7 @@ function TaskPage({
         className={css.embedded}
         data-phone={phone || undefined}
       >
+        {notMeNotice}
         {props.embedded === "board" ? (
           <StatusLine
             icon={chip?.glyph}
@@ -681,7 +738,13 @@ function TaskPage({
             count={earlier.length}
           >
             {earlier.map((record) => (
-              <PriorVerdict key={record.id ?? record.version} record={record} />
+              <PriorVerdict
+                key={record.id ?? record.version}
+                record={record}
+                buttonSize={view.buttonSize}
+                onNotMe={view.takeBackVerdict(record.id)}
+                notMePending={view.pendingTakeBackVerdictId === record.id}
+              />
             ))}
           </TaskFold>
         )}
@@ -768,6 +831,7 @@ function TaskPage({
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         {props.spaceBanner}
+        {notMeNotice}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
         {!view.historyRequest && resultPage && urgentFacts.length > 0 && (
@@ -823,6 +887,7 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
+      {notMeNotice}
       <ReadOnlyRequestDrafts view={view} />
       <ReadOnlyCheckDrafts view={view} />
       {view.stale &&

@@ -273,6 +273,17 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Answer a blocked goal as its named person.
+    Answer {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long)]
+        answer: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
@@ -290,6 +301,15 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         goal_mode: String,
+    },
+    /// Block a goal you pursue on a named person.
+    Block {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        on: String,
+        #[arg(long)]
+        needs: String,
     },
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
@@ -1863,12 +1883,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, value_enum, help = "New org role")]
         role: Option<OrgRole>,
     },
-    /// List one page of usernames.
+    /// List one page of names and usernames.
     List(Page),
     /// Remove a person from the org after showing what that changes.
     #[command(group(ArgGroup::new("removed").required(true).args(["person", "id"])))]
     Remove {
-        #[arg(help = "The person's name or ID")]
+        #[arg(help = "The person's username, display name or ID")]
         person: Option<String>,
         #[arg(long, value_name = "UUID", help = "The person's ID")]
         id: Option<String>,
@@ -1998,17 +2018,14 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
     },
-    /// File, move or unfile a task under a goal.
-    Change {
-        #[arg(long, help = "Space containing the task")]
-        space: Option<String>,
-        #[arg(help = "Task key, ID, text reference, address or short link")]
-        task: String,
-        #[arg(long, help = "Goal key or ID in this space, or `unfiled`")]
-        goal: String,
-    },
+    /// Change a task's title, result or goal.
+    Change(TaskChangeOptions),
     /// Save a checkpoint on a task you hold, as its agent.
     Checkpoint(CheckpointOptions),
+    /// Claim a planned task or renew your claim, as an agent.
+    Claim(TaskClaimOptions),
+    /// Plan a child task under a parent task, as an agent.
+    Create(TaskCreateOptions),
     /// Decline a finished task's result version.
     Decline {
         #[arg(long, help = "Space containing the task")]
@@ -2121,6 +2138,8 @@ pub(crate) enum TaskCommand {
     },
     /// Show task fields and the latest result, or list every result version with --results.
     Show(TaskShowOptions),
+    /// Start a task and hold its claim, as an agent.
+    Start(TaskStartOptions),
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
     Verify {
@@ -2145,6 +2164,72 @@ pub(crate) enum TaskCommand {
         )]
         version: Option<i64>,
     },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[command(group(ArgGroup::new("changes").required(true).multiple(true)
+    .args(["title", "goal", "body_file"])))]
+pub(crate) struct TaskChangeOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(long, help = "New task title")]
+    pub title: Option<String>,
+    #[arg(long, help = "Goal key or ID in this space, or `unfiled`")]
+    pub goal: Option<String>,
+    #[arg(
+        long,
+        value_name = "PATH|-",
+        help = "Read a JSON object holding result from a file or stdin"
+    )]
+    pub body_file: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskClaimOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(
+        long,
+        help = "Take over another agent's claim where the server allows it"
+    )]
+    pub take_over: bool,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskCreateOptions {
+    #[arg(long, help = "Space containing the parent task")]
+    pub space: Option<String>,
+    #[arg(
+        long,
+        help = "Parent task key, ID, text reference, address or short link"
+    )]
+    pub parent: String,
+    #[arg(long, help = "Planned task title")]
+    pub title: String,
+    #[arg(long, help = "One line saying what the planned task is for")]
+    pub brief: Option<String>,
+    #[arg(long, help = "Blocking task key or ID in this space; repeatable")]
+    pub blocked_by: Vec<String>,
+    #[arg(long, help = "Linked Knowledge path or ID in this space; repeatable")]
+    pub knowledge: Vec<String>,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskStartOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(long, help = "Task title")]
+    pub title: String,
+    #[arg(long, help = "Goal key or ID in this space; omit for Unfiled")]
+    pub goal: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

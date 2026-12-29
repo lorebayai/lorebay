@@ -77,6 +77,7 @@ export interface ReviewSheetBodyProps {
   mayAccept: boolean;
   mayRequestChanges?: boolean;
   authority?: string;
+  takenBack?: readonly { id: string; words: string }[];
   hiddenText?: number;
   unavailableHidden?: boolean;
   currentTaskKey?: string;
@@ -143,6 +144,7 @@ export function ReviewSheetBody({
   mayAccept,
   mayRequestChanges = true,
   authority,
+  takenBack,
   hiddenText = 0,
   unavailableHidden = false,
   currentTaskKey,
@@ -459,6 +461,9 @@ export function ReviewSheetBody({
             onDismiss={onDiscardCheckDraft}
           />
         )}
+        {takenBack?.map(({ id, words }) => (
+          <Notice key={id}>{words}</Notice>
+        ))}
         {!(focusedChanges && picked === "changes") && summary}
         {!(focusedChanges && picked === "changes") && checksLine}
         {unavailableHidden && (
@@ -893,6 +898,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
+      takenBack={view.takenBackDecisions}
       hiddenText={hiddenTextFilesCount(view)}
       unavailableHidden={hasUnavailableHiddenRuns(view)}
       currentTaskKey={view.scene.key}

@@ -175,7 +175,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
 
   await test.step("on a computer, cancelling keeps the role, pursuit and owner", async () => {
     await members.open(org.slug, space.slug);
-    await members.openMember(targetMember.username, targetMember.name);
+    await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
     await members.expectViewerDialog(targetMember.name, "Planner", [
       "1 goal loses its agent",
@@ -198,7 +198,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
   await test.step("on a phone, confirming applies the server preview", async () => {
     await new Shell(owner.page, web).usePhone();
     await members.open(org.slug, space.slug);
-    await members.openMember(targetMember.username, targetMember.name);
+    await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
     await members.expectViewerDialog(targetMember.name, "Planner", [
       "1 goal loses its agent",

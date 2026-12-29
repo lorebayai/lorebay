@@ -77,6 +77,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.versionRetry {
+  margin-block-start: auto;
+}
+
 .strip {
   --fact-list-padding-inline: 0px;
 

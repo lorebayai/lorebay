@@ -412,6 +412,10 @@
   text-align: start;
 }
 
+.page[data-appearance="sheet"] .description {
+  text-align: start;
+}
+
 .page[data-appearance="sheet"] .footer {
   justify-items: center;
   color: var(--color-on-surface-muted);
@@ -678,4 +682,85 @@
   .page[data-appearance="outcome"] .actions {
     padding-block-start: var(--space-lg);
   }
+}
+
+.page[data-bare] {
+  --focused-page-width: var(--focused-page-bare-width);
+  --full-page-control-height: var(--space-2xl);
+}
+
+.page[data-bare][data-full-screen] .layout {
+  grid-template-rows: auto 1fr;
+  padding-block: max(var(--space-lg), env(safe-area-inset-top))
+    max(var(--space-lg), env(safe-area-inset-bottom));
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+}
+
+.page[data-bare] .brand {
+  display: grid;
+  justify-items: center;
+}
+
+.page[data-bare] .center {
+  align-items: stretch;
+  padding-block: 0;
+}
+
+.page[data-bare] .tray {
+  display: grid;
+  padding: 0;
+  background: transparent;
+}
+
+.page[data-bare] .card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-md);
+  min-block-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.page[data-bare] .card:not(:has(> .footer)) {
+  justify-content: center;
+}
+
+.page[data-bare] .card:has(> .footer) .trust {
+  margin-block-start: auto;
+}
+
+.page[data-bare] .trust :global(img) {
+  block-size: var(--focused-page-bare-seal-height);
+  inline-size: auto;
+}
+
+.page[data-bare] .title {
+  font-size: var(--focused-page-bare-title-size);
+  line-height: 1.15;
+}
+
+.page[data-bare] .actions {
+  margin-block-start: var(--space-xs);
+  padding-block-start: 0;
+}
+
+.page[data-bare] .actions > :where(a, button, [data-slot="button"]) {
+  min-block-size: var(--space-2xl);
+}
+
+.page[data-bare] .footer {
+  display: grid;
+  justify-items: center;
+  margin-block-start: auto;
+  padding-block-start: var(--space-xl);
+  text-align: center;
+}
+
+.page[data-bare] .footer > * {
+  padding-block-start: 0;
+  text-align: center;
 }

@@ -3,27 +3,35 @@
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { agentName } from "../../agent-name";
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   TaskDetail,
   TaskRequestDetail,
+  TaskVerdictResponse,
   VerdictTaskResult,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
-import type { Translate } from "@lorebay/ui/messages";
 import { notMeRequestAction } from "../actions/request";
+import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { markTaskOpenedAction } from "../actions/task";
 import {
   TakeBackDialog,
   useNotMeMessages,
 } from "../../views/spaces/requests/take-back-dialog";
 import { refreshErrorCodes } from "./request-decision";
-import { standingVerdict } from "./task-review";
+import { resolveTaskVerdicts } from "./task-verdicts";
 import { useTaskSponsorQuestion } from "./task-sponsor-question";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
@@ -58,6 +66,7 @@ import {
   isTaskSponsor,
 } from "./task-projection";
 import {
+  resultChoices,
   useResultVersions,
   useTaskCancel,
   useTaskDecision,
@@ -67,7 +76,7 @@ import {
 import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
-import { useTaskReview } from "./use-task-review";
+import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
 import { listedUpload, useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
 import { useReadOnReturn } from "./use-read-on-return";
@@ -89,37 +98,6 @@ function newestTask(first: TaskDetail, answered: TaskDetail | undefined) {
     : first;
 }
 
-function applyVerdictOverride(
-  task: TaskDetail,
-  verdict: VerdictTaskResult | undefined,
-): TaskDetail {
-  if (
-    !verdict ||
-    verdict.task_id !== task.task_id ||
-    verdict.version !== task.result_version ||
-    task.state !== "done" ||
-    verdict.review_revision <= (task.review_revision ?? -1)
-  ) {
-    return task;
-  }
-  return {
-    ...task,
-    review: verdict.review,
-    review_words: verdict.review_words,
-    review_revision: verdict.review_revision,
-    review_reason: verdict.verdict.reason,
-    return_tag:
-      verdict.review === "changes_requested" ? verdict.verdict.tag : null,
-    return_reason:
-      verdict.review === "changes_requested" ? verdict.verdict.reason : null,
-    review_request: null,
-    verdicts: [
-      verdict.verdict,
-      ...task.verdicts.filter(({ id }) => id !== verdict.verdict.id),
-    ],
-  };
-}
-
 export function TaskClient({
   layout,
   namespaceId,
@@ -131,6 +109,7 @@ export function TaskClient({
   first,
   waitingRequest,
   waitingRequests,
+  reviewRequest: readReviewRequest,
   focusedRequest,
   verdictNotMe,
   filingGoals = [],
@@ -149,6 +128,7 @@ export function TaskClient({
   first: TaskDetail;
   waitingRequest?: TaskRequestDetail;
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
+  reviewRequest?: TaskRequestDetail;
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
@@ -158,7 +138,11 @@ export function TaskClient({
   clock: TaskClock;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const notMeMessages = useNotMeMessages();
+  const notMeUnavailable = t("web.tasks.taskPage.changeUnavailable", {
+    brand: t("brand"),
+  });
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -171,7 +155,10 @@ export function TaskClient({
     goal: TaskGoalOption | null;
   }>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
-  const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
+  const [savedVerdict, setSavedVerdict] = useState<VerdictTaskResult>();
+  const [verdictState, setVerdictState] = useState<ScopedVerdictState>();
+  const [withdrawalMarks, setWithdrawalMarks] =
+    useState<ReadonlyMap<string, TaskVerdictResponse>>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const pinnedForNotMeRef = useRef<string | undefined>(undefined);
@@ -182,38 +169,33 @@ export function TaskClient({
   const [dialog, setDialog] = useState<Verdict | null>(null);
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [syncedAskKey, setSyncedAskKey] = useState<string>();
-  const [takenBackDecision, setTakenBackDecision] = useState<string>();
-  const [detailsDecisionId, setDetailsDecisionId] = useState<string>();
-  const [checkedDetailsDecisionId, setCheckedDetailsDecisionId] =
-    useState<string>();
-  const [notMePreview, setNotMePreview] = useState<{ items: unknown[] }>();
-  const [notMePending, setNotMePending] = useState(false);
-  const [notMeError, setNotMeError] = useState<{
-    messageKey?: Parameters<Translate>[0];
-    detail?: string;
+  const [takenBack, setTakenBack] = useState<
+    ReadonlyMap<string, { id: string; version: number }>
+  >(() => new Map());
+  const lastTakeBack = [...takenBack.values()].at(-1);
+  const [detailsDecision, setDetailsDecision] = useState<{
+    id: string;
+    earlier: boolean;
   }>();
-  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<
-    | { kind: "refused" }
-    | {
-        kind: "failed";
-        messageKey?: Parameters<Translate>[0];
-        detail?: string;
-      }
-  >();
+  const [notMePreview, setNotMePreview] = useState<{
+    id: string;
+    items: string[];
+    key: string;
+  }>();
+  const [notMePending, setNotMePending] = useState<string>();
+  const [notMeError, setNotMeError] = useState<string>();
+  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<WriteOutcome>();
   const baseTask = useMemo(
     () => newestTask(first, answered),
     [first, answered],
   );
-  const task = useMemo(() => {
-    const withVerdict = applyVerdictOverride(baseTask, verdictOverride);
-    if (goalOverride && goalOverride.base === first) {
-      return {
-        ...withVerdict,
-        goal: goalOverride.goal,
-      };
-    }
-    return withVerdict;
-  }, [baseTask, first, goalOverride, verdictOverride]);
+  const task = useMemo(
+    () =>
+      goalOverride?.base === first
+        ? { ...baseTask, goal: goalOverride.goal }
+        : baseTask,
+    [baseTask, first, goalOverride],
+  );
   const finished = task.state === "done";
   // A closed side panel keeps its task mounted.
   const onScreen = layout === "page" || panelOpen;
@@ -249,9 +231,9 @@ export function TaskClient({
     version,
     isCurrentVersion,
     selectedChoice,
-    resultChoices,
     selectedRow,
     historyRows,
+    cachedRows,
     result,
     versionPage,
     resultsPage,
@@ -266,10 +248,40 @@ export function TaskClient({
     detailsOpen || chapter !== undefined || Boolean(verdictNotMe)
       ? "details"
       : tab,
-    clock.timeZone,
+    lastTakeBack,
+  );
+  const permissions = scene.navigation.permissions;
+  const writable =
+    !space.closed && (permissions?.has("write_content") ?? false);
+  const canAct = writable && canActInSpace(space);
+  const verdicts = resolveTaskVerdicts(task, {
+    version,
+    history: historyRows,
+    cached: cachedRows,
+    remembered: withdrawalMarks,
+    saved: savedVerdict,
+    takenBack,
+    conflict:
+      verdictState?.taskId === task.task_id ? verdictState.conflict : undefined,
+    takeBackReader: canAct ? reader : undefined,
+  });
+  if (verdicts.marks.size > (withdrawalMarks?.size ?? 0))
+    setWithdrawalMarks(verdicts.marks);
+  if (verdicts.readSaved) setSavedVerdict(undefined);
+  if (verdicts.dismissedConflict) setVerdictState(undefined);
+
+  const refreshWithdrawnVerdict = useEffectEvent(refresh);
+  const { refreshFor } = verdicts;
+  useEffect(() => {
+    if (refreshFor && onScreen) refreshWithdrawnVerdict();
+  }, [refreshFor, onScreen]);
+  useReadOnReturn(
+    Boolean(
+      refreshFor || (lastTakeBack && !verdicts.marks.has(lastTakeBack.id)),
+    ),
+    refresh,
   );
   const completed = selectedRow !== undefined || task.state === "done";
-  const shown = result;
   const fileVersion = version > 0 ? version : undefined;
   const fileData = useTaskFiles(source, fileVersion, task);
   const manifestFailed = completed && fileData === null;
@@ -287,11 +299,11 @@ export function TaskClient({
         : (fileData?.failedFiles ?? []),
     [manifestFailed, fileVersion, task.key, task.title, fileData?.failedFiles],
   );
-  const shownResult = shown && {
-    ...shown,
+  const shownResult = result && {
+    ...result,
     deliverables: fileData?.result?.deliverables ?? [],
     open:
-      fileData?.result?.open ?? shown.open.filter(({ passage }) => !passage),
+      fileData?.result?.open ?? result.open.filter(({ passage }) => !passage),
   };
   const maker = selectedRow?.agent_name
     ? selectedRow
@@ -309,10 +321,6 @@ export function TaskClient({
           harness: maker?.agent_vendor?.name,
         })
       : undefined;
-  const permissions = scene.navigation.permissions;
-  const writable =
-    !space.closed && (permissions?.has("write_content") ?? false);
-  const canAct = writable && canActInSpace(space);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canAdd =
     layout === "page" &&
@@ -503,9 +511,10 @@ export function TaskClient({
     checkpoints,
     result: shownResult,
     selectedRow,
-    historyRows,
+    verdicts,
     files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
+    reviewRequest: readReviewRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
     requestHref,
@@ -562,9 +571,12 @@ export function TaskClient({
     version,
     {
       liveResult: projected.liveResult,
+      withdrawn: verdicts.withdrawn,
+      verdictState,
+      setVerdictState,
       onVerified: applyVerifiedItem,
       onVerdictApplied: (applied) => {
-        setVerdictOverride(applied);
+        setSavedVerdict(applied);
       },
       onVersionChanged: (fromVersion, direct) => {
         if (direct) selectLatest();
@@ -573,19 +585,14 @@ export function TaskClient({
       onRefresh: refresh,
     },
   );
-  const versionConflict = review.conflict;
+  const versionConflict = verdicts.conflict;
   const staleVersion =
-    versionConflict?.kind === "version_changed" &&
-    versionConflict.fromVersion === version
-      ? versionConflict
-      : undefined;
+    versionConflict?.kind === "version_changed" ? versionConflict : undefined;
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion
     ? newerResultVersion
-    : task.result_version > 0
-      ? task.result_version
-      : undefined;
+    : task.result_version || undefined;
   const activeAskKey = projected.scene.ask
     ? projected.scene.ask.kind === "verdict"
       ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
@@ -601,7 +608,9 @@ export function TaskClient({
       : undefined;
   // A result review waits on its reader without holding the Done task.
   const resultReview =
-    task.state === "done" && !selectedRow ? task.review_request : undefined;
+    task.state === "done" && !selectedRow
+      ? verdicts.task.review_request
+      : undefined;
   const reviewRequest =
     reader !== undefined && resultReview?.waits_on?.id === reader
       ? resultReview.id
@@ -625,177 +634,120 @@ export function TaskClient({
     task.state === "failed" &&
     task.agent_id !== null &&
     isTaskSponsor(task, reader);
-  const activeVerdictNotMe =
-    writable && verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
-      ? verdictNotMe
-      : undefined;
-  const notMeTarget = activeVerdictNotMe
-    ? (task.verdicts.find(({ id }) => id === activeVerdictNotMe.decisionId) ??
-      historyRows
-        .flatMap((row) => row.verdicts)
-        .find(({ id }) => id === activeVerdictNotMe.decisionId))
-    : undefined;
-  const notMeVersionRow =
-    notMeTarget && selectedRow?.version === notMeTarget.version
-      ? selectedRow
-      : undefined;
-  const readsCurrentTaskVerdicts =
-    notMeTarget !== undefined &&
-    task.state === "done" &&
-    notMeTarget.version === task.result_version;
-  const notMeStanding = notMeTarget
-    ? standingVerdict(
-        readsCurrentTaskVerdicts
-          ? task.verdicts
-          : (notMeVersionRow?.verdicts ?? []),
-        notMeTarget.version,
-        readsCurrentTaskVerdicts
-          ? task.review
-          : (notMeVersionRow?.review ?? null),
-      )
-    : undefined;
-  const canCheckNotMeStanding =
-    notMeTarget !== undefined &&
-    (readsCurrentTaskVerdicts || notMeVersionRow !== undefined);
-  if (
-    activeVerdictNotMe &&
-    canCheckNotMeStanding &&
-    checkedDetailsDecisionId !== activeVerdictNotMe.decisionId
-  ) {
-    setCheckedDetailsDecisionId(activeVerdictNotMe.decisionId);
-    if (notMeStanding && notMeStanding.id !== notMeTarget.id) {
-      setDetailsDecisionId(activeVerdictNotMe.decisionId);
-    }
-  }
-  const openDetailsForNotMe = Boolean(
-    activeVerdictNotMe && detailsDecisionId === activeVerdictNotMe.decisionId,
-  );
-  useEffect(() => {
-    if (!activeVerdictNotMe || !notMeTarget) return;
-    if (pinnedForNotMeRef.current === activeVerdictNotMe.decisionId) return;
-    pinnedForNotMeRef.current = activeVerdictNotMe.decisionId;
-    if (version !== notMeTarget.version) {
-      pinVersion(notMeTarget.version);
-    }
-  }, [activeVerdictNotMe, notMeTarget, version, pinVersion]);
-
-  async function fetchVerdictPreview(target: {
-    requestId: string;
-    decisionId: string;
-  }) {
-    const result = await notMeRequestAction({
-      namespace: namespaceId,
-      space: scene.spaceId,
-      request: target.requestId,
-      decision: target.decisionId,
-      phase: "preview",
-      idempotencyKey: newIdempotencyKey(),
+  const { targets } = verdicts;
+  const previewAvailable =
+    notMePreview && targets.some(({ id }) => id === notMePreview.id);
+  if (notMePreview && !previewAvailable) setNotMePreview(undefined);
+  const notMeTarget = targets.find(({ id }) => id === verdictNotMe?.decisionId);
+  if (notMeTarget && detailsDecision?.id !== notMeTarget.id) {
+    setDetailsDecision({
+      id: notMeTarget.id,
+      earlier:
+        verdicts.versions.get(notMeTarget.version)?.standing?.id !==
+        notMeTarget.id,
     });
-    if (!result.ok) {
-      setNotMeError({
-        messageKey: result.messageKey,
-        detail: result.detail,
-      });
-      if (refreshErrorCodes.has(result.code)) refresh();
-      return;
-    }
-    if (result.value.kind === "preview") {
-      setNotMePreview({ items: result.value.items });
-    }
   }
+  useEffect(() => {
+    if (!notMeTarget || pinnedForNotMeRef.current === notMeTarget.id) return;
+    pinnedForNotMeRef.current = notMeTarget.id;
+    if (version !== notMeTarget.version) pinVersion(notMeTarget.version);
+  }, [notMeTarget, version, pinVersion]);
 
-  async function requestVerdictPreview() {
-    if (!activeVerdictNotMe || notMePending) return;
-    setNotMePending(true);
+  async function takeBackVerdict(id: string, confirm = false) {
+    const preview = confirm ? notMePreview : undefined;
+    const picked = targets.find(
+      (verdict) => verdict.id === (preview?.id ?? id),
+    );
+    const selector = picked?.not_me;
+    if (
+      !picked ||
+      !selector ||
+      notMePending ||
+      (confirm && !preview) ||
+      (!confirm && notMePreview)
+    )
+      return;
+    setNotMePending(id);
     setNotMeError(undefined);
     setNotMeDialogOutcome(undefined);
-    try {
-      await fetchVerdictPreview(activeVerdictNotMe);
-    } catch {
-      setNotMeError({});
-    } finally {
-      setNotMePending(false);
-    }
-  }
-
-  async function confirmVerdictNotMe() {
-    if (!activeVerdictNotMe || !notMePreview || notMePending) return;
-    setNotMePending(true);
-    setNotMeDialogOutcome(undefined);
-    try {
-      const result = await notMeRequestAction({
+    const act = (seen?: typeof preview) =>
+      notMeRequestAction({
         namespace: namespaceId,
         space: scene.spaceId,
-        request: activeVerdictNotMe.requestId,
-        decision: activeVerdictNotMe.decisionId,
-        phase: "confirm",
-        preview: notMePreview.items,
-        idempotencyKey: newIdempotencyKey(),
+        ...(selector.operation === "not_me_request"
+          ? { request: selector.request.id }
+          : { task: selector.task.task_id }),
+        decision: picked.id,
+        phase: seen ? "confirm" : "preview",
+        preview: seen?.items,
+        idempotencyKey: seen?.key ?? newIdempotencyKey(),
       });
-      if (!result.ok) {
-        if (refreshErrorCodes.has(result.code)) {
-          setNotMePreview(undefined);
-          setNotMeError({
-            messageKey: result.messageKey,
-            detail: result.detail,
-          });
-          refresh();
-          return;
-        }
-        setNotMeDialogOutcome({
-          kind: "failed",
-          messageKey: result.messageKey,
-          detail: result.detail,
-        });
-        return;
-      }
-      if (result.value.kind === "preview-changed") {
-        if (result.value.items) {
-          setNotMePreview({ items: result.value.items });
-          setNotMeDialogOutcome({ kind: "refused" });
-        } else {
-          setNotMePreview(undefined);
-          await fetchVerdictPreview(activeVerdictNotMe);
-        }
-        return;
+    let changed = false;
+    try {
+      let result = await act(preview);
+      changed = result.ok && result.value.kind === "preview-changed";
+      if (
+        result.ok &&
+        result.value.kind === "preview-changed" &&
+        !result.value.items
+      ) {
+        setNotMePreview(undefined);
+        result = await act();
       }
       if (
+        result.ok &&
         result.value.kind === "write" &&
         result.value.value.outcome === "done"
       ) {
-        setTakenBackDecision(activeVerdictNotMe.decisionId);
+        setTakenBack((prior) =>
+          new Map(prior).set(id, { id, version: picked.version }),
+        );
         setNotMePreview(undefined);
-        onSelectChoice("current");
         refresh();
+        return;
+      }
+      const items =
+        result.ok && result.value.kind !== "write" && result.value.items;
+      if (items) {
+        setNotMePreview({ id, items, key: newIdempotencyKey() });
+        if (changed)
+          setNotMeDialogOutcome({
+            kind: "refused",
+            message: notMeMessages.previewChanged,
+          });
+        return;
+      }
+      const message =
+        (!result.ok && refusalText(t, result)) || notMeUnavailable;
+      const refusal =
+        !result.ok &&
+        (refreshErrorCodes.has(result.code) ||
+          [
+            "space.archived",
+            "space.held",
+            "request.relay_not_allowed",
+          ].includes(result.code));
+      if (preview && !changed && !refusal)
+        setNotMeDialogOutcome({ kind: "failed", message });
+      else {
+        setNotMePreview(undefined);
+        setNotMeError(message);
+        if (refusal) refresh();
       }
     } catch {
-      setNotMeDialogOutcome({ kind: "failed" });
+      if (preview && !changed)
+        setNotMeDialogOutcome({
+          kind: "failed",
+          message: notMeUnavailable,
+        });
+      else setNotMeError(notMeUnavailable);
     } finally {
-      setNotMePending(false);
+      setNotMePending(undefined);
     }
   }
 
-  const notMeErrorText = notMeError
-    ? (refusalText(t, notMeError) ?? notMeMessages.unavailable)
-    : undefined;
-  const renderedNotMeDialogOutcome: WriteOutcome | undefined =
-    notMeDialogOutcome
-      ? notMeDialogOutcome.kind === "refused"
-        ? { kind: "refused", message: notMeMessages.previewChanged }
-        : {
-            kind: "failed",
-            message:
-              refusalText(t, notMeDialogOutcome) ?? notMeMessages.unavailable,
-          }
-      : undefined;
-
   return (
     <>
-      {notMeErrorText && (
-        <Notice tone="danger" role="alert">
-          {notMeErrorText}
-        </Notice>
-      )}
       {(layout === "page" || panelOpen) && (
         <>
           <Opening
@@ -856,15 +808,14 @@ export function TaskClient({
         }
         version={version}
         latestVersion={latestVersion}
-        resultVersions={
-          task.state === "planned"
-            ? undefined
-            : Array.from(
-                { length: task.result_version },
-                (_, index) => task.result_version - index,
-              )
-        }
-        resultChoices={resultChoices}
+        resultChoices={resultChoices(
+          t,
+          locale,
+          task,
+          historyRows,
+          clock.timeZone,
+          verdicts,
+        )}
         selectedChoice={selectedChoice}
         onSelectChoice={(choiceKey) => {
           if (choiceKey === selectedChoice) return;
@@ -881,7 +832,9 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
-        initialDetails={openDetailsForNotMe}
+        initialDetails={
+          detailsDecision?.earlier && detailsDecision.id === notMeTarget?.id
+        }
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}
@@ -906,15 +859,13 @@ export function TaskClient({
             offerConnect
           ))
         }
-        canTakeBackVerdict={Boolean(activeVerdictNotMe)}
-        takeBackVerdictId={activeVerdictNotMe?.decisionId}
-        onTakeBackVerdict={
-          activeVerdictNotMe
-            ? () => {
-                void requestVerdictPreview();
-              }
-            : undefined
-        }
+        takeBackVerdictIds={targets.map(({ id }) => id)}
+        focusVerdictId={notMeTarget?.id}
+        pendingTakeBackVerdictId={notMePending}
+        notMeError={notMeError}
+        onTakeBackVerdict={(id) => {
+          void takeBackVerdict(id);
+        }}
         canRequestReview={false}
         mode={cancel.open ? "cancel" : mode}
         onModeChange={(next) => {
@@ -1032,23 +983,26 @@ export function TaskClient({
         navigation={navigation}
         phone={phone}
       />
-      {activeVerdictNotMe && notMePreview && (
-        <TakeBackDialog
-          effects={notMePreview.items.filter(
-            (item): item is string => typeof item === "string",
-          )}
-          phone={phone}
-          pending={notMePending}
-          outcome={renderedNotMeDialogOutcome}
-          onConfirm={() => {
-            void confirmVerdictNotMe();
-          }}
-          onClose={() => {
-            setNotMePreview(undefined);
-            setNotMeDialogOutcome(undefined);
-          }}
-        />
-      )}
+      <ConfirmDialogPresence
+        selection={previewAvailable ? notMePreview : undefined}
+        presentation={phone ? "sheet" : "dialog"}
+      >
+        {(preview, presence) => (
+          <TakeBackDialog
+            {...presence}
+            effects={preview.items}
+            phone={phone}
+            pending={notMePending !== undefined}
+            outcome={notMeDialogOutcome}
+            onConfirm={() => {
+              void takeBackVerdict(preview.id, true);
+            }}
+            onClose={() => {
+              setNotMePreview(undefined);
+            }}
+          />
+        )}
+      </ConfirmDialogPresence>
     </>
   );
 }
