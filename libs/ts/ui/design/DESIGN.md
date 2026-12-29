@@ -316,7 +316,8 @@ page's question, never a row of numbers.
   only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (task, goal), settings and Search (not a dialog);
-  880px lists of people, agents, spaces or records; 1080px Home and Overview; full width Tasks,
+  880px lists of people, agents, spaces or records, up to 1120px on wide pages;
+  1080px Home and Overview; full width Tasks,
   Goals, Files and Knowledge (reading prose ≤680px); 400px side panel always over the page. List
   rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
@@ -339,9 +340,9 @@ page's question, never a row of numbers.
   someone typed one. Clicks open the page (except Knowledge beside its column, Inbox beside its
   list, and pageless items like a person in the 400px panel).
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
-  Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
-  people ("You" first, then names in order, no bars). **Files** opens directly on its list (no card
-  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
+  Role) and Show (Email, Work, Former members, plus organization-only member fields). "You" labels
+  the reader in sort order. **Files** opens directly on its list. **Logs:** sentences under date
+  headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -578,7 +579,7 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Page | Width |
   | --- | --- |
   | One thing (task, goal) and settings | 640px |
-  | List of people, agents, spaces or records | 880px |
+  | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
   | Side panel (over the page) | 400px |
@@ -1185,9 +1186,9 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line (reader first as "You",
-  then sorted by name or role, arrow at end). Email, Work, Former members and
-  any organization-only member fields sit in Display. People who haven't
+- **People rows.** Face, name and role on one line, sorted by name or role.
+  "You" labels the reader in place and the arrow ends the row. Email, Work,
+  Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
 - **Audit rows.** One sentence says who did what. Dates are headings; Details
@@ -3275,6 +3276,8 @@ components:
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
   settings-layout-page: {width: 800px}
+  settings-layout-list: {width: 880px}
+  settings-layout-list-wide: {width: 1120px}
   page-column-record: {width: 1120px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
