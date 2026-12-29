@@ -1,7 +1,8 @@
 use lorebay_core::{
-    ActorChannel, AgentListFactsRequest, AgentTaskSummary, Caller, CreatedTask, NewTask,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput,
-    claim_task, finish_task, load_agent_list_facts, plan_task, read_task_by_id,
+    ActorChannel, AgentListFactsRequest, AgentPromptError, AgentPromptInput, AgentTaskSummary,
+    Caller, CreatedTask, NewTask, PromptKind, SpaceChanges, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput, change_space, claim_task,
+    finish_task, load_agent_list_facts, plan_task, read_agent_prompt_transaction, read_task_by_id,
     record_task_opening_if_needed,
 };
 
@@ -70,6 +71,52 @@ async fn fail_new_task(fixture: &Fixture, agent: &Caller, name: &str) -> Created
     let task = new_task(&fixture.state, agent, name).await;
     finish(fixture, agent, &task, failed()).await;
     task
+}
+
+#[tokio::test]
+async fn read_agent_prompt_uses_current_space_slug_for_failed_task() {
+    databases(async |fixture| {
+        let (bob, worker) = bob_and_worker(fixture).await;
+        let task = fail_new_task(fixture, &worker, "Build index").await;
+        let check_prompts = async |slug: &str| {
+            for kind in [PromptKind::FollowUp, PromptKind::Retry] {
+                let input = AgentPromptInput::builder()
+                    .agent_id(worker.agent_id().unwrap())
+                    .agent_name("Worker")
+                    .kind(kind)
+                    .task((kind == PromptKind::Retry).then(|| task.task_id.expose().to_owned()))
+                    .new_name(None)
+                    .name_taken(false)
+                    .build();
+                let prompt = read_agent_prompt_transaction(&fixture.state, &bob, async |_| {
+                    Ok::<_, AgentPromptError>(input)
+                })
+                .await
+                .unwrap();
+                assert!(
+                    prompt.contains(&format!(" in {slug} linked to {}", task.key)),
+                    "{kind:?}: {prompt}"
+                );
+                if kind == PromptKind::Retry {
+                    assert!(
+                        prompt.starts_with(&format!("Retry {} in {slug}.", task.key)),
+                        "{prompt}"
+                    );
+                }
+            }
+        };
+
+        check_prompts(SPACE).await;
+        let renamed = "research-ops";
+        let changes = SpaceChanges::new(None, None, Some(renamed.to_owned()), None, None).unwrap();
+        fixture
+            .state
+            .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
+            .await
+            .unwrap();
+        check_prompts(renamed).await;
+    })
+    .await;
 }
 
 async fn open(fixture: &Fixture, reader: &Caller, task: &CreatedTask) {
