@@ -76,13 +76,15 @@ pub(super) async fn run(
             person_request,
             no_wait,
             version,
+            hash,
+            changes,
         } => {
             approve(
                 store,
                 (space, person_request),
-                version.as_deref(),
+                (version.as_deref(), hash.as_deref()),
                 no_wait,
-                mode,
+                (mode, changes),
             )
             .await
         }
@@ -549,17 +551,12 @@ async fn change(
 ) -> Result<Outcome> {
     let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
     let mut body = target("change", &key, version);
-    let (text, digest) = content::read(changes.content)?;
-    for (field, value) in [
-        ("path", changes.path),
-        ("name", changes.name),
-        ("summary", changes.summary),
-        ("content", text),
-        ("rationale", rationale),
-    ] {
-        if let Some(value) = value {
-            body[field] = json!(value);
-        }
+    let (fields, digest) = content::knowledge_fields(changes)?;
+    for (field, value) in fields {
+        body[field] = value;
+    }
+    if let Some(rationale) = rationale {
+        body["rationale"] = json!(rationale);
     }
     submit(&space, &body, digest.as_deref()).await
 }
@@ -594,18 +591,10 @@ async fn revise(
     let store = &named.store;
     let (space, key) =
         Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
-    let (text, digest) = content::read(changes.content)?;
-    let mut body = json!({"proposal_id": proposal_id});
-    for (field, value) in [
-        ("path", changes.path),
-        ("name", changes.name),
-        ("summary", changes.summary),
-        ("content", text),
-        ("rationale", rationale),
-    ] {
-        if let Some(value) = value {
-            body[field] = json!(value);
-        }
+    let (mut fields, digest) = content::knowledge_fields(changes)?;
+    fields.insert("proposal_id".into(), json!(proposal_id));
+    if let Some(rationale) = rationale {
+        fields.insert("rationale".into(), json!(rationale));
     }
     request(
         &space.session,
@@ -613,7 +602,7 @@ async fn revise(
             Method::POST,
             space.path(&[PERSON_REQUESTS, &key, "revisions"])?,
         ),
-        Some(&body),
+        Some(&Value::Object(fields)),
         digest.as_deref(),
     )
     .await
@@ -1246,9 +1235,9 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
-    version: Option<&str>,
+    review: (Option<&str>, Option<&str>),
     no_wait: bool,
-    mode: OutputMode,
+    (mode, changes): (OutputMode, KnowledgeChanges),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1257,7 +1246,17 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if let Some(preview) = verify_proposal_read(place.session(), &current, version, mode).await? {
+    let (input, digest) = content::approval_edit(changes)?;
+    if input.get("edit").is_some()
+        && (current["kind"] != "proposal"
+            || !single_proposal(&current)
+                .is_some_and(|child| matches!(child["action"].as_str(), Some("create" | "change"))))
+    {
+        return Err(Failure::Usage(
+            "Edits apply to a single Knowledge creation or change proposal.".into(),
+        ));
+    }
+    if let Some(preview) = verify_proposal_read(place.session(), &current, review, mode).await? {
         return Ok(preview);
     }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
@@ -1278,7 +1277,8 @@ async fn approve(
         return approve_agent_join(place.session(), current, no_wait).await;
     }
     let call = (&place, key.as_str());
-    let (target, body) = send_decision(store, call, "approve", json!({}), Some(current)).await?;
+    let (target, body) =
+        send_decision(store, call, "approve", (input, digest), Some(current)).await?;
     // A plain Approval waits with a destination too, and must open nothing.
     if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
         return hand_off_step_up(place.session(), body, target.id, no_wait).await;
@@ -1290,15 +1290,15 @@ async fn approve(
 async fn verify_proposal_read(
     session: &Session,
     current: &Value,
-    version: Option<&str>,
+    (version, hash): (Option<&str>, Option<&str>),
     mode: OutputMode,
 ) -> Result<Option<Outcome>> {
     let Some(child) = single_proposal(current) else {
-        return if version.is_none() {
+        return if version.is_none() && hash.is_none() {
             Ok(None)
         } else {
             Err(Failure::Usage(
-                "--version applies to a single Knowledge proposal.".into(),
+                "--version and --hash apply to a single Knowledge proposal.".into(),
             ))
         };
     };
@@ -1312,13 +1312,16 @@ async fn verify_proposal_read(
             ))
         })?;
     let mark = proposal.mark(request);
-    if version.map_or(seen.as_ref() == Some(&proposal), |version| version == mark) {
+    if hash.map_or_else(
+        || version.map_or(seen.as_ref() == Some(&proposal), |version| version == mark),
+        |hash| hash == proposal.hash,
+    ) {
         return Ok(None);
     }
     if !can_approve(current, child) {
         return unavailable_proposal_approval(current, child).map(Some);
     }
-    let detail = if version.is_some() || seen.is_some() {
+    let detail = if version.is_some() || hash.is_some() || seen.is_some() {
         "This proposal changed since you read it. Review the current proposal, then run approve again."
     } else {
         "Review this proposal, then run approve again."
@@ -1525,7 +1528,7 @@ async fn decide_request(
     input: Value,
     prefetched: Option<Value>,
 ) -> Result<Outcome> {
-    let (_, body) = send_decision(store, (place, key), action, input, prefetched).await?;
+    let (_, body) = send_decision(store, (place, key), action, (input, None), prefetched).await?;
     let text = receipt_line(&body, action);
     Ok(Outcome::sentence(body, text))
 }
@@ -1534,7 +1537,7 @@ async fn send_decision(
     store: &Store,
     (place, key): (&RequestPlace, &str),
     action: &str,
-    input: Value,
+    (input, input_digest): (Value, Option<String>),
     prefetched: Option<Value>,
 ) -> Result<(WriteTarget, Value)> {
     let http = Http::new()?;
@@ -1542,7 +1545,10 @@ async fn send_decision(
         .as_ref()
         .filter(|_| action == "approve")
         .and_then(proposal_review)
-        .map(|(request, proposal)| proposal.fingerprint(request));
+        .map(|(request, proposal)| {
+            let review = proposal.fingerprint(request);
+            input_digest.map_or_else(|| review.clone(), |digest| format!("{review}:{digest}"))
+        });
     let write = WriteKey::begin(store, &place.session().sign_in, digest.as_deref()).await?;
     let result = async {
         let target = match write.target(store).await? {

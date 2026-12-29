@@ -601,9 +601,14 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
                 &space,
                 "--hash",
                 hash,
+                "--content",
+                "Deployment checklist",
             ])
             .await,
     );
+    let entry = show_entry(&server, &space, "guides/deploy.md").await;
+    assert_eq!(entry["content"], "Deployment checklist");
+    assert_eq!(entry["provenance"]["edited_by"]["name"], server.username);
 }
 
 #[tokio::test]
