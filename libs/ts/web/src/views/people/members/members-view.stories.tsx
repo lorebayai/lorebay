@@ -80,7 +80,7 @@ export const RolePickerOnAPhone: Story = {
   name: "Role picker on a phone",
   args: { state: "host-role", addressedUsername: "priya", phone: true },
   globals: phone,
-  play: async ({ canvas, canvasElement, userEvent, args }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       await canvas.findByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
@@ -527,7 +527,7 @@ const checkHeldHostRole: NonNullable<Story["play"]> = async ({ canvas }) => {
 export const HostRoleInPicker: Story = {
   name: "A server's role in the role picker",
   args: { state: "host-role", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent, args }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       await canvas.findByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
@@ -623,7 +623,7 @@ export const LiftRoleCappingSpaceRolesOnAPhone: Story = {
 export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
   name: "A Host that lists Core role IDs",
   args: { state: "host-role-core-ids", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent, args }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const pick = async (from: string, to: RegExp) => {
       await userEvent.click(
@@ -725,7 +725,7 @@ export const MembersFilteredByHostRoleOnAPhone: Story = {
   name: "Members filtered by a server's role on a phone",
   args: { state: "host-role-filter", phone: true },
   globals: phone,
-  play: async ({ canvas, canvasElement, userEvent, args }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const list = within(await canvas.findByRole("list", { name: "Members" }));
     await expect(list.getAllByRole("listitem")).toHaveLength(1);
     await expect(
