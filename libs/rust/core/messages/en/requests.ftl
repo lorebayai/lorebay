@@ -182,9 +182,9 @@ request-change-space-prompt = Change { $space }
 request-change-private = Only its members and anyone with reach into every space can find this space.
 
 request-archive-prompt = Archive this space
-request-archive-summary = The space becomes read-only and its members are told. An Owner can restore it, but canceled tasks and disconnected agents don't come back.
-request-archive-summary-personal = The space becomes read-only. An Owner can restore it, but canceled tasks and disconnected agents don't come back.
+request-archive-label-effect = What happens
 request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
+request-archive-label-told = Notice
 request-archive-told = Members and the people who run its agents are told.
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel

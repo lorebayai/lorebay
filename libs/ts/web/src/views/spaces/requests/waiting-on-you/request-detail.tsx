@@ -5,11 +5,6 @@ import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -584,7 +579,6 @@ export function RequestDetail({
     );
   // An Approval's action is approved as written, so a long value in it wraps.
   const wrapValues = Boolean(request.approval);
-  const card = request.approval && changeCard(request.approval);
   const why = request.why && (
     <p className={css.subdued} dir="auto">
       {isolateValues(request.why)}
@@ -687,11 +681,6 @@ export function RequestDetail({
           </>
         )}
       </h2>
-      {card?.summary && (
-        <p className={css.summary} dir="auto">
-          {isolateValues(card.summary, "", true)}
-        </p>
-      )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.takenBackDecisions?.map(({ id, words }) => (
         <Notice key={id}>{words}</Notice>
@@ -831,10 +820,10 @@ export function RequestDetail({
       ))}
       {request.approval && (
         <>
-          {card && card.rows.length > 0 && (
+          {request.approval.values.length > 0 && (
             <FactList
               variant="sheet"
-              facts={card.rows.map(({ name, value }, index) => ({
+              facts={request.approval.values.map(({ name, value }, index) => ({
                 id: String(index),
                 label: name,
                 value: (
@@ -844,22 +833,6 @@ export function RequestDetail({
                 ),
               }))}
             />
-          )}
-          {card && card.details.length > 0 && (
-            <Disclosure>
-              <DisclosureTrigger>
-                {t("web.requests.requestDetail.seeDetails")}
-              </DisclosureTrigger>
-              <DisclosurePanel>
-                <div className={css.details}>
-                  {card.details.map((line, index) => (
-                    <p key={index} className={css.summary} dir="auto">
-                      {isolateValues(line, "", true)}
-                    </p>
-                  ))}
-                </div>
-              </DisclosurePanel>
-            </Disclosure>
           )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
@@ -961,19 +934,6 @@ export function RequestDetail({
       {!footer && !declining && chat}
     </RequestPane>
   );
-}
-
-// The server words a change card: an unnamed value is prose, and a count of zero says nothing.
-function changeCard({
-  values,
-  serverWorded,
-}: NonNullable<Request["approval"]>) {
-  if (!serverWorded) return { rows: values, summary: undefined, details: [] };
-  const [summary, ...details] = values
-    .filter(({ name }) => !name)
-    .map(({ value }) => value);
-  const rows = values.filter(({ name, value }) => name && value !== "0");
-  return { rows, summary, details };
 }
 
 function RemovedKnowledgeEvidence({

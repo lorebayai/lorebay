@@ -128,7 +128,6 @@
   "requestDetail": {
     "reconnectToSend": "Reconnect to send",
     "answerReceipt": "Answer receipt",
-    "seeDetails": "See details",
     "answered": "Answered",
     "pickedUp": "Picked up",
     "pickedUpDetail": "<who>{asker}</who> · {when}",

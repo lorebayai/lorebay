@@ -484,7 +484,6 @@ export function requestView(
       "action" in words
         ? {
             values: words.values,
-            serverWorded: words.server_worded,
             gate: words.gate,
             preview: words.preview?.filter(
               (item): item is string => typeof item === "string",

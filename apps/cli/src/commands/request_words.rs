@@ -185,13 +185,11 @@ fn approval_fields(words: &Value) -> Vec<Field> {
         .into_iter()
         .flatten()
         .map(|value| {
-            let name = display_value(&value["name"]);
-            let text = display_value(&value["value"]).replace('\n', "\n    ");
-            if name.is_empty() {
-                format!("\n  {text}")
-            } else {
-                format!("\n  {}: {text}", output::safe(&name))
-            }
+            format!(
+                "\n  {}: {}",
+                output::safe(&display_value(&value["name"])),
+                display_value(&value["value"]).replace('\n', "\n    ")
+            )
         })
         .collect::<String>();
     if !values.is_empty() {

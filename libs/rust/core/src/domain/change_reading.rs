@@ -63,7 +63,7 @@ impl ChangeReading {
             .lines
             .iter()
             .filter(|line| line.claimed().any(more))
-            .map(|line| worded(&line.value));
+            .map(|line| format!("{}: {}", line.value.name, line.value.value));
         action.into_iter().chain(lines).collect()
     }
 }
@@ -317,12 +317,4 @@ fn claim(name: &str, what: &str) -> String {
     let mut digest = sha256_hex(&format!("{name}\n{what}"));
     digest.truncate(CLAIM_DIGEST_DIGITS);
     digest
-}
-
-fn worded(value: &ApprovalValue) -> String {
-    if value.name.is_empty() {
-        value.value.clone()
-    } else {
-        format!("{}: {}", value.name, value.value)
-    }
 }

@@ -111,7 +111,6 @@ const words = z.intersection(
     z.object({
       action: z.string(),
       values: z.array(z.object({ name: z.string(), value: z.string() })),
-      server_worded: z.boolean().optional(),
       gate: z.string().optional(),
       preview: maybePreview.optional(),
     }),

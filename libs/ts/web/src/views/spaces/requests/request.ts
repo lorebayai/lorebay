@@ -110,7 +110,6 @@ export type Request = {
   stepUpScope?: { spaceId?: string };
   approval?: {
     values: readonly { name: string; value: string }[];
-    serverWorded?: boolean;
     gate?: string;
     preview?: readonly string[];
   };

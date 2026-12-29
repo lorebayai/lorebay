@@ -349,23 +349,16 @@ async fn archive_lines(
     .into_iter()
     .map(|(label, count)| ReadingLine::counted(label.english(), count.to_string(), [("", count)]))
     .collect::<Vec<_>>();
-    let org = tenant_kind == TenantKind::Org;
-    // An unnamed line is prose: a card draws the first under its title and keeps the rest closed.
-    let prose = [
-        Some(if org {
-            message!(messages, "request-archive-summary")
-        } else {
-            message!(messages, "request-archive-summary-personal")
-        }),
-        Some(message!(messages, "request-archive-effect")),
-        org.then(|| message!(messages, "request-archive-told")),
-    ];
-    lines.extend(
-        prose
-            .into_iter()
-            .flatten()
-            .map(|text| ReadingLine::stated("", text.english())),
-    );
+    lines.push(ReadingLine::stated(
+        message!(messages, "request-archive-label-effect").english(),
+        message!(messages, "request-archive-effect").english(),
+    ));
+    if tenant_kind == TenantKind::Org {
+        lines.push(ReadingLine::stated(
+            message!(messages, "request-archive-label-told").english(),
+            message!(messages, "request-archive-told").english(),
+        ));
+    }
     Ok(lines)
 }
 
