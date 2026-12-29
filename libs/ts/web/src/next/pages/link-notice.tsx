@@ -408,15 +408,17 @@ async function shortNotice(
     joinOfferLinks.has(id) &&
     (isReleased("namespace_page", released) ||
       isReleased("space_pages", released));
+  const fileSelectors = id === "file_link" ? fileSelection(query) : undefined;
+  if (id === "file_link" && !fileSelectors) notFound();
   const link = await call(getLink, {
     namespace: namespace.id,
     token,
-    v:
-      id === "file_link"
-        ? noticeFileVersion(query, true)
-        : numberParam(query, "v"),
+    v: id === "file_link" ? fileSelectors?.v : numberParam(query, "v"),
     r: numberParam(query, "r"),
-    compare: query.get("compare") ?? undefined,
+    compare:
+      id === "file_link"
+        ? fileSelectors?.compare
+        : (query.get("compare") ?? undefined),
     expect: shortLinkLetters[id],
     offer_join: canJoin ? true : undefined,
   });

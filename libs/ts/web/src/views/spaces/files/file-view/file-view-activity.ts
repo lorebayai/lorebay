@@ -50,7 +50,7 @@ function canSubmitOperation(
       (retry &&
         receipt?.outcome?.kind === "unknown" &&
         receipt.submittedOffer === offerId)) &&
-    !receipt?.outcome?.blocked &&
+    !(receipt?.outcome?.blocked && receipt.submittedOffer === offerId) &&
     (offerId === undefined ||
       receipt?.offers?.get(offerId) === (receipt?.generation ?? 0))
   );

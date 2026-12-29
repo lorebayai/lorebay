@@ -300,8 +300,8 @@ export function FileClient({
     namespace: props.namespaceId,
     space: scene.spaceId,
     file: fileId ?? filePath,
-    ...(v && { v }),
-    ...(compare && { compare }),
+    ...(!cleared && v && { v }),
+    ...(!cleared && compare && { compare }),
   }).toString();
   const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
   const detail = useFreshRead(
@@ -317,20 +317,23 @@ export function FileClient({
   );
   const missingPair =
     detail && "missingPair" in detail ? detail.missingPair : undefined;
+  const ignoredPair = detail?.kind === "open" ? detail.ignoredPair : undefined;
   const missingVersion = detail?.kind === "open" ? detail.notKept : undefined;
   const asked = missingPair ?? missingVersion;
+  const discard = ignoredPair ?? asked;
+  const discardPair = !!(ignoredPair ?? missingPair);
   useEffect(() => {
-    if (!active || currentPath !== path || !asked) return;
+    if (!active || currentPath !== path || !discard) return;
     // Next installs its history patch after child effects on a document load.
     const timer = window.setTimeout(() => {
       const address = new URL(window.location.href);
       const current = fileSelection(address.searchParams);
       if (
         address.pathname !== path ||
-        (missingPair ? current?.compare : current?.v) !== asked
+        (discardPair ? current?.compare : current?.v) !== discard
       )
         return;
-      setMissing({ value: asked, pair: !!missingPair });
+      if (asked) setMissing({ value: asked, pair: discardPair });
       setCleared(true);
       address.searchParams.delete("compare");
       address.searchParams.delete("v");
@@ -340,7 +343,7 @@ export function FileClient({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [active, currentPath, path, asked, missingPair]);
+  }, [active, currentPath, path, asked, discard, discardPair]);
   if (!active) return null;
   if (detail === undefined && !offline)
     return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
@@ -411,6 +414,8 @@ export function FileClient({
     />
   );
 }
+
+type RestoreAttempt = { id: string; key?: string; refreshOnDismiss?: boolean };
 
 function FileDetailView({
   scene,
@@ -491,13 +496,16 @@ function FileDetailView({
       : undefined;
 
   const [dialog, setDialog] = useState<FileDialog>();
-  const offer = useRef<
-    { id: string; key?: string; refreshOnDismiss?: boolean } | undefined
-  >(undefined);
+  const offer = useRef<RestoreAttempt>(undefined);
+  const unanswered = useRef(new Map<number, RestoreAttempt>());
   function changeDialog(next?: FileDialog) {
     const refreshOnDismiss = !next && offer.current?.refreshOnDismiss;
-    offer.current = next && { id: next.offerId };
-    setDialog(next);
+    const previous =
+      next?.action.kind === "restore"
+        ? unanswered.current.get(next.action.version)
+        : undefined;
+    offer.current = previous ?? (next && { id: next.offerId });
+    setDialog(next && previous ? { ...next, offerId: previous.id } : next);
     if (refreshOnDismiss) refresh();
   }
 
@@ -787,6 +795,7 @@ function FileDetailView({
             return refusedAction(t);
           const address = window.location.href;
           attempt.key ??= newIdempotencyKey();
+          unanswered.current.set(subject.version, attempt);
           const result = await restoreFileVersionAction({
             namespace: namespaceId,
             space: scene.spaceId,
@@ -802,6 +811,7 @@ function FileDetailView({
             result.value.space_id === scene.spaceId &&
             result.value.restored_from_version === subject.version
           ) {
+            unanswered.current.delete(subject.version);
             if (offer.current === attempt && window.location.href === address) {
               changeDialog();
               if (new URL(recordHref, webBase).href === address) refresh();
@@ -823,6 +833,7 @@ function FileDetailView({
                   : t(noAnswerKey),
             };
           attempt.key = undefined;
+          unanswered.current.delete(subject.version);
           attempt.refreshOnDismiss =
             result.code === "file.version_deleted" ||
             result.code === "task.state_invalid";

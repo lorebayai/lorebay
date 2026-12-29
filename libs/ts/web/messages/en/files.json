@@ -111,7 +111,7 @@
     "compareIdentical": "v{from} and v{to} have the same text.",
     "compareLimit": "A version exceeds the {largest} comparison limit.",
     "compareTooLarge": "A version is too large to compare here.",
-    "compareNotText": "These versions don’t have a text difference to show.",
+    "compareNotText": "At least one version can’t be read as text.",
     "deletedComparison": "A version in this comparison was deleted",
     "downloadVersion": "Download v{version}",
     "versionDeleted": "File v{version} deleted",

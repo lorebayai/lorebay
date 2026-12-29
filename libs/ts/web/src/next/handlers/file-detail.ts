@@ -33,7 +33,8 @@ export async function readFileView(input: z.output<typeof query>) {
   );
   let comparison: FileComparison | undefined;
   let missingPair: string | undefined;
-  if (pair && compare) {
+  const ignoredPair = "link" in file && file.link ? compare : undefined;
+  if (pair && compare && !ignoredPair) {
     const live = "id" in file ? file : undefined;
     if (
       live &&
@@ -55,12 +56,16 @@ export async function readFileView(input: z.output<typeof query>) {
       if (!comparison) missingPair = compare;
       else if (comparison.unavailable === "deleted")
         return { kind: "erased-comparison", comparison } as const;
-      else if (!live) {
+      else if (live?.version !== comparison.to.number) {
         const id = comparison.id;
         ({ file, notKept } = await readFileVersion(
           (v) => call(getSpaceFile, { ...target, file: id, v }),
           pair.to,
         ));
+        if (!("version" in file) || file.version !== comparison.to.number) {
+          comparison = undefined;
+          missingPair = compare;
+        }
       }
     }
   }
@@ -86,6 +91,7 @@ export async function readFileView(input: z.output<typeof query>) {
     siblings,
     restorable,
     notKept,
+    ignoredPair,
     missingPair,
     comparison,
   } as const;

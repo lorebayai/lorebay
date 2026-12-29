@@ -2,17 +2,18 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-import { fileSelection } from "../../api/files";
+import { fileSelection, getSpaceFile } from "../../api/files";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
+import { call } from "../../server/caller";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readRecordPin } from "../../server/record-pin-read";
 import { PinUndoScope } from "../../shell/pin-undo";
-import { readFileView } from "../handlers/file-detail";
+import { readFileVersion } from "../handlers/file-version";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { FileClient } from "./file-client";
@@ -43,31 +44,35 @@ async function readFileRoute(
     readSpacePage({ namespace, space }),
     readFrameTimeZone(),
   ]);
-  const detail = await readFileView({
-    namespace: page.namespace.id,
-    space: page.space.id,
-    file: filePath,
-    ...selection,
-  });
-  if (
-    detail.kind === "open" &&
-    (detail.file.space.id !== page.space.id || !detail.file.task)
-  )
-    notFound();
+  const read = (v?: string) =>
+    call(getSpaceFile, {
+      namespace: page.namespace.id,
+      space: page.space.id,
+      file: filePath,
+      v,
+    });
+  let { file } = await readFileVersion(read, selection.v);
+  if ("tombstone" in file && selection.compare) {
+    const [from, to] = selection.compare.split("..");
+    ({ file } = await readFileVersion(read, to));
+    if ("tombstone" in file) ({ file } = await readFileVersion(read, from));
+  }
+  const live = "id" in file ? file : undefined;
+  if (live && (live.space.id !== page.space.id || !live.task)) notFound();
   const pin =
-    detail.kind === "open" && isReleased("pins", page.navigation.released)
+    live && isReleased("pins", page.navigation.released)
       ? await readRecordPin(
           page.namespace.id,
           page.space.id,
-          detail.file.link ? "link" : "file",
-          detail.file.id,
+          live.link ? "link" : "file",
+          live.id,
           page.namespace.person_id ?? page.space.caller_person,
         )
       : undefined;
   return {
-    ...detail,
     ...page,
     filePath,
+    fileId: live?.id,
     selection,
     pin,
     timeZone,
@@ -110,12 +115,7 @@ export async function FileRoute({
     readAt,
   } = detail;
   const url = new URL(address, host.bases.web);
-  const fileId =
-    detail.kind === "open"
-      ? detail.file.id
-      : detail.kind === "erased-comparison"
-        ? detail.comparison.id
-        : undefined;
+  const { fileId } = detail;
   if (fileId) {
     const canonicalPath = fileId;
     if (filePath !== canonicalPath || resolved.space !== space.slug) {
