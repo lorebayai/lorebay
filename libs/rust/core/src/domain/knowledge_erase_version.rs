@@ -13,7 +13,8 @@ use super::knowledge_erasure::KnowledgeVersionErasure;
 use super::knowledge_input::stored_derived_display_name;
 use super::knowledge_rebase::{ProposalEnd, stale_open_proposals};
 use super::knowledge_rules::check_rules_limit;
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_time};
+use super::time::now_millis;
 use crate::entity::{
     space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
@@ -219,7 +220,7 @@ async fn bring_back(
         "{}\n{body}",
         remaining.summary.as_deref().unwrap_or_default()
     ))));
-    model.updated_at = Set(Utc::now().fixed_offset());
+    model.updated_at = Set(stored_time(now_millis()?)?);
     KnowledgeRepository::builder()
         .connection(tx)
         .build()
