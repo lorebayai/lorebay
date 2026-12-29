@@ -23,6 +23,18 @@ async fn search_knowledge_leaves_out_entries_the_caller_may_not_read() {
 }
 
 #[tokio::test]
+async fn search_knowledge_finds_entry_from_whole_question() {
+    with_postgres(assert_whole_question).await;
+    with_sqlite(async |fixture, _| assert_whole_question(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_matches_word_forms_through_shared_start() {
+    with_postgres(assert_shared_start).await;
+    with_sqlite(async |fixture, _| assert_shared_start(fixture).await).await;
+}
+
+#[tokio::test]
 async fn search_knowledge_finds_nothing_for_another_organization() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
@@ -54,11 +66,63 @@ async fn assert_ranked_pages(fixture: &Fixture) {
         ("b/summary", None),
         ("c/split", Some("Attach the invoice.")),
         ("a/body", Some("Ask before a refund of the invoice.")),
+        ("d/refund", None),
     ];
     let expected = expected.map(|(path, text)| (path.to_owned(), text.map(str::to_owned)));
     assert_eq!(found, expected);
     let in_folder = pages(&state, &fixture.person, "invoice", Some("c")).await;
     assert_eq!(in_folder, expected[1..2]);
+}
+
+async fn assert_whole_question(fixture: &Fixture) {
+    fixture.space().await;
+    for (name, summary, content) in [
+        ("a/filler-1", "When is the review", "Body"),
+        ("b/filler-2", "When is the sync", "Body"),
+        ("c/filler-3", "When is the call", "Body"),
+        (
+            "d/fridge",
+            "Kitchen notes",
+            "The fridge is cleared every Friday.",
+        ),
+    ] {
+        seed(fixture, name, summary, content).await;
+    }
+    let state = released(fixture, None);
+    let found = pages(&state, &fixture.person, "When is the fridge cleared?", None).await;
+    assert_eq!(found.len(), 4);
+    assert_eq!(found[0].0, "d/fridge");
+    assert_eq!(
+        found[0].1.as_deref(),
+        Some("The fridge is cleared every Friday.")
+    );
+    let mut paths: Vec<_> = found.iter().map(|(path, _)| path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["a/filler-1", "b/filler-2", "c/filler-3", "d/fridge"]
+    );
+}
+
+async fn assert_shared_start(fixture: &Fixture) {
+    fixture.space().await;
+    seed(
+        fixture,
+        "a/cards",
+        "Cards overview",
+        "Keep each limit current.",
+    )
+    .await;
+    seed(fixture, "b/middle", "Preliminary", "Unclear notes").await;
+    let state = released(fixture, None);
+    let found = pages(&state, &fixture.person, "company card limits", None).await;
+    assert_eq!(
+        found,
+        [(
+            "a/cards".to_owned(),
+            Some("Keep each limit current.".to_owned())
+        )]
+    );
 }
 
 async fn assert_unreadable_left_out(fixture: &Fixture) {
