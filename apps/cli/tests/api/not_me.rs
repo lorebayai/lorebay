@@ -217,6 +217,42 @@ async fn request_list_relayed_shows_answer_and_recorded_words() {
 }
 
 #[tokio::test]
+async fn request_list_relayed_prints_blocked_goal_answer_once() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    team.post(
+        &server.credentials(),
+        "goals",
+        json!({"title":"Launch plan", "outcome":"Ship the release",
+            "checks":[{"wording":"Ready"}], "due":"2099-12-31"}),
+    )
+    .await;
+    team.post(&team.harbor, "goals/G-1/pursue", json!({})).await;
+    team.post(
+        &team.harbor,
+        "goals/G-1/block",
+        json!({"on":server.username, "needs":"Vendor login"}),
+    )
+    .await;
+    let answer = "Use the team vault";
+    team.post(
+        &team.juno,
+        "goals/G-1/answer",
+        json!({"answer":answer, "quote":answer}),
+    )
+    .await;
+
+    let output = server.run(&["request", "list", "--relayed"]).await;
+    assert_success(&output);
+    let words = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        words.contains("blocked goal") && words.contains("Answered"),
+        "{words}"
+    );
+    assert_eq!(words.matches(answer).count(), 1, "{words}");
+}
+
+#[tokio::test]
 async fn request_list_relayed_keeps_space_on_shared_channel_continuation() {
     let server =
         Server::signed_in_with(json!({"capacity": {"advanced": {"pages": {"list": 1}}}})).await;
