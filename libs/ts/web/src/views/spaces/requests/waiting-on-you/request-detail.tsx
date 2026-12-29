@@ -73,10 +73,6 @@ import {
   type KnowledgeReviewActions,
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
-import {
-  closedRequestMessage,
-  type ClosedRequestState,
-} from "../open-request-card";
 import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
@@ -131,7 +127,6 @@ export function RequestDetail({
   recovery,
   details,
   readOnlyHint,
-  closedState,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -184,8 +179,6 @@ export function RequestDetail({
   recovery?: ReactNode;
   details?: ReactNode;
   readOnlyHint?: ReactNode;
-  /** Flips the open card read-only when the server confirms it is no longer open. */
-  closedState?: ClosedRequestState;
 }) {
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
@@ -231,13 +224,6 @@ export function RequestDetail({
     "reasons",
     noReasons,
   );
-  const [changesDraft] = useKeptDraft(keptAs, "changes", emptyReason);
-  const [resultDeclineDraft] = useKeptDraft(
-    keptAs,
-    "result-decline",
-    emptyReason,
-  );
-  const [remainingDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   // A withdrawn or stale request has a notice in place of an outcome.
   useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
@@ -299,7 +285,8 @@ export function RequestDetail({
   );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
-  if (declineDraft.text && answerSent) setDeclineDraft(emptyReason);
+  if (declineDraft.text && outcome && !writesClosed)
+    setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
@@ -579,7 +566,6 @@ export function RequestDetail({
       )
     ));
   const declineRemaining = !actionOverride &&
-    !closedState &&
     request.review?.kind === "knowledge" && (
       <DeclineRemaining
         key={request.id}
@@ -598,71 +584,20 @@ export function RequestDetail({
       {isolateValues(request.why)}
     </p>
   );
-  const chat = !actionOverride &&
-    !currentReceipt &&
-    !outcome &&
-    !closedState &&
-    chatHint && (
-      <div className={css.chat}>
-        <WaitingHint>{chatHint}</WaitingHint>
-      </div>
-    );
-  const closedMessage = closedState
-    ? closedRequestMessage(closedState, {
-        withdrawnBy: (by) =>
-          t("web.requests.requestDetail.closedWithdrawnBy", { by }),
-        withdrawn: t("web.requests.requestDetail.closedWithdrawn"),
-        withdrawnNeutral: t(
-          "web.requests.requestDetail.closedWithdrawnNeutral",
-        ),
-        declineWithdrawn: t(
-          "web.requests.requestDetail.closedDeclineWithdrawn",
-        ),
-        stale: t("web.requests.requestDetail.closedStale"),
-        declineStale: t("web.requests.requestDetail.closedDeclineStale"),
-        resolved: t("web.requests.requestDetail.closedResolved"),
-        resolvedNeutral: t("web.requests.requestDetail.closedResolvedNeutral"),
-      })
-    : undefined;
-  const closedWords = closedState
-    ? closedState.kind === "decline"
-      ? declineDraft.text || draft
-      : draft || declineDraft.text
-    : "";
-  const closedReasons = closedState
-    ? [
-        ...reasons.entries.map((entry) => entry.value.text.trim()),
-        changesDraft.text.trim(),
-        resultDeclineDraft.text.trim(),
-        remainingDraft.text.trim(),
-      ].filter(Boolean)
-    : [];
-  const shownActions = closedMessage ? (
-    <div className={css.questionActions} data-closed-card="">
-      <p
-        className={css.closedNotice}
-        data-phone={phone || undefined}
-        role="status"
-      >
-        {closedMessage}
-      </p>
-      {closedWords && <UnsentWords words={closedWords} phone={phone} />}
-      {closedReasons.map((words, index) => (
-        <UnsentWords
-          key={`${String(index)}:${words}`}
-          words={words}
-          phone={phone}
-        />
-      ))}
+  const chat = !actionOverride && !currentReceipt && !outcome && chatHint && (
+    <div className={css.chat}>
+      <WaitingHint>{chatHint}</WaitingHint>
     </div>
-  ) : keptAnswer && !actionOverride ? (
-    <div className={css.questionActions}>
-      {resolved}
-      <UnsentWords words={draft} phone={phone} />
-    </div>
-  ) : (
-    actions
   );
+  const shownActions =
+    keptAnswer && !actionOverride ? (
+      <div className={css.questionActions}>
+        {resolved}
+        <UnsentWords words={draft} phone={phone} />
+      </div>
+    ) : (
+      actions
+    );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error || blocked || shownActions || declineRemaining || afterActions) ? (
@@ -704,7 +639,6 @@ export function RequestDetail({
       flow={
         !outcome &&
         !held &&
-        !closedMessage &&
         !currentReceipt &&
         !actionOverride &&
         (request.options?.length ?? 0) >= 3
@@ -715,12 +649,7 @@ export function RequestDetail({
         <span className={css.metaChips}>
           <RequestChip
             kind={request.kind}
-            blocking={
-              !receipt &&
-              !closedState &&
-              (!outcome || !!onUndo) &&
-              request.blocking
-            }
+            blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
           />
           {request.taskFinished && (
             <StateChip tone="neutral">
@@ -825,12 +754,8 @@ export function RequestDetail({
           navigation={navigation}
           spaceName={space?.label}
           phone={phone}
-          knowledge={
-            waiting && !actionOverride && !closedState
-              ? knowledgeReview
-              : undefined
-          }
-          knowledgeSuspended={actionsSuspended || Boolean(closedState)}
+          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
+          knowledgeSuspended={actionsSuspended}
           revised={revised}
           declineDrafts={declineDrafts}
           headShown
@@ -963,7 +888,7 @@ export function RequestDetail({
       {!receipt && !outcome && !currentReceipt && readOnlyHint && (
         <p className={css.subdued}>{readOnlyHint}</p>
       )}
-      {!receipt && !closedState && request.ifNoAnswer && (
+      {!receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
             ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
@@ -975,7 +900,7 @@ export function RequestDetail({
               })}
         </p>
       )}
-      {!receipt && !closedState && request.meanwhile && (
+      {!receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
           {t.rich("web.requests.requestDetail.meanwhile", {
             quote: (chunks) => <bdi>{chunks}</bdi>,

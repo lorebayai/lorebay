@@ -32,10 +32,6 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath } from "../../routes";
-import {
-  closedReasonFromCode,
-  type ClosedRequestState,
-} from "../../views/spaces/requests/open-request-card";
 import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
@@ -675,9 +671,6 @@ export function InboxClient({
     addressedRecord(data, filters.tab, addressed, linked),
   );
   const [focus, setFocus] = useState<FocusState>();
-  const [closedCards, setClosedCards] = useState<
-    Readonly<Record<string, ClosedRequestState>>
-  >({});
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -829,7 +822,7 @@ export function InboxClient({
     if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
   });
 
-  function removeRecord(id: string) {
+  const evictRecord = useEffectEvent((id: string) => {
     const window = latest.current;
     const { items, waiting } = window.data;
     const other = (row: InboxRequest) => row.id !== id;
@@ -838,44 +831,35 @@ export function InboxClient({
       data: {
         ...window.data,
         items: items.filter((item) => itemId(item) !== id),
-        // A record left in any band stays visible or gets read again after eviction.
+        // A record left in a list is selected and read again, without end.
         waiting: waiting && {
           ...waiting,
           items: waiting.items.filter(other),
           also_decide: waiting.also_decide.filter(other),
-          resolved: waiting.resolved.filter(other),
         },
       },
     });
-    setGoalConsent((prev) =>
-      prev?.intent.request.id === id ? undefined : prev,
-    );
-    setPreview((prev) => (prev?.row === id ? undefined : prev));
     select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
-  }
+  });
 
-  function retireRetries(id: string, keepReversals = false) {
-    for (const entry of acceptedWrites.current) {
-      if (
-        entry.row === id &&
-        (!keepReversals || entry.intent.kind !== "not-me")
-      )
-        acceptedWrites.current.delete(entry);
-    }
-    setFailedWrites((previous) =>
-      previous.filter(
-        (item) =>
-          item.accepted.row !== id ||
-          (keepReversals && item.accepted.intent.kind === "not-me"),
-      ),
+  // A closed request's record can't be read, so it closes and the list says why.
+  const closeRequest = useEffectEvent((id: string) => {
+    evictRecord(id);
+    setReceipt((before) =>
+      before?.row === id && before.refused
+        ? { ...before, closed: true }
+        : {
+            row: id,
+            message: {
+              kind: "key",
+              key: "web.catchUp.inbox.requestClosed",
+            },
+            refused: false,
+            closed: true,
+          },
     );
-    setGoalConsent((prev) =>
-      prev?.intent.request.id === id ? undefined : prev,
-    );
-  }
-
-  const evictRecord = useEffectEvent(removeRecord);
+  });
 
   useEffect(() => {
     if (!currentWindow || !selected || lostSelectedSpace) return;
@@ -896,10 +880,7 @@ export function InboxClient({
                 : { ...b, [holdKey(rec.requestId, rec.deadline)]: rec },
             );
           if (result.value.kind === "request") {
-            const { id, hold, state } = result.value.row;
-            if (state !== "open") {
-              retireRetries(id, true);
-            }
+            const { id, hold } = result.value.row;
             if (hold?.kind === "pick" && hold.state === "taken_back")
               setHolds((b) => ({
                 ...b,
@@ -908,41 +889,28 @@ export function InboxClient({
             settleFocused(result.value.row);
           }
         } else {
+          setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
             result.code === "access.denied";
-          const closedReason =
-            !missing && "row" in selected
-              ? closedReasonFromCode(result.code)
-              : undefined;
-          // Keep the last loaded card read-only with its draft for any closed request.
-          if (closedReason && "row" in selected) {
-            const requestId = selected.row.id;
-            setClosedCards((previous) => ({
-              ...previous,
-              [requestId]: {
-                id: requestId,
-                reason: closedReason,
-                unsent: result.code !== "request.already_decided",
-                // Preserve an already-known decline kind across subsequent 409 reads.
-                kind: previous[requestId]?.kind,
-              },
-            }));
-            retireRetries(requestId);
-            setFocusError(undefined);
-            return;
-          }
-          setFocus(undefined);
-          if (missing && "row" in selected) {
-            evictRecord(selected.row.id);
-            return;
-          }
           if (
             missing &&
             "update" in selected &&
             selected.update.kind === "comment"
           ) {
             evictRecord(selected.update.id);
+            return;
+          }
+          // Other reasons live only in their record, which closing would take with it.
+          if (
+            "row" in selected &&
+            selected.row.decisions.some(
+              ({ operation }) => operation === "decline_knowledge",
+            ) &&
+            (result.code === "request.already_withdrawn" ||
+              result.code === "request.already_stale")
+          ) {
+            closeRequest(selected.row.id);
             return;
           }
           setFocusError({
@@ -1488,55 +1456,6 @@ export function InboxClient({
           return false;
         }
         finishApprovalResume(key);
-        const missingRefusal =
-          response.code.startsWith("not_found.") ||
-          response.code === "access.denied";
-        if (missingRefusal) {
-          acceptedWrites.current.delete(accepted);
-          setFailedWrites((previous) =>
-            previous.filter((item) => item.accepted.row !== row),
-          );
-          removeRecord(row);
-          return false;
-        }
-        const isProposalWrite =
-          intent.kind === "decision" &&
-          (intent.operation === "approve_knowledge" ||
-            intent.operation === "decline_knowledge" ||
-            intent.operation === "dismiss_knowledge");
-        const closedReason = isUndo(intent)
-          ? undefined
-          : closedReasonFromCode(response.code);
-        // A child proposal conflict may leave sibling proposals pending on the parent review.
-        if (
-          closedReason &&
-          !(
-            isProposalWrite &&
-            (response.code === "request.already_decided" ||
-              response.code === "request.already_withdrawn")
-          )
-        ) {
-          const isDeclineWrite =
-            intent.kind === "decision" &&
-            (intent.operation === "decline_request" ||
-              intent.operation === "decline_knowledge" ||
-              intent.operation === "decline_task" ||
-              intent.operation === "return_task");
-          setClosedCards((previous) => ({
-            ...previous,
-            [row]: {
-              id: row,
-              reason: closedReason,
-              unsent:
-                !accepted.lost && response.code !== "request.already_decided",
-              kind: isDeclineWrite ? "decline" : "answer",
-            },
-          }));
-          setFocusError(undefined);
-          retireRetries(row);
-          void refresh(latest.current.filters);
-          return false;
-        }
         const problem: ClientText = {
           kind: "refusal",
           messageKey: response.messageKey,
@@ -1758,27 +1677,6 @@ export function InboxClient({
         operation.bound.goal === intent.goal,
     );
     if (!fresh.ok) {
-      const missing =
-        fresh.code === "access.denied" || fresh.code.startsWith("not_found.");
-      if (missing) {
-        removeRecord(intent.request.id);
-        return;
-      }
-      const closedReason = closedReasonFromCode(fresh.code);
-      if (closedReason) {
-        setClosedCards((previous) => ({
-          ...previous,
-          [intent.request.id]: {
-            id: intent.request.id,
-            reason: closedReason,
-            unsent: fresh.code !== "request.already_decided",
-            kind: previous[intent.request.id]?.kind,
-          },
-        }));
-        retireRetries(intent.request.id);
-        setFocusError(undefined);
-        return;
-      }
       setFocusError({
         source,
         detail: {
@@ -2661,9 +2559,7 @@ export function InboxClient({
       ? focusedRequest.review
       : undefined;
   const retryFocus =
-    selectedId &&
-    !closedCards[selectedId] &&
-    (failedFocus || reviewError?.retry)
+    selectedId && (failedFocus || reviewError?.retry)
       ? {
           id: selectedId,
           run: rerunFocus,
@@ -2747,12 +2643,8 @@ export function InboxClient({
       : undefined;
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived, and never after closure.
-    .filter(
-      ({ accepted }) =>
-        heldNotes.notes[accepted.row] !== "unknown" &&
-        !closedCards[accepted.row],
-    )
+    // No retry until a read says whether the answer arrived.
+    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
@@ -2930,7 +2822,6 @@ export function InboxClient({
       )}
       lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
-      closedCards={closedCards}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
@@ -3041,13 +2932,6 @@ export function InboxClient({
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);
-          setClosedCards((previous) =>
-            selectedId && selectedId in previous
-              ? Object.fromEntries(
-                  Object.entries(previous).filter(([id]) => id !== selectedId),
-                )
-              : previous,
-          );
         }
       }}
       onDecision={decide}

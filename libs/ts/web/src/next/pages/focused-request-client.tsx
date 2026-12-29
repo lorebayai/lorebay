@@ -25,10 +25,6 @@ import type {
   Request,
 } from "../../views/spaces/requests/request";
 import {
-  closedReasonFromCode,
-  type ClosedRequestState,
-} from "../../views/spaces/requests/open-request-card";
-import {
   FailedRequestDrawer,
   FocusedRequestRecovery,
   FocusedRequestView,
@@ -250,8 +246,6 @@ export function FocusedRequestClient({
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
-  const [closedCard, setClosedCard] = useState<ClosedRequestState>();
-  const [evictedId, setEvictedId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
@@ -262,8 +256,6 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setError(undefined);
       setErrorCode(undefined);
-      setClosedCard(undefined);
-      setEvictedId(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setNotMePreview(undefined);
@@ -336,24 +328,19 @@ export function FocusedRequestClient({
     });
   }, [onClose, pathname, router]);
 
-  const isEvicted = model !== undefined && evictedId === model.id;
-  if (!model || isEvicted) {
-    if (!failure && !isEvicted) return null;
-    const evictedDetail =
-      (isEvicted && showClientError(t, error)) ||
-      failure?.detail ||
-      t("web.requests.read.unavailable", { brand: t("brand") });
-    if (isEvicted && variant === "page") {
-      return <FocusedRequestRecovery detail={evictedDetail} phone={phone} />;
-    }
+  if (!model) {
+    if (!failure) return null;
     return (
       <FailedRequestDrawer
         phone={phone}
         open={!leaving}
-        detail={evictedDetail}
+        detail={
+          failure.detail ??
+          t("web.requests.read.unavailable", { brand: t("brand") })
+        }
         back={back?.label}
         onClose={closeDrawer}
-        onRetry={isEvicted ? undefined : refresh}
+        onRetry={refresh}
         finalFocus={finalFocus}
       />
     );
@@ -386,7 +373,6 @@ export function FocusedRequestClient({
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
       let result: Awaited<ReturnType<typeof send>>;
-      let sentLost = false;
       if (intent.kind === "undo") {
         const until = hold?.until ?? 0;
         const sent = await heldNotes.undo(currentModel.id, until, send);
@@ -395,7 +381,6 @@ export function FocusedRequestClient({
       } else {
         const sent = await answerResult(send);
         result = sent.result;
-        sentLost = sent.lost;
         if (sent.lost && (intent.kind === "option" || intent.kind === "text")) {
           heldNotes.note(currentModel.id, "unknown");
           refresh();
@@ -416,49 +401,6 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
-        const missingRefusal =
-          result.code === "access.denied" ||
-          result.code.startsWith("not_found.");
-        if (missingRefusal) {
-          setErrorCode(result.code);
-          setError({
-            messageKey: result.messageKey,
-            detail: result.detail,
-            fallback: "decision",
-          });
-          setEvictedId(currentModel.id);
-          router.refresh();
-          return;
-        }
-        const isProposalWrite =
-          intent.kind === "approve_knowledge" ||
-          intent.kind === "decline_knowledge";
-        const closedReason =
-          intent.kind === "undo"
-            ? undefined
-            : closedReasonFromCode(result.code);
-        // A child proposal conflict may leave sibling proposals pending on the parent review.
-        if (
-          closedReason &&
-          currentModel.status === "pending" &&
-          !(
-            isProposalWrite &&
-            (result.code === "request.already_decided" ||
-              result.code === "request.already_withdrawn")
-          )
-        ) {
-          setClosedCard({
-            id: currentModel.id,
-            reason: closedReason,
-            unsent: !sentLost && result.code !== "request.already_decided",
-            kind:
-              intent.kind === "decline" || intent.kind === "decline_knowledge"
-                ? "decline"
-                : "answer",
-          });
-          router.refresh();
-          return;
-        }
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
@@ -931,10 +873,8 @@ export function FocusedRequestClient({
         !optimisticOutcome &&
         currentModel.allowedVerbs.includes(verb)
       }
-      actionsSuspended={
-        busy || Boolean(closed) || unknown || closedCard?.id === currentModel.id
-      }
-      writesClosed={Boolean(closed) || closedCard?.id === currentModel.id}
+      actionsSuspended={busy || Boolean(closed) || unknown}
+      writesClosed={Boolean(closed)}
       answerSent={acceptedSend === currentModel.id}
       answerMayHaveArrived={heldNotes.lost.has(currentModel.id)}
       navigation={{ ...navigation, onNavigate }}
@@ -942,7 +882,6 @@ export function FocusedRequestClient({
       error={displayedError}
       recovery={recovery}
       readOnlyHint={currentModel.readOnlyHint}
-      closedState={closedCard?.id === currentModel.id ? closedCard : undefined}
       back={back}
       finalFocus={finalFocus}
     />

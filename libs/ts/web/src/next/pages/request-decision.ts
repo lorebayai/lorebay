@@ -23,7 +23,6 @@ export const refreshErrorCodes = new Set([
   "request.already_decided",
   "request.already_withdrawn",
   "request.already_stale",
-  "access.denied",
   "access.forbidden",
   "access.role_not_allowed",
   "request.not_decider",

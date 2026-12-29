@@ -18,7 +18,6 @@ import type {
   Request,
   Settled,
 } from "../../../spaces/requests/request";
-import type { ClosedRequestState } from "../../../spaces/requests/open-request-card";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { KnowledgeReview } from "../../../../api/decision-review";
 import type { GoalDecisionResult } from "../../../spaces/goals/confirm-achieved/confirm-achieved-view";
@@ -179,8 +178,6 @@ interface InboxContentProps {
     >
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
-  /** Requests confirmed no longer open while displayed; kept read-only until navigated away. */
-  closedCards?: Readonly<Record<string, ClosedRequestState>>;
   writeRetries?: readonly InboxWriteRetry[];
   /** Why the list on screen is an earlier read. */
   readError?: string;

@@ -888,13 +888,6 @@ async function prepareDecision(
           namespace: scope.namespaceId,
           space,
           entry: fields.duplicateKey,
-        }).catch((error: unknown) => {
-          if (error instanceof WebApiError && error.status === 404)
-            invalidTaskDecline(
-              "Enter an entry’s key in this space.",
-              "web.catchUp.inbox.duplicateEntryKeyRequired",
-            );
-          throw error;
         });
         if (
           duplicate.key !== fields.duplicateKey ||

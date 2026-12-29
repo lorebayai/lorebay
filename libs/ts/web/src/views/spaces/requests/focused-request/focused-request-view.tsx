@@ -21,7 +21,6 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import type { ClosedRequestState } from "../open-request-card";
 import type {
   Decide,
   HeldPick,
@@ -60,7 +59,6 @@ export interface FocusedRequestViewProps {
   recovery?: ReactNode;
   back?: { href: string; label: string };
   readOnlyHint?: string;
-  closedState?: ClosedRequestState;
   shortcutsEnabled?: boolean;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
@@ -220,7 +218,7 @@ export function FailedRequestDrawer({
   detail: string;
   back?: string;
   onClose: () => void;
-  onRetry?: () => void;
+  onRetry: () => void;
 }) {
   const t = useTranslations();
   return (
@@ -269,7 +267,6 @@ export function FocusedRequestView({
   recovery,
   back,
   readOnlyHint,
-  closedState,
   shortcutsEnabled = false,
   knowledgeReview,
   settled = emptySettled,
@@ -319,7 +316,6 @@ export function FocusedRequestView({
       error={error}
       recovery={recovery}
       readOnlyHint={readOnlyHint}
-      closedState={closedState}
       knowledgeReview={knowledgeReview}
     />
   );

@@ -649,15 +649,11 @@ export function InboxRecord({
         editorKeys={editorKeys}
         actionsSuspended={
           suspended ||
-          Boolean(view.closedCards?.[id]) ||
           heldNote?.kind === "unknown" ||
           writeRetries?.some((retry) => retry.sending)
         }
-        changesDecisions={
-          view.closedCards?.[id] ? undefined : changesDecisions || undefined
-        }
+        changesDecisions={changesDecisions || undefined}
         knowledgeReview={
-          !view.closedCards?.[id] &&
           (allowed || Boolean(knowledgeDraft)) &&
           !view.offline &&
           editorCallbacks &&
@@ -725,7 +721,6 @@ export function InboxRecord({
           onView(id, changes);
         }}
         onUndo={undoHold}
-        closedState={view.closedCards?.[id]}
       />
       {reassigning && form}
     </>
