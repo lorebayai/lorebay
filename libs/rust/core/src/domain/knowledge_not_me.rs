@@ -1191,6 +1191,7 @@ fn reversal_snapshot(context: &TakeBackContext) -> EntrySnapshot {
                 .as_ref()
                 .and_then(|row| row.content.clone())
         }),
+        file_ids: context.version.file_ids.clone(),
         rule: context.version.rule,
     }
 }

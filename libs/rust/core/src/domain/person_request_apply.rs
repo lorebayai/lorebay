@@ -31,6 +31,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, clean_changes, ensure_path_available, latest,
     next_version, readable_entries, record_entry_version,
 };
+use super::knowledge_files::removes_only_published_files;
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_input::{KnowledgeInputError, stored_derived_display_name};
@@ -1489,6 +1490,12 @@ async fn prepare_bound_target(
         Some(changes) => held_edit::lay_over(base_row, changes),
         None => base_row,
     };
+    if !removes_only_published_files(&target, base.as_ref().and_then(|row| row.file_ids.as_ref()))?
+    {
+        return Err(PersonRequestError::Outdated {
+            written_for: stored.base_version,
+        });
+    }
     let changed = !held_edit::effective_fields_equal(&target, stored, base.as_ref());
     target.edited = changed;
     let target_hash = proposal_hash(&target, entry, base.as_ref())?;

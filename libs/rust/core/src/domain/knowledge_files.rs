@@ -78,6 +78,19 @@ pub(super) fn stored_file_ids(ids: &[Uuid]) -> Option<Value> {
     (!ids.is_empty()).then(|| json!(ids))
 }
 
+pub(super) fn removes_only_published_files(
+    proposal: &proposal::Model,
+    published: Option<&Value>,
+) -> Result<bool, DbErr> {
+    let Some(removed) = &proposal.removed_file_ids else {
+        return Ok(true);
+    };
+    let published = file_ids(published)?;
+    Ok(file_ids(Some(removed))?
+        .iter()
+        .all(|id| published.contains(id)))
+}
+
 pub(super) async fn read_entry_files(
     tx: &DatabaseTransaction,
     settings: &LibrarySettings,
@@ -624,7 +637,9 @@ pub(super) async fn remove_entry_files(
         write.transaction(),
         entry.tenant_id,
         ids,
-        Condition::all().add(FileColumn::KnowledgeId.eq(entry.id)),
+        Condition::all()
+            .add(FileColumn::KnowledgeId.eq(entry.id))
+            .add(FileColumn::KnowledgeName.is_not_null()),
     )
     .await?;
     for file in rows {
@@ -635,11 +650,9 @@ pub(super) async fn remove_entry_files(
             continue;
         };
         erase_knowledge_file_version(write, version, person).await?;
-        if file.knowledge_name.is_some() {
-            let mut refs = agent_file_refs(&file);
-            refs.version = version.version_number;
-            write.record(WriteOperation::RemoveFile, &caller.tenant_id, vec![refs]);
-        }
+        let mut refs = agent_file_refs(&file);
+        refs.version = version.version_number;
+        write.record(WriteOperation::RemoveFile, &caller.tenant_id, vec![refs]);
     }
     Ok(())
 }

@@ -4,13 +4,14 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{check_version, readable_entries};
+use super::knowledge_files::removes_only_published_files;
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
@@ -41,6 +42,7 @@ pub(super) struct EntrySnapshot {
     pub display_name: Option<String>,
     pub summary: Option<String>,
     pub content: Option<String>,
+    pub file_ids: Option<Value>,
     pub rule: bool,
 }
 
@@ -73,6 +75,7 @@ impl EntrySnapshot {
             path: entry.path.clone(),
             display_name: entry.display_name.clone(),
             summary: content.as_ref().and_then(|v| v.summary.clone()),
+            file_ids: content.as_ref().and_then(|v| v.file_ids.clone()),
             content: content.and_then(|v| v.content),
             rule: entry.rule,
         })
@@ -698,6 +701,7 @@ pub(super) fn rebased(
             && (proposal.clear_display_name || proposal.new_display_name.is_some()))
         || (after.summary != before.summary && proposal.new_summary.is_some())
         || (after.rule != before.rule && proposal.new_rule.is_some())
+        || !removes_only_published_files(&proposal, after.file_ids.as_ref()).ok()?
     {
         return None;
     }
