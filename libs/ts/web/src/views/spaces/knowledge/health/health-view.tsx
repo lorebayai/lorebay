@@ -395,7 +395,7 @@ function HealthContents({
                         checked={selectedIds.has(item.id)}
                         disabled={submitting}
                         onCheckedChange={(checked) => {
-                          toggleRow(item, checked);
+                          toggleRow(item, checked === true);
                         }}
                       >
                         <CheckboxIndicator />
