@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use crate::tasks::helpers::space_member;
 use api_helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
-    create_space, grant_org_admin, knowledge_key, list, list_page, list_response, login,
-    namespace_path, namespace_space_path, request, two_people, walk,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    create_password_session_ok, create_space, grant_org_admin, knowledge_key, list, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 use helpers::*;
@@ -53,7 +53,8 @@ async fn waiting_knowledge_file_preview_stays_out_of_shared_audit() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let uploaded: Value = response.json().await.unwrap();
     let file = &uploaded["file"]["id"];
-    let preview = ready_state(&server, &owner, file.as_str().unwrap()).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let preview = ready_state(&server, &browser, file.as_str().unwrap()).await;
     assert_eq!(preview["state"], "ready");
     let later = seed(&server, &owner, "Later guide").await;
     let audit = audit_page_after(&server, &owner, &later["id"]).await;
