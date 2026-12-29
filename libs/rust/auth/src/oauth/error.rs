@@ -272,7 +272,9 @@ impl IntoResponse for OAuthError {
                 ErrorResponse::builder()
                     .error(code)
                     .error_description(description)
-                    .code(matches!(self, Self::AccountDeleted).then_some(CALLER_ACCOUNT_DELETED_CODE))
+                    .code(
+                        matches!(self, Self::AccountDeleted).then_some(CALLER_ACCOUNT_DELETED_CODE),
+                    )
                     .build(),
             );
             (status, no_store_headers(), body).into_response()

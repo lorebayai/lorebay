@@ -16,9 +16,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create,
-    create_person_request, create_task, done_body, knowledge_json, list_items, next_command, oauth,
-    output_args, path_commands, run_list_hint, show_entry, show_person_request,
+    agents_path, api, assert_json_error, assert_signed_out, assert_success, assert_usage, body,
+    create, create_person_request, create_task, done_body, knowledge_json, list_items,
+    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
+    show_person_request,
 };
 
 #[tokio::test]
@@ -216,7 +217,9 @@ async fn refresh_reports_deleted_account_for_person_and_run() {
             let args = output_args(mode, &["agent", "list"]);
             let mut command = proxy.server.cli(&args);
             if run {
-                command.env("LOREBAY_RUN_CREDENTIAL", "client.credential").env("LOREBAY_SERVER", &proxy.url);
+                command
+                    .env("LOREBAY_RUN_CREDENTIAL", "client.credential")
+                    .env("LOREBAY_SERVER", &proxy.url);
             }
             let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
             assert_eq!(output.status.code(), Some(3));
@@ -225,7 +228,10 @@ async fn refresh_reports_deleted_account_for_person_and_run() {
                 assert_eq!(error["code"], "caller.account_deleted");
                 assert_eq!(error["detail"], "This account was deleted.");
             } else {
-                assert_eq!(String::from_utf8_lossy(&output.stderr), "This account was deleted.\n");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    "This account was deleted.\n"
+                );
             }
             if !run {
                 assert_signed_out(&proxy.server);
@@ -238,8 +244,13 @@ async fn refresh_reports_deleted_account_for_person_and_run() {
     proxy.server.save_credentials(&saved);
     proxy.fault.store(REFRESH_UNKNOWN, Ordering::SeqCst);
     let output = proxy.server.run(&["agent", "list", "--json"]).await;
-    let error = crate::helpers::assert_json_error(&output, 3, "cli.login_required");
-    assert!(error["detail"].as_str().unwrap().starts_with("Not signed in to"));
+    let error = assert_json_error(&output, 3, "cli.login_required");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not signed in to")
+    );
     assert_signed_out(&proxy.server);
 }
 
@@ -992,8 +1003,8 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),
         (
             format!("{base}/files/F-1?compare=1..2"),
-            7,
-            "server.feature_unsupported",
+            4,
+            "not_found.generic",
         ),
         (format!("{base}/tasks/T-1?v=2"), 4, "not_found.generic"),
         (format!("{}/g/3vb8yt6c", proxy.url), 4, "not_found.generic"),
@@ -1540,7 +1551,8 @@ fn deleted_refresh_response(state: &ProxyState) -> Option<Vec<u8>> {
     if ![REFRESH_DELETED, REFRESH_UNKNOWN].contains(&fault) || !take_fault(&state.fault, fault) {
         return None;
     }
-    let mut body = json!({"error":"invalid_grant", "error_description":"This account was deleted."});
+    let mut body =
+        json!({"error":"invalid_grant", "error_description":"This account was deleted."});
     if fault == REFRESH_DELETED {
         body["code"] = json!("caller.account_deleted");
     }

@@ -1585,7 +1585,8 @@ async fn assert_s1_post_deletion_api(
     let oauth = response_json(
         refresh_oauth_response(auth_a, "lorebay-cli", &setup.alice_cli_refresh).await?,
         StatusCode::BAD_REQUEST,
-    ).await?;
+    )
+    .await?;
     assert_eq!(oauth["error"], "invalid_grant");
     assert!(oauth.get("code").is_none());
     let refresh_err = response_json(

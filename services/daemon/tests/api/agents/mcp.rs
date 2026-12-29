@@ -229,7 +229,13 @@ async fn session_start_opens_with_introduction_without_handshake() {
     let initialized: Value = response.json().await.unwrap();
     let introduction = initialized["result"]["instructions"].as_str().unwrap();
     assert!(introduction.chars().count() <= 4096);
-    assert!(introduction.chars().take(512).collect::<String>().contains("Only a decision Lorebay records counts as approval."));
+    assert!(
+        introduction
+            .chars()
+            .take(512)
+            .collect::<String>()
+            .contains("Only a decision Lorebay records counts as approval.")
+    );
     assert!(introduction.contains(&format!("For a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>.")));
     for _ in 0..2 {
         let result = invoke(
