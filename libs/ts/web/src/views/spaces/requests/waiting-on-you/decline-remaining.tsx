@@ -96,7 +96,7 @@ export function DeclineRemaining({
   // A later refusal must not read as if nothing was declined.
   const declined = recorded > 0 &&
     proposals.some(({ id, state }) => state === "open" && !settled[id]) && (
-      <Notice role="status">
+      <Notice role="status" className={css.declinedCount}>
         {t("web.requests.knowledgeReview.declinedBeforeRefusal", {
           count: recorded,
         })}
@@ -126,6 +126,7 @@ export function DeclineRemaining({
             <Button
               variant="secondary"
               disabled={!choices.length || hasRevised}
+              focusableWhenDisabled
             />
           }
         >
