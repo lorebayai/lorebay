@@ -437,11 +437,13 @@ export function InboxStory({
   const [selected, setSelected] = useState<InboxSelection>({
     id:
       initialRequest ??
-      (state === "relayed-empty"
-        ? ""
-        : preset.all
-          ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
-          : preset.receipt || preset.target),
+      (state === "relayed"
+        ? "relayed-answer-lark"
+        : state === "relayed-empty"
+          ? ""
+          : preset.all
+            ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
+            : preset.receipt || preset.target),
     section:
       preset.all || openAll
         ? "all"
@@ -850,13 +852,74 @@ export function InboxStory({
         : [];
     }),
   ];
+  const lark = world.agents.find(({ id }) => id === "lark") ?? world.agents[0];
+  const mossAgent =
+    world.agents.find(({ id }) => id === "moss") ?? world.agents[0];
   const quill =
     world.agents.find(({ id }) => id === "quill") ?? world.agents[0];
   const sampleRelayed: Activity[] =
     state === "relayed-empty"
       ? []
       : [
-          ...resolved.filter((item) => Boolean(item.receipt?.takeBack)),
+          ...(lark
+            ? [
+                {
+                  id: "relayed-answer-lark",
+                  actor: lark.name,
+                  actorType: "agent" as const,
+                  actorInitial: lark.name[0],
+                  by: lark.name,
+                  text: "Yes, include the Crew FAQ.",
+                  title: "Yes, include the Crew FAQ.",
+                  object: "Launch email schedule",
+                  note: `in chat, relayed by ${lark.name}`,
+                  kind: "Question" as const,
+                  group: "Requests" as const,
+                  space: "launch",
+                  spaceName: spaceNames.launch,
+                  minutes: 18,
+                  state: "Include the FAQ",
+                  receipt: {
+                    verb: "Include the FAQ",
+                    text: "",
+                    closingDecision: "Include the FAQ",
+                    channel: `in chat, relayed by ${lark.name}`,
+                    takeBack: {
+                      operation: "not_me_request",
+                      targetId: "01948b10-0000-7000-8000-000000000031",
+                      version: "01948b10-0000-7000-8000-000000000041",
+                    },
+                  },
+                },
+              ]
+            : []),
+          ...(mossAgent
+            ? [
+                {
+                  id: "relayed-voided-moss",
+                  actor: mossAgent.name,
+                  actorType: "agent" as const,
+                  actorInitial: mossAgent.name[0],
+                  by: mossAgent.name,
+                  text: "Hold the release until Friday.",
+                  title: "Hold the release until Friday.",
+                  object: "Release checklist",
+                  note: `in chat, relayed by ${mossAgent.name}`,
+                  kind: "Question" as const,
+                  group: "Requests" as const,
+                  space: "launch",
+                  spaceName: spaceNames.launch,
+                  minutes: 29,
+                  state: "Taken back",
+                  receipt: {
+                    verb: "Taken back",
+                    text: `by ${world.me.name} (Not me)`,
+                    closingDecision: `Taken back by ${world.me.name} (Not me)`,
+                    channel: `in chat, relayed by ${mossAgent.name}`,
+                  },
+                },
+              ]
+            : []),
           ...(quill
             ? [
                 {
@@ -874,10 +937,11 @@ export function InboxStory({
                   space: "handbook",
                   spaceName: spaceNames.handbook,
                   minutes: 42,
-                  state: "Marked up to date",
+                  state: "",
                   receipt: {
-                    verb: "Marked up to date",
+                    verb: "",
                     text: "",
+                    closingDecision: "",
                     channel: `in chat, relayed by ${quill.name}`,
                     takeBack: {
                       operation: "not_me_knowledge",
@@ -1281,7 +1345,7 @@ export function InboxStory({
         initiallyOpen={
           Boolean(initialRequest || cutOff || demo) ||
           preset.hasPane ||
-          state === "relayed"
+          (!phone && state === "relayed")
         }
         recordDialog={
           confirmation && confirming

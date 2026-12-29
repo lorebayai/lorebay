@@ -971,7 +971,7 @@ function relayedKind(item: RelayedDecisionItem): ActivityKind {
     case "blocked_goal":
       return "Goal decision";
     case "ownership":
-      return "Task";
+      return "Goal decision";
   }
   switch (item.operation) {
     case "up_to_date_knowledge":
@@ -1037,6 +1037,12 @@ export function relayedDecisionActivity(
             name: `\u2068${target.voided_by.name}\u2069`,
           })
         : "",
+    closingDecision:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
+        : (distinctOutcome ?? ""),
     channel,
     attribution,
     ...(allowReverse ? receiptReversal(target) : {}),

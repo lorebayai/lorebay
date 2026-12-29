@@ -95,12 +95,12 @@ export type InboxCursor = z.output<typeof inboxCursor>;
 
 type Waiting = z.output<typeof listWaitingFirst.answer>;
 type Update = z.output<typeof listInbox.answer>["items"][number];
-export type InboxItem =
-  { row: InboxRequest } | { update: Update } | { relayed: RelayedDecisionItem };
+export type InboxListItem = { row: InboxRequest } | { update: Update };
+export type InboxItem = InboxListItem | { relayed: RelayedDecisionItem };
 
 export type InboxData = {
   waiting: Waiting | null;
-  items: InboxItem[];
+  items: InboxListItem[];
   /** New for you, read with the Waiting on you tab. */
   newWork?: Update[];
   newWorkTotal?: number;
@@ -194,7 +194,7 @@ async function readAll(
 
   const rows = requests?.items ?? [];
   const notifications = updates?.items ?? [];
-  const items: InboxItem[] = [];
+  const items: InboxListItem[] = [];
   let r = 0;
   let u = 0;
 
@@ -281,17 +281,38 @@ async function readRelayedPage(
   namespaceId: string,
   filter: InboxFilters,
   cursor?: string,
-) {
+): Promise<RelayedDecisionsPage> {
   const size = getConfig().lists.largeRows;
-  const page = await call(listRelayedDecisions, {
-    namespace: namespaceId,
-    view: "relayed",
-    limit: size,
-    space: filter.space,
-    agent: filter.agent,
-    kind: filter.kind,
-    cursor,
-  });
+  let page: RelayedDecisionsPage;
+  try {
+    page = await call(listRelayedDecisions, {
+      namespace: namespaceId,
+      view: "relayed",
+      limit: size,
+      space: filter.space,
+      agent: filter.agent,
+      kind: filter.kind,
+      cursor,
+    });
+  } catch (error) {
+    if (
+      cursor &&
+      error instanceof WebApiError &&
+      error.status === 422 &&
+      error.code === "validation.failed"
+    ) {
+      page = await call(listRelayedDecisions, {
+        namespace: namespaceId,
+        view: "relayed",
+        limit: size,
+        space: filter.space,
+        agent: filter.agent,
+        kind: filter.kind,
+      });
+    } else {
+      throw error;
+    }
+  }
   if (page.items.length > size) invalidProjection();
   return page;
 }
@@ -333,6 +354,7 @@ export async function readInbox(
   namespace: string,
   namespaceId: string,
   filter: InboxFilters,
+  relayedCursor?: string,
 ): Promise<InboxData> {
   const counts = call(getInboxCounts, { namespace });
 
@@ -350,7 +372,9 @@ export async function readInbox(
     call(listWaitingFirst, waitingQuery(namespace, filter, size)),
     counts,
     readNewWork(namespace, namespaceId),
-    wantsRelayed ? readRelayedPage(namespaceId, filter) : undefined,
+    wantsRelayed
+      ? readRelayedPage(namespaceId, filter, relayedCursor)
+      : undefined,
   ]);
   if (
     waiting.items.length > size ||

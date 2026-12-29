@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { z } from "zod";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
@@ -31,7 +32,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
@@ -744,9 +745,7 @@ export function InboxClient({
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
   const [newOlder, setNewOlder] = useState<Older>("idle");
   const [alsoOlder, setAlsoOlder] = useState<Older>("idle");
-  const [relayedOlder, setRelayedOlder] = useState<Older>(
-    data.relayedCursor ? "idle" : "done",
-  );
+  const [relayedOlder, setRelayedOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
@@ -1052,6 +1051,7 @@ export function InboxClient({
     next: InboxFilters,
     changeSource = false,
     origin = latest.current.origin,
+    relayedCursor?: string,
   ) {
     const generation = ++sequence.current;
     windowRead.current = "refresh";
@@ -1072,7 +1072,9 @@ export function InboxClient({
       });
     }
     setReadError(undefined);
-    const result = await networkResult(() => refreshInbox(scope, next));
+    const result = await networkResult(() =>
+      refreshInbox(scope, next, relayedCursor),
+    );
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
     setLoading(false);
@@ -1096,7 +1098,7 @@ export function InboxClient({
     setOlder(result.value.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
-    setRelayedOlder(result.value.relayedCursor ? "idle" : "done");
+    setRelayedOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -1134,7 +1136,7 @@ export function InboxClient({
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
-    setRelayedOlder(data.relayedCursor ? "idle" : "done");
+    setRelayedOlder("idle");
     readAnswers(data, generation);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
@@ -1386,6 +1388,7 @@ export function InboxClient({
       window.location.origin,
     ).pathname;
     if (window.location.pathname !== inboxPath) return;
+    const basePrefix = inboxPath.replace(/\/inbox$/u, "");
     const params = new URLSearchParams(window.location.search);
     const ns = params.get("namespace");
     if (ns && ns !== scope.namespace && ns !== scope.namespaceId) return;
@@ -1400,18 +1403,36 @@ export function InboxClient({
         ? rawSort
         : "default";
     const rawSpace = params.get("space") ?? undefined;
-    const space = rawSpace
-      ? (frame.spaces.find(
-          (entry) =>
-            entry.id === rawSpace ||
-            entry.href.includes(`/spaces/${encodeURIComponent(rawSpace)}`) ||
-            entry.href.endsWith(`/spaces/${rawSpace}`),
-        )?.id ?? rawSpace)
-      : undefined;
+    let space: string | undefined;
+    if (rawSpace) {
+      const matched = frame.spaces.find((entry) => {
+        if (entry.id === rawSpace) return true;
+        const path = new URL(entry.href, window.location.origin).pathname;
+        const stripped =
+          basePrefix && path.startsWith(basePrefix + "/")
+            ? path.slice(basePrefix.length)
+            : path;
+        const match = matchRoute(stripped, pageRoutes);
+        return match?.id === "space" && match.params.space === rawSpace;
+      });
+      if (matched) {
+        space = matched.id;
+      } else {
+        const spaceId = z.uuidv7().safeParse(rawSpace).data;
+        if (spaceId) space = spaceId;
+        else {
+          refreshPage();
+          return;
+        }
+      }
+    }
     const rawAgent = params.get("agent") ?? undefined;
-    const agent =
-      rawAgent && /^[0-9a-f-]{36}$/iu.test(rawAgent) ? rawAgent : undefined;
+    const agent = z.uuidv7().safeParse(rawAgent).data;
     const kind = params.get("kind") || undefined;
+    const nextCursor =
+      resolvedFilter === "relayed"
+        ? params.get("cursor") || undefined
+        : undefined;
     const next: InboxFilters = {
       tab,
       resolvedFilter,
@@ -1427,11 +1448,12 @@ export function InboxClient({
       prev.order === next.order &&
       prev.space === next.space &&
       prev.agent === next.agent &&
-      prev.kind === next.kind
+      prev.kind === next.kind &&
+      !nextCursor
     )
       return;
     select(undefined);
-    void refresh(next, true);
+    void refresh(next, true, latest.current.origin, nextCursor);
   });
   useEffect(() => {
     window.addEventListener("popstate", handlePopState);
@@ -2488,11 +2510,7 @@ export function InboxClient({
   }
   const relayedRows = relayedItems.map(showRelayed);
   const updates = allRows.map((item) =>
-    "update" in item
-      ? showUpdate(item.update)
-      : "relayed" in item
-        ? showRelayed(item.relayed)
-        : showRequest(item.row),
+    "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
   const newWorkRows = newWork.map((update) => ({
     ...showUpdate(update),
@@ -3024,6 +3042,7 @@ export function InboxClient({
       relayedOlder={
         windowState.matches &&
         query.resolvedFilter === "relayed" &&
+        relayedItems.length > 0 &&
         (current.relayedCursor || relayedOlder === "done")
           ? relayedOlder
           : undefined

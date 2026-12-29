@@ -271,15 +271,24 @@ async function authorize(scope: InboxScope) {
   return { namespace, released, mode };
 }
 
-export async function refreshInbox(scope: InboxScope, filters: InboxFilters) {
+export async function refreshInbox(
+  scope: InboxScope,
+  filters: InboxFilters,
+  relayedCursor?: string,
+) {
   "use server";
 
   return actionResult(async () => {
     await authorize(scope);
+    const cursor =
+      typeof relayedCursor === "string" && relayedCursor
+        ? relayedCursor
+        : undefined;
     return readInbox(
       scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
+      cursor,
     );
   });
 }

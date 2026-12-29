@@ -29,19 +29,16 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     await session.cli.run("agent", "list"),
   ).find((entry) => entry.name === "Relay");
   if (!relayInfo) throw new Error("Expected Relay agent");
+  const relayedQuery = new RegExp(`view=relayed.*agent=${relayInfo.id}`, "u");
   await toolWrite(relay, "answer_request", {
     request_id: question.id,
     option: options[0]?.id,
     quote: "Publish it after QA signs off.",
   });
 
-  await test.step("Recorded by agents shows the relayed decision and keeps filter on reload", async () => {
+  await test.step("filter persists on reload and Not me supports Undo", async () => {
     await inbox.open(org.slug, "waiting");
-    const chip = tab.getByRole("button", {
-      name: "Recorded by agents",
-      exact: true,
-    });
-    await expect(chip).toBeVisible();
+    const chip = tab.getByRole("button", { name: "Recorded by agents" });
     await chip.click();
     await expect(chip).toHaveAttribute("aria-pressed", "true");
     await expect(tab).toHaveURL(/view=relayed/u);
@@ -49,21 +46,12 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
       .locator("[data-queue-row]")
       .filter({ hasText: "Publish it after QA signs off." })
       .first();
+    const rowGroup = row.locator("..");
     await expect(row).toBeVisible();
     await tab.reload();
-    await expect(
-      tab.getByRole("button", { name: "Recorded by agents", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await expect(row).toBeVisible();
-  });
-
-  await test.step("Not me hold and Undo work on a relayed decision", async () => {
-    const row = tab
-      .locator("[data-queue-row]")
-      .filter({ hasText: "Publish it after QA signs off." })
-      .first();
-    const rowGroup = row.locator("..");
+    await expect(chip).toHaveAttribute("aria-pressed", "true");
     await row.click();
+    await expect(pane).toContainText("Publish it after QA signs off.");
     await pane.getByRole("button", { name: "Not me", exact: true }).click();
     await expect(undoButton(rowGroup)).toBeVisible();
     await undoButton(rowGroup).click();
@@ -71,52 +59,30 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     await expect(row).toContainText("Publish it after QA signs off.");
   });
 
-  await test.step("Agent view and Disconnect dialog link to the relayed view by agent ID", async () => {
+  await test.step("Agent view and Disconnect dialog link by agent ID", async () => {
     const agentUrl = new URL(`/agents/${encodeURIComponent("Relay")}`, web);
     agentUrl.searchParams.set("namespace", org.slug);
     await tab.goto(agentUrl.href);
-    const link = tab.getByRole("link", {
-      name: "Recorded by Relay",
-      exact: true,
-    });
-    await expect(link).toBeVisible();
-    await expect(link).toHaveAttribute(
-      "href",
-      new RegExp(`view=relayed.*agent=${relayInfo.id}`, "u"),
-    );
-    const disconnectButton = tab.getByRole("button", {
-      name: "Disconnect",
-      exact: true,
-    });
-    if (await disconnectButton.isVisible()) {
-      await disconnectButton.click();
-      const dialogLink = tab.getByRole("link", {
-        name: "See what Relay recorded in your name",
-        exact: true,
-      });
-      await expect(dialogLink).toBeVisible();
-      await expect(dialogLink).toHaveAttribute(
-        "href",
-        new RegExp(`view=relayed.*agent=${relayInfo.id}`, "u"),
-      );
-      await dialogLink.click();
-      await expect(tab).toHaveURL(
-        new RegExp(`view=relayed.*agent=${relayInfo.id}`, "u"),
-      );
-    } else {
-      await link.click();
-      await expect(tab).toHaveURL(
-        new RegExp(`view=relayed.*agent=${relayInfo.id}`, "u"),
-      );
-    }
     await expect(
-      tab.getByRole("button", { name: "Recorded by agents", exact: true }),
+      tab.getByRole("link", { name: "Recorded by Relay", exact: true }),
+    ).toHaveAttribute("href", relayedQuery);
+    await tab.getByRole("button", { name: "Agent actions" }).click();
+    await tab.getByRole("menuitem", { name: /^Disconnect.*Relay/u }).click();
+    const dialogLink = tab.getByRole("link", {
+      name: "See what Relay recorded in your name",
+      exact: true,
+    });
+    await expect(dialogLink).toHaveAttribute("href", relayedQuery);
+    await dialogLink.click();
+    await expect(tab).toHaveURL(relayedQuery);
+    await expect(
+      tab.getByRole("button", { name: "Recorded by agents" }),
     ).toHaveAttribute("aria-pressed", "true");
     await tab.goBack();
     await expect(tab).toHaveURL(/\/agents\//u);
   });
 
-  await test.step("Empty relayed view shows the org empty state", async () => {
+  await test.step("empty relayed view shows org message", async () => {
     await inbox.open(
       org.slug,
       "relayed",
@@ -127,5 +93,6 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
         new RegExp(`Nothing was recorded in your name in.*${org.name}`, "u"),
       ),
     ).toBeVisible();
+    await expect(tab.getByText("End of list.")).toBeHidden();
   });
 });

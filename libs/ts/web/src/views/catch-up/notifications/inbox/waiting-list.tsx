@@ -300,8 +300,10 @@ export function WaitingList({
                       initial: item.actorInitial,
                       type: item.actorType ?? "agent",
                     };
+                    const held = isTakenBack(takenBack, item.id);
+                    const voided = item.receipt?.verb === "Taken back";
                     const outcomeLabel =
-                      item.receipt?.verb && item.receipt.verb !== "Taken back"
+                      item.receipt?.verb && !voided
                         ? item.receipt.verb
                         : undefined;
                     const channelLabel = item.receipt?.channel
@@ -320,13 +322,15 @@ export function WaitingList({
                         when={snapshot.when}
                         words={item.title || item.text || item.object || ""}
                         detail={
-                          isTakenBack(takenBack, item.id) ? (
+                          held ? (
                             t("web.catchUp.inbox.takenBack")
                           ) : (
                             <DotValues
                               leads
                               values={[
-                                outcomeLabel,
+                                voided
+                                  ? t("web.catchUp.inbox.takenBack")
+                                  : outcomeLabel,
                                 showActor ? item.actor : undefined,
                                 channelLabel,
                               ]}
@@ -337,11 +341,7 @@ export function WaitingList({
                         choose={(keyboard) => {
                           pick(item.id, "resolved", keyboard);
                         }}
-                        onUndo={
-                          !phone && isTakenBack(takenBack, item.id)
-                            ? undoTakeBack(item)
-                            : undefined
-                        }
+                        onUndo={!phone && held ? undoTakeBack(item) : undefined}
                       />
                     );
                   }

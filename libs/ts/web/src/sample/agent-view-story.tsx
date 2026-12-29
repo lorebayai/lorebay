@@ -1205,7 +1205,7 @@ function AgentStory({
               ? {
                   ...viewRecord,
                   relayedHref:
-                    state !== "not-sponsor"
+                    state !== "not-sponsor" && state !== "viewer"
                       ? relayedDecisionsHref(
                           webBase,
                           navigation,

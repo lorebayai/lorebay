@@ -71,7 +71,7 @@ async function readAgentSeed(
         : null,
     };
   } catch (error) {
-    if (error instanceof WebApiError && [403, 404].includes(error.status))
+    if (error instanceof WebApiError && [402, 403, 404].includes(error.status))
       return undefined;
     throw error;
   }
@@ -107,6 +107,12 @@ async function inboxPage(query: Search) {
   };
   const addressed =
     typeof query.request === "string" ? query.request : undefined;
+  const relayedCursor =
+    resolvedFilter === "relayed" &&
+    typeof query.cursor === "string" &&
+    query.cursor
+      ? query.cursor
+      : undefined;
   const [
     data,
     linked,
@@ -114,7 +120,7 @@ async function inboxPage(query: Search) {
     { frame, spacesComplete },
     displayTimeZone,
   ] = await Promise.all([
-    readInbox(namespace.slug, namespace.id, filters),
+    readInbox(namespace.slug, namespace.id, filters, relayedCursor),
     readLinkedRequest(
       namespace.id,
       addressed,
