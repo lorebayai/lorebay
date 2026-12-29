@@ -397,6 +397,7 @@ export function TaskOutline({
       phone={phone}
       atEarlier={atEarlier}
       hasSelectedChapter={Boolean(active)}
+      hasFailure={checksStates.includes("failed")}
     />
   );
 }

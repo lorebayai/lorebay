@@ -76,6 +76,7 @@ export interface GoalOutlineProps {
   phone: boolean;
   atEarlier?: boolean;
   hasSelectedChapter?: boolean;
+  hasFailure?: boolean;
   defaultShowSteps?: boolean;
 }
 
@@ -93,11 +94,15 @@ export function GoalOutline({
   phone,
   atEarlier = false,
   hasSelectedChapter = false,
+  hasFailure = false,
   defaultShowSteps = false,
 }: GoalOutlineProps) {
   const t = useTranslations();
   const [showingSteps, setShowingSteps] = useState(defaultShowSteps);
-  const stepsVisible = showingSteps || atEarlier || hasSelectedChapter;
+  const anyFailure =
+    hasFailure || Boolean(now?.failed) || done.some((step) => step.failed);
+  const stepsVisible =
+    showingSteps || atEarlier || hasSelectedChapter || anyFailure;
   const earlierRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
