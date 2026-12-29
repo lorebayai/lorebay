@@ -1224,17 +1224,17 @@ async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::R
     let rig = bob_holds(fixture).await?;
     let state = &rig.state;
     let owner = &fixture.person;
-    let alice = person(fixture, "alice").await?;
+    let dana = person(fixture, "dana").await?;
     let cedar =
         create_space_as_owner(state, owner, NewSpace::new("Project Cedar".into(), None)?).await?;
-    add_space_member(state, owner, &cedar.slug, "alice", SpaceRole::Contributor).await?;
+    add_space_member(state, owner, &cedar.slug, "dana", SpaceRole::Contributor).await?;
     let agent_id = Uuid::now_v7().to_string();
-    let (_, pending) = join_held_agent(state, &alice, &cedar.id, (&agent_id, "Echo", true)).await?;
+    let (_, pending) = join_held_agent(state, &dana, &cedar.id, (&agent_id, "Echo", true)).await?;
     let request_id = pending.request.context("a pending join")?;
 
     leave_space(
         state,
-        &alice,
+        &dana,
         &cedar.slug,
         &LeaveRecipients::default(),
         RemovalConfirmation::Confirmed,
