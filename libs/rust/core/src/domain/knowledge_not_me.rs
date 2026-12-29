@@ -568,7 +568,7 @@ async fn take_back_context(
     let previous = if number > 1 {
         Some(
             versions
-                .content_before(entry.id, number)
+                .before(entry.id, number)
                 .await?
                 .ok_or(PersonRequestError::NotFound)?,
         )

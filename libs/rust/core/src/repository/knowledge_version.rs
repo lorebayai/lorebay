@@ -146,11 +146,10 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .map(Option::flatten)
     }
 
-    pub async fn content_before(&self, entry: Uuid, number: i64) -> Result<Option<Model>, DbErr> {
+    pub async fn before(&self, entry: Uuid, number: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::KnowledgeId.eq(entry))
             .filter(Column::Version.lt(number))
-            .filter(Column::Kind.eq("content"))
             .filter(Column::ErasedAt.is_null())
             .order_by_desc(Column::Version)
             .one(self.connection)
