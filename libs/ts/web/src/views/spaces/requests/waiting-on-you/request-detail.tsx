@@ -328,7 +328,10 @@ export function RequestDetail({
   const approval = request.kind === "Approval" && !stepUp;
   const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
-    writesClosed && approval && declineDraft.text && !recovery,
+    approval &&
+    declineDraft.text.trim() &&
+    !recovery &&
+    (writesClosed || !isDecisionAllowed("Declined")),
   );
   const hasDraft =
     draft !== "" &&

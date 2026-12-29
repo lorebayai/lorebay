@@ -258,6 +258,7 @@ struct NotMeReadContext {
     requests: HashMap<Uuid, request::Model>,
     relays: HashMap<(Uuid, Uuid), relay::Model>,
     decisions: HashSet<(Uuid, Uuid)>,
+    erased_proposals: HashSet<Uuid>,
 }
 
 /// Reads exact decisions under the reader's current request access, without substituting a later decision.
@@ -482,7 +483,8 @@ async fn not_me_read_context(
             .map(|(id, _)| *id)
             .chain(knowledge_relays.iter().filter_map(|row| row.request_id)),
     );
-    let (requests, decisions) = not_me_requests(c, tenant, reader.id, &ids).await?;
+    let (requests, decisions, erased_proposals) =
+        not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
         .build()
@@ -519,6 +521,7 @@ async fn not_me_read_context(
         requests,
         relays,
         decisions,
+        erased_proposals,
     })
 }
 
@@ -552,7 +555,11 @@ async fn not_me_holds(
         .collect())
 }
 
-type ExactRequestDecisions = (HashMap<Uuid, request::Model>, HashSet<(Uuid, Uuid)>);
+type ExactRequestDecisions = (
+    HashMap<Uuid, request::Model>,
+    HashSet<(Uuid, Uuid)>,
+    HashSet<Uuid>,
+);
 
 async fn not_me_requests(
     c: &impl ConnectionTrait,
@@ -562,6 +569,7 @@ async fn not_me_requests(
 ) -> Result<ExactRequestDecisions, PersonRequestError> {
     let mut requests = Vec::new();
     let mut decisions = HashSet::new();
+    let mut erased_proposals = HashSet::new();
     for chunk in ids.chunks(RESULT_BATCH) {
         requests.extend(
             PersonRequestRepository::builder()
@@ -570,14 +578,21 @@ async fn not_me_requests(
                 .by_ids(chunk)
                 .await?,
         );
+        let children = KnowledgeProposalRepository::builder()
+            .connection(c)
+            .build()
+            .children(chunk)
+            .await?;
         decisions.extend(
-            KnowledgeProposalRepository::builder()
-                .connection(c)
-                .build()
-                .children(chunk)
-                .await?
-                .into_iter()
+            children
+                .iter()
                 .filter_map(|(child, _)| child.decision_id.map(|id| (child.request_id, id))),
+        );
+        erased_proposals.extend(
+            children
+                .iter()
+                .filter(|(child, _)| child.erased_at.is_some())
+                .map(|(child, _)| child.id),
         );
     }
     let spaces: Vec<_> = requests
@@ -595,7 +610,7 @@ async fn not_me_requests(
         })
         .map(|row| (row.id, row))
         .collect();
-    Ok((requests, decisions))
+    Ok((requests, decisions, erased_proposals))
 }
 
 async fn not_me_read_spaces(
@@ -691,7 +706,10 @@ impl NotMeReadContext {
             Ok(pair) => pair,
             Err(early) => return Ok(early),
         };
-        if relay.person_id != self.reader.id
+        if relay
+            .proposal_id
+            .is_some_and(|id| self.erased_proposals.contains(&id))
+            || relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
@@ -1091,7 +1109,8 @@ async fn not_me_proposal(
             message!(messages, "core-validation-failed-not-me-knowledge"),
         ));
     }
-    if locked.proposal.status != "rejected"
+    if locked.proposal.erased_at.is_some()
+        || locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
     {

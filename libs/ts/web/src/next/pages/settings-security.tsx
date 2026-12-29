@@ -90,6 +90,17 @@ function formatLastSignIn(
   });
 }
 
+function formatLastSignInShort(
+  locale: string,
+  iso: string,
+  timeZone: string,
+  nowMs: number,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return formats(locale, timeZone).date(iso, nowMs);
+}
+
 function toBrowserSession(
   locale: string,
   device: SessionDevice,
@@ -119,6 +130,12 @@ function toBrowserSession(
       timeZone,
       nowMs,
       t,
+    ),
+    lastSignInShort: formatLastSignInShort(
+      locale,
+      device.last_signed_in_at,
+      timeZone,
+      nowMs,
     ),
     current: device.current,
     mobile: device.system ? mobileSystemPattern.test(device.system) : false,
@@ -314,6 +331,7 @@ async function SettingsSecurityPage() {
         }
         requiredBy={state?.requiredBy[0]}
         codeRule={host.secondStepCodeRules?.(locale).authenticator}
+        codeFormat={host.secondStepCodeRules?.(locale).authenticatorFormat}
       />
     </>
   );

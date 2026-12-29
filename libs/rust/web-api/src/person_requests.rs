@@ -19,21 +19,21 @@ use lorebay_core::{
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
-    InboxRequestsPage, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry,
-    PersonRequest, PersonRequestAction, PersonRequestContent, PersonRequestEntry,
-    PersonRequestError, PersonRequestFilters, PersonRequestListItem, PersonRequestPerson,
-    PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, PersonRequestWrite, ProposalRevisionsTarget, RequestAcknowledgement,
-    RequestAsker, RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind,
-    RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
-    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
-    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, decode_task_id,
-    list_inbox_requests, list_request_reads, list_request_revisions, list_waiting_requests,
-    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed,
-    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
-    submit_person_requests, withdraw_person_request,
+    InboxRequestsPage, KnowledgeChanges, KnowledgeProposal, KnowledgeProposalErasure,
+    KnowledgeTarget, NewKnowledgeEntry, PersonRequest, PersonRequestAction, PersonRequestContent,
+    PersonRequestEntry, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestPerson, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, PersonRequestWrite, ProposalRevisionsTarget,
+    RequestAcknowledgement, RequestAsker, RequestAssignment, RequestFold, RequestHandOff,
+    RequestHandOffKind, RequestHeldUp, RequestRevision, RequestState, RequestTaskRef,
+    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget,
+    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
+    decode_task_id, list_inbox_requests, list_request_reads, list_request_revisions,
+    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
+    record_pickup_if_needed, record_request_opening_if_needed, reject_person_request,
+    revise_person_request, rule_words, submit_person_requests, withdraw_person_request,
 };
 use lorebay_core::{RelayedDecisionsPage, list_relayed_decisions};
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
@@ -391,6 +391,8 @@ pub(crate) struct RequestHandOffResponse {
     reason = "each flag is an independent field of the answer"
 )]
 pub(crate) struct KnowledgeProposalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    erased: Option<KnowledgeProposalErasure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     taken_back_by: Option<String>,
     id: String,
@@ -1003,6 +1005,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
     type Error = ApiProblem;
     fn try_from(proposal: KnowledgeProposal) -> Result<Self, Self::Error> {
         Ok(Self {
+            erased: proposal.erased,
             id: proposal.id,
             action: proposal.action.into(),
             status: proposal.status.into(),

@@ -461,11 +461,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
 fn show_request_field(body: &Value, field: &str) -> bool {
     match field {
         "decisions" => body["proposals"][0].is_null(),
-        "waits_on" => {
-            !(body["status"] == "stale"
-                && body["target"]["kind"] == "goal"
-                && body["waits_on"].is_null())
-        }
+        "waits_on" => body["status"] == "pending",
         _ => true,
     }
 }
@@ -1015,6 +1011,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
         ),
+        "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         // Core records an agent's revision under its sponsor too.
@@ -1074,6 +1071,9 @@ fn ask_text(request: &Value) -> String {
     let words = &request["words"];
     let proposals = listed_proposals(request)
         .map(|proposal| {
+            if proposal["erased"].is_object() {
+                return erased_proposal(proposal);
+            }
             format!(
                 "{} {}",
                 display_value(&proposal["action"]),
@@ -2081,6 +2081,9 @@ fn utc_clock(timestamp: &str) -> Option<String> {
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
+    if proposal["erased"].is_object() {
+        return erased_proposal_fields(proposal);
+    }
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -2133,4 +2136,27 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     })
     .flatten()
     .collect()
+}
+
+fn erased_proposal(proposal: &Value) -> String {
+    output::safe(proposal["erased"]["line"].as_str().unwrap_or_default())
+}
+
+fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
+    let mut fields = vec![
+        Field::SingleLine("Proposal", display_value(&proposal["id"])),
+        Field::SingleLine("Change", erased_proposal(proposal)),
+    ];
+    fields.extend(
+        [
+            ("Action", "action"),
+            ("Status", "status"),
+            ("Submitting agent", "requester_agent_name"),
+            ("Decided by", "decided_by"),
+            ("Decided at", "decided_at"),
+            ("Decline reason", "reject_reason"),
+        ]
+        .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
+    );
+    fields
 }

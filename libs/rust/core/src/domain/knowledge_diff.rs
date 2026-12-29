@@ -56,6 +56,13 @@ pub(super) fn proposal_difference(
     entry: &entry::Model,
     (versions, limits): (&[version::Model], SpaceLimits),
 ) -> ProposalDifference {
+    if child.erased_at.is_some() {
+        return ProposalDifference {
+            rows: Vec::new(),
+            text_changed: false,
+            removes_rule: false,
+        };
+    }
     let DifferenceDraft {
         mut rows,
         body_diff,

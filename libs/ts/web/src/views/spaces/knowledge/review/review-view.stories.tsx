@@ -253,7 +253,7 @@ export const ReviewRevised: Story = {
     });
     await expect(showRest.length).toBeGreaterThan(0);
     for (const button of showRest) await expect(button).toBeEnabled();
-    const details = await page.findByRole("button", { name: "Details" });
+    const details = await page.findByRole("button", { name: "See details" });
     details.scrollIntoView({ block: "center" });
     const approve = await page.findByRole("button", { name: "Approve" });
     await waitFor(() => expect(approve).toBeEnabled());
