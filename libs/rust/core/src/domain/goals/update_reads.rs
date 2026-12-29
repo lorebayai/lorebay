@@ -31,6 +31,7 @@ pub(in crate::domain) struct UpdateReads {
     pub updates: HashMap<Uuid, space_goal_update::Model>,
     terms: HashMap<Uuid, space_goal_terms::Model>,
     reset_times: HashMap<Uuid, DateTime<FixedOffset>>,
+    standing_first: HashMap<Uuid, i64>,
     zones: HashMap<Uuid, String>,
 }
 
@@ -41,7 +42,12 @@ pub(in crate::domain) async fn load(
 ) -> Result<UpdateReads, GoalError> {
     let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
     let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in periods::health_rows(tx, &ids, state.read_time()).await? {
+    for period in GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(&ids)
+        .await?
+    {
         periods.entry(period.goal_id).or_default().push(period);
     }
     let updates = GoalUpdateRepository::builder()
@@ -73,7 +79,13 @@ pub(in crate::domain) async fn load(
     } else {
         HashMap::new()
     };
+    let standing_first = periods::standing_clocks(tx, &ids, state.read_time())
+        .await?
+        .into_iter()
+        .map(|(id, c)| (id, c.first_number))
+        .collect();
     Ok(UpdateReads {
+        standing_first,
         zones,
         periods,
         updates,
@@ -83,6 +95,15 @@ pub(in crate::domain) async fn load(
 }
 
 impl UpdateReads {
+    pub(super) fn active_rows(&self, row: &space_goal::Model) -> &[space_goal_period::Model] {
+        let rows = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let start = self
+            .standing_first
+            .get(&row.id)
+            .map_or(0, |first| rows.partition_point(|p| p.number < *first));
+        &rows[start..]
+    }
+
     pub(super) fn age(&self, goal: Uuid, now: DateTime<Utc>) -> Option<String> {
         self.updates
             .get(&goal)
@@ -90,7 +111,7 @@ impl UpdateReads {
     }
 
     pub(super) fn missing(&self, row: &space_goal::Model) -> bool {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
             .rev()
@@ -113,7 +134,7 @@ impl UpdateReads {
         if !pursued || row.state != "active" {
             return Ok(None);
         }
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         if let Some(period) = active.iter().copied().find(|p| p.outcome.is_none()) {
             return Ok(Some(period.due_at));
@@ -139,7 +160,7 @@ impl UpdateReads {
         (mut health, preserved): (GoalHealth, Option<String>),
         now: DateTime<Utc>,
     ) -> Result<GoalHealth, GoalError> {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let first = active.first().map(|p| p.due_at);
         let ready = first.is_some_and(|due| due <= now);
@@ -188,7 +209,7 @@ impl UpdateReads {
                 ),
             };
         }
-        health.history = history(periods);
+        health.history = history(self.periods.get(&row.id).map_or(&[][..], Vec::as_slice));
         if let Some(reason) = preserved {
             health.reason = reason;
         }
@@ -489,7 +510,7 @@ impl UpdateReads {
         row: &space_goal::Model,
         due: DateTime<FixedOffset>,
     ) -> Result<String, GoalError> {
-        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let periods = self.active_rows(row);
         let period = periods::active_periods(periods, row.active_since.with_timezone(&Utc))
             .into_iter()
             .find(|p| p.outcome.is_none());

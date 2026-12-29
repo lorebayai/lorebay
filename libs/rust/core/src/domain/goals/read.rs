@@ -1289,7 +1289,7 @@ async fn draft_health(
         .copied();
     super::health::apply_periods(
         (
-            updates.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+            updates.active_rows(row),
             updates
                 .updates
                 .get(&row.id)

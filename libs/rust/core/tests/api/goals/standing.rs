@@ -378,3 +378,34 @@ async fn standing_health_history_uses_the_ended_periods_checks_and_spend() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn converting_keeps_finite_health_history_and_captures_the_conversion_period() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        let mut finite = input();
+        finite.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, finite).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, fail()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        let before = read(&state, &f.person, "G-1").await.health.history;
+        assert_eq!(before.len(), 1);
+        let converted = convert(&state, &f.person).await.unwrap();
+        assert_eq!(converted.health.history.len(), before.len());
+        assert_eq!(converted.health.history[0].reason, before[0].reason);
+        clock.advance(DAY);
+        tick(&state).await;
+        let after = read(&state, &f.person, "G-1").await.health.history;
+        assert_eq!(after.len(), 2);
+    })
+    .await;
+}

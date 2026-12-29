@@ -341,9 +341,13 @@ impl LoadedFacts {
             (at.0, &self.settings),
             &mut derived,
         );
+        let periods = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let start = self.inputs.periods.get(&row.id).map_or(0, |c| {
+            periods.partition_point(|p| p.number < c.first_number)
+        });
         apply_periods(
             (
-                self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+                &periods[start..],
                 self.updates
                     .get(&row.id)
                     .filter(|u| update_is_current(u, self.reset_times.get(&row.id).copied())),
@@ -353,6 +357,11 @@ impl LoadedFacts {
             at.0,
             &mut derived,
         );
+        derived.due_at = derived
+            .due_at
+            .into_iter()
+            .chain(super::periods::snapshot_boundary(periods))
+            .min();
         Ok(derived)
     }
 }
@@ -433,7 +442,12 @@ pub(super) async fn load_facts_at(
     let standings = load_standings(write, &pairs, &ids, now).await?;
     let totals = load_spend_totals(tx, goals, now).await?;
     let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in super::periods::health_rows(tx, &ids, now).await? {
+    for period in crate::repository::GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(&ids)
+        .await?
+    {
         periods.entry(period.goal_id).or_default().push(period);
     }
     let updates = crate::repository::GoalUpdateRepository::builder()
