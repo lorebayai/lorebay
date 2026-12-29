@@ -410,8 +410,7 @@ pub(super) fn apply_periods(
         let missed = active.iter().rev().find(|p| p.outcome.is_some());
         if rest_until.is_none_or(|until| now >= until)
             && let Some(period) = missed.filter(|p| {
-                p.outcome.as_deref() == Some("missing")
-                    && p.ended_at.is_some_and(|end| end <= now)
+                p.outcome.as_deref() == Some("missing") && p.ended_at.is_some_and(|end| end <= now)
             })
             && latest.is_some_and(|p| p.ended_at.is_none() && Some(p.started_at) <= period.ended_at)
             && update.is_none_or(|u| Some(u.created_at) < period.ended_at)

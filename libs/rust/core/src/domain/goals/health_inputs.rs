@@ -81,7 +81,11 @@ impl RuleInputs {
         let records = GoalRepository::builder()
             .connection(tx)
             .build()
-            .agent_records(first.tenant_id, &ids, historical.then_some(now.fixed_offset()))
+            .agent_records(
+                first.tenant_id,
+                &ids,
+                historical.then_some(now.fixed_offset()),
+            )
             .await?
             .into_iter()
             .map(|(g, a, at)| ((g, a), at.to_utc()))
