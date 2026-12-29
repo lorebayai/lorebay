@@ -1,0 +1,89 @@
+.root {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.heading {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3xs) var(--space-md);
+  padding-block: var(--space-xs);
+  min-inline-size: 0;
+  font: var(--type-body-sm);
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+}
+
+.lock {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.space {
+  color: var(--color-on-surface-muted);
+}
+
+.target {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  text-align: end;
+}
+
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Matches the below-600px phone sheet breakpoint. */
+@media (width < 600px) {
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .target {
+    text-align: start;
+  }
+}
+
+.showAll {
+  justify-self: start;
+  min-block-size: var(--space-target-min);
+  border: 0;
+  border-radius: var(--button-rounded);
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: var(--type-label-button);
+  cursor: pointer;
+}
+
+.showAll:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}

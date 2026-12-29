@@ -14,10 +14,10 @@ export class AccountDeletionPage {
     ).toBeVisible();
   }
 
-  async openDetails(): Promise<void> {
-    await this.page
-      .getByRole("button", { name: "See what changes", exact: true })
-      .click();
+  async expectSummary(): Promise<void> {
+    await expect(
+      this.page.getByText(/Access ends now; personal data deletes later/u),
+    ).toBeVisible();
   }
 
   async confirm(value: string): Promise<void> {

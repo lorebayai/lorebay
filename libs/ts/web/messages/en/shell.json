@@ -272,5 +272,18 @@
   },
   "agentPanelError": {
     "title": "This agent didn’t load"
+  },
+  "passesOn": {
+    "heading": "Passes on",
+    "canReadNow": "{name} (can read it now)",
+    "privateSpaceLabel": "Private space: {name}",
+    "questions": "{count, plural, one {# question} other {# questions}}",
+    "questionsOwner": "{count, plural, one {to its space’s Owner} other {to their spaces’ Owners}}",
+    "hiddenSpaces": "{count, plural, one {# private space} other {# private spaces}}",
+    "hiddenGoals": "{count, plural, one {# private goal} other {# private goals}}",
+    "hiddenRequests": "{count, plural, one {# private request} other {# private requests}}",
+    "toYou": "to you",
+    "toAnOwner": "to an Owner",
+    "showAll": "Show all {count}"
   }
 }

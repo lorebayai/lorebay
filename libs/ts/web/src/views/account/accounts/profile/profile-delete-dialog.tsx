@@ -8,9 +8,7 @@ import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import {
   deletionAlwaysVisible,
   deletionConfirmation,
-  deletionPhoneSummary,
-  deletionSections,
-  deletionSummaryRows,
+  deletionWhatEndsLine,
 } from "./deletion-content";
 
 const PHONE_SHEET_MEDIA = "(width < 600px)";
@@ -51,7 +49,6 @@ export function ProfileDeleteDialog({
   const useSheet = belowPhoneSheet && compact;
   const typedRef = useRef("");
   const readOnly = Boolean(refusal);
-  const summaryRows = deletionSummaryRows(t, deletion, exportHref, onFollow);
   return (
     <ConfirmDialog
       {...presence}
@@ -61,9 +58,13 @@ export function ProfileDeleteDialog({
       width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
-      description={t("web.account.profile.delete.description")}
-      phoneSummary={deletionPhoneSummary(t, deletion)}
-      phoneSummaryRows={[]}
+      description={deletionWhatEndsLine(
+        t,
+        deletion,
+        includeWebhooks,
+        exportHref,
+        onFollow,
+      )}
       alwaysVisible={deletionAlwaysVisible(
         t,
         deletion,
@@ -72,16 +73,6 @@ export function ProfileDeleteDialog({
         refusal,
         refusalOrgs,
       )}
-      summaryRows={summaryRows}
-      disclosureLabel={t("web.account.profile.delete.seeWhatChanges")}
-      disclosureSections={deletionSections(
-        t,
-        deletion,
-        includeWebhooks,
-        exportHref,
-        onFollow,
-      )}
-      phoneBackLabel={t("web.account.profile.delete.back")}
       confirmation={
         readOnly
           ? undefined
