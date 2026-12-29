@@ -72,13 +72,9 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
   );
 }
 
-export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
+function HeaderStatus({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const { scene, phone, versionPage } = view;
-  const header = useRef<HTMLElement>(null);
-  const closeFocusVerdicts =
-    phone && view.onCloseFocus && view.supplementVerdicts;
-  const Title = level === 1 ? "h1" : "h2";
+  const { scene, phone } = view;
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
   const relayBy = scene.verdictRelayBy ?? statusName;
@@ -167,38 +163,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     (scene.status === "working" || scene.status === "waiting") &&
     Boolean(view.returnReason || view.returnTag);
   return (
-    <header ref={header} className={css.header}>
-      <div className={css.titleRow}>
-        {view.onCloseFocus ? (
-          <>
-            <Title>{scene.title}</Title>
-            <IconButton
-              icon={X}
-              label={t("web.tasks.taskPage.closeAction")}
-              size={phone ? "touch" : "md"}
-              onClick={view.onCloseFocus}
-            />
-          </>
-        ) : (
-          <Title>{scene.title}</Title>
-        )}
-        {!phone && <TitleTools view={view} />}
-      </div>
-      {closeFocusVerdicts && <TitleTools view={view} />}
-      {phone && !view.onCloseFocus && (
-        <div className={css.phoneFactsLine}>
-          {isResultPage(view) && (
-            <span className={css.phoneAgent}>
-              <Mark name={scene.agent} />
-              <Name name={scene.agent} harness={scene.harness} />
-            </span>
-          )}
-          <VersionSwitcher view={view} />
-          {isResultPage(view) && !showsReviewDock(view) && (
-            <ChecksSummary view={view} />
-          )}
-        </div>
-      )}
+    <>
       <TaskStatus
         scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
         scene={
@@ -271,27 +236,89 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           {view.returnReason && <q>{view.returnReason}</q>}
         </p>
       )}
-      {versionPage?.error && versionPage.loading === undefined && (
-        <OutcomeLine
-          outcome={{ kind: "failed", message: versionPage.error }}
-          onRetry={() => {
-            header.current
-              ?.querySelector<HTMLElement>(
-                "[data-result-version], [data-task-status]",
-              )
-              ?.focus({ preventScroll: true });
-            versionPage.onRetry();
-          }}
-        />
+    </>
+  );
+}
+
+export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
+  const t = useTranslations();
+  const { scene, phone, versionPage } = view;
+  const header = useRef<HTMLElement>(null);
+  const unavailable = versionPage?.unavailable;
+  const closeFocusVerdicts =
+    phone && view.onCloseFocus && view.supplementVerdicts;
+  const Title = level === 1 ? "h1" : "h2";
+  const retry = () => {
+    header.current
+      ?.querySelector<HTMLElement>("[data-result-version], [data-task-status]")
+      ?.focus({ preventScroll: true });
+    versionPage?.onRetry();
+  };
+  return (
+    <header ref={header} className={css.header}>
+      <div className={css.titleRow}>
+        {view.onCloseFocus ? (
+          <>
+            <Title>{scene.title}</Title>
+            <IconButton
+              icon={X}
+              label={t("web.tasks.taskPage.closeAction")}
+              size={phone ? "touch" : "md"}
+              onClick={view.onCloseFocus}
+            />
+          </>
+        ) : (
+          <Title>{scene.title}</Title>
+        )}
+        {!phone &&
+          (unavailable ? (
+            <VersionSwitcher view={view} />
+          ) : (
+            <TitleTools view={view} />
+          ))}
+      </div>
+      {!unavailable && closeFocusVerdicts && <TitleTools view={view} />}
+      {phone && !view.onCloseFocus && (
+        <div className={css.phoneFactsLine}>
+          {!unavailable && isResultPage(view) && (
+            <span className={css.phoneAgent}>
+              <Mark name={scene.agent} />
+              <Name name={scene.agent} harness={scene.harness} />
+            </span>
+          )}
+          <VersionSwitcher view={view} />
+          {!unavailable && isResultPage(view) && !showsReviewDock(view) && (
+            <ChecksSummary view={view} />
+          )}
+        </div>
       )}
-      {(view.availability === "offline" ||
-        view.availability === "read-only") && (
-        <TaskAvailability
-          offline={view.availability === "offline"}
-          retry={view.onRetry}
-        />
+      {!unavailable && <HeaderStatus view={view} />}
+      {versionPage?.error &&
+        versionPage.loading === undefined &&
+        (!view.detailsOpen || unavailable) && (
+          <>
+            <OutcomeLine
+              outcome={{ kind: "failed", message: versionPage.error }}
+              onRetry={unavailable && phone ? undefined : retry}
+            />
+            {unavailable && phone && (
+              <Button variant="primary" size="touch" onClick={retry}>
+                {t("web.tasks.retry")}
+              </Button>
+            )}
+          </>
+        )}
+      {!unavailable &&
+        (view.availability === "offline" ||
+          view.availability === "read-only") && (
+          <TaskAvailability
+            offline={view.availability === "offline"}
+            retry={view.onRetry}
+          />
+        )}
+      {!unavailable && level === 1 && view.availability !== "offline" && (
+        <FrameOfflineNotice />
       )}
-      {level === 1 && view.availability !== "offline" && <FrameOfflineNotice />}
     </header>
   );
 }

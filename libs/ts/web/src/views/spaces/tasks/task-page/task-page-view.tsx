@@ -77,7 +77,6 @@ import {
   useTaskRequestDrafts,
   type TaskPageViewProps,
 } from "./use-task";
-import { VersionSwitcher } from "./version-switcher";
 import { failureReporter } from "./views";
 import css from "./page.module.css";
 
@@ -365,7 +364,6 @@ function TaskPage({
   }
   const versionPage = view.versionPage;
   if (versionPage?.unavailable && versionPage.error) {
-    const Title = view.layout === "page" ? "h1" : "h2";
     return (
       <article
         ref={page}
@@ -375,21 +373,7 @@ function TaskPage({
         data-page-column={view.layout === "page" ? "wide" : undefined}
       >
         <PhoneHeaderRow view={view} />
-        <header className={css.header}>
-          <div className={css.titleRow}>
-            <Title>{scene.title}</Title>
-            {!phone && <VersionSwitcher view={view} />}
-          </div>
-          {phone && (
-            <div className={css.phoneFactsLine}>
-              <VersionSwitcher view={view} />
-            </div>
-          )}
-          <OutcomeLine
-            outcome={{ kind: "failed", message: versionPage.error }}
-            onRetry={versionPage.onRetry}
-          />
-        </header>
+        <Header view={view} level={view.layout === "page" ? 1 : 2} />
       </article>
     );
   }
