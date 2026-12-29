@@ -212,6 +212,7 @@ export function useAgentDisconnect({
     async (target: {
       id: string;
       name: string;
+      isSponsor?: boolean;
       /** Removes the agent from this space alone. */
       space?: { id: string; name: string };
       sponsor?: string;
@@ -295,6 +296,8 @@ export function useAgentDisconnect({
             namespace: namespaceName,
             agentId: target.id,
             name: target.name,
+            showRelayedLink: target.isSponsor === true,
+            relayedAgentId: target.isSponsor === true ? target.id : undefined,
             stopPrompt,
             work,
           },
@@ -430,6 +433,7 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
+          showRelayedLink: true,
           stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
             room: namespaceName,
           }),
@@ -586,6 +590,9 @@ export function useAgentDisconnect({
             kind: shared ? "shared" : "sign-in",
             namespaceId,
             namespace: namespaceName,
+            showRelayedLink: true,
+            relayedAgentId:
+              !shared && agents.length === 1 ? agents[0]?.id : undefined,
             signInId: target.signIn.id,
             tool: toolName,
             agents,
