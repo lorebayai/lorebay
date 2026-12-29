@@ -140,6 +140,9 @@ fn approved(decided: DecidedRequest) -> ApproveRequestOutcome {
 pub struct DecidedRequest {
     pub request: PersonRequest,
     pub removed: Vec<String>,
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub erasure_entry_id: Option<Uuid>,
 }
 
 /// What a hold waits to do at its deadline.
@@ -550,6 +553,7 @@ async fn approve_join_request(
     Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
         request,
         removed: Vec::new(),
+        erasure_entry_id: None,
     })))
 }
 
@@ -581,6 +585,7 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
             request,
             removed: Vec::new(),
+            erasure_entry_id: None,
         })));
     }
     Err(PersonRequestError::AlreadyDecided(
@@ -658,6 +663,7 @@ async fn decline_join_request(
     Ok(DecidedRequest {
         request,
         removed: Vec::new(),
+        erasure_entry_id: None,
     })
 }
 
@@ -2117,7 +2123,11 @@ async fn decided_response(
         write.pick_now().await?,
     ))
     .await?;
-    Ok(DecidedRequest { request, removed })
+    Ok(DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: write.erasure_entry_id(),
+    })
 }
 
 /// Refuses what `decide()` never takes, before a settle could write anything for it.

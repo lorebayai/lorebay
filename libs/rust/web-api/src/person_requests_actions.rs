@@ -452,7 +452,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -490,7 +490,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed; session.fresh_sign_in_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -759,7 +759,7 @@ impl Action {
         caller: &Caller,
         space: Option<&str>,
         request: &str,
-    ) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+    ) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
         let decided = match (self, space) {
             (Self::NotMe(input), Some(space)) => lorebay_core::not_me_request(
                 write,
@@ -808,9 +808,17 @@ impl Action {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
-        let DecidedRequest { request, removed } = decided;
-        Ok((request, (None, None), removed))
+        Ok(decided_action(decided))
     }
+}
+
+fn decided_action(decided: DecidedRequest) -> (ActionResult, Option<Uuid>) {
+    let DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id,
+    } = decided;
+    ((request, (None, None), removed), erasure_entry_id)
 }
 
 fn decided_exit(
@@ -825,11 +833,14 @@ fn decided_exit(
 
 fn asked(
     result: Result<AskedRequest, PersonRequestError>,
-) -> Result<(PersonRequest, AskWords, Vec<String>), ApproveExit> {
+) -> Result<(ActionResult, Option<Uuid>), ApproveExit> {
     let asked = result
         .map_err(ApiProblem::from)
         .map_err(ApproveExit::Problem)?;
-    Ok((asked.request, (asked.say, asked.address), asked.removed))
+    Ok((
+        (asked.request, (asked.say, asked.address), asked.removed),
+        None,
+    ))
 }
 
 async fn approve_outcome(
@@ -883,8 +894,8 @@ pub async fn ask_for_change(
 /// An ask's sentence and the request's web address.
 type AskWords = (Option<String>, Option<String>);
 
-type ActionWriteResult =
-    Result<lorebay_core::Written<(PersonRequest, AskWords, Vec<String>)>, ApproveExit>;
+type ActionResult = (PersonRequest, AskWords, Vec<String>);
+type ActionWriteResult = Result<lorebay_core::Written<ActionResult>, ApproveExit>;
 
 async fn perform<S: WebApiState>(
     state: &S,
@@ -966,7 +977,7 @@ async fn perform_prepared(
         prepare_control_approval(state, caller, target, keyed.as_ref(), input).await?;
     }
     let written = write_once(state, call, async |write| {
-        let result = action
+        let (result, erasure_entry_id) = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
         // An approval that only withdrew its request commits, and answers a conflict.
@@ -978,7 +989,7 @@ async fn perform_prepared(
         let outcome = RecordedOutcome {
             status: answered.as_u16(),
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
+            erasure_entry_id,
         };
         Ok::<_, ApproveExit>((result, outcome))
     })

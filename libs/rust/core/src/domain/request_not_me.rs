@@ -1618,7 +1618,11 @@ pub(super) async fn not_me_result(
         super::key::ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    Ok(super::DecidedRequest { request, removed })
+    Ok(super::DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: None,
+    })
 }
 
 pub(super) async fn locked_relay(

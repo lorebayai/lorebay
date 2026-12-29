@@ -291,7 +291,10 @@ async fn read_request(server: &Server, person: &Value, raised: &Value) -> Value 
 async fn agent_changes_refuse_confirm_sent_by_agent() {
     let (server, _, asker, target) = setup().await;
     let id = named_agent_id(&server, &target).await;
+    let people = list_page(&server, &asker, &namespace_path("/people"), &[]).await;
+    let person = people["items"][0]["id"].as_str().unwrap();
     for (method, path) in [
+        (Method::DELETE, namespace_path(&format!("/people/{person}"))),
         (
             Method::POST,
             namespace_path(&format!("/agents/{id}/disconnect")),

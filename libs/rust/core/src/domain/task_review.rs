@@ -84,6 +84,14 @@ impl TryFrom<&str> for TaskReviewState {
     }
 }
 
+/// Whether a result's reviewer sent it back instead of accepting it.
+pub(super) fn is_sent_back(review_state: &str) -> bool {
+    matches!(
+        TaskReviewState::try_from(review_state),
+        Ok(TaskReviewState::ChangesRequested | TaskReviewState::Declined)
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReviewerRef {
     Id(String),
