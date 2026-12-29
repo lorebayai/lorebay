@@ -151,9 +151,10 @@ export const ReportAndWithdraw: Story = {
       name: "Withdraw",
     });
     await expect(withdraw).toHaveAttribute("aria-pressed", "true");
-    await expect(
-      canvas.getByRole("link", { name: /^Open\b/ }),
-    ).toHaveAttribute("href", recorded.href);
+    await expect(canvas.getByRole("link", { name: /^Open\b/ })).toHaveAttribute(
+      "href",
+      recorded.href,
+    );
     await userEvent.click(withdraw);
     await expect(
       await canvas.findByRole("button", { name: "Can’t open" }),
@@ -184,9 +185,10 @@ export const LinkReportReadOnly: Story = {
   ...story("read-only"),
   name: "Link reporting in a read-only space",
   play: async ({ canvas }) => {
-    await expect(
-      canvas.getByRole("link", { name: /^Open\b/ }),
-    ).toHaveAttribute("href", recorded.href);
+    await expect(canvas.getByRole("link", { name: /^Open\b/ })).toHaveAttribute(
+      "href",
+      recorded.href,
+    );
     await expect(
       canvas.queryByRole("button", { name: "Can’t open" }),
     ).not.toBeInTheDocument();

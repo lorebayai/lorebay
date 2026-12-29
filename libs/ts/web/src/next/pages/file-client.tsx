@@ -520,11 +520,11 @@ function FileDetailView({
       : undefined;
   const canReview = Boolean(
     review?.state === "done" &&
-      review.waiting &&
-      review.waitsOnId === reader &&
-      !offline &&
-      canActInSpace(space) &&
-      taskHref,
+    review.waiting &&
+    review.waitsOnId === reader &&
+    !offline &&
+    canActInSpace(space) &&
+    taskHref,
   );
   const showImagePreview =
     !file.link && file.kind === "image" && previewsAsImage(file.name);

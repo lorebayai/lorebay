@@ -179,7 +179,12 @@ function MountedFileAddress({ routes }: { routes: readonly RouteId[] }) {
 }
 
 async function openDisclosure(
-  scope: ReturnType<typeof within>,
+  scope: {
+    queryByRole: (
+      role: string,
+      options?: { name?: RegExp; expanded?: boolean },
+    ) => HTMLElement | null;
+  },
   name: RegExp,
   userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
 ) {

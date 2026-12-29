@@ -47,7 +47,6 @@ import {
   Dock,
   Dot,
   Face,
-  Header,
   Modal,
   Row,
   RowGroup,
@@ -870,8 +869,20 @@ function FileRecordView({
       ? versions.find(({ number }) => number === address.compare?.[1])
       : undefined;
   const comparing = !!first && !!last && first.number !== last.number;
-  const [versionsOpen, setVersionsOpen] = useState(Boolean(comparing));
+  const [versionsOpen, setVersionsOpen] = useState(comparing);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [scrollSection, setScrollSection] = useState<{
+    section: "versions" | "details";
+    count: number;
+  }>();
+  useEffect(() => {
+    if (!scrollSection) return;
+    const node =
+      scrollSection.section === "versions"
+        ? versionsRef.current
+        : detailsRef.current;
+    node?.scrollIntoView({ block: "nearest" });
+  }, [scrollSection]);
   useLayoutEffect(() => {
     const element = rootRef.current;
     if (!element || phone || panel) {
@@ -980,14 +991,14 @@ function FileRecordView({
   }, [admitRepeatOffer, operationKey, repeatOfferId]);
   const reviewing = Boolean(
     !inactive &&
-      permissions.review &&
-      reviewAddress &&
-      (copy?.verdict === "to review" ||
-        copy?.verdict === "delivered" ||
-        file?.versions.some(
-          (version) =>
-            version.verdict === "to review" || version.verdict === "delivered",
-        )),
+    permissions.review &&
+    reviewAddress &&
+    (copy?.verdict === "to review" ||
+      copy?.verdict === "delivered" ||
+      file?.versions.some(
+        (version) =>
+          version.verdict === "to review" || version.verdict === "delivered",
+      )),
   );
   const size = phone ? "touch" : "lg";
 
@@ -1420,25 +1431,23 @@ function FileRecordView({
       </Button>
     );
   }
-  const hasWaitingVersion = Boolean(
-    file.versions.some(
-      (version) =>
-        !version.deleted &&
-        !version.tombstone &&
-        version.verdict === "to review",
-    ),
+  const hasWaitingVersion = file.versions.some(
+    (version) =>
+      !version.deleted && !version.tombstone && version.verdict === "to review",
   );
   function openSection(section: "versions" | "details") {
     if (section === "versions") {
       setVersionsOpen(true);
-      requestAnimationFrame(() => {
-        versionsRef.current?.scrollIntoView({ block: "nearest" });
-      });
+      setScrollSection((prev) => ({
+        section: "versions",
+        count: (prev?.count ?? 0) + 1,
+      }));
     } else if (!wide) {
       setDetailsOpen(true);
-      requestAnimationFrame(() => {
-        detailsRef.current?.scrollIntoView({ block: "nearest" });
-      });
+      setScrollSection((prev) => ({
+        section: "details",
+        count: (prev?.count ?? 0) + 1,
+      }));
     }
   }
   const versionsList = showVersions && (
@@ -1862,8 +1871,7 @@ function FileRecordView({
   else if (comparing) {
     isNoPreview = true;
     preview = noPreviewLine(t("web.files.fileView.noComparisonDescription"));
-  } else if (source)
-    preview = textPreview(sourceText(copy));
+  } else if (source) preview = textPreview(sourceText(copy));
   else if (copy.picture)
     preview = (
       <Picture picture={copy.picture} label={pictureLabel(copy.picture)} />
@@ -2123,7 +2131,8 @@ function FileRecordView({
             origin={fileMenu}
             onTargetChange={
               pin.onTargetChange
-                ? (...change) => withPinOrigin(() => pin.onTargetChange?.(...change))
+                ? (...change) =>
+                    withPinOrigin(() => pin.onTargetChange?.(...change))
                 : undefined
             }
           />
@@ -2139,7 +2148,7 @@ function FileRecordView({
       </MenuContent>
     </Menu>
   );
-  const commentsCount = commentRecord ? commentCount(commentRecord) : 0;
+  const commentsCount = commentRecord ? (commentCount(commentRecord) ?? 0) : 0;
   const backLabel = comparing
     ? t("web.files.fileView.backToFile")
     : (origin?.label ??
@@ -2277,245 +2286,245 @@ function FileRecordView({
       aria-labelledby={fileId}
     >
       <div className={css.inner}>
-      {blockedReason &&
-        !offline &&
-        (readOnlyNotice ?? (
-          <CapabilityLine cause="read-only">{blockedReason}</CapabilityLine>
-        ))}
-      {paneHeader ? (
-        <div className={css.barRow}>
-          <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
-          {scanNotice}
-          <div className={css.barActions}>{more}</div>
-        </div>
-      ) : (
-        <>
-          {phoneHeader}
-          {desktopBar}
-        </>
-      )}
-      {!paneHeader && spaceBanner}
-      {offline ? (
-        <OfflineNotice onRetry={onRetry} />
-      ) : (
-        !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
-      )}
-      {receipt && (
-        <Notice tone="success" role="status">
-          {receipt}
-        </Notice>
-      )}
-      <VisuallyHidden role="status">
-        {announcement
-          ? t("web.files.fileView.downloading", {
-              filename: `\u2068${announcement}\u2069`,
-            })
-          : ""}
-      </VisuallyHidden>
-      {copyTarget === copyState.target && (
-        <>
-          <VisuallyHidden role="status">
-            {copyState.copied ? t("web.files.fileView.linkCopied") : ""}
-          </VisuallyHidden>
-          {copyState.fallback && (
-            <ManualCopy
-              key={copyState.generation}
-              className={css.manualCopy}
-              value={copyState.fallback}
-              label={t("web.files.fileView.manualCopyLabel")}
-            />
-          )}
-        </>
-      )}
-      {scanNotice && !paneHeader && scanNotice}
-      {!comparing && opening && newest && newest.number > copy.number && (
-        <div className={css.versionLine}>
-          <p role="status">
-            {t("web.files.fileView.newerVersion", { version: newest.number })}
-          </p>
-          <div className={css.versionAction}>
-            <Link
-              render={<button type="button" />}
+        {blockedReason &&
+          !offline &&
+          (readOnlyNotice ?? (
+            <CapabilityLine cause="read-only">{blockedReason}</CapabilityLine>
+          ))}
+        {paneHeader ? (
+          <div className={css.barRow}>
+            <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
+            {scanNotice}
+            <div className={css.barActions}>{more}</div>
+          </div>
+        ) : (
+          <>
+            {phoneHeader}
+            {desktopBar}
+          </>
+        )}
+        {!paneHeader && spaceBanner}
+        {offline ? (
+          <OfflineNotice onRetry={onRetry} />
+        ) : (
+          !paneHeader && !(panel && !phone) && <FrameOfflineNotice />
+        )}
+        {receipt && (
+          <Notice tone="success" role="status">
+            {receipt}
+          </Notice>
+        )}
+        <VisuallyHidden role="status">
+          {announcement
+            ? t("web.files.fileView.downloading", {
+                filename: `\u2068${announcement}\u2069`,
+              })
+            : ""}
+        </VisuallyHidden>
+        {copyTarget === copyState.target && (
+          <>
+            <VisuallyHidden role="status">
+              {copyState.copied ? t("web.files.fileView.linkCopied") : ""}
+            </VisuallyHidden>
+            {copyState.fallback && (
+              <ManualCopy
+                key={copyState.generation}
+                className={css.manualCopy}
+                value={copyState.fallback}
+                label={t("web.files.fileView.manualCopyLabel")}
+              />
+            )}
+          </>
+        )}
+        {scanNotice && !paneHeader && scanNotice}
+        {!comparing && opening && newest && newest.number > copy.number && (
+          <div className={css.versionLine}>
+            <p role="status">
+              {t("web.files.fileView.newerVersion", { version: newest.number })}
+            </p>
+            <div className={css.versionAction}>
+              <Link
+                render={<button type="button" />}
+                onClick={() => {
+                  change({ record: file.id, version: newest.number });
+                }}
+              >
+                {t("web.files.fileView.openVersion", {
+                  version: newest.number,
+                })}
+              </Link>
+            </div>
+          </div>
+        )}
+        {comparison && address.compare && comparing && (
+          <FileComparisonControls
+            versions={versions}
+            pair={address.compare}
+            markdown={renderedComparison}
+            source={source}
+            phone={phone}
+            onPair={(compare) => {
+              change({ record: file.id, compare });
+            }}
+            onSource={() => {
+              setSource((shown) => !shown);
+            }}
+          />
+        )}
+        {comparing && comparingImages && (
+          <div className={css.compareTools}>
+            <Button
+              size={size}
+              aria-pressed={!sideBySide}
               onClick={() => {
-                change({ record: file.id, version: newest.number });
+                setSideBySide(false);
+                setFlipped((value) => !value);
               }}
             >
-              {t("web.files.fileView.openVersion", {
-                version: newest.number,
-              })}
-            </Link>
+              {t("web.files.fileView.flip")}
+            </Button>
+            <Button
+              size={size}
+              aria-pressed={sideBySide}
+              onClick={() => {
+                setSideBySide(!sideBySide);
+              }}
+            >
+              {t("web.files.fileView.sideBySide")}
+            </Button>
+            <span className={css.pictureLegend} aria-live="polite">
+              {sideBySide
+                ? t("web.files.fileView.bothVersions")
+                : t("web.files.fileView.showingVersion", {
+                    version: flipped ? first.number : last.number,
+                  })}
+            </span>
           </div>
-        </div>
-      )}
-      {comparison && address.compare && comparing && (
-        <FileComparisonControls
-          versions={versions}
-          pair={address.compare}
-          markdown={renderedComparison}
-          source={source}
-          phone={phone}
-          onPair={(compare) => {
-            change({ record: file.id, compare });
-          }}
-          onSource={() => {
-            setSource((shown) => !shown);
-          }}
-        />
-      )}
-      {comparing && comparingImages && (
-        <div className={css.compareTools}>
-          <Button
-            size={size}
-            aria-pressed={!sideBySide}
-            onClick={() => {
-              setSideBySide(false);
-              setFlipped((value) => !value);
-            }}
-          >
-            {t("web.files.fileView.flip")}
-          </Button>
-          <Button
-            size={size}
-            aria-pressed={sideBySide}
-            onClick={() => {
-              setSideBySide(!sideBySide);
-            }}
-          >
-            {t("web.files.fileView.sideBySide")}
-          </Button>
-          <span className={css.pictureLegend} aria-live="polite">
-            {sideBySide
-              ? t("web.files.fileView.bothVersions")
-              : t("web.files.fileView.showingVersion", {
-                  version: flipped ? first.number : last.number,
-                })}
-          </span>
-        </div>
-      )}
-      <div className={css.layout}>
-        <div className={css.previewColumn}>
-          {opening &&
-            !comparing &&
-            file.text !== undefined &&
-            (Boolean(file.hiddenRuns) || file.textCut) && (
-              <Notice>
-                {file.hiddenRuns
-                  ? `${t("web.files.fileView.hiddenRunsLeftOut", {
-                      count: file.hiddenRuns,
-                    })} `
-                  : ""}
-                {file.textCut}
-              </Notice>
-            )}
-          <section
-            className={isNoPreview ? undefined : css.tray}
-            aria-label={t("web.files.fileView.filePreviewLabel")}
-          >
-            {preview}
-          </section>
-          {opening && description && (
-            <div className={css.description}>
-              <div className={css.descriptionByline}>
-                {file.correctedDescription ? (
-                  <>
-                    <Face name={file.correctedDescription.by} size="sm" />
-                    {original.agent || original.harness ? (
-                      t.rich("web.files.fileView.correctedBylineAgent", {
-                        name: file.correctedDescription.by,
-                        original: original.name,
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                        by: (chunks) => <span>{chunks}</span>,
-                        who: (chunks) => (
-                          <AgentName
-                            name={original.name}
-                            harness={original.harness}
-                          >
-                            {chunks}
-                          </AgentName>
-                        ),
-                        agent: (chunks) => (
-                          <Agent
-                            {...original}
-                            small
-                            label
-                            labelContent={chunks}
-                          />
-                        ),
-                      })
-                    ) : (
-                      <span>
-                        {t.rich("web.files.fileView.correctedBylinePerson", {
+        )}
+        <div className={css.layout}>
+          <div className={css.previewColumn}>
+            {opening &&
+              !comparing &&
+              file.text !== undefined &&
+              (Boolean(file.hiddenRuns) || file.textCut) && (
+                <Notice>
+                  {file.hiddenRuns
+                    ? `${t("web.files.fileView.hiddenRunsLeftOut", {
+                        count: file.hiddenRuns,
+                      })} `
+                    : ""}
+                  {file.textCut}
+                </Notice>
+              )}
+            <section
+              className={isNoPreview ? undefined : css.tray}
+              aria-label={t("web.files.fileView.filePreviewLabel")}
+            >
+              {preview}
+            </section>
+            {opening && description && (
+              <div className={css.description}>
+                <div className={css.descriptionByline}>
+                  {file.correctedDescription ? (
+                    <>
+                      <Face name={file.correctedDescription.by} size="sm" />
+                      {original.agent || original.harness ? (
+                        t.rich("web.files.fileView.correctedBylineAgent", {
                           name: file.correctedDescription.by,
-                          original: personLabel(t, original),
+                          original: original.name,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                          by: (chunks) => <span>{chunks}</span>,
+                          who: (chunks) => (
+                            <AgentName
+                              name={original.name}
+                              harness={original.harness}
+                            >
+                              {chunks}
+                            </AgentName>
+                          ),
+                          agent: (chunks) => (
+                            <Agent
+                              {...original}
+                              small
+                              label
+                              labelContent={chunks}
+                            />
+                          ),
+                        })
+                      ) : (
+                        <span>
+                          {t.rich("web.files.fileView.correctedBylinePerson", {
+                            name: file.correctedDescription.by,
+                            original: personLabel(t, original),
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
+                        </span>
+                      )}
+                    </>
+                  ) : copy.author.agent || copy.author.harness ? (
+                    t.rich("web.files.fileView.descriptionByAgent", {
+                      name: copy.author.name,
+                      who: (chunks) => (
+                        <AgentName
+                          name={copy.author.name}
+                          bareName={copy.author.bareName}
+                          harness={copy.author.harness}
+                        >
+                          {chunks}
+                        </AgentName>
+                      ),
+                      agent: (chunks) => (
+                        <Agent
+                          {...copy.author}
+                          small
+                          label
+                          labelContent={chunks}
+                        />
+                      ),
+                    })
+                  ) : (
+                    <>
+                      <Face size="sm" name={copy.author.name} />
+                      <span>
+                        {t.rich("web.files.fileView.descriptionBy", {
+                          name: personLabel(t, copy.author),
                           v: (chunks) => <bdi>{chunks}</bdi>,
                         })}
                       </span>
-                    )}
-                  </>
-                ) : copy.author.agent || copy.author.harness ? (
-                  t.rich("web.files.fileView.descriptionByAgent", {
-                    name: copy.author.name,
-                    who: (chunks) => (
-                      <AgentName
-                        name={copy.author.name}
-                        bareName={copy.author.bareName}
-                        harness={copy.author.harness}
-                      >
-                        {chunks}
-                      </AgentName>
-                    ),
-                    agent: (chunks) => (
-                      <Agent
-                        {...copy.author}
-                        small
-                        label
-                        labelContent={chunks}
-                      />
-                    ),
-                  })
-                ) : (
-                  <>
-                    <Face size="sm" name={copy.author.name} />
-                    <span>
-                      {t.rich("web.files.fileView.descriptionBy", {
-                        name: personLabel(t, copy.author),
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                    </span>
-                  </>
-                )}
+                    </>
+                  )}
+                </div>
+                <p>{description}</p>
               </div>
-              <p>{description}</p>
-            </div>
-          )}
-          {copy.verdict === "returned" && file.earlierNote && (
-            <Notice>{file.earlierNote}</Notice>
-          )}
-          {!wide && (
-            <div className={css.folds}>
+            )}
+            {copy.verdict === "returned" && file.earlierNote && (
+              <Notice>{file.earlierNote}</Notice>
+            )}
+            {!wide && (
+              <div className={css.folds}>
+                {versionsList}
+                <div ref={detailsRef}>
+                  <FoldRow
+                    open={detailsOpen}
+                    onOpenChange={setDetailsOpen}
+                    label={t("web.files.fileView.detailsLabel")}
+                  >
+                    {detailsBody}
+                  </FoldRow>
+                </div>
+              </div>
+            )}
+          </div>
+          {wide && (
+            <aside
+              className={css.rail}
+              aria-label={t("web.files.fileView.fileDetailsLabel")}
+            >
+              {detailsBody}
               {versionsList}
-              <div ref={detailsRef}>
-                <FoldRow
-                  open={detailsOpen}
-                  onOpenChange={setDetailsOpen}
-                  label={t("web.files.fileView.detailsLabel")}
-                >
-                  {detailsBody}
-                </FoldRow>
-              </div>
-            </div>
+            </aside>
           )}
         </div>
-        {wide && (
-          <aside
-            className={css.rail}
-            aria-label={t("web.files.fileView.fileDetailsLabel")}
-          >
-            {detailsBody}
-            {versionsList}
-          </aside>
-        )}
-      </div>
       </div>
       {phone && primary && <Dock>{primary}</Dock>}
       <OverlayPresence

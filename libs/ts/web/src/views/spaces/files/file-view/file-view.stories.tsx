@@ -151,7 +151,12 @@ export const CompareDeleted: Story = {
   name: "Comparison with a deleted version",
 };
 async function openVersions(
-  scope: ReturnType<typeof within>,
+  scope: {
+    queryByRole: (
+      role: string,
+      options?: { name?: RegExp; expanded?: boolean },
+    ) => HTMLElement | null;
+  },
   userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
 ) {
   const trigger = scope.queryByRole("button", {
