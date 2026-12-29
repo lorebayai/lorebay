@@ -16,6 +16,7 @@
     "closeProvenance": "Close details",
     "reviewDate": "Review date",
     "noReviewDate": "No review date",
+    "agentReadsLabel": "Agent reads",
     "forSponsor": "for <actor></actor>"
   },
   "column": {

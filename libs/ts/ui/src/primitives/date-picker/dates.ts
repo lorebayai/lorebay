@@ -149,7 +149,7 @@ function relativeDate(text: string, today: ISODate) {
 export function parseDateText(
   input: string,
   today: ISODate,
-  mode: "deadline" | "range",
+  mode: "deadline" | "range" | "review",
 ): ParsedDate {
   const text = input
     .normalize("NFD")
@@ -159,7 +159,7 @@ export function parseDateText(
     .trim();
   if (!text) return { status: "empty" };
 
-  if (mode === "deadline") {
+  if (mode === "deadline" || mode === "review") {
     const relative = relativeDate(text, today);
     if (relative) return { status: "valid", date: relative };
   }

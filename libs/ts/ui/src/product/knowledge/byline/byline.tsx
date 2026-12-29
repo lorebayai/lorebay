@@ -79,6 +79,7 @@ export interface BylineProps {
   putBack?: string;
   provenance: readonly ProvenanceRow[];
   reviewDate?: BylineReviewDate;
+  detailsNote?: string;
   proposer?: {
     actor: string;
     bareName?: string;
@@ -167,6 +168,46 @@ function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
     .join(" · ");
 }
 
+function readSummaryLabel(
+  t: Translate,
+  formats: ReturnType<typeof useFormats>,
+  activity: NonNullable<BylineProps["activity"]>,
+) {
+  const count =
+    activity.totalReads ??
+    activity.counts?.reduce((total, value) => total + value, 0) ??
+    0;
+  const tasks = activity.readsInTasks;
+  const days = activity.days;
+  const formattedCount = formats.number(count);
+  if (tasks === undefined) {
+    return days !== undefined
+      ? t("ui.knowledge.byline.readsSummaryDays", {
+          number: count,
+          count: formattedCount,
+          days,
+        })
+      : t("ui.knowledge.byline.readsSummary", {
+          number: count,
+          count: formattedCount,
+        });
+  }
+  return days !== undefined
+    ? t("ui.knowledge.byline.readsInTasksSummaryDays", {
+        number: count,
+        count: formattedCount,
+        taskNumber: tasks,
+        taskCount: formats.number(tasks),
+        days,
+      })
+    : t("ui.knowledge.byline.readsInTasksSummary", {
+        number: count,
+        count: formattedCount,
+        taskNumber: tasks,
+        taskCount: formats.number(tasks),
+      });
+}
+
 function ReadCount({
   activity,
   phone,
@@ -180,35 +221,8 @@ function ReadCount({
     activity.totalReads ??
     activity.counts?.reduce((total, value) => total + value, 0) ??
     0;
-  const tasks = activity.readsInTasks;
-  const days = activity.days;
   const formattedCount = formats.number(count);
-  const label =
-    tasks === undefined
-      ? days !== undefined
-        ? t("ui.knowledge.byline.readsSummaryDays", {
-            number: count,
-            count: formattedCount,
-            days,
-          })
-        : t("ui.knowledge.byline.readsSummary", {
-            number: count,
-            count: formattedCount,
-          })
-      : days !== undefined
-        ? t("ui.knowledge.byline.readsInTasksSummaryDays", {
-            number: count,
-            count: formattedCount,
-            taskNumber: tasks,
-            taskCount: formats.number(tasks),
-            days,
-          })
-        : t("ui.knowledge.byline.readsInTasksSummary", {
-            number: count,
-            count: formattedCount,
-            taskNumber: tasks,
-            taskCount: formats.number(tasks),
-          });
+  const label = readSummaryLabel(t, formats, activity);
   const hasBars = Boolean(activity.counts && activity.counts.length > 0);
   const body = (
     <>
@@ -239,15 +253,11 @@ function ReadCount({
     <Tooltip>
       <TooltipTrigger
         render={
-          activity.onOpen ? (
-            <button
-              type="button"
-              className={styles.usage}
-              onClick={activity.onOpen}
-            />
-          ) : (
-            <span className={styles.usage} tabIndex={0} />
-          )
+          <button
+            type="button"
+            className={styles.usage}
+            onClick={activity.onOpen}
+          />
         }
       >
         {body}
@@ -263,6 +273,7 @@ export function Byline({
   putBack,
   provenance,
   reviewDate,
+  detailsNote,
   proposer,
   activity,
   phone,
@@ -270,6 +281,7 @@ export function Byline({
   defaultProvenanceOpen,
 }: BylineProps) {
   const t = useTranslations();
+  const formats = useFormats();
   if (author)
     return (
       <div className={styles.inline}>
@@ -330,11 +342,18 @@ export function Byline({
       </span>
     </>
   );
-  const reads = activity && !proposer && (
+  const inlineReads = activity?.onOpen && !proposer && (
     <ReadCount activity={activity} phone={phone} />
   );
-
-  const hasDetails = provenance.length > 0 || Boolean(reviewDate);
+  const detailReads =
+    activity && !activity.onOpen && !proposer
+      ? readSummaryLabel(t, formats, activity)
+      : undefined;
+  const hasDetails =
+    provenance.length > 0 ||
+    Boolean(reviewDate) ||
+    Boolean(detailsNote) ||
+    Boolean(detailReads);
   return (
     <div className={styles.byline} data-phone={phone || undefined}>
       {identity &&
@@ -393,6 +412,19 @@ export function Byline({
                     )}
                   </li>
                 )}
+                {detailReads && (
+                  <li className={styles.detailRow}>
+                    <span className={styles.detailValue}>
+                      <strong>{t("ui.knowledge.byline.agentReadsLabel")}</strong>
+                      <small>{detailReads}</small>
+                    </span>
+                  </li>
+                )}
+                {detailsNote && (
+                  <li className={styles.detailRow}>
+                    <small>{detailsNote}</small>
+                  </li>
+                )}
                 {provenance.map((row) => {
                   const sponsor = row.forWhom;
                   return (
@@ -437,11 +469,11 @@ export function Byline({
         ))}
       {actions ? (
         <div className={styles.tools}>
-          {reads}
+          {inlineReads}
           <span className={styles.action}>{actions}</span>
         </div>
       ) : (
-        reads
+        inlineReads
       )}
     </div>
   );

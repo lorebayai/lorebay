@@ -200,6 +200,8 @@ export interface ReadingProps {
   rule?: boolean;
   spaceName?: string;
   changeWaiting?: boolean;
+  /** Overrides the default waiting text when a count is included. */
+  changeWaitingText?: string;
   /** Follows the waiting line, for a reader who can reach the change. */
   changeLink?: { label: string; href: string };
   flags?: ReadingFlagSummary;
@@ -276,6 +278,7 @@ export function Reading({
   rule,
   spaceName,
   changeWaiting,
+  changeWaitingText,
   changeLink,
   flags,
   relayedMarkNotice,
@@ -350,7 +353,7 @@ export function Reading({
       )}
       {changeWaiting && (
         <p className={styles.note}>
-          {t("ui.knowledge.reading.changeWaiting")}
+          {changeWaitingText ?? t("ui.knowledge.reading.changeWaiting")}
           {changeLink && (
             <>
               {" "}

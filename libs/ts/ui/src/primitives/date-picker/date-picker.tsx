@@ -54,6 +54,7 @@ export type DatePickerProps = Pick<
   onValueChange?: (date: ISODate | null) => void;
   /** Today's calendar day. Defaults to the browser's local day. */
   today?: ISODate;
+  mode?: "deadline" | "review";
   renderTrigger?: ComponentProps<typeof DatePickerTrigger>["render"];
   triggerChildren?: (value: ISODate | null, today: ISODate) => ReactNode;
   triggerLabel?: (value: ISODate | null, today: ISODate) => string;
@@ -81,6 +82,7 @@ export function DatePicker({
   defaultValue = null,
   onValueChange,
   today = todayDate(),
+  mode = "deadline",
   renderTrigger,
   triggerChildren,
   triggerLabel,
@@ -96,8 +98,9 @@ export function DatePicker({
   const [draft, setDraft] = useState(applied);
   const [previousApplied, setPreviousApplied] = useState(applied);
   const [sheetMounted, setSheetMounted] = useState(false);
+  const allowPast = mode === "review";
   const [month, setMonth] = useState(
-    monthOf(applied && applied >= today ? applied : today),
+    monthOf(applied && (allowPast || applied >= today) ? applied : today),
   );
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<"" | "past" | "invalid">("");
@@ -124,7 +127,7 @@ export function DatePicker({
   const trackSheet = useCallback((element: HTMLDivElement | null) => {
     setSheetMounted(element !== null);
   }, []);
-  const parsed = text === null ? null : parseDateText(text, today, "deadline");
+  const parsed = text === null ? null : parseDateText(text, today, mode);
   const preview =
     parsed?.status === "valid" && parsed.date !== selection
       ? parsed.date
@@ -135,7 +138,9 @@ export function DatePicker({
   if (applied !== previousApplied) {
     setPreviousApplied(applied);
     if (open && !sheet && parsed?.status !== "valid") {
-      setMonth(monthOf(applied && applied >= today ? applied : today));
+      setMonth(
+        monthOf(applied && (allowPast || applied >= today) ? applied : today),
+      );
     }
   }
 
@@ -153,7 +158,9 @@ export function DatePicker({
   function changeOpen(next: boolean, details: OpenChangeDetails) {
     if (next) {
       setDraft(applied);
-      setMonth(monthOf(applied && applied >= today ? applied : today));
+      setMonth(
+        monthOf(applied && (allowPast || applied >= today) ? applied : today),
+      );
       setText(null);
       setError("");
     }
@@ -209,8 +216,8 @@ export function DatePicker({
       className={className}
       value={selection}
       today={today}
-      min={startOfMonth(today)}
-      unavailable={{ before: today }}
+      min={allowPast ? undefined : startOfMonth(today)}
+      unavailable={allowPast ? undefined : { before: today }}
       month={month}
       onMonthChange={setMonth}
       onValueChange={(next, details) => {
@@ -264,9 +271,11 @@ export function DatePicker({
                 apply(applied, event.nativeEvent);
             }}
             onKeyDownCapture={(event) => {
-              stopAtCalendarBoundary(event, firstWeekday, {
-                min: startOfMonth(today),
-              });
+              if (!allowPast) {
+                stopAtCalendarBoundary(event, firstWeekday, {
+                  min: startOfMonth(today),
+                });
+              }
               if (
                 state.presentation === "popover" &&
                 (event.key === "Enter" || event.key === " ")
@@ -336,7 +345,7 @@ export function DatePicker({
                     enterKeyHint="done"
                     onChange={(event) => {
                       const raw = event.currentTarget.value;
-                      const result = parseDateText(raw, today, "deadline");
+                      const result = parseDateText(raw, today, mode);
                       setText(raw);
                       if (result.status === "valid")
                         setMonth(monthOf(result.date));
@@ -351,7 +360,7 @@ export function DatePicker({
                         event.preventDefault();
                         const selected =
                           applied &&
-                          applied >= today &&
+                          (allowPast || applied >= today) &&
                           monthOf(applied) === month
                             ? applied
                             : null;
@@ -375,7 +384,7 @@ export function DatePicker({
                       const result = parseDateText(
                         event.currentTarget.value,
                         today,
-                        "deadline",
+                        mode,
                       );
                       if (
                         result.status === "valid" ||
