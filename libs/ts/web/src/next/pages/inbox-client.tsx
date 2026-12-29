@@ -667,7 +667,9 @@ export function InboxClient({
     detail: ClientText;
     missing?: boolean;
   }>();
-  const [closedWhileOpen, setClosedWhileOpen] = useState<readonly string[]>([]);
+  const [closedRecords, setClosedRecords] = useState<
+    Readonly<Record<string, { state: "withdrawn" | "stale"; message?: string }>>
+  >({});
   const [focusAttempt, setFocusAttempt] = useState(0);
   const [holds, setHolds] = useState<HoldMap>(() =>
     syncHolds({}, data, Date.now(), true),
@@ -834,6 +836,44 @@ export function InboxClient({
     if (windowRead.current === "refresh") void refresh(window.filters);
   });
 
+  const defaultWaitingItem =
+    !selection && windowState.matches && query.tab === "waiting"
+      ? rows.find((item) => "row" in item && item.row.state === "open")
+      : undefined;
+  if (!phone && defaultWaitingItem) {
+    select({
+      source: defaultWaitingItem,
+      position: { id: itemId(defaultWaitingItem), section: "queue" },
+    });
+  }
+
+  function applyClosed(
+    id: string,
+    state: "withdrawn" | "stale",
+    message?: string,
+  ) {
+    setClosedRecords((before) => {
+      const prior = before[id];
+      return prior && prior.state === state && prior.message === message
+        ? before
+        : { ...before, [id]: { state, message } };
+    });
+    recordError(id);
+    setReceipt((before) => (before?.row === id ? undefined : before));
+  }
+
+  const markClosed = useEffectEvent(applyClosed);
+  const wasSelectedOpen = useEffectEvent(
+    (id: string) =>
+      selection?.source !== undefined &&
+      "row" in selection.source &&
+      selection.source.row.id === id &&
+      selection.source.row.state === "open",
+  );
+  const staleLine = useEffectEvent(
+    (detail?: string) => detail ?? t("web.catchUp.inbox.requestClosed"),
+  );
+
   const withdrawnLine = useEffectEvent((row: InboxRequest) =>
     questionWithdrawnLine(t, row),
   );
@@ -866,15 +906,18 @@ export function InboxClient({
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
+          const wasOpen =
+            ("row" in selected && selected.row.state === "open") ||
+            wasSelectedOpen(itemId(selected));
           if (
             result.value.kind === "request" &&
             result.value.row.state === "withdrawn" &&
-            "row" in selected &&
-            selected.row.state === "open"
+            wasOpen
           ) {
-            const id = result.value.row.id;
-            setClosedWhileOpen((before) =>
-              before.includes(id) ? before : [...before, id],
+            markClosed(
+              result.value.row.id,
+              "withdrawn",
+              withdrawnLine(result.value.row),
             );
           }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
@@ -910,21 +953,15 @@ export function InboxClient({
               return;
             }
             setFocusError(undefined);
-            const line =
+            const state =
               result.code === "request.already_withdrawn"
+                ? "withdrawn"
+                : "stale";
+            const line =
+              state === "withdrawn"
                 ? withdrawnLine(selected.row)
-                : undefined;
-            recordError(
-              selected.row.id,
-              line
-                ? { kind: "raw", text: line }
-                : {
-                    kind: "refusal",
-                    messageKey: result.messageKey,
-                    detail: result.detail,
-                    fallback: "web.catchUp.inbox.requestClosed",
-                  },
-            );
+                : staleLine(result.detail);
+            markClosed(selected.row.id, state, line);
             return;
           }
           setFocus(undefined);
@@ -1089,7 +1126,8 @@ export function InboxClient({
         : undefined,
     [detail, settledProposals],
   );
-  const canDecide = focusedRequest?.canDecide;
+  const canDecide =
+    focusedRequest?.canDecide && !closedRecords[focusedRequest.row.id];
   const joinWaitsOn =
     focusedRequest?.row.state === "open" &&
     !focusedRequest.row.decisions.length &&
@@ -1454,6 +1492,26 @@ export function InboxClient({
                 )
               : [...previous, failure],
           );
+          return false;
+        }
+        if (
+          response.code === "request.already_withdrawn" ||
+          response.code === "request.already_stale"
+        ) {
+          const state =
+            response.code === "request.already_withdrawn"
+              ? "withdrawn"
+              : "stale";
+          applyClosed(
+            row,
+            state,
+            response.detail ?? t("web.catchUp.inbox.requestClosed"),
+          );
+          acceptedWrites.current.delete(accepted);
+          setFailedWrites((previous) =>
+            previous.filter((item) => item.accepted !== accepted),
+          );
+          void refresh(latest.current.filters);
           return false;
         }
         const problem: ClientText = {
@@ -2127,6 +2185,8 @@ export function InboxClient({
       : decisionPolicy;
   }
   for (const id of recordedRows) decisions[id] = { inline: {}, changes: {} };
+  for (const id of Object.keys(closedRecords))
+    decisions[id] = { inline: {}, changes: {} };
 
   const spaces = Object.fromEntries(
     frame.spaces.map(({ id, name, href }) => [id, { name, href }]),
@@ -2380,6 +2440,7 @@ export function InboxClient({
   const editorRow =
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
   const editor = editorRow?.state === "open" &&
+    !closedRecords[editorRow.id] &&
     windowState.matches &&
     !lostSelectedSpace &&
     !(focusError?.source === selected && focusError?.missing) &&
@@ -2419,23 +2480,19 @@ export function InboxClient({
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (
+  const selectedClosed = selectedId ? closedRecords[selectedId] : undefined;
+  if (selectedId && selectedClosed) {
+    outcomes[selectedId] = {
+      verb: selectedClosed.state === "withdrawn" ? "Withdrawn" : "Resolved",
+      answer: "",
+      message: selectedClosed.message,
+      channel: "",
+    };
+  } else if (
     focusedRequest?.row.state === "resolved" ||
     focusedRequest?.row.state === "withdrawn"
   ) {
-    const withdrawnMessage =
-      focusedRequest.row.state === "withdrawn" &&
-      closedWhileOpen.includes(focusedRequest.row.id)
-        ? questionWithdrawnLine(t, focusedRequest.row)
-        : undefined;
-    outcomes[focusedRequest.row.id] = withdrawnMessage
-      ? {
-          verb: "Withdrawn",
-          answer: "",
-          message: withdrawnMessage,
-          channel: "",
-        }
-      : outcomeOf(focusedRequest.row);
+    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   }
   const receiptTrails = Object.fromEntries(
     [

@@ -741,9 +741,11 @@ export function projectFocusedRequest(
       };
     }
   } else if (req.status === "withdrawn") {
+    const line = questionWithdrawnLine(t, req);
     notice = {
       words: t("web.requestProjection.notice.withdrawn"),
       detail:
+        line ??
         req.reason ??
         req.cause ??
         (req.decided_by === null && req.key

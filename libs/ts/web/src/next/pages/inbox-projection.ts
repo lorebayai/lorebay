@@ -539,11 +539,11 @@ export function resolutionOutcome(
   reader: string | undefined,
 ): Outcome | undefined {
   if (row.state === "withdrawn") {
-    const message =
+    const answer =
       row.reason ??
       row.cause?.replaceAll("_", " ") ??
       t("web.catchUp.inbox.askerWithdrew");
-    return { verb: "Withdrawn", answer: "", message, channel: "" };
+    return { verb: "Withdrawn", answer, channel: "" };
   }
   const resolution = row.resolution;
   if (!resolution) return;

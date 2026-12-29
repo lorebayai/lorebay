@@ -35,6 +35,7 @@ import type {
   TaskApproval,
   TaskRequestOutcome,
 } from "../../views/spaces/tasks/task-page/use-task";
+import { readTaskRequestStatusAction } from "../actions/request";
 import {
   answerTaskRequestAction,
   cancelTaskAction,
@@ -1152,15 +1153,20 @@ export function useTaskDecision(
       }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
-        const withdrawnLine =
+        let withdrawnLine: string | undefined;
+        if (
           result.code === "request.already_withdrawn" &&
-          ask.kind === "answer" &&
-          !result.detail?.includes("was withdrawn:")
-            ? questionWithdrawnLine(t, {
-                kind: "question",
-                requester_agent_name: ask.bareName ?? ask.who,
-              })
-            : undefined;
+          ask.kind === "answer"
+        ) {
+          const read = await readTaskRequestStatusAction({
+            namespace: source.namespace,
+            space: source.space,
+            request: ask.id,
+          });
+          if (read.ok && read.value.status === "withdrawn") {
+            withdrawnLine = questionWithdrawnLine(t, read.value);
+          }
+        }
         return {
           ok: false,
           code: result.code,

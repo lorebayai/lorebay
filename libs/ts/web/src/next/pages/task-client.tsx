@@ -6,7 +6,14 @@ import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   TaskDetail,
@@ -16,7 +23,11 @@ import type {
 import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Translate } from "@lorebay/ui/messages";
-import { notMeRequestAction } from "../actions/request";
+import {
+  notMeRequestAction,
+  readTaskRequestStatusAction,
+} from "../actions/request";
+import { questionWithdrawnLine } from "./request-projection";
 import { markTaskOpenedAction } from "../actions/task";
 import {
   TakeBackDialog,
@@ -573,6 +584,53 @@ export function TaskClient({
       ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
       : projected.scene.ask.id
     : undefined;
+  const [heldQuestionId, setHeldQuestionId] = useState<string>();
+  const [checkedQuestionId, setCheckedQuestionId] = useState<string>();
+  const [withdrawnBanner, setWithdrawnBanner] = useState<{
+    id: string;
+    line: string;
+  }>();
+  const currentQuestionId =
+    !completed && activeWaitingRequest?.kind === "question"
+      ? activeWaitingRequest.id
+      : undefined;
+  if (currentQuestionId && currentQuestionId !== heldQuestionId) {
+    setHeldQuestionId(currentQuestionId);
+    setCheckedQuestionId(undefined);
+    if (withdrawnBanner && withdrawnBanner.id !== currentQuestionId) {
+      setWithdrawnBanner(undefined);
+    }
+  }
+  const missingQuestionId =
+    heldQuestionId &&
+    !task.waiting_requests.some(({ id }) => id === heldQuestionId) &&
+    checkedQuestionId !== heldQuestionId
+      ? heldQuestionId
+      : undefined;
+  const showWithdrawn = useEffectEvent(
+    (id: string, record: Parameters<typeof questionWithdrawnLine>[1]) => {
+      const line = questionWithdrawnLine(t, record);
+      if (line) setWithdrawnBanner({ id, line });
+    },
+  );
+  useEffect(() => {
+    if (!missingQuestionId) return;
+    let active = true;
+    void readTaskRequestStatusAction({
+      namespace: source.namespace,
+      space: source.space,
+      request: missingQuestionId,
+    }).then((result) => {
+      if (!active) return;
+      setCheckedQuestionId(missingQuestionId);
+      if (result.ok && result.value.status === "withdrawn") {
+        showWithdrawn(missingQuestionId, result.value);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [missingQuestionId, source.namespace, source.space]);
   if (activeAskKey !== syncedAskKey) {
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
@@ -830,10 +888,19 @@ export function TaskClient({
         availability={ready ? "ready" : "loading"}
         spaceBanner={
           onScreen &&
-          sponsorQuestion.receipt && (
-            <Notice tone="success" role="status">
-              {sponsorQuestion.receipt}
-            </Notice>
+          (sponsorQuestion.receipt || withdrawnBanner) && (
+            <>
+              {sponsorQuestion.receipt && (
+                <Notice tone="success" role="status">
+                  {sponsorQuestion.receipt}
+                </Notice>
+              )}
+              {withdrawnBanner && (
+                <Notice tone="info" role="status">
+                  {withdrawnBanner.line}
+                </Notice>
+              )}
+            </>
           )
         }
         version={version}

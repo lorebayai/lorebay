@@ -13,8 +13,6 @@ export const outlineWords = {
   evidence: (t: Translate) => t("web.outlines.result.evidence"),
   historyTitle: (t: Translate) => t("web.outlines.history.title"),
   ifNoAnswer: (t: Translate) => t("web.outlines.question.ifNoAnswer"),
-  ifNoAnswerBy: (t: Translate, values: { when: string }) =>
-    t("web.outlines.question.ifNoAnswerBy", values),
   keyEvents: (t: Translate) => t("web.outlines.chapter.keyEvents"),
   laneAsked: (t: Translate) => t("web.outlines.task.laneAsked"),
   laneChecked: (t: Translate) => t("web.outlines.task.laneChecked"),

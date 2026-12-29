@@ -59,7 +59,6 @@ export interface Ask {
   waitsOnId?: string;
   why?: string;
   fallback?: string;
-  fallbackBy?: string;
 }
 
 export interface Decision {

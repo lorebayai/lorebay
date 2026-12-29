@@ -467,7 +467,10 @@ export const listSpaceRequestRows = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const position = z.object({ position: z.string().min(1) });
+const position = z.object({
+  position: z.string().min(1),
+  decided_at: time.optional(),
+});
 export const listInboxRequests = {
   ...listRequests,
   input: input.omit({ cursor: true, kind: true }).extend({
