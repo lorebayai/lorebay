@@ -531,6 +531,13 @@ export function FilesListView(props: FilesListViewProps) {
       Boolean(props.hasQuery) ||
       props.searchValue.length > 0);
 
+  const hideHeading =
+    props.empty?.kind === "space" ||
+    (props.empty?.kind === "error" &&
+      !props.searchValue &&
+      !props.hasQuery &&
+      !(props.activeFilters && props.activeFilters.length > 0));
+
   useEffect(() => {
     if (searchOpened) inputRef.current?.focus();
     else if (
@@ -541,14 +548,7 @@ export function FilesListView(props: FilesListViewProps) {
       restoreIconFocus.current = false;
       searchIconRef.current.focus();
     }
-  }, [searchOpened, searchExpanded]);
-
-  const hideHeading =
-    props.empty?.kind === "space" ||
-    (props.empty?.kind === "error" &&
-      !props.searchValue &&
-      !props.hasQuery &&
-      !(props.activeFilters && props.activeFilters.length > 0));
+  }, [searchOpened, searchExpanded, props.showSearchControl, hideHeading]);
   const showPinned = Boolean(
     props.pinned &&
     (props.pinned.records.length > 0 || props.pinned.failed) &&
