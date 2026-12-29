@@ -1792,7 +1792,9 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     let server = Server::executable_configured(None, |config| {
         config["texts"]["title"] = json!(400);
         config["texts"]["note"] = json!(30000);
+        config["texts"]["advanced"]["name"] = json!(250);
         config["texts"]["advanced"]["reason"] = json!(3000);
+        config["texts"]["advanced"]["link"]["address"] = json!("1500B");
         config["texts"]["advanced"]["unit"] = json!(40);
         config["texts"]["advanced"]["search"] = json!(400);
     })
@@ -1828,11 +1830,21 @@ fn assert_tool_text_lengths(tools: &[Value]) {
     let target = &proposal["checks"]["items"]["properties"]["target"]["properties"];
     let parts = &proposal["outcome"]["properties"]["parts"]["items"];
     for (field, limit) in [
+        (&schema("create_space")["name"], 250),
         (&schema("list_spaces")["q"], 400),
         (&schema("list_members")["q"], 400),
         (&schema("list_tasks")["keyword"], 400),
         (&schema("list_knowledge")["keyword"], 400),
         (&schema("list_requests")["keyword"], 400),
+        (&schema("add_finding")["evidence"], 1500),
+        (
+            &schema("add_round")["found"]["items"]["properties"]["evidence_link"],
+            1500,
+        ),
+        (
+            &schema("add_round")["findings"]["items"]["properties"]["evidence"],
+            1500,
+        ),
         (&proposal["title"], 400),
         (&target["name"], 400),
         (&target["unit"], 40),
@@ -1850,5 +1862,13 @@ fn assert_tool_text_lengths(tools: &[Value]) {
         ),
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
+    }
+    for field in [
+        &schema("create_space")["agent_name"],
+        &schema("join_space")["name"],
+    ] {
+        assert!(field["maxLength"].is_null(), "{field}");
+        let description = field["description"].as_str().unwrap_or_default();
+        assert!(description.contains("250"), "{field}");
     }
 }
