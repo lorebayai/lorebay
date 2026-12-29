@@ -1085,8 +1085,8 @@ pub(super) fn preserve_draft_checks(
         let Some(base_check) = base.checks.iter().find(|c| c.check_id == check.check_id) else {
             continue;
         };
-        let orig_check = original_checks
-            .and_then(|checks| checks.iter().find(|c| c.check_id == check.check_id));
+        let orig_check =
+            original_checks.and_then(|checks| checks.iter().find(|c| c.check_id == check.check_id));
         let keep_wording = match original_checks {
             None => Some(check.wording.clone()),
             Some(_) => orig_check
