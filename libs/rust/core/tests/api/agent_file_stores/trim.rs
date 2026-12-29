@@ -324,7 +324,7 @@ async fn trim_resumes_after_crash() {
         pause.reached().await;
         handle.abort();
         assert!(handle.await.unwrap_err().is_cancelled());
-        clock.advance(21);
+        clock.advance(22);
         let recovered = claim_file_trim(&state).await.unwrap().unwrap();
         assert!(!step_file_trim(&state, &claim).await.unwrap());
         let second = self::state(f, gates());

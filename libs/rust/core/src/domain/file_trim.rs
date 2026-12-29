@@ -163,8 +163,7 @@ pub async fn claim_file_trim(state: &LibraryState) -> Result<Option<TrimClaim>, 
         .run_write(async |write| {
             write.begin_server_operation_as(WriteOperation::DeleteFile)?;
             let now: DateTime<FixedOffset> = write.clock_time().into();
-            let until =
-                (write.clock_time() + write.state().settings().core.files.trim.claim_lasts).into();
+            let until = claim_until(write);
             let repo = TrimRunRepository::builder()
                 .connection(write.transaction())
                 .build();
@@ -434,15 +433,19 @@ async fn step_versions(
     if run.cursor >= plan.count {
         end_run(write, &mut run, None).await?;
     } else if run.claim_id.is_some() {
-        run.claimed_until = Some(
-            (write.clock_time() + write.state().settings().core.files.trim.claim_lasts).into(),
-        );
+        run.claimed_until = Some(claim_until(write));
     }
     Ok(TrimRunRepository::builder()
         .connection(write.transaction())
         .build()
         .update(run.into_active_model().reset_all())
         .await?)
+}
+
+fn claim_until(write: &Write<'_>) -> DateTime<FixedOffset> {
+    let settings = &write.state().settings().core;
+    let attempts = settings.files.trim.batch.ilog2() + 1;
+    (write.clock_time() + settings.files.trim.claim_lasts + settings.write_time * attempts).into()
 }
 
 async fn lock_candidates(

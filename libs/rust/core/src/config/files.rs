@@ -140,7 +140,8 @@ pub struct TrimConfig {
     pub batch: Option<i64>,
     /// How long a count can start a run, `1s` to `1d`; `15m` by default.
     pub plan_lasts: Option<DurationText>,
-    /// How long a worker claim lasts between steps, `1s` to `5m`; `20s` by default.
+    /// Time reserved between steps, `1s` to `5m`; `20s` by default.
+    /// Claims also include the write budgets for every batch-reduction attempt.
     pub claim_lasts: Option<DurationText>,
     /// How long a finished run can be read, `1s` to `3650d`; `30d` by default.
     pub record_kept: Option<DurationText>,
