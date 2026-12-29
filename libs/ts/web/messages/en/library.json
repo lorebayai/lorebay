@@ -12,6 +12,7 @@
     "newEntry": "New entry",
     "personalContext": "Personal context",
     "moreForKnowledge": "More for Knowledge",
+    "moreForFolder": "More for ⁨{name}⁩",
     "orderEntries": "Order entries",
     "review": "Review",
     "copyLink": "Copy link",

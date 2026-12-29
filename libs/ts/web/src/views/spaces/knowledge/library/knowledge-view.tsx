@@ -57,7 +57,11 @@ import { AddressStateView } from "../../../../shell/not-found/address-state-view
 import { OfflineNotice, PageListState } from "../../../../shell/state-view";
 import { ReadFigures, RulesLimit } from "./folder-pane";
 import { KnowledgeColumn } from "./knowledge-column";
-import { KnowledgeHeader, KnowledgeMenu } from "./knowledge-header";
+import {
+  KnowledgeFolderMenu,
+  KnowledgeHeader,
+  KnowledgeMenu,
+} from "./knowledge-header";
 import { KnowledgeReading, type ChangeLink } from "./knowledge-reading";
 import { KnowledgeResults, type KnowledgeSearch } from "./knowledge-results";
 import { KnowledgeWaiting } from "./knowledge-waiting";
@@ -808,13 +812,21 @@ function KnowledgeLibrary(
     !props.empty;
   const canCreate = canEdit && canWrite && !props.entryEditor;
   const newEntryInPage = props.empty && !searching && !props.onConnectTool;
+  const canCreateFromMenu = canCreate && !newEntryInPage;
+  const newFolder = () => {
+    runAction("/new-folder");
+  };
   const libraryMenu = (
     <KnowledgeMenu
       {...{ phone, order, onHealth, activity }}
-      folder={folderCover}
-      canEdit={canCreate && !newEntryInPage}
+      folder={path.length > 0}
+      onCover={phone && folderCover}
+      canEdit={canCreateFromMenu}
       canReview={canReview && canWrite}
       onAction={runAction}
+      onNewFolder={
+        canCreateFromMenu && (phone || !folderCover) ? newFolder : undefined
+      }
       onSearch={
         folderCover && hasPhoneSearch
           ? () => {
@@ -860,7 +872,7 @@ function KnowledgeLibrary(
         empty={props.empty}
         canEdit={canCreate}
         menu={
-          folderCover || coverShown ? undefined : phone && !coverSearch ? (
+          coverShown ? undefined : phone && !coverSearch ? (
             <PhoneWorkspaceAction>{libraryMenu}</PhoneWorkspaceAction>
           ) : (
             libraryMenu
@@ -1145,7 +1157,15 @@ function KnowledgeLibrary(
                         : undefined
                     }
                   >
-                    {folderCover && libraryMenu}
+                    {folderCover &&
+                      (phone
+                        ? libraryMenu
+                        : canCreateFromMenu && (
+                            <KnowledgeFolderMenu
+                              name={at.name}
+                              onNewFolder={newFolder}
+                            />
+                          ))}
                   </Cover>
                 )}
                 {phone ? (

@@ -110,6 +110,7 @@ export function KnowledgeHeader({
 export function KnowledgeMenu({
   phone,
   folder,
+  onCover,
   canEdit,
   canReview,
   onAction,
@@ -122,9 +123,11 @@ export function KnowledgeMenu({
   contextLauncherRef,
   onContext,
   onSearch,
+  onNewFolder,
 }: {
   phone: boolean;
-  folder?: boolean;
+  folder: boolean;
+  onCover: boolean;
   canEdit: boolean;
   canReview: boolean;
   onAction: (action: string) => void;
@@ -137,6 +140,7 @@ export function KnowledgeMenu({
   contextLauncherRef?: RefObject<HTMLButtonElement | null>;
   onContext?: () => void;
   onSearch?: () => void;
+  onNewFolder?: () => void;
 }) {
   const t = useTranslations();
   const orders: { id: KnowledgeOrder; label: string }[] = [
@@ -155,8 +159,8 @@ export function KnowledgeMenu({
         render={
           <IconButton
             ref={contextLauncherRef}
-            className={folder ? styles.coverIcon : undefined}
-            data-folder-menu={folder || undefined}
+            className={onCover ? styles.coverIcon : undefined}
+            data-folder-menu={onCover || undefined}
             size={phone ? "touch" : "page-action"}
             icon={Ellipsis}
             label={t("web.library.header.moreForKnowledge")}
@@ -174,7 +178,7 @@ export function KnowledgeMenu({
             {t("web.library.header.personalContext")}
           </MenuItem>
         )}
-        {(phone || folder) && canEdit && (
+        {phone && canEdit && (
           <MenuItem
             onClick={() => {
               onAction("/new-entry");
@@ -229,15 +233,40 @@ export function KnowledgeMenu({
         >
           {t("web.library.header.copyLink")}
         </MenuItem>
-        {canEdit && (
-          <MenuItem
-            onClick={() => {
-              onAction("/new-folder");
-            }}
-          >
+        {onNewFolder && (
+          <MenuItem onClick={onNewFolder}>
             {t("web.library.header.newFolder")}
           </MenuItem>
         )}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+export function KnowledgeFolderMenu({
+  name,
+  onNewFolder,
+}: {
+  name: string;
+  onNewFolder: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <IconButton
+            className={styles.coverIcon}
+            size="page-action"
+            icon={Ellipsis}
+            label={t("web.library.header.moreForFolder", { name })}
+          />
+        }
+      />
+      <MenuContent>
+        <MenuItem onClick={onNewFolder}>
+          {t("web.library.header.newFolder")}
+        </MenuItem>
       </MenuContent>
     </Menu>
   );
