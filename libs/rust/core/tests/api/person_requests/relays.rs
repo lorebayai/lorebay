@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, browser, target as task_target,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, JournalingBlobStore, RefuseRead, SPACE, TestCallerResolver, browser,
+    target as task_target, wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 use crate::knowledge::{create as create_knowledge, files::attach_using_streams};
@@ -1006,7 +1006,7 @@ async fn removal_approval_refuses_when_attachment_returns_to_waiting() {
 }
 
 async fn waiting_attachment_survives_removal(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
+    let (state, agent) = setup_attachment_relay(fixture).await;
     fixture.join_agent(&agent, SPACE).await;
     let owner = &browser(&fixture.person);
     let entry = create_knowledge(&state, owner, "Guide", "Summary", "Details")
@@ -1017,25 +1017,7 @@ async fn waiting_attachment_survives_removal(fixture: &Fixture) {
     let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
     let removal = propose_attachment_removal(fixture, &state, target.clone()).await;
     let reopened = take_back_approval(&state, owner, &entry.id, 2).await;
-    let removal = read_person_request(&state, owner, SPACE, &removal.person_request.details.id)
-        .await
-        .unwrap();
-    let child = &removal.details.proposals[0];
-    let approval = state
-        .run_write(async |write| {
-            approve_person_request(write, owner, SPACE, &child.id, (child.hash.clone(), None)).await
-        })
-        .await;
-    assert!(
-        matches!(
-            approval,
-            Err(PersonRequestError::Outdated {
-                written_for: Some(2)
-            })
-        ),
-        "{approval:?}"
-    );
-    assert_eq!(child.outdated, Some(true));
+    assert_removal_is_outdated(&state, owner, &removal.person_request.details.id).await;
 
     let detail = read_space_file_detail(
         &state,
@@ -1064,6 +1046,43 @@ async fn waiting_attachment_survives_removal(fixture: &Fixture) {
         published.files.first().map(|file| file.id.to_string()),
         Some(file.id)
     );
+}
+
+async fn setup_attachment_relay(fixture: &Fixture) -> (LibraryState, Caller) {
+    fixture.space().await;
+    fixture.personal_context_erasure.attach_journal(
+        fixture.runtime.clone(),
+        Arc::new(JournalingBlobStore::default()),
+    );
+    relay_state(
+        fixture,
+        Gates {
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            ..Gates::default()
+        },
+    )
+}
+
+async fn assert_removal_is_outdated(state: &LibraryState, owner: &Caller, request: &str) {
+    let removal = read_person_request(state, owner, SPACE, request)
+        .await
+        .unwrap();
+    let child = &removal.details.proposals[0];
+    let approval = state
+        .run_write(async |write| {
+            approve_person_request(write, owner, SPACE, &child.id, (child.hash.clone(), None)).await
+        })
+        .await;
+    assert!(
+        matches!(
+            approval,
+            Err(PersonRequestError::Outdated {
+                written_for: Some(2)
+            })
+        ),
+        "{approval:?}"
+    );
+    assert_eq!(child.outdated, Some(true));
 }
 
 async fn propose_attachment_removal(
