@@ -21,7 +21,7 @@ use crate::entity::{
 use crate::messages;
 use crate::repository::{
     CheckStanding, GoalFindingRepository, GoalSpendReportRepository, GoalTermCheckRepository,
-    GoalTermsRepository,
+    GoalTermsRepository, PersonRequestRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
@@ -425,8 +425,10 @@ pub(super) async fn load_facts(
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
     let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
-    let rests = super::requests::rest_until(tx, &ids, now).await?;
-    let blocked = rests.keys().copied().collect();
+    let requests = PersonRequestRepository::builder().connection(tx).build();
+    let blocks = requests.open_blocks(&ids, now).await?;
+    let rests = super::requests::block_rest_until(&blocks)?;
+    let blocked = blocks.iter().map(|row| row.goal_id).collect();
     Ok(LoadedFacts {
         rests,
         blocked,

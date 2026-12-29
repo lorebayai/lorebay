@@ -67,6 +67,15 @@ pub(crate) struct PersonRequestAfter {
     pub number: i64,
 }
 
+/// An open block and the cadence that bounds its pause in update reminders.
+#[derive(sea_orm::FromQueryResult)]
+pub(crate) struct OpenGoalBlock {
+    pub goal_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub cadence: String,
+    pub acknowledged_for: Option<DateTimeWithTimeZone>,
+}
+
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     async fn picks(
         &self,
@@ -155,15 +164,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         goals: &[Uuid],
         now: DateTime<Utc>,
-    ) -> Result<Vec<(Uuid, DateTime<chrono::FixedOffset>, String)>, DbErr> {
+    ) -> Result<Vec<OpenGoalBlock>, DbErr> {
         use crate::entity::{space_goal as goal, space_goal_terms as terms};
         if goals.is_empty() {
             return Ok(Vec::new());
         }
         let query = Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
-            .filter(Column::Kind.eq("blocked_goal"))
-            .filter(Column::AcknowledgedFor.is_null());
+            .filter(Column::Kind.eq("blocked_goal"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -189,8 +197,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .select_only()
             .column(Column::GoalId)
             .column(Column::CreatedAt)
+            .column(Column::AcknowledgedFor)
             .column_as(terms::Column::Cadence, "cadence")
-            .into_tuple()
+            .into_model::<OpenGoalBlock>()
             .all(self.connection)
             .await
     }

@@ -379,6 +379,10 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
         let acknowledged = acknowledge(&state, &f.person, "2026-12-04T18:00:00Z", None)
             .await
             .unwrap();
+        assert_eq!(
+            acknowledged.health.health,
+            Some(GoalHealthValue::BlockedGoal)
+        );
         assert_eq!(acknowledged.waiting[0].expect_full().request.key, key);
         assert!(acknowledged.waiting[0].expect_full().seen.is_some());
         assert!(!goal_updates_due(&state, &f.agent).await.unwrap().is_empty());

@@ -18,7 +18,7 @@ use crate::domain::request_not_me::apply_due_void;
 use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
-use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::repository::{GoalRepository, OpenGoalBlock, PersonRequestRepository};
 use crate::{
     Caller, PersonRequestError, PersonRequestStatus, RequestRead, ServerWordsInput, StoredReason,
     Write, WriteOperation, messages,
@@ -186,12 +186,19 @@ pub(super) async fn rest_until(
         .build()
         .open_blocks(goals, now)
         .await?;
+    block_rest_until(&rows)
+}
+
+pub(super) fn block_rest_until(
+    rows: &[OpenGoalBlock],
+) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
     let mut rest = HashMap::<Uuid, DateTime<Utc>>::new();
-    for (goal, created, cadence) in rows {
+    for row in rows.iter().filter(|row| row.acknowledged_for.is_none()) {
+        let (goal, created, cadence) = (row.goal_id, row.created_at, &row.cadence);
         let at = jiff::Timestamp::from_millisecond(created.timestamp_millis())
             .map_err(|e| DbErr::Custom(e.to_string()))?
             .to_zoned_datetime(TimeZone::UTC);
-        let date = super::periods::due_date(at.date(), &cadence, i32::from(at.day()))
+        let date = super::periods::due_date(at.date(), cadence, i32::from(at.day()))
             .map_err(|e| DbErr::Custom(e.to_string()))?;
         let days = (date - at.date()).get_days();
         let until = created.with_timezone(&Utc) + chrono::Duration::days(i64::from(days));
