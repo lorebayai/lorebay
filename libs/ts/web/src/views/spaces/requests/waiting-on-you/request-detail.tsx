@@ -655,7 +655,7 @@ export function RequestDetail({
   const declineRemaining = !actionOverride &&
     request.review?.kind === "knowledge" && (
       <DeclineRemaining
-        key={request.id}
+        key={keptAs}
         keptAs={keptAs}
         proposals={request.review.proposals}
         knowledge={canAct ? knowledgeReview : undefined}

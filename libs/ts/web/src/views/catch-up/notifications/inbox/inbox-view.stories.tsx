@@ -1060,7 +1060,7 @@ export const CreatesLaunchSpace: Story = {
       await canvas.findByRole("heading", { name: "Launch notes" }),
     ).toBeVisible();
     await expect(
-      canvas.getByRole("heading", { name: "Copy the join prompt" }),
+      canvas.getByRole("heading", { name: "Add an agent" }),
     ).toBeVisible();
   },
 };

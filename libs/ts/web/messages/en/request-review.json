@@ -4,6 +4,7 @@
     "by": "by <bdi>{name}</bdi>{hasChannel, select, yes { {channel}} other {}}",
     "openedFrom": "Opened from {from}",
     "asks": "<who></who> asks",
+    "asksForApproval": "<who></who> asks for your approval",
     "details": "Details",
     "passed": ". Passed",
     "claimed": ". Claimed pass",
@@ -63,6 +64,7 @@
     "declineEllipsis": "Decline",
     "dismiss": "{outdated, select, yes {Dismiss} other {Dismiss proposal}}",
     "inferred": "inferred",
+    "now": "Now",
     "goal": {
       "noBudget": "No budget",
       "becomes": " becomes ",

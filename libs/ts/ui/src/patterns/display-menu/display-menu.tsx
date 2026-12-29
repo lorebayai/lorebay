@@ -1,14 +1,40 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { SlidersHorizontal, type LucideIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  SlidersHorizontal,
+  type LucideIcon,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
+import { DrawerClose } from "../../primitives/drawer";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../../primitives/menu";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "../../primitives/popover";
+import { RadioGroup, RadioOption } from "../../primitives/radio-group";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "../../primitives/segmented-control";
 import {
   Select,
   SelectContent,
@@ -17,7 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../primitives/select";
-import { Switch, SwitchThumb } from "../../primitives/switch";
+import { Switch, SwitchRow, SwitchThumb } from "../../primitives/switch";
 import { cx } from "../../styles/cx";
 import {
   PhoneSheet,
@@ -25,6 +51,24 @@ import {
   PhoneSheetTrigger,
 } from "../phone-sheet";
 import styles from "./display-menu.module.css";
+
+export type DisplayChoiceOption = {
+  id: string;
+  label: string;
+  count?: number;
+};
+
+export type DisplayChoiceGroup = {
+  options: readonly DisplayChoiceOption[];
+  value: string;
+  onChange: (id: string) => void;
+};
+
+export type DisplayFact = {
+  id: string;
+  label: string;
+  shown: boolean;
+};
 
 export type DisplayFilterOption = {
   value: string;
@@ -53,6 +97,16 @@ export type DisplayMenuShow = {
 };
 
 export type DisplayMenuProps = {
+  presentation?: "popover" | "sheet";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  defaultOpen?: boolean;
+  finalFocus?: () => HTMLElement | null;
+  views?: DisplayChoiceGroup;
+  groups?: DisplayChoiceGroup;
+  sorts?: DisplayChoiceGroup;
+  facts?: readonly DisplayFact[];
+  onFactChange?: (id: string, shown: boolean) => void;
   sort?: DisplayMenuSort;
   filters?: readonly DisplayMenuFilter[];
   shows?: readonly DisplayMenuShow[];
@@ -63,17 +117,43 @@ export type DisplayMenuProps = {
   onMarkAllRead?: () => void;
   changed?: boolean;
   onReset?: () => void;
-  presentation?: "popover" | "sheet";
-  className?: string;
   triggerLabel?: string;
   triggerIcon?: LucideIcon;
   /** Shows an icon-only button on compact headers. */
   iconOnly?: boolean;
+  className?: string;
 };
 
 const allValue = "__all__";
 
-export function DisplayMenu({
+function selectedLabel(group: DisplayChoiceGroup | undefined) {
+  return (
+    group?.options.find((option) => option.id === group.value)?.label ?? ""
+  );
+}
+
+function optionText(option: DisplayChoiceOption) {
+  return option.count !== undefined
+    ? `${option.label} ${String(option.count)}`
+    : option.label;
+}
+
+export function DisplayMenu(props: DisplayMenuProps) {
+  const usesPopoverPanel =
+    props.filters !== undefined ||
+    props.sort !== undefined ||
+    props.shows !== undefined ||
+    props.unreadOnly !== undefined ||
+    props.onMarkAllRead !== undefined ||
+    props.iconOnly !== undefined;
+  return usesPopoverPanel ? (
+    <PopoverDisplayMenu {...props} />
+  ) : (
+    <MenuDisplayMenu {...props} />
+  );
+}
+
+function PopoverDisplayMenu({
   sort,
   filters = [],
   shows = [],
@@ -100,7 +180,7 @@ export function DisplayMenu({
       variant={iconOnly ? "ghost" : "secondary"}
       size="sm"
       leadingIcon={triggerIcon}
-      className={cx(styles.trigger, className)}
+      className={cx(styles.inboxTrigger, className)}
       aria-label={ariaLabel}
       data-changed={changed || undefined}
       data-icon-only={iconOnly || undefined}
@@ -157,7 +237,7 @@ export function DisplayMenu({
         <div className={styles.group}>
           <div className={styles.row}>
             <span className={styles.rowLabel}>
-              {t("ui.patterns.displayMenu.sort")}
+              {t("ui.patterns.displayMenu.order")}
             </span>
             <Select
               value={sort.value}
@@ -167,7 +247,7 @@ export function DisplayMenu({
             >
               <SelectTrigger
                 className={styles.selectTrigger}
-                aria-label={t("ui.patterns.displayMenu.sort")}
+                aria-label={t("ui.patterns.displayMenu.order")}
               >
                 <SelectValue>
                   {sort.options.find((o) => o.value === sort.value)?.label ??
@@ -261,7 +341,7 @@ export function DisplayMenu({
         <PhoneSheetTrigger render={trigger} />
         <PhoneSheetContent title={label}>
           {controls}
-          <div className={styles.sheetDone}>
+          <div className={styles.inboxSheetDone}>
             <Button
               type="button"
               variant="primary"
@@ -285,5 +365,401 @@ export function DisplayMenu({
         {controls}
       </PopoverContent>
     </Popover>
+  );
+}
+
+function MenuDisplayMenu({
+  presentation = "popover",
+  open,
+  onOpenChange,
+  defaultOpen,
+  finalFocus,
+  views,
+  groups,
+  sorts,
+  facts,
+  onFactChange,
+  changed = false,
+  onReset,
+  triggerLabel,
+  className,
+}: DisplayMenuProps) {
+  const t = useTranslations();
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const title = triggerLabel ?? t("ui.patterns.displayMenu.trigger");
+  const showViews = Boolean(views && views.options.length >= 2);
+  const showGroups = Boolean(groups && groups.options.length > 0);
+  const showSorts = Boolean(sorts && sorts.options.length > 0);
+  const showFacts = Boolean(facts && facts.length > 0);
+
+  if (presentation === "sheet") {
+    return (
+      <PhoneSheet
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setGroupOpen(false);
+            setSortOpen(false);
+          }
+          onOpenChange?.(nextOpen);
+        }}
+      >
+        <PhoneSheetContent
+          variant="question"
+          initialFocus="content"
+          finalFocus={finalFocus}
+          title={title}
+          titleAction={
+            <DrawerClose
+              ref={doneRef}
+              className={styles.sheetDone}
+              render={<Button variant="ghost" size="sm" />}
+            >
+              {t("ui.patterns.displayMenu.done")}
+            </DrawerClose>
+          }
+          className={className}
+          detail={
+            <div className={styles.sheetBody} data-drawer-no-drag="">
+              {showViews && views && (
+                <fieldset className={styles.sheetField}>
+                  <legend className={styles.sheetLabel}>
+                    {t("ui.patterns.displayMenu.view")}
+                  </legend>
+                  <RadioGroup
+                    aria-label={t("ui.patterns.displayMenu.view")}
+                    size="phone"
+                    value={views.value}
+                    onValueChange={(value) => {
+                      if (typeof value === "string") views.onChange(value);
+                    }}
+                  >
+                    {views.options.map((option) => (
+                      <RadioOption
+                        key={option.id}
+                        value={option.id}
+                        label={optionText(option)}
+                      />
+                    ))}
+                  </RadioGroup>
+                </fieldset>
+              )}
+              {showGroups && groups && (
+                <div className={styles.sheetSection}>
+                  <button
+                    type="button"
+                    className={styles.sheetDisclosure}
+                    aria-expanded={groupOpen}
+                    onClick={() => {
+                      setGroupOpen((current) => !current);
+                    }}
+                  >
+                    <span>{t("ui.patterns.displayMenu.group")}</span>
+                    <span className={styles.choiceEnd}>
+                      <span className={styles.choiceValue}>
+                        {selectedLabel(groups)}
+                      </span>
+                      <Icon
+                        icon={groupOpen ? ChevronDown : ChevronRight}
+                        className={cx(
+                          styles.chevron,
+                          !groupOpen && styles.chevronForward,
+                        )}
+                      />
+                    </span>
+                  </button>
+                  {groupOpen && (
+                    <RadioGroup
+                      aria-label={t("ui.patterns.displayMenu.group")}
+                      size="phone"
+                      value={groups.value}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") groups.onChange(value);
+                      }}
+                    >
+                      {groups.options.map((option) => (
+                        <RadioOption
+                          key={option.id}
+                          value={option.id}
+                          label={optionText(option)}
+                        />
+                      ))}
+                    </RadioGroup>
+                  )}
+                </div>
+              )}
+              {showSorts && sorts && (
+                <div className={styles.sheetSection}>
+                  <button
+                    type="button"
+                    className={styles.sheetDisclosure}
+                    aria-expanded={sortOpen}
+                    onClick={() => {
+                      setSortOpen((current) => !current);
+                    }}
+                  >
+                    <span>{t("ui.patterns.displayMenu.sort")}</span>
+                    <span className={styles.choiceEnd}>
+                      <span className={styles.choiceValue}>
+                        {selectedLabel(sorts)}
+                      </span>
+                      <Icon
+                        icon={sortOpen ? ChevronDown : ChevronRight}
+                        className={cx(
+                          styles.chevron,
+                          !sortOpen && styles.chevronForward,
+                        )}
+                      />
+                    </span>
+                  </button>
+                  {sortOpen && (
+                    <RadioGroup
+                      aria-label={t("ui.patterns.displayMenu.sort")}
+                      size="phone"
+                      value={sorts.value}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") sorts.onChange(value);
+                      }}
+                    >
+                      {sorts.options.map((option) => (
+                        <RadioOption
+                          key={option.id}
+                          value={option.id}
+                          label={optionText(option)}
+                        />
+                      ))}
+                    </RadioGroup>
+                  )}
+                </div>
+              )}
+              {showFacts && facts && (
+                <fieldset className={styles.sheetField}>
+                  <legend className={styles.sheetLabel}>
+                    {t("ui.patterns.displayMenu.show")}
+                  </legend>
+                  <div className={styles.switchList}>
+                    {facts.map((fact) => (
+                      <SwitchRow
+                        key={fact.id}
+                        variant="phone"
+                        label={fact.label}
+                        switchProps={{
+                          checked: fact.shown,
+                          onCheckedChange: (checked) => {
+                            onFactChange?.(fact.id, checked);
+                          },
+                        }}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              {changed && onReset && (
+                <div className={styles.sheetReset}>
+                  <Button
+                    variant="ghost"
+                    size="touch"
+                    className={styles.resetButton}
+                    onClick={() => {
+                      doneRef.current?.focus();
+                      onReset();
+                    }}
+                  >
+                    {t("ui.patterns.displayMenu.reset")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          }
+        >
+          {null}
+        </PhoneSheetContent>
+      </PhoneSheet>
+    );
+  }
+
+  return (
+    <Menu
+      presentation="popover"
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setGroupOpen(false);
+          setSortOpen(false);
+        }
+        onOpenChange?.(nextOpen);
+      }}
+    >
+      <MenuTrigger
+        render={
+          <Button
+            size="md"
+            variant="secondary"
+            leadingIcon={SlidersHorizontal}
+            data-changed={changed || undefined}
+            className={cx(styles.trigger, className)}
+          />
+        }
+      >
+        {title}
+      </MenuTrigger>
+      <MenuContent align="end" aria-label={title} className={styles.content}>
+        {showViews && views && (
+          <div className={styles.viewSection}>
+            <span className={styles.sectionLabel}>
+              {t("ui.patterns.displayMenu.view")}
+            </span>
+            <SegmentedControl
+              aria-label={t("ui.patterns.displayMenu.view")}
+              value={views.value}
+              onValueChange={(value) => {
+                if (typeof value === "string") views.onChange(value);
+              }}
+              className={styles.viewControl}
+            >
+              <SegmentedControlIndicator />
+              {views.options.map((option) => (
+                <SegmentedControlItem key={option.id} value={option.id}>
+                  {optionText(option)}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </div>
+        )}
+        {showViews && (showGroups || showSorts || showFacts || changed) && (
+          <MenuSeparator />
+        )}
+        {showGroups && groups && (
+          <MenuGroup>
+            <MenuItem
+              closeOnSelect={false}
+              aria-expanded={groupOpen}
+              className={styles.disclosureItem}
+              onSelect={() => {
+                setGroupOpen((current) => !current);
+              }}
+            >
+              <span>{t("ui.patterns.displayMenu.group")}</span>
+              <span className={styles.choiceEnd}>
+                <span className={styles.choiceValue}>
+                  {selectedLabel(groups)}
+                </span>
+                <Icon
+                  icon={groupOpen ? ChevronDown : ChevronRight}
+                  className={cx(
+                    styles.chevron,
+                    !groupOpen && styles.chevronForward,
+                  )}
+                />
+              </span>
+            </MenuItem>
+            {groupOpen && (
+              <MenuRadioGroup
+                name="display-group"
+                value={groups.value}
+                onValueChange={(value) => {
+                  groups.onChange(value);
+                }}
+              >
+                {groups.options.map((option) => (
+                  <MenuRadioItem
+                    key={option.id}
+                    value={option.id}
+                    closeOnSelect={false}
+                    className={styles.nestedItem}
+                  >
+                    {optionText(option)}
+                    <MenuItemIndicator />
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            )}
+          </MenuGroup>
+        )}
+        {showSorts && sorts && (
+          <MenuGroup>
+            <MenuItem
+              closeOnSelect={false}
+              aria-expanded={sortOpen}
+              className={styles.disclosureItem}
+              onSelect={() => {
+                setSortOpen((current) => !current);
+              }}
+            >
+              <span>{t("ui.patterns.displayMenu.sort")}</span>
+              <span className={styles.choiceEnd}>
+                <span className={styles.choiceValue}>
+                  {selectedLabel(sorts)}
+                </span>
+                <Icon
+                  icon={sortOpen ? ChevronDown : ChevronRight}
+                  className={cx(
+                    styles.chevron,
+                    !sortOpen && styles.chevronForward,
+                  )}
+                />
+              </span>
+            </MenuItem>
+            {sortOpen && (
+              <MenuRadioGroup
+                name="display-sort"
+                value={sorts.value}
+                onValueChange={(value) => {
+                  sorts.onChange(value);
+                }}
+              >
+                {sorts.options.map((option) => (
+                  <MenuRadioItem
+                    key={option.id}
+                    value={option.id}
+                    closeOnSelect={false}
+                    className={styles.nestedItem}
+                  >
+                    {optionText(option)}
+                    <MenuItemIndicator />
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            )}
+          </MenuGroup>
+        )}
+        {(showGroups || showSorts) && (showFacts || changed) && (
+          <MenuSeparator />
+        )}
+        {showFacts && facts && (
+          <MenuGroup>
+            <MenuGroupLabel>{t("ui.patterns.displayMenu.show")}</MenuGroupLabel>
+            {facts.map((fact) => (
+              <MenuCheckboxItem
+                key={fact.id}
+                value={fact.id}
+                checked={fact.shown}
+                closeOnSelect={false}
+                onCheckedChange={(checked) => {
+                  onFactChange?.(fact.id, checked);
+                }}
+              >
+                {fact.label}
+                <MenuItemIndicator />
+              </MenuCheckboxItem>
+            ))}
+          </MenuGroup>
+        )}
+        {showFacts && changed && onReset && <MenuSeparator />}
+        {changed && onReset && (
+          <MenuItem
+            onSelect={() => {
+              onReset();
+            }}
+          >
+            {t("ui.patterns.displayMenu.reset")}
+          </MenuItem>
+        )}
+      </MenuContent>
+    </Menu>
   );
 }

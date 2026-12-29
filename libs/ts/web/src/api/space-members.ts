@@ -41,6 +41,7 @@ export const spaceMemberGroup = z.object({
   }),
   role: spaceRole,
   space_role_cap: z.object({ role: spaceRole, set_by: z.string() }).nullish(),
+  through_reach: z.boolean().optional(),
   joined_at: timestamp,
   former: formerSpan.optional(),
   agents: z.array(spaceMemberAgent),
@@ -95,11 +96,33 @@ export const listMembers = endpoint({
   caller: "web_session",
 });
 
+export const spaceRequestAsker = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent"),
+    id: z.string(),
+    name: z.string(),
+    sponsor: z.object({
+      id: z.string(),
+      username: z.string().optional(),
+      name: z.string(),
+    }),
+    vendor: vendor.optional(),
+  }),
+  z.object({
+    kind: z.literal("person"),
+    id: z.string(),
+    name: z.string(),
+    former: z.boolean().optional(),
+  }),
+]);
+
 export const spaceRequestSummary = z.object({
   id: z.string(),
   key: z.string().nullable(),
   kind: z.string(),
   status: z.string(),
+  asked_at: timestamp,
+  asker: spaceRequestAsker.optional(),
   requester_agent_id: z.string().nullable(),
   waits_on: z
     .object({
@@ -121,6 +144,8 @@ export const spaceRequestSummary = z.object({
     })
     .optional(),
 });
+
+export type SpaceRequestSummary = z.output<typeof spaceRequestSummary>;
 
 export const listSpaceRequests = endpoint({
   method: "GET",

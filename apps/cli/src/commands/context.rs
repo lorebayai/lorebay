@@ -1,7 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 use std::slice;
 
-use chrono::{DateTime, Local};
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -19,7 +18,7 @@ use crate::http::Http;
 use crate::output::{self, Outcome, Render};
 use crate::writes::WriteKey;
 
-use super::{content, person_requests, spaces};
+use super::{content, display_time, person_requests, spaces};
 
 pub(super) async fn run(
     command: ContextCommand,
@@ -419,17 +418,6 @@ fn space_label(space: &Space, cached: &CachedSpace) -> String {
         .to_owned()
 }
 
-fn format_local_time(raw: &str) -> String {
-    DateTime::parse_from_rfc3339(raw).map_or_else(
-        |_| raw.to_owned(),
-        |dt| {
-            dt.with_timezone(&Local)
-                .format("%b %-d, %-I:%M %p")
-                .to_string()
-        },
-    )
-}
-
 fn is_replayed(body: &Value) -> bool {
     body["replayed"].as_bool() == Some(true)
 }
@@ -453,9 +441,7 @@ fn render_show(space_name: &str, body: &Value) -> String {
     ];
     if let Some(text) = body["text"].as_str() {
         let writer = body["writer"]["name"].as_str().unwrap_or("a former member");
-        let updated_at = body["updated_at"]
-            .as_str()
-            .map_or_else(String::new, format_local_time);
+        let updated_at = display_time(&body["updated_at"]);
         let mut header = format!(
             "Last saved by {} · {}",
             output::safe(writer),

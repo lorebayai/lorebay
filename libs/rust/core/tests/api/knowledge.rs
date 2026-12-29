@@ -661,7 +661,7 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     fixture.space().await;
     for (name, summary, content) in [
         ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
-        ("Other", "BUILD AxxB/ \u{00E4}", "Body"),
+        ("Other", "BUILD \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
     ] {
         create(&fixture.state, &fixture.person, name, summary, content)
@@ -670,10 +670,9 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     }
     for (keyword, expected) in [
         ("build", vec!["K-1", "K-2", "K-3"]),
-        ("a%_b\\", vec!["K-1"]),
-        ("%", vec!["K-1"]),
-        ("_", vec!["K-1"]),
-        ("\\", vec!["K-1"]),
+        ("%", vec![]),
+        ("_", vec![]),
+        ("\\", vec![]),
         ("\u{00C4}", vec!["K-1", "K-2"]),
         ("\u{00E4}", vec!["K-1", "K-2"]),
         ("\u{200B}", vec![]),

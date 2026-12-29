@@ -60,6 +60,7 @@ pub enum PersonError {
     InvalidName,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    NameTooLong(crate::OverLimit),
     NotFound,
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -73,7 +74,9 @@ impl PersonError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::IdTaken => "person.id_taken",
-            Self::InvalidName | Self::InvalidGrants => "request.invalid_body",
+            Self::InvalidName | Self::InvalidGrants | Self::NameTooLong(_) => {
+                "request.invalid_body"
+            }
             Self::InvalidFilter { .. } => "validation.failed",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NotFound => "person.not_found",
@@ -94,6 +97,12 @@ impl PersonError {
             Self::InvalidGrants => message!(messages, "request-invalid-body-person-grants"),
             Self::InvalidName => message!(messages, "request-invalid-body-person-name"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NameTooLong(length) => message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = MessageValue::Count(i64::try_from(length.limit).unwrap_or(i64::MAX)),
+                actual = MessageValue::Count(i64::try_from(length.actual).unwrap_or(i64::MAX))
+            ),
             Self::NotFound => message!(messages, "person-not-found"),
             Self::Tenant(error) => error.message(),
             Self::UsernameTaken => message!(messages, "core-person-username-taken"),

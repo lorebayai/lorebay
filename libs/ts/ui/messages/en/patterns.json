@@ -96,6 +96,20 @@
     "loading": "Loading the entry",
     "moreActions": "More actions"
   },
+  "displayMenu": {
+    "trigger": "Display",
+    "triggerChanged": "Display (filters or options on)",
+    "view": "View",
+    "group": "Group",
+    "sort": "Sort",
+    "order": "Order",
+    "show": "Show",
+    "reset": "Reset",
+    "done": "Done",
+    "unreadOnly": "Unread only",
+    "markAllRead": "Mark all as read",
+    "all": "All"
+  },
   "filterBar": {
     "filters": "Filters",
     "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
@@ -199,16 +213,5 @@
   "unsentWords": {
     "notSent": "Not sent from this page",
     "dismiss": "Dismiss"
-  },
-  "displayMenu": {
-    "trigger": "Display",
-    "triggerChanged": "Display (filters or options on)",
-    "sort": "Order",
-    "show": "Show",
-    "reset": "Reset",
-    "done": "Done",
-    "unreadOnly": "Unread only",
-    "markAllRead": "Mark all as read",
-    "all": "All"
   }
 }

@@ -345,6 +345,7 @@ export const verbMessageKeys = {
   Resolved: "web.catchUp.inbox.verbResolved",
   Recorded: "web.catchUp.inbox.verbRecorded",
   "Taken back": "web.catchUp.inbox.verbTakenBack",
+  Withdrawn: "web.catchUp.inbox.verbWithdrawn",
 } as const;
 
 export function verbLabel(t: Translate, verb: string) {
