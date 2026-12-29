@@ -4,13 +4,13 @@ Generated from the server's assembled OpenAPI documents via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-web-api.sh`
 to regenerate.
 
-Paths in the tables below are relative to `bases.api` (which defaults
-to `<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`
-on the Public listener). The Internal listener serves `/openapi.json`
-(including `x-internal` operations) at its root.
+Public endpoints are mounted under `bases.api` (which defaults to
+`<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`).
+Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
+are mounted directly at the Internal listener root.
 
 Default endpoints enabled in `lorebayd`: **232** (183 public, 49 internal).
-Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or setting).
+Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
 Most write requests accept optional `Idempotency-Key` (UUIDv7) and
@@ -67,7 +67,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `PATCH` | `/v1/me/notification-settings` | `change_notification_settings` | Bearer or none (`unsubscribe_token` only) | Public | 200, 400, 401, 402, 403, 404, 413, 415, 422, 500, 501, 503 | — |
 | `PATCH` | `/v1/me/password` | `change_password` | Bearer or setup code in body | Internal | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | Required `Idempotency-Key` |
 | `GET` | `/v1/me/profile` | `get_profile` | Bearer | Public | 200, 401, 403, 404, 500, 501, 503 | — |
-| `PATCH` | `/v1/me/profile` | `change_profile` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
+| `PATCH` | `/v1/me/profile` | `change_profile` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | `Idempotency-Key` required when changing email (with database accounts and email changes enabled) |
 | `POST` | `/v1/me/recovery-links` | `create_recovery_link` | None | Internal | 200, 400, 413, 415, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/me/sessions` | `list_sessions` | Bearer | Public | 200, 401, 403, 422, 500, 501, 503 | — |
 | `POST` | `/v1/me/sessions` | `create_session` | None (password/email_link/recovery) or Bearer (hosted) | Internal | 200, 201, 400, 401, 403, 404, 413, 415, 422, 429, 500, 501, 503 | — |
@@ -108,7 +108,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/agents/{agent}/runs` | `add_run` | Bearer | Public | 201, 401, 402, 403, 404, 422, 429, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/agents/{agent}/session-start` | `get_agent_session_start` | Bearer | Public | 200, 403, 404, 422 | — |
 | `GET` | `/v1/namespaces/{namespace}/agents/{agent}/sign-ins` | `list_agent_sign_ins` | Bearer | Public | 200, 403, 404, 422 | — |
-| `POST` | `/v1/namespaces/{namespace}/join` | `join_org` | Bearer | Public | 200, 201, 202, 403, 404, 422, 501 | Conditional (`web_api`, `org_join_prompt`) |
+| `POST` | `/v1/namespaces/{namespace}/join` | `join_org` | Bearer | Public | 200, 201, 202, 403, 404, 422, 501 | Conditional (`web_api`, host-provided `AccountJoinPrompt`) |
 | `GET` | `/v1/namespaces/{namespace}/join-prompt` | `get_account_join_prompt` | Bearer | Public | 200, 403, 422 | — |
 | `GET` | `/v1/namespaces/{namespace}/links/{token}` | `get_link` | Bearer | Public | 200, 404 | — |
 | `GET` | `/v1/namespaces/{namespace}/session-start` | `get_session_start` | Bearer | Public | 200, 403, 404, 422 | — |
@@ -240,7 +240,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare` | `get_file_compare` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content` | `get_file_url` | Bearer | Public | 200, 206, 400, 401, 402, 403, 404, 408, 409, 413, 415, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore` | `restore_file` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload` | `upload_file_content` | Bearer or upload address key (parts/progress only) | Public | 200, 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload` | `upload_file_content` | Bearer (person's initiating sign-in) or agent upload address key (parts/progress only) | Public | 200, 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}` | `delete_file_version` | Bearer | Public | 200, 202, 403, 404, 409, 422, 501 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview` | `get_file_preview` | Bearer | Internal | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing` | `get_file_preview_listing` | Bearer | Internal | 200, 401, 402, 403, 404, 409, 500, 501, 503 | — |
@@ -276,12 +276,12 @@ called out in Notes. Errors return `application/problem+json`.
 | Method | Path | Operation | Auth | Scope | Statuses | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context` | `get_personal_context` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 429, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context` | `set_personal_context` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context` | `delete_personal_context` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals` | `propose_personal_context` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve` | `approve_personal_context_proposal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline` | `decline_personal_context_proposal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose` | `propose_knowledge_from_personal_context` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context` | `set_personal_context` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context` | `delete_personal_context` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals` | `propose_personal_context` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve` | `approve_personal_context_proposal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline` | `decline_personal_context_proposal` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose` | `propose_knowledge_from_personal_context` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Forbids `Idempotency-Item` |
 
 ## Requests
 

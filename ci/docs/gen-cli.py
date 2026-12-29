@@ -12,15 +12,30 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "docs/reference/cli.md"
 ROOT_SKIP = {"-h", "--help", "-V", "--version"}
 SUB_SKIP = {"-h", "--help"}
-EXTRA_NOTES = {
-    ("lorebay", "task", "finish"): "Conditional requirement: `--reason` is required when `--state failed`.",
-}
 LONG_FLAG = re.compile(r"(?:(-[a-zA-Z]),\s*)?(--[a-z0-9][a-z0-9-]*)(?:\s+(<[^>]+>|\[[^\]]+\]))?(?:\.\.\.)?")
-POS_ARG = re.compile(r"^(<[^>]+>|\[[^\]]+\])(?:\.\.\.)?$")
+ANGLE_PROSE = re.compile(r"(?<!`)(<[a-zA-Z0-9_-]+>(?:/<[a-zA-Z0-9_-]+>)?)(?!`)")
+USAGE_OVERRIDE = {
+    ("lorebay", "request", "answer"): "lorebay request answer [OPTIONS] <REQUEST> <ANSWER|--option <ID>>",
+}
+EXTRA_NOTES = {
+    ("lorebay", "audit", "list"): "Conflict: `--csv` cannot be combined with `--json` or `--after`.",
+    ("lorebay", "goal", "propose"): "Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`.",
+    ("lorebay", "goal", "set"): "Requirement: at least one check is required.",
+    ("lorebay", "knowledge", "decline"): "Conditional requirement: `--duplicate-of` is required when `--reason duplicate`.",
+    ("lorebay", "space", "leave"): "Repeatability: `--goal <GOAL=PERSON>` may be repeated.",
+    ("lorebay", "task", "decline"): "Conditional requirement: `--of` is required when `--reason duplicate`.",
+    ("lorebay", "task", "finish"): "Conditional requirement: `--reason` is required when `--state failed`.",
+    ("lorebay", "task", "show"): "Conditional requirement: `--after` requires `--results`.",
+}
 
 
 def md_cell(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().replace("|", "\\|")
+
+
+def md_prose(text: str) -> str:
+    cleaned = md_cell(text)
+    return ANGLE_PROSE.sub(r"`\1`", cleaned)
 
 
 def run_help(binary: str, path: list[str], env: dict[str, str]) -> str:
@@ -101,8 +116,9 @@ def parse_help(text: str, is_root: bool = False) -> dict:
     }
 
 
-def find_group_flags(usage: str) -> set[str]:
+def find_group_tokens(usage: str) -> tuple[set[str], set[str]]:
     flags: set[str] = set()
+    positionals: set[str] = set()
     i = 0
     while i < len(usage):
         if usage[i] in "<(":
@@ -121,17 +137,32 @@ def find_group_flags(usage: str) -> set[str]:
             chunk = usage[start : i + 1]
             if "|" in chunk:
                 flags.update(re.findall(r"--[a-z0-9][a-z0-9-]*", chunk))
+                for part in re.split(r"\|", chunk[1:-1]):
+                    part = part.strip()
+                    if not part.startswith("-"):
+                        token = part.split()[0].strip("<>[]().").upper()
+                        if token:
+                            positionals.add(token)
         i += 1
-    return flags
+    return flags, positionals
+
+
+def usage_position(spec: str, usage: str) -> int:
+    token = spec.split()[0].rstrip(".").strip("<>[]")
+    if not token:
+        return 10_000
+    m = re.search(rf"(?<![\w-]){re.escape(token)}(?![\w-])", usage)
+    return m.start() if m else 10_000
 
 
 def is_required_in_usage(spec: str, usage: str) -> str:
     if not usage:
         return "No"
+    group_flags, group_pos = find_group_tokens(usage)
     m = LONG_FLAG.match(spec)
     if m:
         flag = m.group(2)
-        if flag in find_group_flags(usage):
+        if flag in group_flags:
             return "One of group"
         if re.search(rf"\[[^\]]*{re.escape(flag)}(?:\s|<|=|\]|$)", usage):
             return "No"
@@ -139,7 +170,9 @@ def is_required_in_usage(spec: str, usage: str) -> str:
             return "Yes"
         return "No"
     token = spec.split()[0].rstrip(".")
-    base = token.strip("<>[]")
+    base = token.strip("<>[]").upper()
+    if base in group_pos:
+        return "One of group"
     if f"<{base}>" in usage or f"<{base}>..." in usage:
         return "Yes"
     if f"[{base}]" in usage or f"[<{base}>]" in usage:
@@ -159,27 +192,29 @@ def render_node(lines: list[str], name: str, node: dict, level: int, skip_opts: 
     lines.append(f"{heading} `{cmd_label}`")
     lines.append("")
     if node["description"]:
-        lines.append(node["description"])
+        lines.append(md_prose(node["description"]))
         lines.append("")
     if node["children"]:
         for child in node["children"]:
             render_node(lines, name, child, level + 1, skip_opts)
         return
-    if node["usage"]:
-        lines.append(f"Usage: `{node['usage']}`")
+    usage = USAGE_OVERRIDE.get((name, *node["path"]), node["usage"])
+    if usage:
+        lines.append(f"Usage: `{usage}`")
         lines.append("")
     if note := EXTRA_NOTES.get((name, *node["path"])):
         lines.append(note)
         lines.append("")
     rows = []
-    for spec, desc in node["arguments"]:
-        req = is_required_in_usage(spec, node["usage"])
+    ordered_args = sorted(node["arguments"], key=lambda item: usage_position(item[0], usage))
+    for spec, desc in ordered_args:
+        req = is_required_in_usage(spec, usage)
         rows.append((spec, req, desc))
     for spec, desc in node["options"]:
         m = LONG_FLAG.match(spec)
         if m and m.group(2) in skip_opts:
             continue
-        req = is_required_in_usage(spec, node["usage"])
+        req = is_required_in_usage(spec, usage)
         rows.append((spec, req, desc))
     if not rows:
         lines.append("Takes no command-specific flags or arguments.")
@@ -188,7 +223,7 @@ def render_node(lines: list[str], name: str, node: dict, level: int, skip_opts: 
     lines.append("| Argument or flag | Required | Description |")
     lines.append("| --- | --- | --- |")
     for spec, req, desc in rows:
-        lines.append(f"| `{md_cell(spec)}` | {req} | {md_cell(desc)} |")
+        lines.append(f"| `{md_cell(spec)}` | {req} | {md_prose(desc)} |")
     lines.append("")
 
 
@@ -220,18 +255,18 @@ def generate(lorebay_bin: str, lorebayd_bin: str) -> str:
         "| --- | --- |",
     ]
     for spec, desc in cli["options"]:
-        lines.append(f"| `{md_cell(spec)}` | {md_cell(desc)} |")
+        lines.append(f"| `{md_cell(spec)}` | {md_prose(desc)} |")
     lines.extend(["", "## Command summary (`lorebay`)", "", "| Command | Description |", "| --- | --- |"])
     for child in cli["children"]:
         label = f"lorebay {' '.join(child['path'])}"
-        lines.append(f"| [`{label}`](#{anchor_for(label)}) | {md_cell(child['description'])} |")
+        lines.append(f"| [`{label}`](#{anchor_for(label)}) | {md_prose(child['description'])} |")
     lines.append("")
     for child in cli["children"]:
         render_node(lines, "lorebay", child, 2, global_flags)
 
     lines.extend(["## Server executable (`lorebayd`)", "", "Global flags on `lorebayd`:", "", "| Flag | Description |", "| --- | --- |"])
     for spec, desc in daemon["options"]:
-        lines.append(f"| `{md_cell(spec)}` | {md_cell(desc)} |")
+        lines.append(f"| `{md_cell(spec)}` | {md_prose(desc)} |")
     lines.append("")
     for child in daemon["children"]:
         render_node(lines, "lorebayd", child, 3, daemon_global_flags)

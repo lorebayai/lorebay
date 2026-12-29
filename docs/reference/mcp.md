@@ -14,10 +14,10 @@ per-tool tables below):
   the connection's session.
 
 Tools marked with a surface (such as `feed`) are enabled by default
-and gated by that `release.<surface>` server setting. Write tools
-accept an optional `idempotency_key` (UUID) so retries with the same
-key apply once.
-For roles, task states, keys, and short links, see [Rules](../rules.md).
+and gated by that `release.<surface>` server setting. Tools that list
+`idempotency_key` in their arguments accept an optional UUID so retries
+with the same key apply once. For roles, task states, keys, and short
+links, see [Rules](../rules.md).
 
 ## Tool summary
 
@@ -512,9 +512,11 @@ Plan a child task under parent, the ID of a Working task you hold. Takes a nonem
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `blocked_by` | `array` | No | Task IDs in this space. |
+| `blocked_by[]` | `string` | — |  |
 | `brief` | `string` | No | One line saying what the task is for. max len 4000. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `knowledge` | `array` | No | Knowledge entry paths or IDs in this space. |
+| `knowledge[]` | `string` | — |  |
 | `parent` | `string` | Yes | Task ID of a Working task you hold in this space. |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `title` | `string` | Yes | min len 1, max len 200. |
@@ -846,6 +848,7 @@ Record or update an external http or https link on a working or waiting task you
 | `audience` | `object` | No |  |
 | `audience.kind` | `string` | Yes | Values: `space`, `org`, `people`, `restricted`, `unknown`. |
 | `audience.people` | `array` | No | min items 1, max items 50. |
+| `audience.people[]` | `string` | — | min len 1, max len 255. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `role` | `string` | No | Values: `produced`, `used`, `evidence`. |
 | `source` | `string` | No | min len 1, max len 255. |
@@ -1035,6 +1038,7 @@ Take back a decision recorded in your person's name, on their word. Leave out de
 | `decision` | `string (uuid)` | No | Optional decision ID; defaults to the latest decision recorded in your person's name. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `preview` | `array` | No |  |
+| `preview[]` | `string` | — |  |
 | `quote` | `string` | No | max len 20000. |
 | `request_id` | `string` | Yes | Request ID from list_requests. |
 
@@ -1050,6 +1054,7 @@ Take back a verdict relayed for your person that resolved no Result request. Pre
 | `decision` | `string (uuid)` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `preview` | `array` | No |  |
+| `preview[]` | `string` | — |  |
 | `quote` | `string` | No | max len 20000. |
 | `task_id` | `string` | Yes |  |
 
@@ -1094,6 +1099,7 @@ Propose a goal only when your person asks. Quote their words, mark inferences in
 | `budget.unit` | `string` | Yes | max len 32. |
 | `budget.words` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `budget.words.parts` | `array` | Yes | min items 1. |
+| `budget.words.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `budget.words.parts[].inferred` | `string` | No | max len 2000. |
 | `budget.words.parts[].quoted` | `string` | No | max len 2000. |
 | `cadence` | `string` | No |  |
@@ -1101,6 +1107,7 @@ Propose a goal only when your person asks. Quote their words, mark inferences in
 | `checks[].decider` | `string` | No |  |
 | `checks[].evidence_needed` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `checks[].evidence_needed.parts` | `array` | Yes | min items 1. |
+| `checks[].evidence_needed.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `checks[].evidence_needed.parts[].inferred` | `string` | No | max len 2000. |
 | `checks[].evidence_needed.parts[].quoted` | `string` | No | max len 2000. |
 | `checks[].kind` | `string` | No | Values: `pass_fail`, `judgment`, `target`. |
@@ -1113,10 +1120,12 @@ Propose a goal only when your person asks. Quote their words, mark inferences in
 | `checks[].target.unit` | `string` | Yes | max len 32. |
 | `checks[].wording` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `checks[].wording.parts` | `array` | Yes | min items 1. |
+| `checks[].wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `checks[].wording.parts[].inferred` | `string` | No | max len 2000. |
 | `checks[].wording.parts[].quoted` | `string` | No | max len 2000. |
 | `constraints` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `constraints.parts` | `array` | Yes | min items 1. |
+| `constraints.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `constraints.parts[].inferred` | `string` | No | max len 2000. |
 | `constraints.parts[].quoted` | `string` | No | max len 2000. |
 | `due` | `string` | Yes |  |
@@ -1124,11 +1133,13 @@ Propose a goal only when your person asks. Quote their words, mark inferences in
 | `gates[].person` | `string` | Yes |  |
 | `gates[].wording` | `object` | Yes | Parts join without separators; at most 2000 characters in total. |
 | `gates[].wording.parts` | `array` | Yes | min items 1. |
+| `gates[].wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `gates[].wording.parts[].inferred` | `string` | No | max len 2000. |
 | `gates[].wording.parts[].quoted` | `string` | No | max len 2000. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `outcome` | `object` | Yes | Parts join without separators; at most 2000 characters in total. |
 | `outcome.parts` | `array` | Yes | min items 1. |
+| `outcome.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `outcome.parts[].inferred` | `string` | No | max len 2000. |
 | `outcome.parts[].quoted` | `string` | No | max len 2000. |
 | `space_id` | `string` | No |  |
@@ -1147,6 +1158,7 @@ Propose changes to a goal you pursue or whose owner is your person, including a 
 | `budget.unit` | `string` | Yes | max len 32. |
 | `budget.words` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `budget.words.parts` | `array` | Yes | min items 1. |
+| `budget.words.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `budget.words.parts[].inferred` | `string` | No | max len 2000. |
 | `budget.words.parts[].quoted` | `string` | No | max len 2000. |
 | `cadence` | `string` | No |  |
@@ -1155,6 +1167,7 @@ Propose changes to a goal you pursue or whose owner is your person, including a 
 | `checks[].decider` | `string` | No |  |
 | `checks[].evidence_needed` | `object \| null` | No | Parts join without separators; at most 2000 characters in total. |
 | `checks[].evidence_needed.parts` | `array` | Yes | min items 1. |
+| `checks[].evidence_needed.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `checks[].evidence_needed.parts[].inferred` | `string` | No | max len 2000. |
 | `checks[].evidence_needed.parts[].quoted` | `string` | No | max len 2000. |
 | `checks[].kind` | `string` | No | Values: `pass_fail`, `judgment`, `target`. |
@@ -1167,10 +1180,12 @@ Propose changes to a goal you pursue or whose owner is your person, including a 
 | `checks[].target.unit` | `string` | Yes | max len 32. |
 | `checks[].wording` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `checks[].wording.parts` | `array` | Yes | min items 1. |
+| `checks[].wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `checks[].wording.parts[].inferred` | `string` | No | max len 2000. |
 | `checks[].wording.parts[].quoted` | `string` | No | max len 2000. |
 | `constraints` | `object \| null` | No | Parts join without separators; at most 2000 characters in total. |
 | `constraints.parts` | `array` | Yes | min items 1. |
+| `constraints.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `constraints.parts[].inferred` | `string` | No | max len 2000. |
 | `constraints.parts[].quoted` | `string` | No | max len 2000. |
 | `drop` | `string` | No | min len 1, max len 2000. |
@@ -1179,16 +1194,19 @@ Propose changes to a goal you pursue or whose owner is your person, including a 
 | `gate.person` | `string` | Yes |  |
 | `gate.wording` | `object` | Yes | Parts join without separators; at most 2000 characters in total. |
 | `gate.wording.parts` | `array` | Yes | min items 1. |
+| `gate.wording.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `gate.wording.parts[].inferred` | `string` | No | max len 2000. |
 | `gate.wording.parts[].quoted` | `string` | No | max len 2000. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `outcome` | `object` | No | Parts join without separators; at most 2000 characters in total. |
 | `outcome.parts` | `array` | Yes | min items 1. |
+| `outcome.parts[]` | `object` | — | Exactly one of: `quoted`, `inferred`. |
 | `outcome.parts[].inferred` | `string` | No | max len 2000. |
 | `outcome.parts[].quoted` | `string` | No | max len 2000. |
 | `rationale` | `string` | Yes | min len 1, max len 2000. |
 | `remove` | `array` | No |  |
+| `remove[]` | `string` | — |  |
 | `title` | `string` | No | max len 200. |
 | `version` | `integer` | Yes | min 1. |
 
@@ -1290,18 +1308,22 @@ Submit a full revised plan for a goal you pursue by goal_id against its base rev
 | `idempotency_key` | `string (uuid)` | No |  |
 | `items` | `array` | No |  |
 | `items[].blocked_by` | `array` | No |  |
+| `items[].blocked_by[]` | `string` | — |  |
 | `items[].brief` | `string` | No | max len 4000. |
 | `items[].follows_up` | `string` | No |  |
 | `items[].for` | `string` | No |  |
 | `items[].milestone` | `string` | No |  |
 | `items[].serves` | `array` | No |  |
+| `items[].serves[]` | `string` | — |  |
 | `items[].task_id` | `string` | No |  |
 | `items[].title` | `string` | No | max len 200. |
 | `items[].verifies` | `array` | No |  |
+| `items[].verifies[]` | `string` | — |  |
 | `milestones` | `array` | No |  |
 | `milestones[].key` | `string` | No |  |
 | `milestones[].name` | `string` | Yes | max len 200. |
 | `milestones[].serves` | `array` | No |  |
+| `milestones[].serves[]` | `string` | — |  |
 | `reason` | `string` | Yes | min len 1, max len 2000. |
 | `round_cap` | `integer` | No | min 1. |
 

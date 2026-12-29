@@ -268,8 +268,14 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: python3 -B .moon/integration-batch.py integration "$PART" --affected --check >> "$GITHUB_OUTPUT"
+      - name: Check Docs Changes
+        id: docs
+        if: matrix.shard == 'cli'
+        env:
+          DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash ci/docs/check-affected.sh >> "$GITHUB_OUTPUT"
       - name: Setup Rust
-        if: steps.tests.outputs.affected == 'true'
+        if: steps.tests.outputs.affected == 'true' || steps.docs.outputs.affected == 'true'
         uses: $/.github/actions/setup-rust
       - name: Setup Docker Buildx
         if: matrix.shard == 'renderer' && steps.tests.outputs.affected == 'true'
@@ -286,12 +292,12 @@ jobs:
       - name: Run CLI Tests
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
-      - name: Check CLI Reference Doc
-        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
-        run: cargo build --locked --package lorebay-cli --package lorebay-daemon --bin lorebay --bin lorebayd && bash ci/docs/gen-cli.sh --check
-      - name: Check MCP and Web API Reference Docs
-        if: ${{ !cancelled() && matrix.shard == 'server' && steps.tests.outputs.affected == 'true' }}
-        run: cargo build --locked --package lorebay-server --features sqlite --bin dump-reference && bash ci/docs/gen-mcp.sh --check && bash ci/docs/gen-web-api.sh --check
+      - name: Build Reference Binaries
+        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.docs.outputs.affected == 'true' }}
+        run: cargo build --locked --package lorebay-cli --package lorebay-daemon --package lorebay-server --features lorebay-server/sqlite --bin lorebay --bin lorebayd --bin dump-reference
+      - name: Check Generated Docs
+        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.docs.outputs.affected == 'true' }}
+        run: bash ci/docs/check-all.sh
 
   # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
   integration:

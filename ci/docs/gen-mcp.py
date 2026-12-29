@@ -11,6 +11,14 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "docs/reference/mcp.md"
 COMMON_SELECTORS = {"agent_id", "session_id"}
+CONSTRAINT_KEYS = (
+    ("minLength", "min len"),
+    ("maxLength", "max len"),
+    ("minimum", "min"),
+    ("maximum", "max"),
+    ("minItems", "min items"),
+    ("maxItems", "max items"),
+)
 
 
 def md_cell(text: str) -> str:
@@ -39,6 +47,19 @@ def format_type(schema: dict) -> str:
     return label
 
 
+def one_of_note(schema: dict) -> str:
+    branches = schema.get("oneOf")
+    if not isinstance(branches, list):
+        return ""
+    choices = []
+    for branch in branches:
+        if isinstance(branch, dict) and (req := branch.get("required")):
+            choices.append(" + ".join(f"`{key}`" for key in req))
+    if choices:
+        return "Exactly one of: " + ", ".join(choices) + "."
+    return ""
+
+
 def constraint_text(schema: dict) -> str:
     notes = []
     if desc := schema.get("description"):
@@ -47,10 +68,9 @@ def constraint_text(schema: dict) -> str:
         notes.append("Values: " + ", ".join(f"`{v}`" for v in values) + ".")
     if "default" in schema:
         notes.append(f"Default: `{json.dumps(schema['default'])}`.")
-    bounds = []
-    for key, label in (("minLength", "min len"), ("maxLength", "max len"), ("minimum", "min"), ("maximum", "max"), ("minItems", "min items"), ("maxItems", "max items")):
-        if key in schema:
-            bounds.append(f"{label} {schema[key]}")
+    if exclusive := one_of_note(schema):
+        notes.append(exclusive)
+    bounds = [f"{label} {schema[key]}" for key, label in CONSTRAINT_KEYS if key in schema]
     if bounds:
         notes.append(", ".join(bounds) + ".")
     return " ".join(notes)
@@ -67,10 +87,14 @@ def walk_schema(name: str, schema: dict, required: bool, rows: list[tuple[str, s
     if isinstance(items, dict):
         if item_props := items.get("properties"):
             item_req = set(items.get("required") or [])
+            if exclusive := one_of_note(items):
+                rows.append((f"{name}[]", format_type(items), "—", exclusive))
             for key, child in item_props.items():
                 if isinstance(child, dict):
                     walk_schema(f"{name}[].{key}", child, key in item_req, rows)
-        elif items.get("enum") or items.get("description") or items.get("format"):
+        elif any(k in items for k in ("type", "enum", "description", "format", "oneOf")) or any(
+            k in items for k, _ in CONSTRAINT_KEYS
+        ):
             rows.append((f"{name}[]", format_type(items), "—", constraint_text(items)))
 
 
@@ -87,15 +111,21 @@ def kind_label(tool: dict, surface: str | None) -> str:
     return base
 
 
-def load_tools(binary: str) -> list[dict]:
+def load_tools() -> list[dict]:
+    if json_path := os.environ.get("DUMP_REFERENCE_JSON"):
+        return json.loads(Path(json_path).read_text(encoding="utf-8"))["mcp_tools"]
+    binary = os.environ.get("DUMP_REFERENCE_BIN", str(ROOT / "target/debug/dump-reference"))
+    if not Path(binary).is_file():
+        print(f"missing binary: {binary} (build with cargo build -p lorebay-server --features sqlite --bin dump-reference)", file=sys.stderr)
+        sys.exit(1)
     result = subprocess.run([binary], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(f"{binary} failed: {result.stderr.strip()}")
     return json.loads(result.stdout)["mcp_tools"]
 
 
-def generate(binary: str) -> str:
-    entries = load_tools(binary)
+def generate() -> str:
+    entries = load_tools()
     entries.sort(key=lambda item: item["tool"]["name"])
     default_count = sum(1 for item in entries if item["enabled"])
 
@@ -116,10 +146,10 @@ def generate(binary: str) -> str:
         "  the connection's session.",
         "",
         "Tools marked with a surface (such as `feed`) are enabled by default",
-        "and gated by that `release.<surface>` server setting. Write tools",
-        "accept an optional `idempotency_key` (UUID) so retries with the same",
-        "key apply once.",
-        "For roles, task states, keys, and short links, see [Rules](../rules.md).",
+        "and gated by that `release.<surface>` server setting. Tools that list",
+        "`idempotency_key` in their arguments accept an optional UUID so retries",
+        "with the same key apply once. For roles, task states, keys, and short",
+        "links, see [Rules](../rules.md).",
         "",
         "## Tool summary",
         "",
@@ -169,11 +199,7 @@ def generate(binary: str) -> str:
 
 
 def main() -> int:
-    binary = os.environ.get("DUMP_REFERENCE_BIN", str(ROOT / "target/debug/dump-reference"))
-    if not Path(binary).is_file():
-        print(f"missing binary: {binary} (build with cargo build -p lorebay-server --features sqlite --bin dump-reference)", file=sys.stderr)
-        return 1
-    content = generate(binary)
+    content = generate()
     if "--check" in sys.argv[1:]:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != content:

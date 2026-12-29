@@ -67,7 +67,7 @@ Usage: `lorebay agent add-run [OPTIONS] <AGENT>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<AGENT>` | Yes | Agent ID or name |
-| `--space <SPACE>` | No | Space the run's sessions start in, as a slug or <namespace>/<space> |
+| `--space <SPACE>` | No | Space the run's sessions start in, as a slug or `<namespace>/<space>` |
 
 ### `lorebay agent decline`
 
@@ -122,7 +122,7 @@ Usage: `lorebay agent ok [OPTIONS] <AGENT>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<AGENT>` | Yes | Agent ID, or its name among agents waiting for an OK |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--no-wait` | No | Print the destination and exit without waiting |
 
 ### `lorebay agent remove`
@@ -213,7 +213,7 @@ Usage: `lorebay file list [OPTIONS]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--task <TASK>` | No | Show only the files of one task, by key or ID |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
@@ -250,7 +250,7 @@ Usage: `lorebay file search [OPTIONS] <WORDS>...`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<WORDS>...` | Yes | Words to find |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--task <TASK>` | No | Search one task, by key or ID |
 | `--name <NAME>` | No | Search one file, by ID or task and name |
 | `--sort <SORT>` | No | [default: best] [possible values: best, newest] |
@@ -276,7 +276,7 @@ Usage: `lorebay file storage [OPTIONS]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ## `lorebay audit`
 
@@ -287,6 +287,8 @@ Read and export the organization's audit log
 List one page of the audit log or export every matching entry
 
 Usage: `lorebay audit list [OPTIONS]`
+
+Conflict: `--csv` cannot be combined with `--json` or `--after`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -313,7 +315,7 @@ Usage: `lorebay comment add [OPTIONS] --body <BODY> <RECORD>`
 | `<RECORD>` | Yes | A file, Knowledge entry, request or task: its key, address or short link |
 | `--body <BODY>` | Yes | The comment's text |
 | `--reply-to <COMMENT>` | No | Number of the comment to reply to |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ### `lorebay comment delete`
 
@@ -325,7 +327,7 @@ Usage: `lorebay comment delete [OPTIONS] <RECORD> <COMMENT>`
 | --- | --- | --- |
 | `<RECORD>` | Yes | A file, Knowledge entry, request or task: its key, address or short link |
 | `<COMMENT>` | Yes | The comment's number on the record |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ### `lorebay comment edit`
 
@@ -338,7 +340,7 @@ Usage: `lorebay comment edit [OPTIONS] --body <BODY> <RECORD> <COMMENT>`
 | `<RECORD>` | Yes | A file, Knowledge entry, request or task: its key, address or short link |
 | `<COMMENT>` | Yes | The comment's number on the record |
 | `--body <BODY>` | Yes | The comment's new text |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ### `lorebay comment list`
 
@@ -350,7 +352,7 @@ Usage: `lorebay comment list [OPTIONS] <RECORD>`
 | --- | --- | --- |
 | `<RECORD>` | Yes | A file, Knowledge entry, request or task: its key, address or short link |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ### `lorebay comment remove`
 
@@ -363,7 +365,7 @@ Usage: `lorebay comment remove [OPTIONS] <RECORD> <COMMENT>`
 | `<RECORD>` | Yes | A file, Knowledge entry, request or task: its key, address or short link |
 | `<COMMENT>` | Yes | The comment's number on the record |
 | `--yes` | No | Remove without asking |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ## `lorebay context`
 
@@ -378,7 +380,7 @@ Usage: `lorebay context approve [OPTIONS] --revision <UUID> <UUID>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<UUID>` | Yes | Proposal UUID to approve |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 
 ### `lorebay context decline`
@@ -390,7 +392,7 @@ Usage: `lorebay context decline [OPTIONS] --revision <UUID> <UUID>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<UUID>` | Yes | Proposal UUID to decline |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 
 ### `lorebay context delete`
@@ -401,7 +403,7 @@ Usage: `lorebay context delete [OPTIONS] --revision <UUID>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 | `--yes` | No | Confirm deletion without prompting |
 
@@ -413,7 +415,7 @@ Usage: `lorebay context propose [OPTIONS] --revision <UUID> <--text <TEXT>|--bod
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 | `--text <TEXT>` | One of group | Personal context UTF-8 text; prefer `--body-file -` (stdin) to avoid shell history |
 | `--body-file <PATH\|->` | One of group | Read Personal context UTF-8 text from a file, or '-' for standard input |
@@ -429,7 +431,7 @@ Usage: `lorebay context propose-knowledge [OPTIONS] --lines <M-N|N> --path <PATH
 | `--lines <M-N\|N>` | Yes | Line number N or inclusive range M-N |
 | `--path <PATH>` | Yes | New Knowledge entry path |
 | `--summary <SUMMARY>` | Yes | One-line summary of the entry |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 | `--yes` | No | Confirm sharing without prompting |
 
@@ -441,7 +443,7 @@ Usage: `lorebay context set [OPTIONS] --revision <UUID> <--text <TEXT>|--body-fi
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--revision <UUID>` | Yes | Current Personal context revision |
 | `--text <TEXT>` | One of group | Personal context UTF-8 text; prefer `--body-file -` (stdin) to avoid shell history |
 | `--body-file <PATH\|->` | One of group | Read Personal context UTF-8 text from a file, or '-' for standard input |
@@ -455,7 +457,7 @@ Usage: `lorebay context show [OPTIONS]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ## `lorebay export`
 
@@ -481,7 +483,7 @@ Usage: `lorebay feed list [OPTIONS]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--goal <GOAL>` | No | Goal key or ID in --space |
 | `--agent <AGENT>` | No | Only changes by this agent ID |
 | `--person <PERSON>` | No | Only changes by this person ID |
@@ -716,7 +718,7 @@ Usage: `lorebay goal list [OPTIONS]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--view <VIEW>` | No | View: active, waiting, mine, repeating or finished |
 | `--state <STATE>` | No | Filter by state |
 | `--health <HEALTH>` | No | Filter by health |
@@ -757,10 +759,12 @@ Propose a goal when asked; quote your person and mark inferred fields with --inf
 
 Usage: `lorebay goal propose [OPTIONS] [REFERENCE]`
 
+Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `[REFERENCE]` | No | Existing goal key, ID or reference; omit to propose a new goal |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--version <VERSION>` | No | Current terms version; otherwise read and bind it for retries |
 | `--title <TITLE>` | No | New title |
 | `--outcome <OUTCOME>` | No | New outcome |
@@ -840,9 +844,11 @@ Set a goal with its checks and deadline
 
 Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME> --due <DUE>`
 
+Requirement: at least one check is required.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--space <SPACE>` | No | Space slug or <namespace>/<space>, with a namespace slug or ID |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--outcome <OUTCOME>` | Yes | Outcome to achieve |
 | `--due <DUE>` | Yes | Deadline in YYYY-MM-DD |
 | `--title <TITLE>` | No | Title; defaults to the outcome at a word boundary |
@@ -931,6 +937,8 @@ Usage: `lorebay knowledge approve [OPTIONS] --hash <HASH> <PROPOSAL>`
 Decline a Knowledge proposal
 
 Usage: `lorebay knowledge decline [OPTIONS] --hash <HASH> <PROPOSAL>`
+
+Conditional requirement: `--duplicate-of` is required when `--reason duplicate`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -1330,7 +1338,7 @@ Usage: `lorebay person remove [OPTIONS] <PERSON|--id <UUID>>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `[PERSON]` | No | The person's username, display name or ID |
+| `[PERSON]` | One of group | The person's username, display name or ID |
 | `--id <UUID>` | One of group | The person's ID |
 | `--yes` | No | Remove without asking |
 
@@ -1342,12 +1350,12 @@ Read, submit and decide requests
 
 Answer a Question
 
-Usage: `lorebay request answer [OPTIONS] <ANSWER|--option <ID>> <REQUEST>`
+Usage: `lorebay request answer [OPTIONS] <REQUEST> <ANSWER|--option <ID>>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
-| `[ANSWER]` | No | Written answer, including when the Question has options |
+| `[ANSWER]` | One of group | Written answer, including when the Question has options |
 | `--space <SPACE>` | No | Space containing the request |
 | `--option <ID>` | One of group | ID of the chosen Question option |
 
@@ -1737,6 +1745,8 @@ Leave a space, passing your goals and open requests on
 
 Usage: `lorebay space leave [OPTIONS] <SPACE>`
 
+Repeatability: `--goal <GOAL=PERSON>` may be repeated.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space slug or ID to leave |
@@ -1794,7 +1804,7 @@ Usage: `lorebay space use [OPTIONS] <SPACE>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<SPACE>` | Yes | Space ID, slug or <namespace>/<space> |
+| `<SPACE>` | Yes | Space ID, slug or `<namespace>/<space>` |
 
 ## `lorebay status`
 
@@ -1911,6 +1921,8 @@ Usage: `lorebay task create [OPTIONS] --parent <PARENT> --title <TITLE>`
 Decline a finished task's result version
 
 Usage: `lorebay task decline [OPTIONS] --version <VERSION> --reason <REASON> <TASK>`
+
+Conditional requirement: `--of` is required when `--reason duplicate`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -2032,6 +2044,8 @@ Usage: `lorebay task review [OPTIONS] <TASK>`
 Show task fields and the latest result, or list every result version with --results
 
 Usage: `lorebay task show [OPTIONS] <TASK>`
+
+Conditional requirement: `--after` requires `--results`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |

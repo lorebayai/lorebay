@@ -91,6 +91,13 @@ impl AppState {
     pub(crate) fn described_tools(&self) -> Vec<serde_json::Value> {
         self.mcp.described_tools(&self.released)
     }
+
+    pub(crate) fn openapi_default(&self) -> anyhow::Result<(serde_json::Value, serde_json::Value)> {
+        Ok((
+            serde_json::to_value(&self.documents.full)?,
+            serde_json::to_value(&self.documents.public)?,
+        ))
+    }
 }
 
 impl FromRef<AppState> for AuthState {

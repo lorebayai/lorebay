@@ -34,17 +34,24 @@ GROUP_ORDER = [
 SPECIAL_HEADERS = {
     ("POST", "/v1/me/sign-in-attempts"): "Required `Idempotency-Key`; forbids `Idempotency-Item`",
     ("PATCH", "/v1/me/password"): "Required `Idempotency-Key`",
+    ("PATCH", "/v1/me/profile"): "`Idempotency-Key` required when changing email (with database accounts and email changes enabled)",
     ("POST", "/v1/server/accounts/{account}/setup-links"): "Required `Idempotency-Key`",
     ("DELETE", "/v1/me/account"): "`Idempotency-Key` required when confirming deletion",
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"): "`Idempotency-Key` required when a fresh sign-in is required",
     ("POST", "/v1/namespaces/{namespace}/step-ups"): "`Idempotency-Key` required without password confirmation",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
+    ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals"): "Forbids `Idempotency-Item`",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/approve"): "Forbids `Idempotency-Item`",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals/{proposal}/decline"): "Forbids `Idempotency-Item`",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/propose"): "Forbids `Idempotency-Item`",
 }
 SPECIAL_AUTH = {
     ("POST", "/v1/me/sessions"): "None (password/email_link/recovery) or Bearer (hosted)",
     ("PATCH", "/v1/me/notification-settings"): "Bearer or none (`unsubscribe_token` only)",
     ("GET", "/v1/me/setup-links/by-code"): "None (original code) or Bearer (confirm code)",
     ("PATCH", "/v1/me/password"): "Bearer or setup code in body",
-    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload"): "Bearer or upload address key (parts/progress only)",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload"): "Bearer (person's initiating sign-in) or agent upload address key (parts/progress only)",
 }
 
 
@@ -115,10 +122,16 @@ def auth_label(method: str, path: str, operation: dict) -> str:
     return " or ".join(schemes) if schemes else "Bearer"
 
 
+def format_prereq(name: str) -> str:
+    if name == "AccountJoinPrompt":
+        return "host-provided `AccountJoinPrompt`"
+    return f"`{name}`"
+
+
 def notes_for(method: str, path: str, operation: dict, prereqs: list[str], in_default: bool) -> str:
     parts = []
     if not in_default:
-        needs = ", ".join(f"`{p}`" for p in prereqs) if prereqs else "disabled by default"
+        needs = ", ".join(format_prereq(p) for p in prereqs) if prereqs else "disabled by default"
         parts.append(f"Conditional ({needs})")
     if special := SPECIAL_HEADERS.get((method, path)):
         parts.append(special)
@@ -142,15 +155,21 @@ def collect_ops(doc: dict) -> dict[tuple[str, str], dict]:
     return ops
 
 
-def load_openapi(binary: str) -> dict:
+def load_openapi() -> dict:
+    if json_path := os.environ.get("DUMP_REFERENCE_JSON"):
+        return json.loads(Path(json_path).read_text(encoding="utf-8"))["openapi"]
+    binary = os.environ.get("DUMP_REFERENCE_BIN", str(ROOT / "target/debug/dump-reference"))
+    if not Path(binary).is_file():
+        print(f"missing binary: {binary} (build with cargo build -p lorebay-server --features sqlite --bin dump-reference)", file=sys.stderr)
+        sys.exit(1)
     result = subprocess.run([binary], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(f"{binary} failed: {result.stderr.strip()}")
     return json.loads(result.stdout)["openapi"]
 
 
-def generate(binary: str) -> str:
-    bundle = load_openapi(binary)
+def generate() -> str:
+    bundle = load_openapi()
     default_full = collect_ops(bundle["default_full"])
     default_public = set(collect_ops(bundle["default_public"]).keys())
     all_full = collect_ops(bundle["all_full"])
@@ -172,13 +191,13 @@ def generate(binary: str) -> str:
         "`dump-reference`. Do not edit by hand; run `bash ci/docs/gen-web-api.sh`",
         "to regenerate.",
         "",
-        "Paths in the tables below are relative to `bases.api` (which defaults",
-        "to `<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`",
-        "on the Public listener). The Internal listener serves `/openapi.json`",
-        "(including `x-internal` operations) at its root.",
+        "Public endpoints are mounted under `bases.api` (which defaults to",
+        "`<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`).",
+        "Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)",
+        "are mounted directly at the Internal listener root.",
         "",
         f"Default endpoints enabled in `lorebayd`: **{len(default_full)}** ({def_pub_count} public, {def_int_count} internal).",
-        f"Conditional endpoints (disabled by default): **{cond_count}** (labeled in Notes with their prerequisite surface or setting).",
+        f"Conditional endpoints (disabled by default): **{cond_count}** (labeled in Notes with their prerequisite surface or host-provided capability).",
         "",
         "Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.",
         "Most write requests accept optional `Idempotency-Key` (UUIDv7) and",
@@ -212,11 +231,7 @@ def generate(binary: str) -> str:
 
 
 def main() -> int:
-    binary = os.environ.get("DUMP_REFERENCE_BIN", str(ROOT / "target/debug/dump-reference"))
-    if not Path(binary).is_file():
-        print(f"missing binary: {binary} (build with cargo build -p lorebay-server --features sqlite --bin dump-reference)", file=sys.stderr)
-        return 1
-    content = generate(binary)
+    content = generate()
     if "--check" in sys.argv[1:]:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != content:

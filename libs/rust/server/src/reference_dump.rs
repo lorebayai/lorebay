@@ -41,55 +41,44 @@ async fn collect(dir: &Path) -> Result<Value> {
         ))))
         .data_directory(dir)
         .build();
-    let captured = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&captured);
     let _router = Server::builder(config)
         .initialize(move |state| {
+            let tools = state.described_tools();
+            let (default_full, default_public) = state.openapi_default()?;
             let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
-            *guard = state.described_tools();
+            *guard = Some((tools, default_full, default_public));
             Ok(())
         })
         .build()
         .await?;
-    let tools = captured
+    let (tools, default_full, default_public) = captured
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .clone();
+        .take()
+        .context("missing captured server state")?;
     Ok(json!({
         "mcp_tools": tools,
-        "openapi": openapi_bundle()?,
+        "openapi": openapi_bundle(default_full, default_public)?,
     }))
 }
 
-fn openapi_bundle() -> Result<Value> {
-    let default_released = released_with(false);
-    let all_released = released_with(true);
-    let default_docs = documents(&default_released, &[], None, false);
+fn openapi_bundle(default_full: Value, default_public: Value) -> Result<Value> {
+    let all_surfaces: HashSet<Surface> =
+        CORE_RELEASES.iter().map(|(surface, _)| *surface).collect();
+    let all_released = Released::builder().surfaces(all_surfaces).build();
     let all_docs = documents(&all_released, &[], None, true);
-    let default_full = serde_json::to_value(&default_docs.full)?;
-    let default_public = serde_json::to_value(&default_docs.public)?;
     let all_full = serde_json::to_value(&all_docs.full)?;
     let all_public = serde_json::to_value(&all_docs.public)?;
     let prerequisites = route_prerequisites(&all_full);
-    let surface_defaults: BTreeMap<&str, bool> =
-        CORE_RELEASES.iter().map(|(s, on)| (s.0, *on)).collect();
     Ok(json!({
         "default_full": default_full,
         "default_public": default_public,
         "all_full": all_full,
         "all_public": all_public,
         "prerequisites": prerequisites,
-        "surface_defaults": surface_defaults,
     }))
-}
-
-fn released_with(all_on: bool) -> Released {
-    let surfaces: HashSet<Surface> = CORE_RELEASES
-        .iter()
-        .filter(|(_, on)| all_on || *on)
-        .map(|(surface, _)| *surface)
-        .collect();
-    Released::builder().surfaces(surfaces).build()
 }
 
 fn route_prerequisites(document: &Value) -> BTreeMap<String, Vec<String>> {
@@ -108,7 +97,7 @@ fn route_prerequisites(document: &Value) -> BTreeMap<String, Vec<String>> {
                 .map(|surface| (*surface).to_owned())
                 .collect();
             if path == "/v1/namespaces/{namespace}/join" && lower == "post" {
-                needs.push("org_join_prompt".to_owned());
+                needs.push("AccountJoinPrompt".to_owned());
             }
             out.insert(format!("{} {path}", method.to_ascii_uppercase()), needs);
         }

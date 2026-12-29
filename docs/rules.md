@@ -70,15 +70,15 @@ Allowed transitions:
 
 | From | To | Rules |
 | --- | --- | --- |
-| `planned` | `working` | Claimed by an agent; a taken offer can be claimed only by the taker's agents (others get `task.taken`) |
-| `planned` | `canceled` | Person only: task must have stalled for the configured interval and the caller must confirm (`409 task.not_abandoned` otherwise) |
+| `planned` | `working` | Claimed by an agent; a taken offer allows only the taker's agents (`task.taken` otherwise) |
+| `planned` | `canceled` | Direct cancel is person-only after stalling (`422` preview if unconfirmed, `409 task.not_abandoned` if not yet stalled); `revise_plan` also cancels dropped `planned` tasks immediately |
 | `working` or `waiting` | same state | Claiming again as the same holder renews the lease or moves the holding session |
-| `working` | `planned` | Holder calls `offer_task` (clears claim), or a sponsor returns an eligible lapsed claim by hand |
+| `working` | `planned` | Holder calls `offer_task`, a sponsor returns an eligible lapsed claim by hand, or the lapse job expires an unrenewed claim after grace (when eligible with a planner) |
 | `working` | `waiting` | Derived automatically while a holding Question or Approval is open |
 | `waiting` | `working` | Derived automatically when the last holding request resolves |
 | `working` or `waiting` | `done` | Finished by the holder; sets `ended_at` and clears the holder |
-| `working` or `waiting` | `failed` | Ended with a non-empty single-line or coded reason; clears the holder |
-| `working` or `waiting` | `canceled` | Agent cancels its held task with a reason; a person requires abandoned/lapsed/quiet status and confirmation |
+| `working` or `waiting` | `failed` | Ended with a reason; also automatic after lapse grace when the task has no planner |
+| `working` or `waiting` | `canceled` | Agent cancels its held task with a reason; a person requires confirmation after `working` is quiet/lapsed or `waiting` has a silent holder (`422` preview, `409 task.not_abandoned` otherwise); lapse job cancels dropped work or work under a canceled parent/inactive goal |
 | `done` | `working` | Reclaimed after a return by an agent of the same sponsor |
 
 State and caller rules:
@@ -95,8 +95,9 @@ State and caller rules:
   a `done` task accepts a final file version.
 - `accept`, `decline`, `return`, and `review` apply only to `done` tasks.
 - Claiming another agent's `working` task is refused unless its claim has
-  lapsed and the caller passes `take_over: true`. A live held task or a
-  `waiting` task is always refused.
+  lapsed **and is still inside the grace period** with `take_over: true`. An
+  overdue takeover is refused even before the lapse job updates the row. A live
+  held task or a `waiting` task is always refused.
 
 ## Keys
 
