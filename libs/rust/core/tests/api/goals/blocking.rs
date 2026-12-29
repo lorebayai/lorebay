@@ -1,9 +1,10 @@
-use crate::catch_up::shared_channel_state;
-use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     GoalAnswer, GoalBlock, GoalHealthValue, PersonRequestTarget, answer_goal, block_goal,
     not_me_request, read_person_request, withdraw_person_request,
 };
+
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
 
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
