@@ -104,7 +104,7 @@ impl TypeHandler for SpaceNotice {
             .and_then(Value::as_str)
             .filter(|role| matches!(*role, "viewer" | "owner"));
         let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
-        let succession = event.metadata.get("owner_succession") == Some(&Value::Bool(true));
+        let succession = is_owner_succession(event);
         let cause = event.metadata.get("cause").and_then(Value::as_str);
         // Only a role change or departure passes on goals without a direct handover.
         let passed = matches!(
@@ -146,12 +146,11 @@ impl TypeHandler for SpaceNotice {
     fn recipients(&self, event: &Event) -> Option<BTreeSet<Uuid>> {
         let person = moments::person(event);
         match self {
-            // Self-additions only need a notice when they confer ownership.
-            Self::Added => {
-                let owner = event.metadata.get(ROLE).and_then(Value::as_str) == Some("owner");
-                (!owner && person.is_some() && person == moments::actor_person(event))
-                    .then(BTreeSet::new)
-            }
+            // An automatic succession can happen on the recipient's own action.
+            Self::Added => (!is_owner_succession(event)
+                && person.is_some()
+                && person == moments::actor_person(event))
+            .then(BTreeSet::new),
             Self::Archived | Self::Changed | Self::GoalsReceived => None,
             Self::Removed => Some(person.into_iter().collect()),
         }
@@ -234,6 +233,11 @@ impl TypeHandler for SpaceNotice {
         }
         Some(text)
     }
+}
+
+pub(crate) fn is_owner_succession(event: &Event) -> bool {
+    event.metadata.get("owner_succession") == Some(&Value::Bool(true))
+        && event.metadata.get(ROLE).and_then(Value::as_str) == Some("owner")
 }
 
 fn changed_role(role: &str, space: MessageValue, actor: Option<MessageValue>) -> Option<Message> {
