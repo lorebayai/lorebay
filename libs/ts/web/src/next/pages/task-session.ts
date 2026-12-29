@@ -43,6 +43,7 @@ import {
 import type { InitialHold } from "./task-projection";
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
+import { standingVerdict } from "./task-review";
 
 /** The task whose record the browser reads and changes. */
 export interface TaskSource {
@@ -289,15 +290,38 @@ export function useResultVersions(
       ? read.rows
       : read.rows.filter(({ version }) => version !== invalidatedVersion);
   const latestRow = freshRows.find(({ version }) => version === newest);
+  // A take-back mark is permanent, even across a task read already in flight.
+  const withdrawn = new Map(
+    (read.scope === task.task_id ? read.rows : [])
+      .flatMap(({ verdicts }) => verdicts)
+      .filter(({ voided_by }) => voided_by)
+      .map((verdict) => [verdict.id, verdict]),
+  );
+  const standing = standingVerdict(task.verdicts, newest, task.review);
+  const withdrawnStandingId =
+    task.state === "done" && standing && withdrawn.has(standing.id)
+      ? standing.id
+      : undefined;
   // The latest summary can name an earlier verdict. Only the task read identifies its open request.
   const hideLatestReview =
     invalidatedVersion !== undefined ||
     (task.review_request !== null &&
       latestRow !== undefined &&
       latestRow.review_words !== task.review_words);
-  const taskForDisplay = hideLatestReview
-    ? { ...task, review_words: null }
-    : task;
+  const taskForDisplay = {
+    ...task,
+    verdicts: task.verdicts.map(
+      (verdict) => withdrawn.get(verdict.id) ?? verdict,
+    ),
+    review_words:
+      hideLatestReview || withdrawnStandingId ? null : task.review_words,
+    ...(withdrawnStandingId && {
+      review: null,
+      review_reason: null,
+      review_revision: null,
+      return_tag: null,
+    }),
+  };
   const choices = resultChoices(
     t,
     locale,
@@ -708,6 +732,7 @@ export function useResultVersions(
     isCurrentVersion:
       chosenSavedVersion === undefined && selectedRow === undefined,
     taskForDisplay,
+    withdrawnStandingId,
     selectedChoice,
     resultChoices: choices,
     selectedRow,

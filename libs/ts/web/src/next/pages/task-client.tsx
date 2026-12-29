@@ -6,7 +6,14 @@ import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   TaskDetail,
@@ -218,7 +225,6 @@ export function TaskClient({
     () => newestTask(first, answered),
     [first, answered],
   );
-  useReadOnReturn(waitingForTakeBack, refresh);
   const task = useMemo(() => {
     const withVerdict = applyVerdictOverride(baseTask, verdictOverride);
     if (goalOverride && goalOverride.base === first) {
@@ -264,6 +270,7 @@ export function TaskClient({
     version,
     isCurrentVersion,
     taskForDisplay,
+    withdrawnStandingId,
     selectedChoice,
     resultChoices,
     selectedRow,
@@ -286,6 +293,11 @@ export function TaskClient({
     waitingForTakeBack ? undefined : lastTakeBack,
     waitingForTakeBack ? lastTakeBack.version : undefined,
   );
+  const refreshWithdrawnVerdict = useEffectEvent(refresh);
+  useEffect(() => {
+    if (withdrawnStandingId && onScreen) refreshWithdrawnVerdict();
+  }, [withdrawnStandingId, onScreen]);
+  useReadOnReturn(waitingForTakeBack || Boolean(withdrawnStandingId), refresh);
   const completed = selectedRow !== undefined || task.state === "done";
   const shown = result;
   const fileVersion = version > 0 ? version : undefined;
@@ -626,9 +638,10 @@ export function TaskClient({
     task.agent_id !== null &&
     isTaskSponsor(task, reader);
   const verdicts = new Map(
-    [...historyRows.flatMap((row) => row.verdicts), ...task.verdicts].map(
-      (verdict) => [verdict.id, verdict],
-    ),
+    [
+      ...historyRows.flatMap((row) => row.verdicts),
+      ...taskForDisplay.verdicts,
+    ].map((verdict) => [verdict.id, verdict]),
   );
   const targets =
     canAct && reader !== undefined && !waitingForTakeBack
@@ -659,11 +672,11 @@ export function TaskClient({
   const notMeStanding = notMeTarget
     ? standingVerdict(
         readsCurrentTaskVerdicts
-          ? task.verdicts
+          ? taskForDisplay.verdicts
           : (notMeVersionRow?.verdicts ?? []),
         notMeTarget.version,
         readsCurrentTaskVerdicts
-          ? task.review
+          ? taskForDisplay.review
           : (notMeVersionRow?.review ?? null),
       )
     : undefined;
