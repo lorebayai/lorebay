@@ -34,7 +34,7 @@ export const QuietRows: Story = {
       />
       <SettingsRow
         label="Export"
-        value="Knowledge, goals, tasks and files"
+        value="Current Knowledge, tasks, requests and files"
         action={<Button>Export…</Button>}
       />
     </DangerZone>

@@ -1057,7 +1057,7 @@ function ScopedTaskLive(
       case "file":
         return source.files.some(
           (file) =>
-            (file.id === selection.id || file.filename === selection.id) &&
+            file.id === selection.id &&
             (selection.version === undefined ||
               file.version === selection.version ||
               (file.version === undefined &&
@@ -1132,9 +1132,7 @@ function ScopedTaskLive(
       selection.kind === "file" &&
       selection.version === undefined
     ) {
-      const file = displayed.files.find(
-        ({ id, filename }) => id === selection.id || filename === selection.id,
-      );
+      const file = displayed.files.find(({ id }) => id === selection.id);
       onAddressChange({
         ...address,
         selection: { ...selection, version: file?.version },

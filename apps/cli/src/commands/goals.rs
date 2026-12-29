@@ -19,7 +19,7 @@ use crate::constants::{
 };
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
@@ -749,7 +749,10 @@ async fn drop_goal(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[GOALS, goal, "drop"])?;
+    let (space, id) =
+        super::pin_target(&http, space, Some((&space.path(&[GOALS, goal])?, "id"))).await?;
+    let id = id.ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, &id, "drop"])?;
     let result = http
         .authorized_without_key(
             &space.session,
@@ -843,33 +846,16 @@ async fn confirm_bound(
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::new()?;
+    let mut space = space.clone();
     let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
         None => {
-            let current = http
-                .authorized(
-                    &space.session,
-                    Method::GET,
-                    &space.path(&[GOALS, goal])?,
-                    None,
-                )
-                .await?;
-            let id = current["id"]
-                .as_str()
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .ok_or_else(invalid_response)?;
-            let preview = match previewed(&http, space, (&id.to_string(), request, quote)).await? {
-                Previewed::Ready(preview) => preview,
-                Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
-            };
-            print_confirm_preview(&preview, mode, yes)?;
-            let revision = preview[0]["revision"]
-                .as_i64()
-                .ok_or_else(invalid_response)?;
-            let key = current["key"].as_str().unwrap_or(goal);
-            confirm_or_preview("Confirm", key, preview, yes, mode)?;
-            let observed = WriteTarget::builder().id(id).version(Some(revision));
-            observed.build()
+            match observe_confirm_target(&http, (&mut space, goal), request, (yes, quote, mode))
+                .await?
+            {
+                PreviewedTarget::Ready(target) => target,
+                PreviewedTarget::Waiting(waiting) => return Ok(waiting),
+            }
         }
     };
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -894,6 +880,52 @@ async fn confirm_bound(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result
+}
+
+enum PreviewedTarget {
+    Ready(WriteTarget),
+    Waiting(Outcome),
+}
+
+async fn observe_confirm_target(
+    http: &Http,
+    (space, goal): (&mut Space, &str),
+    request: Option<&str>,
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
+) -> Result<PreviewedTarget> {
+    let current = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
+        )
+        .await?;
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    *space =
+        super::knowledge_health::space_by_ids(http, space, required_text(&current["space"], "id")?)
+            .await?;
+    let preview = match previewed(http, space, (&id.to_string(), request, quote)).await? {
+        Previewed::Ready(preview) => preview,
+        Previewed::Waiting(body) => {
+            return Ok(PreviewedTarget::Waiting(goal_outcome(body, Vec::new())));
+        }
+    };
+    print_confirm_preview(&preview, mode, yes)?;
+    let revision = preview[0]["revision"]
+        .as_i64()
+        .ok_or_else(invalid_response)?;
+    let key = current["key"].as_str().unwrap_or(goal);
+    confirm_or_preview("Confirm", key, preview, yes, mode)?;
+    Ok(PreviewedTarget::Ready(
+        WriteTarget::builder()
+            .id(id)
+            .version(Some(revision))
+            .build(),
+    ))
 }
 
 fn confirm_body(

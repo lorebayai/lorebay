@@ -1,3 +1,5 @@
+use crate::domain::notification_reads::format_month_day;
+use crate::domain::people::people_with_former;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
 use std::iter;
@@ -7,17 +9,19 @@ use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
+use super::health_inputs::RuleInputs;
 use super::pursuit::named_agents;
 use super::read::doing_now_age;
 use super::words::{api_time, budget};
 use super::{
-    GoalAmount, GoalError, GoalPursuer, GoalSpend, GoalSpendBounds, GoalSpendFigure, GoalSpendWords,
+    GoalAmount, GoalError, GoalLastSpend, GoalPursuer, GoalSpend, GoalSpendBounds, GoalSpendFigure,
+    GoalSpendWords, GoalStoppedSpend,
 };
 use crate::domain::agent_names::{agent_names, qualifies_for_caller};
 use crate::domain::agent_prompts::stop_prompt_line;
 use crate::domain::stored::require_stored_id;
-use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
-use crate::repository::{GoalSpendReportRepository, TaskRepository, unique_uuids};
+use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms, space_task};
+use crate::repository::{TaskRepository, unique_uuids};
 use crate::{Caller, LibraryState, PersonRef, messages};
 
 /// Preserves the amount's displayed precision, with USD as dollars and other units after it.
@@ -52,32 +56,45 @@ pub(super) async fn read(
     at: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
     terms: &space_goal_terms::Model,
-    (names, pursuer): (&super::words::Names, Option<&GoalPursuer>),
+    (names, pursuer, inputs): (&super::words::Names, Option<&GoalPursuer>, &RuleInputs),
 ) -> Result<GoalSpend, GoalError> {
     let pursuers = pursuer
         .cloned()
         .map(|pursuer| (row.id, pursuer))
         .into_iter()
         .collect();
-    reads(at, from_ref(row), from_ref(terms), (names, &pursuers))
-        .await?
-        .remove(&row.id)
-        .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
+    reads(
+        at,
+        from_ref(row),
+        from_ref(terms),
+        (names, &pursuers, inputs),
+    )
+    .await?
+    .remove(&row.id)
+    .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
 }
 
 pub(super) async fn reads(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     rows: &[space_goal::Model],
     terms: &[space_goal_terms::Model],
-    (names, pursuers): (&super::words::Names, &HashMap<Uuid, GoalPursuer>),
+    (names, pursuers, inputs): (
+        &super::words::Names,
+        &HashMap<Uuid, GoalPursuer>,
+        &RuleInputs,
+    ),
 ) -> Result<HashMap<Uuid, GoalSpend>, GoalError> {
-    let ids = unique_uuids(&rows.iter().map(|row| row.id).collect::<Vec<_>>());
     let spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
-    let reports = GoalSpendReportRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for(require_stored_id(&caller.tenant_id)?, &ids)
-        .await?;
+    let (tasks, reports) = (&inputs.tasks[..], &inputs.reports[..]);
+    let sponsors = people_with_former(
+        tx,
+        &caller.tenant_id,
+        &reports
+            .iter()
+            .map(|r| r.sponsor_person_id.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     let agents = unique_uuids(&reports.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let agents = named_agents(
         (tx, state),
@@ -96,6 +113,13 @@ pub(super) async fn reads(
                 budget(terms, names)?,
                 figures.remove(&terms.goal_id).unwrap_or_default(),
             );
+            apply_coverage(
+                state,
+                terms,
+                &mut spend,
+                (tasks, reports),
+                (pursuers.get(&terms.goal_id), &agents, &sponsors),
+            )?;
             spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
                 let agent_name = bare_names
                     .as_ref()
@@ -148,7 +172,7 @@ async fn bounds_context(
 
 fn figures(
     state: &LibraryState,
-    reports: Vec<space_goal_spend_report::Model>,
+    reports: &[space_goal_spend_report::Model],
     agents: &HashMap<Uuid, super::GoalAgent>,
 ) -> Result<HashMap<Uuid, Vec<GoalSpendFigure>>, GoalError> {
     let mut figures = HashMap::<_, Vec<_>>::new();
@@ -158,7 +182,7 @@ fn figures(
             .ok_or_else(|| anyhow::anyhow!("Missing spend agent"))?;
         let figure = figure(
             state,
-            &row,
+            row,
             PersonRef {
                 id: agent.id,
                 name: agent.name.clone(),
@@ -314,11 +338,15 @@ pub(super) async fn preview(
     let names =
         super::words::names(tx, &caller.tenant_id, (goals, iter::empty()), terms, &[]).await?;
     let pursuers = super::pursuit::current_pursuers((tx, write.state()), caller, goals).await?;
+    let (tasks, reports) = super::health_inputs::spend_inputs((tx, write.state()), goals).await?;
+    let mut inputs = RuleInputs::default();
+    inputs.tasks = tasks;
+    inputs.reports = reports;
     let mut spends = reads(
         (tx, write.state(), caller),
         goals,
         terms,
-        (&names, &pursuers),
+        (&names, &pursuers, &inputs),
     )
     .await?;
     let spend = spends
@@ -339,4 +367,82 @@ pub(super) async fn preview(
         lines.push(bounds.stop_route);
     }
     Ok(lines)
+}
+
+fn stopped(
+    state: &LibraryState,
+    row: &space_goal_spend_report::Model,
+    agents: &HashMap<Uuid, super::GoalAgent>,
+    sponsors: &super::words::Names,
+) -> Result<GoalStoppedSpend, GoalError> {
+    let named = agents
+        .get(&row.agent_id)
+        .ok_or_else(|| anyhow::anyhow!("Missing spend agent"))?;
+    let agent = PersonRef {
+        id: named.id,
+        name: named.name.clone(),
+        former: false,
+    };
+    let sponsor = super::words::person(sponsors, row.sponsor_person_id)?;
+    let words = message!(
+        messages,
+        "goal-spend-reports-stopped",
+        days = MessageValue::Count((state.read_time() - row.as_of.to_utc()).num_days()),
+        agent = MessageValue::Text(agent.name.clone()),
+        date = MessageValue::Text(format_month_day(row.as_of)),
+        sponsor = MessageValue::Text(sponsor.name.clone())
+    )
+    .english();
+    Ok(GoalStoppedSpend {
+        agent,
+        sponsor,
+        last: GoalLastSpend {
+            amount: row.amount,
+            unit: row.unit.clone(),
+            as_of: api_time(row.as_of),
+        },
+        words,
+    })
+}
+
+fn apply_coverage(
+    state: &LibraryState,
+    terms: &space_goal_terms::Model,
+    spend: &mut GoalSpend,
+    (tasks, coverage_reports): (&[space_task::Model], &[space_goal_spend_report::Model]),
+    (pursuer, agents, sponsors): (
+        Option<&GoalPursuer>,
+        &HashMap<Uuid, super::GoalAgent>,
+        &super::words::Names,
+    ),
+) -> Result<(), GoalError> {
+    if let Some(unit) = terms.budget_unit.as_deref() {
+        let (covered, missing, _) = super::health_inputs::coverage(
+            (tasks, coverage_reports),
+            (terms.goal_id, pursuer.map(|p| p.agent.id), unit),
+            (
+                state.read_time(),
+                state.settings().core.tasks.goal_spend_fresh_for,
+            ),
+        );
+        spend.coverage = Some(covered);
+        if !covered && spend.total.is_some() {
+            spend.words = message!(
+                messages,
+                "goal-spend-partly-reported",
+                total = MessageValue::Text(spend.words.clone())
+            )
+            .english();
+        }
+        spend.stopped = coverage_reports
+            .iter()
+            .filter(|r| {
+                r.goal_id == terms.goal_id
+                    && r.unit_key == unit.to_lowercase()
+                    && missing.contains(&r.agent_id)
+            })
+            .map(|r| stopped(state, r, agents, sponsors))
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(())
 }

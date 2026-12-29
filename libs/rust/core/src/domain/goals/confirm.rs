@@ -760,12 +760,16 @@ pub(super) async fn lock_decided_goal(
         .await?;
     let mut authorized =
         check_space_membership(write.access(), caller, &space_id, READ_ROLES, false).await?;
-    let row = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_in_space(authorized.space.id, target.goal_id)
-        .await?
-        .ok_or(GoalError::NotFound)?;
+    let row = if operation == WriteOperation::ConfirmGoal {
+        super::finish::lock_ending_goal(write, authorized.space.id, target.goal_id).await?
+    } else {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(authorized.space.id, target.goal_id)
+            .await?
+            .ok_or(GoalError::NotFound)?
+    };
     if !matches!(
         operation,
         WriteOperation::AnswerGoal | WriteOperation::BlockGoal | WriteOperation::ProposeGoalChange
@@ -773,12 +777,8 @@ pub(super) async fn lock_decided_goal(
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
     super::periods::hold_after_close(write, &[row.id]).await?;
-    authorized.space = open_space(
-        write,
-        authorized.space.id,
-        SpaceEntry::Target(authorized.role),
-    )
-    .await?;
+    let entry = SpaceEntry::Target(authorized.role);
+    authorized.space = open_space(write, authorized.space.id, entry).await?;
     Ok((authorized, row))
 }
 

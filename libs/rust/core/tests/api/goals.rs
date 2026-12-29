@@ -175,7 +175,7 @@ fn assert_record(value: &Value) {
     }
     assert_eq!(
         value["spend"],
-        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":null,"stopped":[],"bounds":null})
+        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":true,"stopped":[],"bounds":null})
     );
     assert_goal_optional_terms(value);
     assert_eq!(value["waiting"], json!([]));

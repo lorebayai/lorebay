@@ -233,6 +233,9 @@ pub(crate) fn tool_target(
         ToolName::ListGoals => {
             Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
         }
+        ToolName::ListPersonRequests if arg("view").as_deref() == Some("relayed") => {
+            Some(arg("space_id").map_or(OwnedCallTarget::None, OwnedCallTarget::Space))
+        }
         ToolName::ApproveKnowledge
         | ToolName::NotMeKnowledge
         | ToolName::UpToDateKnowledge
@@ -308,6 +311,11 @@ pub(crate) fn space_target(
         return Ok(None);
     };
     if arguments.is_some_and(|map| map.contains_key("space_id")) {
+        return Ok(None);
+    }
+    if name == ToolName::ListPersonRequests
+        && tool_argument(arguments, "view").as_deref() == Some("relayed")
+    {
         return Ok(None);
     }
     if name == ToolName::GetKnowledge

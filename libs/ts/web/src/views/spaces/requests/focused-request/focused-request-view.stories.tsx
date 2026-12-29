@@ -617,8 +617,10 @@ export const KnowledgeReopened: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByText(/Taken back by/)).toBeVisible();
+    const showRest = await page.findByRole("button", { name: "Show the rest" });
+    await userEvent.click(showRest);
     await expect(
-      page.getByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve change" }),
     ).toBeEnabled();
   },
 };

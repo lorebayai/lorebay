@@ -838,7 +838,7 @@ fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest, settings: &L
     }
 }
 
-fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
+pub(super) fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
     match error {
         PersonRequestError::Access(error) => KnowledgeError::Access(error),
         PersonRequestError::Caller(error) => KnowledgeError::Caller(error),
@@ -1670,6 +1670,8 @@ async fn proposed_model(
     let (new_display_name, clear_display_name) = proposal_display_name(changes.display_name);
     Ok(proposal::Model {
         id: primary_key(),
+        erased_by: None,
+        erased_at: None,
         tenant_id: parent.tenant_id,
         space_id: parent
             .space_id

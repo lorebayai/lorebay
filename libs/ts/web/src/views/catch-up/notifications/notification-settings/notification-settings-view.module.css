@@ -1,15 +1,48 @@
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(252px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-lg) clamp(var(--space-md), 4cqi, var(--space-2xl));
+  gap: var(--space-lg);
   min-inline-size: 0;
+}
+
+.previewDialog[data-presentation="dialog"] {
+  inline-size: min(560px, 100%);
+}
+
+.previewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.scheduleSheet {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.scheduleSheet > span {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.scheduleSheet > span:not(:first-child) {
+  margin-block-start: var(--space-xs);
+}
+
+.scheduleSheet > p {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.scheduleSheet .control {
+  --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
+
+  inline-size: 100%;
+  min-block-size: var(--time-field-height);
 }
 
 .option {
@@ -25,8 +58,7 @@
   min-inline-size: 0;
 }
 
-.option label,
-.schedule > span {
+.option label {
   color: var(--color-on-surface);
   font: var(--type-label-md);
 }
@@ -39,30 +71,20 @@
   flex: none;
 }
 
-.schedule {
-  display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+.timeValue {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-xs) var(--space-md);
-  overflow-wrap: anywhere;
+  gap: var(--space-xs) var(--space-sm);
 }
 
-.schedule > p {
-  grid-column: 2;
+.zoneInline {
   margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
-@container settings-row (width <= 17rem) {
-  .schedule {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .schedule > p {
-    grid-column: 1;
-  }
-}
-
-.schedule .control {
+.control {
   --time-field-height: var(--space-control-lg);
   --select-width: min(100%, 10.75rem);
 
@@ -72,8 +94,16 @@
 }
 
 .previewRow {
-  padding-block-start: var(--space-sm);
+  padding-block: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.previewRow:first-child {
+  border-block-start: 0;
+}
+
+.previewRow > button {
+  inline-size: 100%;
 }
 
 .saveNotice {
@@ -92,14 +122,12 @@
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.stickyPreview {
-  position: sticky;
-  inset-block-start: var(--space-lg);
-  align-self: start;
-}
-
 .fold {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.fold:first-child {
+  border-block-start: 0;
 }
 
 .fold summary {
@@ -265,8 +293,7 @@
   font: var(--type-body-lg);
 }
 
-.skeletonRows,
-.skeletonMail {
+.skeletonRows {
   display: grid;
   gap: var(--space-xs);
 }
@@ -284,25 +311,6 @@
   grid-template-columns: 68% 20%;
 }
 
-.skeletonMail > div {
-  inline-size: var(--space-3xl);
-}
-
-.skeletonMail > div:nth-child(2),
-.skeletonMail > div:nth-child(4) {
-  inline-size: 75%;
-}
-
-.layout:is([data-compact], [data-without-email]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.layout[data-compact] .schedule .control {
-  --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
-
-  min-block-size: var(--time-field-height);
-}
-
 .layout[data-compact] .option {
   min-block-size: var(--space-target-touch);
 }
@@ -317,18 +325,8 @@
 }
 
 @container settings-page (width <= 620px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .preview {
     max-inline-size: 33rem;
-  }
-
-  .schedule .control {
-    --select-width: min(100%, 11.75rem);
-
-    inline-size: min(100%, 11.75rem);
   }
 }
 

@@ -1,3 +1,5 @@
+use crate::repository::unique_uuids;
+use std::iter::once;
 use std::slice::from_ref;
 
 use lorebay_messages::{Message, TimeStyle, Value, message};
@@ -177,24 +179,6 @@ pub(super) async fn check_file_task(
     Ok((task, goals))
 }
 
-pub(super) async fn check_task_spend(
-    access: OperationAccess<'_>,
-    caller: &Caller,
-    check: TaskCheck<'_>,
-    spend: Option<&crate::SpendInput>,
-) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    if spend.is_some() {
-        let (task, goal) = check_task_with_goal(access, caller, check, &[]).await?;
-        if let OperationAccess::Write(write) = access {
-            super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
-                .await?;
-        }
-        Ok((task, goal))
-    } else {
-        Ok((check_task(access, caller, check).await?, None))
-    }
-}
-
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
 pub(super) async fn check_task_with_goal(
     access: OperationAccess<'_>,
@@ -254,8 +238,18 @@ pub(super) async fn check_task_party(
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
     let state = required_state(access)?;
-    let (task, role, _, _) =
-        check_task_party_with_goal(access, state, caller, check, GoalLock::None).await?;
+    let (task, role, _, _) = check_task_party_with_goal(
+        access,
+        state,
+        caller,
+        check,
+        if check.action == TaskAction::Claim {
+            GoalLock::PlannedChild(&[])
+        } else {
+            GoalLock::None
+        },
+    )
+    .await?;
     Ok((task, role))
 }
 
@@ -305,6 +299,9 @@ async fn check_task_party_with_goal(
     };
     let role = share_person_filing_role(access, caller, &task, check.action, role).await?;
     check_named_party((state, connection), &task, caller, role, check.action).await?;
+    if check.action == TaskAction::Change && !caller.is_agent() {
+        return Err(TaskAccessError::PermissionRequired);
+    }
     let (task, goals, descendants) =
         lock_task_with_goals(handle, access, task, check.action, goal_lock).await?;
     let role = if person_filing(caller, check.action) {
@@ -315,9 +312,6 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?
     };
     check_named_party((state, connection), &task, caller, role, check.action).await?;
-    if check.action == TaskAction::Change && !caller.is_agent() {
-        return Err(TaskAccessError::PermissionRequired);
-    }
     Ok((task, role, goals, descendants))
 }
 
@@ -328,6 +322,17 @@ async fn share_person_filing_role(
     action: TaskAction,
     fallback: SpaceRole,
 ) -> Result<SpaceRole, TaskAccessError> {
+    if action == TaskAction::Cancel
+        && !caller.is_agent()
+        && let OperationAccess::Write(write) = access
+    {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&task.space_id.to_string())
+            .await?;
+        return Ok(fallback);
+    }
     if !person_filing(caller, action) {
         return Ok(fallback);
     }
@@ -363,6 +368,9 @@ async fn lock_task_with_goals(
         return Ok((observed, GoalLocks::default(), Vec::new()));
     };
     let connection = handle.transaction();
+    if action == TaskAction::Cancel {
+        return lock_cancel_task(access, observed).await;
+    }
     let (goals, also_lock) = match goal_lock {
         GoalLock::None => {
             let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
@@ -373,7 +381,7 @@ async fn lock_task_with_goals(
             (GoalLocks::builder().current(current).build(), also_lock)
         }
         GoalLock::Filing(target_ref) => (
-            share_filing_goals(connection, &observed, target_ref).await?,
+            lock_filing_goals(connection, &observed, target_ref).await?,
             &[][..],
         ),
     };
@@ -396,7 +404,7 @@ async fn lock_goal_by_id(
     Ok(repository.lock_by_ids(&[goal_id]).await?.into_iter().next())
 }
 
-async fn share_filing_goals(
+async fn lock_filing_goals(
     connection: &DatabaseTransaction,
     task: &Model,
     target_ref: Option<&str>,
@@ -412,7 +420,7 @@ async fn share_filing_goals(
     let mut ids: Vec<Uuid> = task.goal_id.into_iter().chain(target_id).collect();
     ids.sort_unstable();
     ids.dedup();
-    let rows = repo.share_by_ids(&ids).await?;
+    let rows = repo.lock_by_ids(&ids).await?;
     let current = task
         .goal_id
         .and_then(|id| rows.iter().find(|row| row.id == id).cloned());
@@ -1051,4 +1059,41 @@ async fn lock_task(
             .map(|row| (row, Vec::new()))
             .ok_or(TaskAccessError::NotFound),
     }
+}
+
+async fn lock_cancel_task(
+    access: OperationAccess<'_>,
+    observed: Model,
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let handle = access.handle();
+    let tx = handle.transaction();
+    let mut ids = super::task_leases::open_descendant_ids(tx, &[observed.id]).await?;
+    ids.push(observed.id);
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    let goals = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_ids(&unique_uuids(
+            &tasks.iter().filter_map(|t| t.goal_id).collect::<Vec<_>>(),
+        ))
+        .await?;
+    let (task, descendants) = lock_task(handle, observed, (TaskAction::Cancel, &[])).await?;
+    if once(&task).chain(descendants.iter()).any(|t| {
+        tasks
+            .iter()
+            .find(|old| old.id == t.id)
+            .is_none_or(|old| old.goal_id != t.goal_id)
+            || t.goal_id
+                .is_some_and(|id| !goals.iter().any(|g| g.id == id))
+    }) {
+        if let OperationAccess::Write(write) = access {
+            write.mark_stale_plan();
+        }
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok((task, GoalLocks::default(), descendants))
 }

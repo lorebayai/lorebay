@@ -44,17 +44,11 @@ pub(in crate::domain) async fn approval_goal(
         }
         return Ok(None);
     };
-    let repo = GoalRepository::builder()
+    let goal = GoalRepository::builder()
         .connection(write.transaction())
-        .build();
-    let observed = repo
-        .by_space_and_number(space.space.id, reference)
+        .build()
+        .lock_in_space(space.space.id, reference)
         .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    let goal = repo
-        .share_by_id(observed.id)
-        .await?
-        .filter(|goal| goal.space_id == space.space.id)
         .ok_or(PersonRequestError::NotFound)?;
     if goal.state != "active" {
         return Err(PersonRequestError::GoalStateInvalid(message!(

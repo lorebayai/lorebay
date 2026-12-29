@@ -258,6 +258,7 @@ function taskFacts(
 ): Fact[] {
   const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name && agentName(t, name, sponsor, reader);
+  const primary = selectedWaitingRequest(task, primaryRequestId);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...goalFacts(t, task),
@@ -273,6 +274,11 @@ function taskFacts(
         ]
       : []),
     ...(offerFact ? [offerFact] : []),
+    ...(primary &&
+    requestHref?.(primary.key) &&
+    (!offerFact || primary.id !== task.offer?.request_id)
+      ? [waitFact(t, primary, reader, clock, requestHref(primary.key))]
+      : []),
     ...extraWaits
       .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
       .map((request) =>
@@ -340,7 +346,6 @@ function waitingStatus(
   ).length;
   const why = formats(clock.locale).list(
     [
-      hold.key,
       hold.kind,
       !hold.who && hold.recipient,
       t("web.tasks.taskPage.askedAgo", { age: hold.age }),
@@ -415,6 +420,8 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  hiddenRuns?: ReadonlyMap<string, number>;
+  unavailableHidden?: ReadonlySet<string>;
   t?: Translate;
   clock?: TaskClock;
 }
@@ -1156,7 +1163,9 @@ function failedRetryAsk(
     prompt: {
       button: t("web.tasks.taskPage.retryButton"),
       text: prompt,
-      hint: t("web.tasks.taskPage.pasteInAgentChat"),
+      hint: agent
+        ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
+        : t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
@@ -1237,6 +1246,8 @@ export function projectTask(
     placedNotes,
     documents = [],
     files = record.files,
+    hiddenRuns,
+    unavailableHidden,
   }: {
     t: Translate;
     /** The reader's person ID, when the server gives it. */
@@ -1261,6 +1272,8 @@ export function projectTask(
     /** The files the reader opens in tabs of their own. */
     documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
+    hiddenRuns?: ReadonlyMap<string, number>;
+    unavailableHidden?: ReadonlySet<string>;
   } & TaskFileOptions,
 ) {
   const task = verdicts.task;
@@ -1271,6 +1284,8 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     downloadUrl,
+    hiddenRuns,
+    unavailableHidden,
   };
 
   if (completed) {
@@ -1305,7 +1320,15 @@ export function projectTask(
         harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
-        ? [waitFact(t, task.review_request, reader, clock)]
+        ? [
+            waitFact(
+              t,
+              task.review_request,
+              reader,
+              clock,
+              requestHref?.(task.review_request.key),
+            ),
+          ]
         : []),
       ...task.waiting_requests
         .filter((req) => req.id !== task.review_request?.id)
@@ -1667,6 +1690,14 @@ export function deliverableFiles(
       version: item.version,
       summary: item.summary ?? "",
       extracted: item.scanned,
+      hiddenRuns:
+        item.version !== undefined
+          ? options.hiddenRuns?.get(`${item.id}:${String(item.version)}`)
+          : undefined,
+      hiddenRunsUnavailable:
+        item.version !== undefined
+          ? options.unavailableHidden?.has(`${item.id}:${String(item.version)}`)
+          : undefined,
       download:
         item.version === undefined
           ? undefined
