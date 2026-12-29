@@ -98,7 +98,9 @@ A change to a screen is not reviewed without all of these:
   looking.
 - **Skills log:** what `ui-sdk`, `impeccable` and `emil-design-eng` found and
   changed, or why a finding was left (skill names stay out of code, commits
-  and pull requests).
+  and pull requests). When a skill is unavailable, record that it was
+  unavailable and log the equivalent manual check, its findings, and what was
+  changed or left.
 
 Walk the whole flow on a running server, once as a new person and once as a
 returning one, and review each state as the
