@@ -266,7 +266,7 @@ async fn hand_off_request_refuses_and_changes_nothing() {
     let carol_id = person_id(&server, &sam, "carol").await;
     let (open, resolved, withdrawn) = seed_hand_off_cases(&server, &sam, &agent, &sam_id).await;
     for (caller, req, payload, status, code, field) in refusal_cases(
-        (&sam, &dana, carol),
+        (&sam, &dana, carol, &agent),
         (&open, &resolved, &withdrawn),
         (&dana_id, &carol_id),
     ) {
@@ -327,11 +327,19 @@ type RefusalCase<'a> = (
 );
 
 fn refusal_cases<'a>(
-    (sam, dana, carol): (&'a Value, &'a Value, &'a Value),
+    (sam, dana, carol, agent): (&'a Value, &'a Value, &'a Value, &'a Value),
     (open, resolved, withdrawn): (&'a Value, &'a Value, &'a Value),
     (dana_id, carol_id): (&str, &str),
 ) -> Vec<RefusalCase<'a>> {
     vec![
+        (
+            agent,
+            open,
+            json!({"to": dana_id, "reason": "Agent"}),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+            None,
+        ),
         (
             sam,
             open,

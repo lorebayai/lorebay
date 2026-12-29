@@ -454,6 +454,10 @@ fn assert_request_schema_fields(schemas: &Value) {
             assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
         }
     }
+    assert!(
+        schemas["PersonRequestListItemResponse"]["properties"]["deciders"].is_object(),
+        "PersonRequestListItemResponse.deciders"
+    );
 }
 
 fn assert_file_detail_variants(schemas: &Value) {
