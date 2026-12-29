@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, CancelTaskInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
-    GoalOutlineContent as Content, GoalOutlineInput as Input, GoalOutlineTextInput, NewPlanItem,
-    NewPlanRevision, NewRoundFinding, NewRoundUsed, RequestAnswer, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState, answer_goal,
-    answer_request, ask_question, block_goal, cancel_task, change_task,
-    get_goal_outline as outline, read_goal_outline_text as text_outline,
+    ActorChannel, AskQuestion, Caller, CancelTaskInput, GoalAnswer, GoalBlock, GoalError,
+    GoalHealthValue, GoalOutlineContent as Content, GoalOutlineInput as Input,
+    GoalOutlineTextInput, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
+    PersonRequestTarget, RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskGoalChange, TaskReason, TaskState, answer_goal, answer_request, ask_question, block_goal,
+    cancel_task, change_task, claim_task, get_goal_outline as outline, not_me_request,
+    read_goal_outline_text as text_outline, read_person_request,
 };
 use serde_json::json;
 
@@ -16,9 +17,56 @@ use super::findings::{pass, pass_fail, record, start, team};
 use super::health::tick;
 use super::plans::revise;
 use super::pursuit::{at, drop_key};
-use super::rounds::{finish_planned_task, goal_parent, round_input, send_round};
+use super::rounds::{
+    claim_and_finish_task, finish_planned_task, goal_parent, round_input, send_round,
+};
 use super::updates::{report, send};
 use crate::helpers::{Gates, RefuseRead, SPACE, target};
+use crate::person_requests::backdate;
+use crate::person_requests::relays::relay_state;
+
+#[tokio::test]
+async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
+    for reopen in [false, true] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let (state, relay) = relay_state(f, Gates { clock: Some(t.clock.clone()), ..Gates::default() });
+            let relay = Caller { agent_sign_in_id: relay.agent_sign_in_id, channel: relay.channel, ..t.quill.clone() };
+            let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+            let web = Caller { channel: Some(ActorChannel::Web), ..t.sam.clone() };
+            let question = serde_json::from_value(json!({
+                "to": web.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
+                "options": [{"label": "Europe"}, {"label": "Asia"}]
+            })).unwrap();
+            let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
+            let words = serde_json::to_value(request.details.words.as_ref().unwrap()).unwrap();
+            let answer = RequestAnswer::builder()
+                .option(Some(words["options"][0]["id"].as_str().unwrap().into()))
+                .hold((!reopen).then_some(true))
+                .quote(reopen.then(|| "Start in Europe".into())).build();
+            let actor = if reopen { &relay } else { &web };
+            state.run_write(async |w| answer_request(w, actor, SPACE, &request.details.id, answer).await).await.unwrap();
+            if reopen {
+                let answered = read_person_request(&t.state, &web, SPACE, &request.details.id).await.unwrap();
+                let decision = answered.details.resolution.unwrap().not_me.unwrap().decision;
+                let input = serde_json::from_value(json!({"decision": decision, "hold": true})).unwrap();
+                t.state.run_write(async |w| not_me_request(w, &web, PersonRequestTarget::Id(&request.details.id), input).await).await.unwrap();
+            }
+            let deadline = backdate(f, &request.details.id).await.unwrap();
+            let page = outline(&t.state, &web, at("G-1"), Input::builder().build()).await.unwrap();
+            assert_eq!(page.header.unwrap().requests.len(), usize::from(reopen));
+            let outcome = page.objects.iter().find_map(|o| match &o.content {
+                Content::Outcome(r) if r.details.id == request.details.id => Some(r),
+                _ => None,
+            });
+            assert_eq!(outcome.is_none(), reopen);
+            if let Some(outcome) = outcome {
+                assert_eq!(outcome.decided_at, Some(deadline.timestamp_millis()));
+            }
+        }).await;
+    }
+}
 
 #[tokio::test]
 async fn outline_hides_block_words_when_request_read_is_refused() {
@@ -183,6 +231,21 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
         assert_eq!(before.chapters[0].checks[0].state, "passed");
         assert_eq!(before.chapters[0].tasks.open, 2);
         drop_key(&t.state, &f.person, "G-1").await;
+        let delta = outline(
+            &t.state,
+            &f.person,
+            at("G-1"),
+            Input::builder()
+                .since(Some(Text(before.revision.clone())))
+                .build(),
+        )
+        .await
+        .unwrap();
+        let canceled = delta.objects.iter().find(|o| {
+            matches!(&o.content,
+            Content::Task(task) if task.state == TaskState::Canceled)
+        });
+        assert_eq!(canceled.unwrap().chapter, 2);
         let after = outline(&t.state, &f.person, at("G-1"), input)
             .await
             .unwrap();
@@ -253,42 +316,41 @@ async fn outline_changes_return_only_pursuit_end_at_same_timestamp() {
 }
 
 #[tokio::test]
-async fn outline_changes_refresh_chapters_after_missed_period() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
-            .await
-            .unwrap();
-        t.clock.advance(9 * 24 * 3600);
-        send_round(&t.state, &t.quill, "G-1", round_input("After grace"))
-            .await
-            .unwrap();
-        tick(&t.state).await;
-        let delta = outline(
-            &t.state,
-            &t.sam,
-            at("G-1"),
-            Input::builder().since(Some(Text(before.revision))).build(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            delta
-                .chapters
-                .iter()
-                .map(|c| c.heading.number)
-                .collect::<Vec<_>>(),
-            vec![1, 2]
-        );
-        assert!(
-            delta
-                .objects
-                .iter()
-                .any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_)))
-        );
-    })
-    .await;
+async fn outline_changes_refresh_records_when_chapter_closes() {
+    for missed in [false, true] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+            finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
+            let question: AskQuestion = serde_json::from_value(json!({
+                "to": t.sam.person_id(), "question": "Which region?", "task_id": parent.task_id.expose()
+            })).unwrap();
+            t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
+            let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Request(_))));
+            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Result { .. })));
+            if missed {
+                t.clock.advance(9 * 24 * 3600);
+                send_round(&t.state, &t.quill, "G-1", round_input("After grace")).await.unwrap();
+                tick(&t.state).await;
+            } else {
+                send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
+            }
+            let delta = outline(
+                &t.state, &t.sam, at("G-1"),
+                Input::builder().since(Some(Text(before.revision))).build(),
+            ).await.unwrap();
+            assert_eq!(delta.chapters.iter().map(|c| c.heading.number).collect::<Vec<_>>(), vec![1, 2]);
+            let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            for object in full.objects.iter().filter(|o| o.chapter == 1) {
+                assert!(delta.objects.iter().any(|o| format!("{o:?}") == format!("{object:?}")), "missing {object:?}");
+            }
+            if missed {
+                assert!(delta.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_))));
+            }
+        }).await;
+    }
 }
 
 #[tokio::test]
@@ -437,6 +499,55 @@ async fn outline_changes_return_a_task_that_was_canceled() {
         assert!(!full.objects.iter().any(
             |o| matches!(&o.content, Content::Task(summary) if summary.task_id.expose() == task.task_id.expose())
         ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
+        let first = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            parent.task_id.expose(),
+            "First child",
+            None,
+        )
+        .await
+        .unwrap();
+        let second = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            parent.task_id.expose(),
+            "Second child",
+            None,
+        )
+        .await
+        .unwrap();
+        t.clock.advance(9 * 24 * 3600);
+        claim_and_finish_task(&t.state, &t.quill, &first, "First child").await;
+        t.state
+            .run_write(async |w| claim_task(w, &t.quill, target(&second)).await)
+            .await
+            .unwrap();
+        let refile = TaskChanges::builder().goal(TaskGoalChange::Unfiled).build();
+        t.state
+            .run_write(async |w| change_task(w, &t.quill, target(&second), refile).await)
+            .await
+            .unwrap();
+        goal_parent(&t.state, &t.quill, "Late task").await;
+        tick(&t.state).await;
+        let input = Input::builder().chapter(Some(Json(json!(1)))).build();
+        let chapter = outline(&t.state, &f.person, at("G-1"), input)
+            .await
+            .unwrap();
+        assert_eq!(chapter.chapters[0].tasks.done, 1);
+        assert_eq!(chapter.chapters[0].tasks.failed, 0);
+        assert_eq!(chapter.chapters[0].tasks.open, 3);
     })
     .await;
 }

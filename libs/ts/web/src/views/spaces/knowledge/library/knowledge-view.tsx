@@ -1137,6 +1137,11 @@ function KnowledgeLibrary(
         <KnowledgeResults
           search={search}
           root={root}
+          place={
+            addressLevels.length > 1
+              ? (addressLevels.at(-1)?.name ?? root.name)
+              : (spaceName ?? root.name)
+          }
           baseHref={baseHref}
           phone={phone}
           columnOptions={columnOptions}

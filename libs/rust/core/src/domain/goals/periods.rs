@@ -249,7 +249,13 @@ pub(super) async fn settle(
     active.outcome = Set(Some(outcome.to_owned()));
     active.ended_at = Set(Some(now.fixed_offset()));
     if outcome != "skipped" {
-        let counts = super::outline::work_counts(write.transaction(), period.goal_id).await?;
+        let counts = super::outline::work_counts_at(
+            write.transaction(),
+            period.tenant_id,
+            period.goal_id,
+            now,
+        )
+        .await?;
         active.tasks_done = Set(Some(counts.done));
         active.tasks_failed = Set(Some(counts.failed));
         active.tasks_open = Set(Some(counts.open));

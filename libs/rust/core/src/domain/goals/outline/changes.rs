@@ -131,7 +131,7 @@ impl Changes {
         let boundary = self.boundaries.first().copied();
         objects.retain(|key, content| {
             self.ids.contains(&key.3)
-                || boundary.is_some_and(|n| key.0 > n)
+                || boundary.is_some_and(|n| key.0 >= n)
                 || match content {
                     Content::Event(record) => self.events.contains(&(record.kind.clone(), key.3)),
                     _ => false,

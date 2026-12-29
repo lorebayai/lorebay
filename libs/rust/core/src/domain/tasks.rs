@@ -58,7 +58,7 @@ use super::task_results::{
     result_page, snapshot_draft,
 };
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
-use super::task_state::change_state;
+use super::task_state::{change_state, goal_state_group, record_goal_states};
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
@@ -1297,17 +1297,7 @@ pub async fn change_task(
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
-    let goal_change = (task.goal_id != changed.goal_id).then(|| {
-        BTreeMap::from([
-            ("previous_goal_id".into(), serde_json::json!(task.goal_id)),
-            ("next_goal_id".into(), serde_json::json!(changed.goal_id)),
-        ])
-    });
-    let task = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(changed.into_active_model().reset_all())
-        .await?;
+    let (task, goal_change) = save_changed_task(write, &task, changed).await?;
     let task = if action == TaskAction::File {
         task
     } else {
@@ -1319,9 +1309,36 @@ pub async fn change_task(
         WriteOperation::ChangeTask,
         &caller.tenant_id,
         vec![refs],
-        goal_change.unwrap_or_default(),
+        goal_change,
     );
     task_write_response(write, caller, task, removed).await
+}
+
+async fn save_changed_task(
+    write: &Write<'_>,
+    before: &task::Model,
+    changed: task::Model,
+) -> Result<(task::Model, BTreeMap<String, serde_json::Value>), TaskError> {
+    let goal_change = if before.goal_id != changed.goal_id {
+        BTreeMap::from([
+            ("previous_goal_id".into(), serde_json::json!(before.goal_id)),
+            ("next_goal_id".into(), serde_json::json!(changed.goal_id)),
+        ])
+    } else {
+        BTreeMap::new()
+    };
+    let goal_or_group_changed = (before.goal_id, goal_state_group(&before.state)?)
+        != (changed.goal_id, goal_state_group(&changed.state)?);
+    let saved = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(changed.into_active_model().reset_all())
+        .await?;
+    if goal_or_group_changed {
+        let now = stored_time(write.now_millis()?)?;
+        record_goal_states(write.transaction(), from_ref(&saved), now).await?;
+    }
+    Ok((saved, goal_change))
 }
 
 const fn change_action(changes: &TaskChanges) -> TaskAction {
@@ -2238,6 +2255,7 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
         .insert_many(models)
         .await?;
     tasks.sort_unstable_by_key(|task| task.number);
+    record_goal_states(write.transaction(), &tasks, stored_time(now)?).await?;
     for task in &tasks {
         write.record_kind(
             creation.operation(),
@@ -2296,11 +2314,7 @@ async fn create_new_task(
     if matches!(creation, TaskCreation::Started(_)) {
         apply_started_lease(&mut model, now, write.task_settings().claim_lease)?;
     }
-    let task = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(model)
-        .await?;
+    let task = insert_created_task(write, model).await?;
     insert_links(write, &task, (&blockers, &entries)).await?;
     write.record(
         creation.operation(),
@@ -2314,6 +2328,19 @@ async fn create_new_task(
     );
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+async fn insert_created_task(
+    write: &Write<'_>,
+    model: task::ActiveModel,
+) -> Result<task::Model, TaskError> {
+    let task = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(model)
+        .await?;
+    record_goal_states(write.transaction(), from_ref(&task), task.created_at).await?;
+    Ok(task)
 }
 
 async fn take_task_number(

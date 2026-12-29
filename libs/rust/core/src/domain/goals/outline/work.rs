@@ -12,7 +12,8 @@ use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
 use crate::domain::people::people_names;
 use crate::domain::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, effective_requests,
+    project_requests_at,
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
@@ -82,7 +83,7 @@ pub(super) async fn tasks(
     let Some(live) = chapters
         .iter()
         .find(|c| c.end.is_none())
-        .or_else(|| changed.and_then(|_| chapters.last()))
+        .or_else(|| changed.and_then(|_| chapters.first()))
     else {
         return Ok(());
     };
@@ -316,7 +317,7 @@ async fn requests(
     }
     let rows = request_rows(read, tasks).await?;
     let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
-    let details = project_goal_requests(read, &rows).await?;
+    let (rows, details) = project_goal_requests(read, rows).await?;
     let readable = rows
         .iter()
         .zip(&details)
@@ -654,8 +655,8 @@ fn shared_notice(
 
 async fn project_goal_requests(
     read: &Read<'_>,
-    rows: &[space_person_request::Model],
-) -> Result<Vec<PersonRequestListItem>, GoalError> {
+    rows: Vec<space_person_request::Model>,
+) -> Result<(Vec<space_person_request::Model>, Vec<PersonRequestListItem>), GoalError> {
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let now = live_database_now(tx).await?;
@@ -663,11 +664,12 @@ async fn project_goal_requests(
         (c.handle, c.state),
         &c.caller.tenant_id,
         Some(c.caller),
-        rows,
+        &rows,
         (RequestProjectionMode::Full, now),
     )
     .await
     .map_err(anyhow::Error::from)?;
+    let rows = effective_requests(tx, &rows, now).await?;
     if read.text {
         let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
         for item in &mut details {
@@ -679,7 +681,7 @@ async fn project_goal_requests(
         }
         replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
     }
-    Ok(details)
+    Ok((rows, details))
 }
 
 async fn replace_proposal_person_ids(
