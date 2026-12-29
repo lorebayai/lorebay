@@ -8,7 +8,7 @@ use lorebay_core::{
 
 use super::findings::{fail, pass};
 use super::health::tick;
-use super::pursuit::{at, clocked, pursue, read, release};
+use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::updates::{report, send};
 use super::{databases, input};
 use crate::helpers::{Fixture, SPACE};
@@ -309,6 +309,36 @@ async fn unsplit_standing_spend_shows_on_each_period_until_split() {
             .find(|p| p.number == 1)
             .unwrap();
         assert_eq!(period.spend, "$10");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_periods() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        drop_key(&state, &f.person, "G-1").await;
+        let history = super::history::history(&state, &f.person, None).await;
+        assert_eq!(history.items.len(), 2);
+        assert_eq!(
+            history.items[1].heading.ended_at,
+            Some(history.items[1].heading.due_at)
+        );
+    })
+    .await;
+    databases(async |f| {
+        let (state, _) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        drop_key(&state, &f.person, "G-1").await;
+        let history = super::history::history(&state, &f.person, None).await;
+        assert_eq!(history.items.len(), 1);
+        assert!(history.items[0].heading.ended_at.unwrap() < history.items[0].heading.due_at);
     })
     .await;
 }

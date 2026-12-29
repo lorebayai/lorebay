@@ -39,14 +39,18 @@ pub(super) fn chapters(
         if !standing && !matches!(row.outcome.as_deref(), Some("closed" | "missing" | "ended")) {
             continue;
         }
-        let Some(end) = (if standing && row.outcome.as_deref() != Some("ended") {
-            Some(row.due_at)
+        let Some(end) = (if standing {
+            Some(
+                row.ended_at
+                    .filter(|_| row.outcome.as_deref() == Some("ended"))
+                    .map_or(row.due_at, |end| row.due_at.min(end)),
+            )
         } else {
             row.ended_at
         }) else {
             continue;
         };
-        if after == Some(end) {
+        if after.is_some_and(|after| end <= after) {
             if let Some(chapter) = chapters.last_mut() {
                 chapter.periods.extend_from_slice(&rows[start..=index]);
             }
