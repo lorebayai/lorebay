@@ -38,6 +38,7 @@
     "tabsLabel": "File views",
     "orderLabel": "Order files",
     "tasksWithMatches": "Tasks with matches",
+    "tasksWithMatchesCount": "{count, plural, one {# task with matches} other {# tasks with matches}}",
     "noMatch": "No match",
     "emptyNote": "No files yet. Files your agents create or link appear here."
   },

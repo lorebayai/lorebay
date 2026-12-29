@@ -100,6 +100,17 @@
   justify-content: space-between;
 }
 
+.matchesDisclosure {
+  min-inline-size: 0;
+}
+
+.matchesSummary {
+  cursor: pointer;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  padding-block: var(--space-2xs);
+}
+
 .matches,
 .rows {
   list-style: none;

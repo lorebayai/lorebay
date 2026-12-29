@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  getSpaceFile,
   listNamespaceResults,
   listSpaceFiles,
   searchSpaceFiles,
@@ -14,6 +15,44 @@ import { isBrowseFileName } from "./files-data";
 
 type Params = { namespace: string; space: string };
 
+async function resolveBrowseFilter(
+  query: Params & { task?: string; name?: string; cursor?: string },
+): Promise<
+  (Params & { task?: string; name?: string; cursor?: string }) | null
+> {
+  const { name } = query;
+  if (!name || isBrowseFileName(name)) return query;
+  const slash = name.indexOf("/");
+  if (slash > 0) {
+    // Task-ID paths such as `<task_id>/Brief` filter browse by owning task.
+    const owner = name.slice(0, slash);
+    return { ...query, task: query.task ?? owner, name: undefined };
+  }
+  try {
+    const detail = await call(getSpaceFile, {
+      namespace: query.namespace,
+      space: query.space,
+      file: name,
+    });
+    if (!("id" in detail) || !detail.task) return null;
+    if (
+      query.task &&
+      query.task !== detail.task.key &&
+      query.task !== detail.task.task_id
+    ) {
+      return null;
+    }
+    return {
+      ...query,
+      task: detail.task.key,
+      name: `${detail.task.key}/${detail.title}`,
+    };
+  } catch (error) {
+    if (error instanceof WebApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function readFiles({
   latest,
   ...query
@@ -24,13 +63,8 @@ export async function readFiles({
   latest?: "1";
 }) {
   const { namespace, space } = query;
-  // Browse accepts only `T-<n>/<name>`; omit search-only selectors so real rows still load.
-  const listQuery =
-    query.name && !isBrowseFileName(query.name)
-      ? { ...query, name: undefined }
-      : query;
-  const [answer, results] = await Promise.all([
-    call(listSpaceFiles, { ...listQuery, limit: getConfig().lists.largeRows }),
+  const [listQuery, results] = await Promise.all([
+    resolveBrowseFilter(query),
     latest
       ? call(listNamespaceResults, {
           namespace,
@@ -41,6 +75,12 @@ export async function readFiles({
         })
       : undefined,
   ]);
+  const answer = listQuery
+    ? await call(listSpaceFiles, {
+        ...listQuery,
+        limit: getConfig().lists.largeRows,
+      })
+    : { items: [] as const, next_cursor: null };
   return { ...answer, results: results?.items ?? [], readAt: Date.now() };
 }
 

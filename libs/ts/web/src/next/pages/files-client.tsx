@@ -164,6 +164,46 @@ function filterGroupsBySearch(
   });
 }
 
+function resolveFileSelector(
+  groups: readonly {
+    readonly task: FileGroup["task"];
+    readonly files: readonly SpaceFileSummary[];
+  }[],
+  selector: string,
+): SpaceFileSummary | undefined {
+  const entries = new Map<
+    string,
+    { task: FileGroup["task"]; file: SpaceFileSummary }
+  >();
+  for (const group of groups) {
+    for (const file of group.files) {
+      if (!entries.has(file.id)) {
+        entries.set(file.id, { task: group.task, file });
+      }
+    }
+  }
+  const byId = entries.get(selector);
+  if (byId) return byId.file;
+  const list = [...entries.values()];
+  const slash = selector.indexOf("/");
+  if (slash > 0) {
+    const owner = selector.slice(0, slash);
+    const remainder = selector.slice(slash + 1);
+    const byOwnerTitle = list.filter(
+      ({ task, file }) =>
+        (task.task_id === owner || task.key === owner) &&
+        file.title === remainder,
+    );
+    if (byOwnerTitle.length === 1) return byOwnerTitle[0]?.file;
+  }
+  const byKey = list.filter(({ file }) => file.key === selector);
+  if (byKey.length === 1) return byKey[0]?.file;
+  const byName = list.filter(({ file }) => file.name === selector);
+  if (byName.length === 1) return byName[0]?.file;
+  const byTitle = list.filter(({ file }) => file.title === selector);
+  return byTitle.length === 1 ? byTitle[0]?.file : undefined;
+}
+
 function linkHost(address: string): string {
   return URL.parse(address)?.host ?? address;
 }
@@ -233,12 +273,19 @@ export function FilesClient({
     ...(query.name && { name: query.name }),
     ...(!query.all && { latest: "1" }),
   }).toString();
+  const [browseRefused, setBrowseRefused] = useState<string>();
+  const refusedHere = browseRefused === url.href;
   const first = useFreshRead(
     url.href,
     readAt,
     async (signal) => {
       const response = await fetch(url, { signal, cache: "no-store" });
+      if (response.status === 401 || response.status === 404) {
+        setBrowseRefused(url.href);
+        throw new Error("Couldn’t load files.");
+      }
       if (!response.ok) throw new Error("Couldn’t load files.");
+      setBrowseRefused((prev) => (prev === url.href ? undefined : prev));
       return (await response.json()) as Awaited<ReturnType<typeof readFiles>>;
     },
     { keepOnPop: true },
@@ -268,15 +315,21 @@ export function FilesClient({
     first !== null &&
     allItemsCount > 0 &&
     (fewFiles || usableCardCount === 0);
-  const hasUrlSearch =
-    searchReleased && !isPlainList && Boolean(query.q?.trim());
+  const initialCanonicalName =
+    query.name && first
+      ? resolveFileSelector(first.items, query.name)?.id
+      : undefined;
   const fileSearch = useFileSearch({
     baseUrl: filesApiBase,
     namespaceId: scene.navigation.namespaceId ?? scene.namespace,
     spaceId: scene.spaceId,
     task: query.task,
     name: query.name,
-    enabled: searchReleased && !isPlainList,
+    canonicalName: initialCanonicalName,
+    // Wait for the Files landing layout before adopting address words so plain lists never search.
+    enabled:
+      searchReleased && (query.all || (first !== undefined && !isPlainList)),
+    invalidated: refusedHere,
     revision: readAt,
     panelOpen,
     onClearWords: () => {
@@ -318,7 +371,10 @@ export function FilesClient({
       autoSearchDrain();
     }
   }, [searchReleased, query.all, search, current]);
-  if (!hasUrlSearch && !fileSearch.searching) {
+  if (refusedHere) {
+    return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
+  }
+  if (!fileSearch.searching) {
     if (first === undefined) return <FilesLoading />;
     if (!first || !current)
       return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
@@ -536,30 +592,35 @@ export function FilesClient({
     }
   }
   const allFileEntries = [...uniqueFiles.values()];
-  const resolveFile = (selector: string) => {
-    const byId = uniqueFiles.get(selector);
-    if (byId) return byId.file;
-    const byKey = allFileEntries.filter(({ file }) => file.key === selector);
-    if (byKey.length === 1) return byKey[0]?.file;
-    const byTaskName = allFileEntries.filter(
-      ({ task, file }) => `${task.key}/${file.name}` === selector,
-    );
-    if (byTaskName.length === 1) return byTaskName[0]?.file;
-    const byName = allFileEntries.filter(({ file }) => file.name === selector);
-    return byName.length === 1 ? byName[0]?.file : undefined;
-  };
-  const selectedFile = query.name ? resolveFile(query.name) : undefined;
+  const fileTitleCounts = new Map<string, number>();
+  for (const { file } of allFileEntries) {
+    fileTitleCounts.set(file.title, (fileTitleCounts.get(file.title) ?? 0) + 1);
+  }
+  const fileOptionLabel = (task: FileGroup["task"], file: SpaceFileSummary) =>
+    (fileTitleCounts.get(file.title) ?? 0) > 1
+      ? `${file.title} (${task.key})`
+      : file.title;
+  const selectedFile = query.name
+    ? resolveFileSelector(optionGroups, query.name)
+    : undefined;
+  const selectedFileEntry = selectedFile
+    ? uniqueFiles.get(selectedFile.id)
+    : undefined;
+  const scopedFileOptions = allFileEntries.map(({ task, file }) => ({
+    value: file.id,
+    label: fileOptionLabel(task, file),
+    taskId: task.task_id,
+  }));
   const fileOptions = query.name
     ? [
         {
           value: selectedFile ? selectedFile.id : query.name,
-          label: selectedFile ? selectedFile.title : fileBasename(query.name),
+          label: selectedFileEntry
+            ? fileOptionLabel(selectedFileEntry.task, selectedFileEntry.file)
+            : fileBasename(query.name),
         },
       ]
-    : allFileEntries.map(({ file }) => ({
-        value: file.id,
-        label: file.title,
-      }));
+    : scopedFileOptions.map(({ value, label }) => ({ value, label }));
 
   const fields: FilterField[] = [
     ...(taskOptions.length
@@ -568,6 +629,7 @@ export function FilesClient({
             id: "task",
             label: t("web.files.filesClient.filterTask"),
             single: true,
+            clears: ["name"],
             options: taskOptions,
           },
         ]
@@ -579,6 +641,16 @@ export function FilesClient({
             label: t("web.files.filesClient.filterFile"),
             single: true,
             options: fileOptions,
+            optionsFor: query.name
+              ? undefined
+              : (draft: FilterSelections) => {
+                  const chosenTask = draft.task?.[0];
+                  return chosenTask
+                    ? scopedFileOptions
+                        .filter((opt) => opt.taskId === chosenTask)
+                        .map(({ value, label }) => ({ value, label }))
+                    : fileOptions;
+                },
           },
         ]
       : []),
@@ -710,20 +782,32 @@ export function FilesClient({
 
   const mapFileRow = (file: SpaceFileSummary | FileHit) => {
     const hit = "match" in file ? file : undefined;
-    const hitMeta = hit ? searchHitMeta(t, format, hit) : undefined;
+    const host = file.link ? linkHost(file.link.address) : undefined;
+    const hitMeta = hit ? searchHitMeta(t, format, hit, host) : undefined;
     const version = hitMeta ? hitMeta.matchedVersion : file.version;
     const olderMatch = hitMeta?.olderMatch ?? false;
     const href = spaceFileHref(webBase, scene, file.id, version);
     const coverKind = file.link ? ("link" as const) : fileNameKind(file.title);
     const currentDetails = [
       workState(t, file.state, true),
-      ...(file.link
-        ? [linkHost(file.link.address)]
-        : [file.size !== undefined ? format.size(file.size) : undefined]),
-      fileAttribution(t, file.added_by?.name),
+      ...(host && !hitMeta?.duplicateHost
+        ? [host]
+        : !file.link && !phone && file.size !== undefined
+          ? [format.size(file.size)]
+          : []),
+      ...(!phone ? [fileAttribution(t, file.added_by?.name)] : []),
     ];
     const detail = hitMeta
-      ? (olderMatch ? hitMeta.items : [...currentDetails, ...hitMeta.items])
+      ? (olderMatch
+          ? [...hitMeta.items, ...hitMeta.secondary]
+          : phone
+            ? [
+                workState(t, file.state, true),
+                ...hitMeta.items,
+                ...hitMeta.secondary,
+              ]
+            : [...currentDetails, ...hitMeta.items, ...hitMeta.secondary]
+        )
           .filter(Boolean)
           .join(" · ")
       : [...currentDetails, file.summary].filter(Boolean).join(" · ");

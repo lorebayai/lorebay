@@ -262,25 +262,43 @@ export function AllFilesView(props: AllFilesViewProps) {
           )}
         </div>
       )}
-      {searchReleased && props.matches?.length ? (
-        <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
-          <CardTitle>{t("web.files.allFiles.tasksWithMatches")}</CardTitle>
-          <ul className={css.matches}>
-            {props.matches.map((match) => (
-              <li key={match.id}>
-                {props.groups.some((group) => group.id === match.id) ? (
-                  <Link variant="ink" href={`#${id}-${match.id}`}>
-                    {match.title}
-                  </Link>
-                ) : (
-                  <span>{match.title}</span>
-                )}
-                <span>{match.count}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      {searchReleased && props.matches?.length
+        ? (() => {
+            const matchList = (
+              <ul className={css.matches}>
+                {props.matches.map((match) => (
+                  <li key={match.id}>
+                    {props.groups.some((group) => group.id === match.id) ? (
+                      <Link variant="ink" href={`#${id}-${match.id}`}>
+                        {match.title}
+                      </Link>
+                    ) : (
+                      <span>{match.title}</span>
+                    )}
+                    <span>{match.count}</span>
+                  </li>
+                ))}
+              </ul>
+            );
+            return props.phone && props.matches.length > 1 ? (
+              <details className={css.matchesDisclosure}>
+                <summary className={css.matchesSummary}>
+                  {t("web.files.allFiles.tasksWithMatchesCount", {
+                    count: props.matches.length,
+                  })}
+                </summary>
+                {matchList}
+              </details>
+            ) : (
+              <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
+                <CardTitle>
+                  {t("web.files.allFiles.tasksWithMatches")}
+                </CardTitle>
+                {matchList}
+              </section>
+            );
+          })()
+        : null}
       {props.groups.length === 0 &&
         (isFiltered ? (
           <NoListMatches
