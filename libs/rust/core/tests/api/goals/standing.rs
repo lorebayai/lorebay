@@ -3,9 +3,10 @@ use std::sync::Arc;
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
     GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
-    NewPlanItem, NewPlanRevision, SpendInput, TaskTarget, add_finding, add_spend_report,
-    answer_goal, block_goal, change_goal, claim_task, confirm_goal, get_goal_history,
-    make_goal_standing, revise_plan, set_goal,
+    NewPlanItem, NewPlanRevision, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskReason, TaskTarget, add_finding, add_spend_report, answer_goal, block_goal, change_goal,
+    claim_task, confirm_goal, finish_task, get_goal_history, make_goal_standing, revise_plan,
+    set_goal,
 };
 
 use super::findings::{fail, pass};
@@ -13,7 +14,7 @@ use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Fixture, SPACE};
+use crate::helpers::{Fixture, SPACE, target};
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
@@ -678,6 +679,83 @@ async fn standing_health_history_uses_the_due_time_for_failed_tasks() {
             .await
             .unwrap();
         super::health::fail_health_task(f, &state, "T-3", None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_silence() {
+    let silent_setup = async |f: &Fixture| {
+        f.space().await;
+        let clock = super::health::clock();
+        let state = f.state_with(crate::helpers::Gates {
+            clock: Some(clock.clone()),
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            task_timers: Some(lorebay_core::TaskSettings {
+                goal_silent_after: std::time::Duration::from_secs(3 * 3600),
+                ..Default::default()
+            }),
+            ..crate::helpers::Gates::default()
+        });
+        let mut goal = input();
+        goal.due.clear();
+        goal.period = Some("day".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+            .await
+            .unwrap();
+        (state, clock)
+    };
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE + 3600);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::AtRisk),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            goal.health.history[0]
+                .reason
+                .contains("has written nothing"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+    databases(async |f| {
+        let (state, clock) = silent_setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 1800);
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Task work", Some("G-1")).await;
+        clock.advance(3600);
+        let finish = TaskFinishInput::builder()
+            .ending(TaskEnding::Failed(
+                TaskFailureInput::builder()
+                    .reason(TaskReason::try_from("Blocked after due time".to_owned()).unwrap())
+                    .build(),
+            ))
+            .build();
+        state
+            .run_write(async |w| finish_task(w, &f.agent, target(&task), finish.clone()).await)
+            .await
+            .unwrap();
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
             .await
             .unwrap();

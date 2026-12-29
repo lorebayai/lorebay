@@ -81,7 +81,7 @@ impl RuleInputs {
         let records = GoalRepository::builder()
             .connection(tx)
             .build()
-            .agent_records(first.tenant_id, &ids)
+            .agent_records(first.tenant_id, &ids, historical.then_some(now.fixed_offset()))
             .await?
             .into_iter()
             .map(|(g, a, at)| ((g, a), at.to_utc()))
@@ -108,14 +108,10 @@ impl RuleInputs {
                 .unwrap_or(newest),
         );
         for task in self.tasks.iter().filter(|t| t.goal_id == Some(goal)) {
-            if task.agent_id == Some(pursuit.agent_id)
-                && self.as_of.is_none_or(|at| task.last_holder_write_at <= at)
-            {
+            if task.agent_id == Some(pursuit.agent_id) {
                 newest = newest.max(task.last_holder_write_at.to_utc());
             }
-            if task.state_changed_agent_id == Some(pursuit.agent_id)
-                && self.as_of.is_none_or(|at| task.state_changed_at <= at)
-            {
+            if task.state_changed_agent_id == Some(pursuit.agent_id) {
                 newest = newest.max(task.state_changed_at.to_utc());
             }
         }
