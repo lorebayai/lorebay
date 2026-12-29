@@ -872,8 +872,15 @@ async fn project_nonempty_requests(
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
     apply_held_edits(mode, reader, &mut children);
+    let files = super::knowledge_files::review_files(
+        (handle.transaction(), state.settings(), reader),
+        require_stored_id(tenant)?,
+        children.iter().map(|(child, _)| child),
+        &versions,
+    )
+    .await?;
     let (children, versions, differences) =
-        compare_proposals((children, versions), state.settings().core.spaces).await?;
+        compare_proposals((children, versions), state.settings().core.spaces, files).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
@@ -1119,6 +1126,7 @@ async fn compare_proposals(
         Vec<version::Model>,
     ),
     limits: SpaceLimits,
+    files: HashMap<Uuid, super::KnowledgeProposalEntryFile>,
 ) -> Result<ComparedProposals, PersonRequestError> {
     if children.is_empty() {
         return Ok((children, versions, HashMap::new()));
@@ -1128,7 +1136,7 @@ async fn compare_proposals(
         let differences = children
             .iter()
             .filter_map(|(child, entry)| {
-                let compared = (versions.as_slice(), limits);
+                let compared = (versions.as_slice(), limits, &files);
                 let difference = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })

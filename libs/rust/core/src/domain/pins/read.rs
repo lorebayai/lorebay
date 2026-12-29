@@ -215,8 +215,10 @@ fn existing_target() -> Expr {
                 .eq(Expr::col((Pins, P::OuterId)))
                 .or(Expr::col((file::Entity, F::TaskId))
                     .is_null()
-                    .and(Expr::col((file::Entity, F::GoalId)).eq(Expr::col((Pins, P::OuterId))))),
+                    .and(Expr::col((file::Entity, F::GoalId)).eq(Expr::col((Pins, P::OuterId)))))
+                .or(F::KnowledgeId.into_expr().equals((Pins, P::OuterId))),
         )
+        .cond_where(crate::repository::published_attachment_condition())
         .and_where(F::LinkAddress.is_null().eq(P::TargetKind.eq("file")))
         .and_where(
             F::LinkAddress

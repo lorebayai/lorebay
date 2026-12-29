@@ -116,7 +116,9 @@ pub(super) async fn upload(
             let id = first_id(&outcome)?;
             match read_started_agent_file(state, caller, &id.to_string()).await? {
                 StartedAgentFile::Completed(file) => return value(file),
-                StartedAgentFile::Finding(_) => return Err(ToolError::internal()),
+                StartedAgentFile::Finding(_) | StartedAgentFile::Knowledge(_) => {
+                    return Err(ToolError::internal());
+                }
                 StartedAgentFile::Open(store) => store,
             }
         }
@@ -186,9 +188,9 @@ async fn complete(
             let id = first_id(&outcome)?;
             match read_started_agent_file(state, caller, &id.to_string()).await? {
                 StartedAgentFile::Completed(file) => Ok(file),
-                StartedAgentFile::Finding(_) | StartedAgentFile::Open(_) => {
-                    Err(ToolError::internal())
-                }
+                StartedAgentFile::Finding(_)
+                | StartedAgentFile::Knowledge(_)
+                | StartedAgentFile::Open(_) => Err(ToolError::internal()),
             }
         }
     }

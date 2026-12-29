@@ -1,15 +1,20 @@
+use std::collections::HashMap;
+
+use lorebay_messages::{Value, message};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::KnowledgeProposalEntryFile;
 use super::knowledge::display_name_or_derived;
+use super::knowledge_files::file_ids;
 use super::knowledge_input::{KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_title};
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
 };
-use crate::{DiffSettings, SpaceLimits};
+use crate::{DiffSettings, SpaceLimits, messages};
 
 pub(super) const KNOWLEDGE_DIFFERENCE_MAX_CHARACTERS: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 2;
 
@@ -40,9 +45,14 @@ impl<'a> DiffOp<'a> {
 pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
-    (versions, limits): (&[version::Model], SpaceLimits),
+    (versions, limits, files): (
+        &[version::Model],
+        SpaceLimits,
+        &HashMap<Uuid, KnowledgeProposalEntryFile>,
+    ),
 ) -> Vec<String> {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
+    rows.extend(file_rows(child, files));
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body_measured(old, new, rule_change, limits).0);
     }
@@ -53,9 +63,14 @@ pub(super) fn proposal_difference(
 pub(super) fn proposal_difference_within_budget(
     child: &proposal::Model,
     entry: &entry::Model,
-    (versions, limits): (&[version::Model], SpaceLimits),
+    (versions, limits, files): (
+        &[version::Model],
+        SpaceLimits,
+        &HashMap<Uuid, KnowledgeProposalEntryFile>,
+    ),
 ) -> (Result<Vec<String>, (usize, usize)>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
+    rows.extend(file_rows(child, files));
     let compares_text = body_diff.is_some();
     if let Some((old, new, rule_change)) = body_diff {
         let (row, body_chars) = diff_body_measured(old, new, rule_change, limits);
@@ -66,6 +81,40 @@ pub(super) fn proposal_difference_within_budget(
         rows.push(row);
     }
     (Ok(rows), compares_text)
+}
+
+fn file_rows(
+    child: &proposal::Model,
+    files: &HashMap<Uuid, KnowledgeProposalEntryFile>,
+) -> Vec<String> {
+    [
+        (true, &child.attached_file_ids),
+        (false, &child.removed_file_ids),
+    ]
+    .into_iter()
+    .flat_map(|(attaches, ids)| {
+        file_ids(ids.as_ref())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(move |id| {
+                let file = files.get(&id)?;
+                let name = escape_marks(&file.name);
+                let value = match &file.short_link {
+                    Some(link) => {
+                        format!("[{}]({link})", name.replace('[', "\\[").replace(']', "\\]"))
+                    }
+                    None => name,
+                };
+                let file = Value::Text(value);
+                let row = if attaches {
+                    message!(messages, "knowledge-difference-attaches-file", file = file)
+                } else {
+                    message!(messages, "knowledge-difference-removes-file", file = file)
+                };
+                Some(row.english())
+            })
+    })
+    .collect()
 }
 
 /// Nothing for a new entry, which has nothing in force.

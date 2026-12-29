@@ -96,6 +96,27 @@ pub struct TaskFileGroup {
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
     Check,
+    Entry,
+    Proposal,
+}
+
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachmentEntry {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub key: String,
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AttachmentProposal {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    pub request_id: Uuid,
 }
 
 #[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
@@ -119,8 +140,18 @@ pub struct AttachmentCheck {
 #[builder(field_defaults(setter(into)))]
 pub struct FileAttachment {
     pub kind: AttachmentKind,
-    pub goal: AttachmentGoal,
-    pub check: AttachmentCheck,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<AttachmentGoal>,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<AttachmentCheck>,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<AttachmentEntry>,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<AttachmentProposal>,
     pub attached_by: super::FileAdder,
     pub attached_at: lorebay_http::ApiTime,
 }
@@ -412,6 +443,12 @@ pub(super) async fn file_detail(
     if let Some(goal_id) = file.goal_id {
         return check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await;
     }
+    if file.knowledge_id.is_some() {
+        let (attachment, people) =
+            super::knowledge_files::load_knowledge_attachment(tx, caller, &file, version).await?;
+        return attached_file_detail((state, tx), (file, version, identity), (attachment, people))
+            .await;
+    }
     let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
         .connection(tx)
@@ -460,13 +497,30 @@ async fn check_file_detail(
 ) -> Result<AgentFileDetail, AgentFileError> {
     let (attached_to, people) =
         load_check_attachment(tx, caller, (&file, version, goal_id)).await?;
+    attached_file_detail(
+        (state, tx),
+        (file, version, identity),
+        (attached_to, people),
+    )
+    .await
+}
+
+async fn attached_file_detail(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    (file, version, identity): (
+        space_agent_file::Model,
+        Option<&space_agent_file_version::Model>,
+        SpaceIdentity,
+    ),
+    (attached_to, people): (FileAttachment, HashMap<String, String>),
+) -> Result<AgentFileDetail, AgentFileError> {
     let names = HashMap::new();
     let (versions, _, former) = file_history(state, tx, (&file, None), &names).await?;
     let name = file
         .check_name
         .clone()
         .or_else(|| file.file_name.clone())
-        .ok_or_else(|| DbErr::Type("Missing check file name".into()))?;
+        .ok_or_else(|| DbErr::Type("Missing attached file name".into()))?;
     let kind = classify_file_kind(&name).to_owned();
     let mut summary = SpaceFileSummary {
         space: None,
@@ -529,15 +583,17 @@ async fn load_check_attachment(
     attached_by.former = former.contains(&attached_by.id);
     let attachment = FileAttachment {
         kind: AttachmentKind::Check,
-        goal: AttachmentGoal {
+        goal: Some(AttachmentGoal {
             id: goal.id,
             key: format_key(KeyKind::Goal, goal.number),
             title: goal.title,
-        },
-        check: AttachmentCheck {
+        }),
+        check: Some(AttachmentCheck {
             id: check_id,
             key: format_key(KeyKind::Check, check_number),
-        },
+        }),
+        entry: None,
+        proposal: None,
         attached_by,
         attached_at: lorebay_http::ApiTime(attached_at.to_utc()),
     };

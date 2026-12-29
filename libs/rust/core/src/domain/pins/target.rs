@@ -84,7 +84,6 @@ impl Resolver<'_> {
         } else {
             self.path(input, true, version).await?
         };
-        // TODO(#1181): Refuse a file in an open Knowledge proposal.
         Ok(target)
     }
 
@@ -318,15 +317,30 @@ impl Resolver<'_> {
         if !self.allowed_in_space("get_file").await? {
             return Err(PinError::NotFound);
         }
-        let file = AgentFileRepository::builder()
+        let files = AgentFileRepository::builder()
             .connection(self.handle.transaction())
-            .build()
+            .build();
+        let file = files
             .in_space(
                 &self.space.space.id.to_string(),
                 ItemRef::parse(KeyKind::File, input),
             )
             .await?
             .ok_or(PinError::NotFound)?;
+        if file.knowledge_id.is_some() && !files.attachment_readable(&file, None).await? {
+            if matches!(selection, FileSelection::Version(_)) && !self.caller.is_agent() {
+                let reader = (
+                    super::super::stored::require_stored_id(self.caller.person_id())?,
+                    self.space.role,
+                );
+                if files.attachment_readable(&file, Some(reader)).await? {
+                    return Err(PinError::InOpenProposal {
+                        name: file_display_name(&file),
+                    });
+                }
+            }
+            return Err(PinError::NotFound);
+        }
         match selection {
             FileSelection::Record => {
                 if file.latest_version.is_none() && file.completed_at.is_none() {
@@ -581,15 +595,20 @@ fn file_target(file: &space_agent_file::Model, version: Option<Uuid>) -> Target 
     } else {
         PinTargetKind::File
     };
-    let outer_kind = match (file.task_id, file.goal_id) {
-        (Some(_), None) => Some("task"),
-        (None, Some(_)) => Some("goal"),
+    let outer_kind = match (file.task_id, file.goal_id, file.knowledge_id) {
+        (Some(_), None, None) => Some("task"),
+        (None, Some(_), None) => Some("goal"),
+        (None, None, Some(_)) => Some("knowledge"),
         _ => None,
     };
     Target {
         kind,
         id: file.id,
-        outer: file.task_id.or(file.goal_id).unwrap_or(file.id),
+        outer: file
+            .task_id
+            .or(file.goal_id)
+            .or(file.knowledge_id)
+            .unwrap_or(file.id),
         outer_kind,
         version,
         name: file_display_name(file),

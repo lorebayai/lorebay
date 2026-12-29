@@ -25,22 +25,25 @@ use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use thiserror::Error;
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
-    agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
+    AttachmentParent, AttachmentRegistration, agent_file_refs, completed,
+    insert_attachment_registration, insert_registration, path_file, record_file_work, replayed,
     version_record_id,
 };
+use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::file_gone::{
     FILE_GONE_REMOVED, erased_values, erased_values_with_by, gone_code, gone_line, pick_tombstone,
 };
 use super::file_scan::{self, PlainTextBuffer};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge_files::{KnowledgeUpload, complete_knowledge_file, replay_knowledge_upload};
 use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
@@ -72,9 +75,10 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError,
-    Entitlements, EventLog, FileStreams, FileVersionState, LibraryState, NewAgentFile,
-    OperationHandle, PART_MIN_SIZE, PersonSignInLookup, StorageOrigin, TargetKind, TaskTarget,
-    TenantError, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
+    Entitlements, EventLog, FileStreams, FileVersionState, GoalError, KnowledgeError, LibraryState,
+    NewAgentFile, OperationHandle, PART_MIN_SIZE, PersonSignInLookup, StorageOrigin, TargetKind,
+    TaskTarget, TenantError, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
+    messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -184,6 +188,9 @@ pub struct AgentFileStore {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_id: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knowledge_id: Option<String>,
     pub upload: String,
     pub state: &'static str,
     pub declared_size: u64,
@@ -205,6 +212,7 @@ pub struct AgentFileStore {
 pub enum StartedAgentFile {
     Completed(AgentFileCompleted),
     Finding(Box<crate::RecordedFinding>),
+    Knowledge(Box<KnowledgeUpload>),
     Open(AgentFileStore),
 }
 
@@ -216,7 +224,22 @@ pub enum StartedAgentFile {
 )]
 pub enum CompletedUpload {
     Finding(Box<crate::RecordedFinding>),
+    Knowledge(Box<KnowledgeUpload>),
     Task(AgentFileCompleted),
+}
+
+#[derive(Debug, Error)]
+pub enum CompleteUploadError {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    File(#[from] AgentFileError),
+    #[error(transparent)]
+    Goal(#[from] GoalError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error(transparent)]
+    Knowledge(#[from] KnowledgeError),
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -421,6 +444,9 @@ pub async fn read_started_agent_file(
                 }
                 if parent.goal_id.is_some() {
                     return read_started_goal_file(state, handle, caller, (parent, row)).await;
+                }
+                if parent.knowledge_id.is_some() {
+                    return read_started_knowledge_file(state, handle, caller, (parent, row)).await;
                 }
                 let task_id = row.task_id.ok_or(AgentFileError::NotFound)?;
                 let task = TaskRepository::builder()
@@ -671,7 +697,7 @@ pub async fn complete_upload_in_write(
     write: &mut Write<'_>,
     caller: &Caller,
     prepared: PreparedReport<'_>,
-) -> Result<Result<CompletedUpload, crate::GoalError>, crate::GoalError> {
+) -> Result<Result<CompletedUpload, CompleteUploadError>, CompleteUploadError> {
     let row = store_row(write.transaction(), caller, prepared.report.store).await?;
     if let Some(goal_id) = row.goal_id {
         let PreparedReport {
@@ -690,8 +716,18 @@ pub async fn complete_upload_in_write(
             super::goals::GoalFileCommit::Committed(finding) => {
                 Ok(Ok(CompletedUpload::Finding(finding)))
             }
-            super::goals::GoalFileCommit::Refused(error) => Ok(Err(error)),
+            super::goals::GoalFileCommit::Refused(error) => Ok(Err(error.into())),
         };
+    }
+    if row.knowledge_id.is_some() {
+        let input = (
+            prepared.reported_at,
+            prepared.content,
+            prepared.attempt_id.map(ExtractFence::Attempt),
+        );
+        return Ok(complete_knowledge_file(write, caller, row, input)
+            .await?
+            .map(|outcome| CompletedUpload::Knowledge(Box::new(outcome))));
     }
     let file = complete_agent_file(write, caller, prepared).await?;
     Ok(Ok(CompletedUpload::Task(file)))
@@ -702,7 +738,7 @@ pub async fn complete_upload(
     state: &LibraryState,
     caller: &Caller,
     prepared: PreparedReport<'_>,
-) -> Result<CompletedUpload, crate::GoalError> {
+) -> Result<CompletedUpload, CompleteUploadError> {
     state
         .run_retrying_write(async |write| complete_upload_in_write(write, caller, prepared).await)
         .await?
@@ -735,7 +771,7 @@ pub(super) async fn complete_office_extract(
     state: &LibraryState,
     caller: &Caller,
     prepared: PreparedReport<'_>,
-    goal_id: Option<Uuid>,
+    (goal_id, knowledge_id): (Option<Uuid>, Option<Uuid>),
 ) -> Result<(), AgentFileError> {
     if caller.is_agent() {
         state
@@ -747,6 +783,20 @@ pub(super) async fn complete_office_extract(
     }
     let fence = prepared.attempt_id.map(ExtractFence::Attempt);
     let target_store = prepared.report.store.to_owned();
+    if knowledge_id.is_some() {
+        let outcome = run_fenced_person_write(
+            state,
+            caller,
+            WriteOperation::AttachKnowledge,
+            store_target(prepared.report.at.as_ref(), &target_store),
+            &FencedPersonStep::Knowledge(prepared.clone(), fence),
+        )
+        .await?;
+        return match outcome {
+            FencedPersonOutcome::GoalRefused(error) => Err(error),
+            _ => Ok(()),
+        };
+    }
     if let Some(goal_id) = goal_id {
         return complete_fenced_person_goal_extract(state, caller, prepared, (goal_id, fence))
             .await;
@@ -756,6 +806,7 @@ pub(super) async fn complete_office_extract(
 
 enum FencedPersonStep<'a> {
     Goal(Uuid, PreparedReport<'a>, Option<ExtractFence>),
+    Knowledge(PreparedReport<'a>, Option<ExtractFence>),
     Refusal(
         &'a StoreReport<'a>,
         (&'a str, Option<Value>),
@@ -842,6 +893,19 @@ async fn run_fenced_step(
                 super::goals::GoalFileCommit::Refused(error) => {
                     FencedPersonOutcome::GoalRefused(goal_preflight_error(error))
                 }
+            })
+        }
+        FencedPersonStep::Knowledge(prepared, fence) => {
+            let row = store_row(write.transaction(), live, prepared.report.store).await?;
+            let input = (prepared.reported_at, prepared.content.clone(), *fence);
+            let result = complete_knowledge_file(write, live, row, input)
+                .await
+                .map_err(super::knowledge_files::upload_file_error)?;
+            Ok(match result {
+                Ok(_) => FencedPersonOutcome::Done,
+                Err(error) => FencedPersonOutcome::GoalRefused(
+                    super::knowledge_files::upload_file_error(error),
+                ),
             })
         }
         FencedPersonStep::Refusal(report, refusal, fence) => {
@@ -1870,6 +1934,39 @@ pub async fn resolve_path_target(
         .await
 }
 
+/// Binds a report to its stored file after checking its path and uploader.
+pub async fn resolve_upload_report_target(
+    state: &LibraryState,
+    caller: &Caller,
+    at: FileAt<'_>,
+    store: &str,
+) -> Result<(String, String), AgentFileError> {
+    state
+        .run_read(
+            caller,
+            "get_file",
+            CallTarget::Space(at.space),
+            async |handle| {
+                let row = store_row(handle.transaction(), caller, store).await?;
+                if row.knowledge_id.is_none() {
+                    let file = path_file(
+                        handle,
+                        caller,
+                        at.space,
+                        ItemRef::parse(KeyKind::File, at.file),
+                    )
+                    .await?;
+                    return Ok((file.space_id.to_string(), file.id.to_string()));
+                }
+                check_store_owner(caller, &row)?;
+                let parent = file_parent(handle.transaction(), row.file_id, false).await?;
+                check_store_path(handle.transaction(), caller, &at, &parent).await?;
+                Ok((row.space_id.to_string(), row.file_id.to_string()))
+            },
+        )
+        .await
+}
+
 async fn store_answer(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -1915,6 +2012,7 @@ async fn store_answer(
         task_id: Some(task_id.into()),
         goal_id: None,
         check_id: None,
+        knowledge_id: None,
         upload: format!("{address}?store={id}{key}"),
         state: store_state,
         declared_size: stored_declared_size(row)?,
@@ -2675,7 +2773,11 @@ pub(super) fn scope_chain(row: &version::Model) -> Result<ScopeChain, AgentFileE
 }
 
 pub(super) fn file_scopes(tenant: Uuid, row: &file::Model) -> Vec<Scope> {
-    let record = row.task_id.or(row.goal_id).unwrap_or(row.id);
+    let record = row
+        .task_id
+        .or(row.goal_id)
+        .or(row.knowledge_id)
+        .unwrap_or(row.id);
     owning_scopes(tenant, row.space_id, record, row.id)
 }
 
@@ -2701,7 +2803,11 @@ fn owning_scopes(tenant: Uuid, space: Uuid, record: Uuid, file: Uuid) -> Vec<Sco
 }
 
 pub(super) fn version_scopes(row: &version::Model) -> Vec<Scope> {
-    let record = row.task_id.or(row.goal_id).unwrap_or(row.file_id);
+    let record = row
+        .task_id
+        .or(row.goal_id)
+        .or(row.knowledge_id)
+        .unwrap_or(row.file_id);
     let mut scopes = owning_scopes(row.tenant_id, row.space_id, record, row.file_id);
     scopes.push(Scope {
         kind: ScopeKind::Version,
@@ -2866,7 +2972,7 @@ async fn checked_store(
         check_store_path(tx, caller, at, &parent).await?;
     }
     let completing = matches!(check, StoreCheck::Complete);
-    if candidate.goal_id.is_some() {
+    if candidate.goal_id.is_some() || candidate.knowledge_id.is_some() {
         return check_goal_store(access, caller, at, (parent, candidate, completing)).await;
     }
     let (task, parent, row) =
@@ -3147,8 +3253,11 @@ pub(in crate::domain) fn ended_store_error(
         }
         (Some(code), Some(values))
             if code.starts_with("goal.")
+                || code.starts_with("knowledge.")
                 || code == "validation.failed"
                 || code == "access.role_not_allowed"
+                || code == "space.archived"
+                || code == "space.held"
                 || code == "not_found.generic" =>
         {
             if let Some(detail) = values.get("detail").and_then(Value::as_str) {
@@ -3600,12 +3709,16 @@ pub(in crate::domain) async fn end_store(
         StorageOrigin::Inline
     };
     write.settle_store(row.id, None, origin).await?;
-    write.record_metadata(
-        operation,
-        tenant,
-        vec![ended_store_refs(row)],
-        BTreeMap::from([("store_id".to_owned(), json!(row.id))]),
-    );
+    if row.knowledge_id.is_some() {
+        write.finish_without_record();
+    } else {
+        write.record_metadata(
+            operation,
+            tenant,
+            vec![ended_store_refs(row)],
+            BTreeMap::from([("store_id".to_owned(), json!(row.id))]),
+        );
+    }
     Ok(())
 }
 
@@ -4322,6 +4435,33 @@ pub(in crate::domain) async fn publish_goal_file(
     (parent, row): (file::Model, version::Model),
     (check_name, reported_at, content, fence): (String, i64, PreparedVersion, Option<ExtractFence>),
 ) -> Result<(file::Model, version::Model), AgentFileError> {
+    let mut parent = parent.into_active_model();
+    parent.file_name = Set(Some(check_name.clone()));
+    parent.check_name = Set(Some(check_name));
+    let parent = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(parent)
+        .await?;
+    let mut row = row.into_active_model();
+    row.attach_call = Set(None);
+    let row = AgentFileVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(row)
+        .await?;
+    let size = received(&row)?;
+    let (parent, row) =
+        publish_person_attachment(write, (parent, row), (reported_at, content, fence)).await?;
+    record_file_uploaded(write, caller, &parent, row.version_number, size);
+    Ok((parent, row))
+}
+
+pub(super) async fn publish_person_attachment(
+    write: &mut Write<'_>,
+    (parent, row): (file::Model, version::Model),
+    (reported_at, content, fence): (i64, PreparedVersion, Option<ExtractFence>),
+) -> Result<(file::Model, version::Model), AgentFileError> {
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
     if let Some(fence) = fence
@@ -4334,25 +4474,10 @@ pub(in crate::domain) async fn publish_goal_file(
     }
     let id = row.id;
     let size = received(&row)?;
-    let mut parent_active = parent.into_active_model();
-    parent_active.file_name = Set(Some(check_name.clone()));
-    parent_active.check_name = Set(Some(check_name));
-    let parent = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(parent_active)
-        .await?;
-    let mut row_active = row.into_active_model();
-    row_active.attach_call = Set(None);
-    let cleared = AgentFileVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(row_active)
-        .await?;
     let (parent, row) = persist_completed_file(
         write.transaction(),
         parent,
-        cleared,
+        row,
         (reported_at, FileVersionState::Final),
         content,
     )
@@ -4360,8 +4485,53 @@ pub(in crate::domain) async fn publish_goal_file(
     write
         .settle_store(id, Some(size), StorageOrigin::Inline)
         .await?;
-    record_file_uploaded(write, caller, &parent, row.version_number, size);
     Ok((parent, row))
+}
+
+pub(in crate::domain) async fn create_attachment_store(
+    write: &mut Write<'_>,
+    streams: &FileStreams,
+    caller: &Caller,
+    (space_id, parent, store_id): (Uuid, AttachmentParent, Uuid),
+    (file_name, size, attach_call): (crate::AgentFileName, u64, Value),
+) -> Result<(file::Model, version::Model), AgentFileError> {
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let location = Location::new(
+        &streams.root,
+        &Scope {
+            kind: ScopeKind::Tenant,
+            id: tenant_id,
+        },
+        ObjectKind::Versions,
+        Uuid::now_v7(),
+    )?;
+    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
+    let store = version::ActiveModel {
+        id: Set(store_id),
+        person_sign_in_id: Set(Some(person_store_sign_in(caller)?)),
+        storage_key: Set(Some(location.as_str().to_owned())),
+        declared_size: Set(Some(size as i64)),
+        received: Set(Some(0)),
+        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
+        multipart: Set(Some(new_multipart_json()?)),
+        ..Default::default()
+    };
+    let (file, version) = insert_attachment_registration(
+        write,
+        caller,
+        AttachmentRegistration {
+            tenant_id,
+            space_id,
+            parent,
+            file_name,
+            store,
+            attach_call,
+        },
+    )
+    .await?;
+    check_scopes(write.transaction(), &version).await?;
+    record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
+    Ok((file, version))
 }
 
 pub(in crate::domain) async fn goal_store_answer(
@@ -4388,6 +4558,7 @@ pub(in crate::domain) async fn goal_store_answer(
         .task_id(None)
         .goal_id(parent.goal_id.map(|id| id.to_string()))
         .check_id(parent.check_id.map(|id| id.to_string()))
+        .knowledge_id(parent.knowledge_id.map(|id| id.to_string()))
         .upload(upload)
         .state(store_state)
         .declared_size(stored_declared_size(row)?)
@@ -4417,6 +4588,28 @@ async fn read_started_goal_file(
     }
     if row.refused_at.is_some() {
         return Err(ended_store_error(&row, caller, &state.settings().catalogs));
+    }
+    preflight_store_hold(handle, &row).await?;
+    part_open(&row, received(&row)?)?;
+    Ok(StartedAgentFile::Open(
+        goal_store_answer(handle, caller, state, (&parent, &row)).await?,
+    ))
+}
+
+async fn read_started_knowledge_file(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (parent, row): (file::Model, version::Model),
+) -> Result<StartedAgentFile, AgentFileError> {
+    if row.refused_at.is_some() {
+        return Err(ended_store_error(&row, caller, &state.settings().catalogs));
+    }
+    if row.completed_at.is_some() {
+        let result = replay_knowledge_upload((state, handle), caller, (&parent, &row))
+            .await
+            .map_err(super::knowledge_files::upload_file_error)?;
+        return Ok(StartedAgentFile::Knowledge(Box::new(result)));
     }
     preflight_store_hold(handle, &row).await?;
     part_open(&row, received(&row)?)?;
@@ -4861,48 +5054,7 @@ async fn erase_check_file_version(
     caller: &Caller,
     target: &CheckFileRemoval,
 ) -> Result<RemovalErasure, AgentFileError> {
-    let removed_at_millis = now_millis()?;
-    let at = stored_time(removed_at_millis)?;
-    cleanup_file_versions(
-        write.transaction(),
-        write.entitlements(),
-        from_ref(&target.version),
-        PurgeClass::Hour,
-        SystemTime::now(),
-    )
-    .await?;
-    AgentFileVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .scrub_erased_with_actor(
-            target.version.clone(),
-            at,
-            FILE_GONE_REMOVED.to_owned(),
-            Some(target.person_id),
-        )
-        .await?;
-    let erasure = lorebay_storage::Erasure {
-        scope: Scope {
-            kind: ScopeKind::Version,
-            id: target.version.id,
-        },
-        tenant_id: Some(target.version.tenant_id),
-        space_id: Some(target.version.space_id),
-        cause: ErasureCause::Removal,
-        class: PurgeClass::Hour,
-    };
-    let part = FileRemovalPart {
-        tenant_id: target.version.tenant_id,
-        version_id: target.version.id,
-        removed_by: target.person_id,
-        removed_at_millis,
-    };
-    let parts = BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]);
-    let journal = write.personal_context_erasure()?;
-    let record =
-        lorebay_storage::erase(write.transaction(), journal.registry(), &[erasure], &parts)
-            .await
-            .map_err(anyhow::Error::from)?;
+    let erased = erase_person_file_version(write, &target.version, target.person_id).await?;
     let mut refs = agent_file_refs(&target.parent);
     refs.version = target.version.version_number;
     write.record_metadata(
@@ -4918,5 +5070,55 @@ async fn erase_check_file_version(
     super::goals::refresh_goal_request(write, caller, &target.authorized, &target.goal)
         .await
         .map_err(goal_preflight_error)?;
-    Ok((Some(at), Some(target.person_id), Some(record)))
+    Ok(erased)
+}
+
+pub(super) async fn erase_person_file_version(
+    write: &mut Write<'_>,
+    row: &version::Model,
+    person_id: Uuid,
+) -> Result<RemovalErasure, AgentFileError> {
+    let removed_at_millis = now_millis()?;
+    let at = stored_time(removed_at_millis)?;
+    cleanup_file_versions(
+        write.transaction(),
+        write.entitlements(),
+        from_ref(row),
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await?;
+    AgentFileVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .scrub_erased_with_actor(
+            row.clone(),
+            at,
+            FILE_GONE_REMOVED.to_owned(),
+            Some(person_id),
+        )
+        .await?;
+    let erasure = lorebay_storage::Erasure {
+        scope: Scope {
+            kind: ScopeKind::Version,
+            id: row.id,
+        },
+        tenant_id: Some(row.tenant_id),
+        space_id: Some(row.space_id),
+        cause: ErasureCause::Removal,
+        class: PurgeClass::Hour,
+    };
+    let part = FileRemovalPart {
+        tenant_id: row.tenant_id,
+        version_id: row.id,
+        removed_by: person_id,
+        removed_at_millis,
+    };
+    let parts = BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]);
+    let journal = write.personal_context_erasure()?;
+    let record =
+        lorebay_storage::erase(write.transaction(), journal.registry(), &[erasure], &parts)
+            .await
+            .map_err(anyhow::Error::from)?;
+    Ok((Some(at), Some(person_id), Some(record)))
 }

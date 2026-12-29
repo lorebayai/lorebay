@@ -102,7 +102,7 @@ async fn attach_and_commit(
     let completed = complete_upload(state, caller, prepared).await.unwrap();
     let finding = match completed {
         CompletedUpload::Finding(finding) => Some(*finding),
-        CompletedUpload::Task(_) => None,
+        CompletedUpload::Task(_) | CompletedUpload::Knowledge(_) => None,
     }
     .unwrap();
     (store, finding)
@@ -162,8 +162,8 @@ async fn assert_attached_to_check(state: &LibraryState, reader: &Caller, file_ke
     .unwrap();
     assert!(detail.task.is_none());
     let attached = detail.attached_to.unwrap();
-    assert_eq!(attached.goal.key, "G-1");
-    assert_eq!(attached.check.key, "C-1");
+    assert_eq!(attached.goal.unwrap().key, "G-1");
+    assert_eq!(attached.check.unwrap().key, "C-1");
     assert_eq!(attached.attached_by.name, "dana");
 }
 

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use chrono::Utc;
 use futures_util::{FutureExt, future::BoxFuture};
@@ -17,7 +18,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::Write;
+use super::agent_file_stores::cleanup_file_versions;
 use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
@@ -25,8 +26,12 @@ use crate::entity::{
     space_person_request as request, space_request_hold as hold, space_request_relay as relay,
     space_step_up as step_up, space_task_knowledge as task_knowledge,
 };
+use crate::{Entitlements, Write};
 
-use crate::repository::{NameKind, PersonRequestRepository, SearchNameRepository};
+use crate::repository::{
+    AgentFileRepository, AgentFileVersionRepository, NameKind, PersonRequestRepository,
+    PinRepository, SearchNameRepository,
+};
 
 const PART: &str = "core.knowledge_erasure";
 
@@ -35,6 +40,8 @@ const PART: &str = "core.knowledge_erasure";
 pub(super) struct KnowledgeErasure {
     entry: Uuid,
     tenant: Uuid,
+    #[serde(default)]
+    space: Option<Uuid>,
     proposals: Vec<Uuid>,
     versions: Vec<Uuid>,
     requests: Vec<Uuid>,
@@ -68,6 +75,7 @@ impl KnowledgeErasure {
         Ok(Self {
             entry: entry.id,
             tenant: entry.tenant_id,
+            space: Some(entry.space_id),
             proposals: children.iter().map(|child| child.id).collect(),
             versions: version::Entity::find()
                 .select_only()
@@ -80,7 +88,12 @@ impl KnowledgeErasure {
         })
     }
 
-    pub(super) async fn remove(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    pub(super) async fn remove(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
+        self.remove_files(tx, entitlements).await?;
         self.clear_references(tx).await?;
         if !self.proposals.is_empty() {
             revision::Entity::delete_many()
@@ -118,6 +131,39 @@ impl KnowledgeErasure {
             .remove(NameKind::Knowledge, &[(self.tenant, self.entry)])
             .await?;
         entry::Entity::delete_by_id(self.entry).exec(tx).await?;
+        Ok(())
+    }
+
+    async fn remove_files(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
+        let files = AgentFileRepository::builder().connection(tx).build();
+        let ids = files
+            .knowledge_files(self.tenant, &[self.entry])
+            .await?
+            .into_iter()
+            .map(|file| file.id)
+            .collect::<Vec<_>>();
+        if let Some(space) = self.space {
+            PinRepository(tx)
+                .delete_for_outer(space, self.entry)
+                .await?;
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        files.lock_by_ids_asc(&ids).await?;
+        let versions = AgentFileVersionRepository::builder().connection(tx).build();
+        let rows = versions
+            .lock_knowledge_versions(self.tenant, self.entry)
+            .await?;
+        cleanup_file_versions(tx, entitlements, &rows, PurgeClass::Hour, SystemTime::now()).await?;
+        versions
+            .delete_ids(rows.into_iter().map(|row| row.id).collect())
+            .await?;
+        files.delete_ids(ids).await?;
         Ok(())
     }
 
@@ -283,11 +329,13 @@ fn replayed_request(
 }
 
 /// Registers source-row cleanup replayed before serving a restored database.
-pub fn knowledge_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    vec![Arc::new(KnowledgeErasureReplay)]
+pub fn knowledge_erasure_purge_functions(
+    entitlements: Arc<dyn Entitlements>,
+) -> Vec<Arc<dyn PurgeFunction>> {
+    vec![Arc::new(KnowledgeErasureReplay(entitlements))]
 }
 
-struct KnowledgeErasureReplay;
+struct KnowledgeErasureReplay(Arc<dyn Entitlements>);
 
 impl PurgeFunction for KnowledgeErasureReplay {
     fn name(&self) -> &'static str {
@@ -332,7 +380,7 @@ impl PurgeFunction for KnowledgeErasureReplay {
             rows.settle_requests(tx)
                 .await
                 .map_err(anyhow::Error::from)?;
-            rows.remove(tx).await.map_err(anyhow::Error::from)?;
+            rows.remove(tx, self.0.as_ref()).await?;
             Ok(())
         }
         .boxed()

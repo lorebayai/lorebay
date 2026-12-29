@@ -31,7 +31,7 @@ pub fn previews_consumer(
 }
 
 /// Makes the version's pending jobs, of every planned rendition or of `only` one.
-pub(super) async fn create_jobs(
+pub(in crate::domain) async fn create_jobs(
     tx: &DatabaseTransaction,
     (file_id, number): (Uuid, i64),
     (renderer, largest_preview): (&[PreviewKind], u64),

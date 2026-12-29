@@ -5,8 +5,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
-    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
+    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryFile,
+    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
     KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
     KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::comments::dispatch_entry as dispatch_entry_comments;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, CommentCaller, NamespaceCaller};
+use crate::files::INLINE_START_BODY;
 use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::SubmittedBatchResponse;
@@ -40,6 +41,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
+mod attach;
+use attach::AttachRequest;
+pub(crate) use attach::{__path_attach, KnowledgeAttachResponse, attach};
 mod erase;
 use erase::EraseKnowledgeRequest;
 pub(crate) use erase::{__path_erase, erase};
@@ -77,6 +81,9 @@ pub(crate) struct ChangeRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     content: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -276,6 +283,7 @@ pub(crate) struct KnowledgeEntryResponse {
     summary: Option<String>,
     #[schema(required = true)]
     content: Option<String>,
+    files: Vec<KnowledgeEntryFile>,
     #[schema(required = true)]
     provenance: Option<KnowledgeProvenanceResponse>,
     #[schema(required = true)]
@@ -358,14 +366,17 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeRequest) -> Result<Self, Self::Error> {
-        Self::new(
-            None,
-            request.name.into(),
-            request.summary,
-            request.content,
-            None,
-        )
-        .map_err(Into::into)
+        let files = request
+            .files
+            .map(|ids| {
+                ids.into_iter()
+                    .map(|id| Uuid::parse_str(&id))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()
+            .map_err(|_| lorebay_core::KnowledgeInputError::InvalidFiles)?;
+        Self::edit_with_files(request.name.into(), request.summary, request.content, files)
+            .map_err(Into::into)
     }
 }
 
@@ -468,6 +479,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             })
             .summary(entry.summary)
             .content(entry.content)
+            .files(entry.files)
             .provenance(
                 entry
                     .provenance
@@ -1141,6 +1153,7 @@ struct RestPath {
 
 #[derive(Clone, Copy, Debug)]
 enum EntryOperation {
+    Attach,
     Entry,
     History,
     Move,
@@ -1153,6 +1166,7 @@ enum EntryOperation {
 
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
+    Attach,
     Change,
     EraseEntry,
     History,
@@ -1171,7 +1185,8 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD, DELETE",
-            Self::Move
+            Self::Attach
+            | Self::Move
             | Self::NotMe
             | Self::Restore
             | Self::ReviewDate
@@ -1194,6 +1209,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
+            (EntryOperation::Attach, Method::POST) => Some(Self::Attach),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
@@ -1206,6 +1222,7 @@ impl EntryAction {
 }
 
 enum PreparedInput {
+    Attach(ApiJson<AttachRequest, INLINE_START_BODY>),
     Change(ApiJson<ChangeRequest>),
     Erase(ApiJson<EraseKnowledgeRequest>),
     HistoryOrRead {
@@ -1231,6 +1248,7 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
         .rsplit_once('/')
         .and_then(|(prefix, suffix)| match suffix {
             "history" => Some((prefix, EntryOperation::History)),
+            "attach" => Some((prefix, EntryOperation::Attach)),
             "not-me" => Some((prefix, EntryOperation::NotMe)),
             "restore" => Some((prefix, EntryOperation::Restore)),
             "review-date" => Some((prefix, EntryOperation::ReviewDate)),
@@ -1247,6 +1265,7 @@ fn call_operation(
     caller: &lorebay_core::Caller,
 ) -> CallOperation {
     match action {
+        EntryAction::Attach => CallOperation::Write(WriteOperation::AttachKnowledge),
         EntryAction::EraseEntry => CallOperation::Write(if caller.is_agent() {
             WriteOperation::AskApproval
         } else {
@@ -1319,6 +1338,10 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
+        EntryAction::Attach => Ok((
+            PreparedInput::Attach(ApiJson::from_request(request, state).await?),
+            false,
+        )),
         EntryAction::EraseEntry => Ok((
             PreparedInput::Erase(ApiJson::from_request(request, state).await?),
             false,
@@ -1516,6 +1539,9 @@ async fn execute_write_action<S: WebApiState>(
         prepared => prepared,
     };
     match (action, prepared) {
+        (EntryAction::Attach, PreparedInput::Attach(body)) => {
+            attach(state_extract, caller, path, key, body).await
+        }
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
             erase(state_extract, caller, path, key, body).await
         }

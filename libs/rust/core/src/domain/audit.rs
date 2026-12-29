@@ -587,6 +587,7 @@ type AuditFileRow = (
     Uuid,
     Option<Uuid>,
     Option<Uuid>,
+    Option<Uuid>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -612,6 +613,7 @@ async fn read_file_names(
             space_agent_file::Column::SpaceId,
             space_agent_file::Column::TaskId,
             space_agent_file::Column::GoalId,
+            space_agent_file::Column::KnowledgeId,
             space_agent_file::Column::FileName,
             space_agent_file::Column::LinkTitle,
             space_agent_file::Column::LinkAddress,
@@ -621,6 +623,7 @@ async fn read_file_names(
         ])
         .join(JoinType::InnerJoin, space_agent_file::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
+        .filter(crate::repository::published_attachment_condition())
         .filter(space_agent_file::Column::Id.is_in(ids.iter().copied()))
         .into_tuple()
         .all(connection)
@@ -630,6 +633,7 @@ async fn read_file_names(
         space_id,
         task_id,
         goal_id,
+        knowledge_id,
         file_name,
         link_title,
         link_address,
@@ -638,7 +642,7 @@ async fn read_file_names(
         link_token,
     ) in rows
     {
-        parents.insert(id, (space_id, task_id.or(goal_id)));
+        parents.insert(id, (space_id, task_id.or(goal_id).or(knowledge_id)));
         targets.insert(
             id,
             AuditTargetName {

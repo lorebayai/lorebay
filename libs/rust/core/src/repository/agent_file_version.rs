@@ -161,6 +161,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let record_id = Func::coalesce([
             Expr::col((Entity, Column::TaskId)),
             Expr::col((Entity, Column::GoalId)),
+            Expr::col((Entity, Column::KnowledgeId)),
         ]);
         let mut query = live_versions()
             .filter(scope_has_tombstone(ScopeKind::Tenant, Column::TenantId.into_expr()).not())
@@ -189,6 +190,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query
             .join(JoinType::InnerJoin, file_rel)
             .filter(file::Column::FileName.is_not_null())
+            .filter(super::published_attachment_condition())
             .select_only()
             .columns([
                 Column::Id,
@@ -456,6 +458,21 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.delete_matching(Column::TaskId.eq(task)).await
     }
 
+    pub(crate) async fn lock_knowledge_versions(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+
     async fn delete_matching(&self, condition: Expr) -> Result<Vec<Model>, DbErr> {
         self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
@@ -511,7 +528,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             ScopeKind::Record => query.filter(
                 Condition::any()
                     .add(Column::TaskId.eq(scope.id))
-                    .add(Column::GoalId.eq(scope.id)),
+                    .add(Column::GoalId.eq(scope.id))
+                    .add(Column::KnowledgeId.eq(scope.id)),
             ),
             ScopeKind::File => query.filter(Column::FileId.eq(scope.id)),
             ScopeKind::Version => query.filter(Column::Id.eq(scope.id)),

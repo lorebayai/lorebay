@@ -140,7 +140,11 @@ fn ended_event(row: &version::Model, origin: StorageOrigin, now: DateTime<Utc>) 
         origin,
         now,
         (
-            ended_store_refs(row),
+            if row.knowledge_id.is_some() {
+                Refs::default()
+            } else {
+                ended_store_refs(row)
+            },
             Map::from_iter([("store_id".to_owned(), json!(row.id))]),
         ),
     )

@@ -161,6 +161,7 @@ async fn refused_person_writes(
         if !matches!(
             operation,
             "ChangeSpace"
+                | "AttachKnowledge"
                 | "AskSponsor"
                 | "RotateJoinCode"
                 | "AddPin"

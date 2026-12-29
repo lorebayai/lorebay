@@ -258,6 +258,11 @@ pub(super) async fn stale_open_proposals(
     if children.is_empty() {
         return Ok(());
     }
+    let actor = super::stored::require_stored_id(caller.person_id())?;
+    super::knowledge_files::end_proposal_files(write, &children, Some(actor)).await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
     let affected = children
         .iter()
         .map(|child| child.request_id)

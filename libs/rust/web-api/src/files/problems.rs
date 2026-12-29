@@ -96,6 +96,7 @@ fn goal_refused_problem(code: &str, detail: &Message) -> ApiProblem {
         "goal.check_changed" => "goal.check_changed",
         "goal.check_wording_removed" => "goal.check_wording_removed",
         "goal.state_invalid" => "goal.state_invalid",
+        "knowledge.version_changed" => "knowledge.version_changed",
         "access.role_not_allowed" => "access.role_not_allowed",
         "space.archived" => "space.archived",
         "space.held" => "space.held",
@@ -108,6 +109,7 @@ fn goal_refused_problem(code: &str, detail: &Message) -> ApiProblem {
         "goal.check_changed"
         | "goal.check_wording_removed"
         | "goal.state_invalid"
+        | "knowledge.version_changed"
         | "space.archived"
         | "space.held" => 409,
         _ => 422,

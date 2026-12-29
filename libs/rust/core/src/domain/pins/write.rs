@@ -240,6 +240,7 @@ async fn current_pin(
                     || name.clone(),
                     |goal| format!("{}/{name}", format_key(KeyKind::Goal, goal.number)),
                 ),
+            Some("knowledge") => format!("{}/{name}", target.outer),
             _ => {
                 let task = TaskRepository::builder()
                     .connection(tx)

@@ -902,10 +902,48 @@ pub(super) async fn persist_batches(
         .insert_many(parents)
         .await?;
     persist_proposal_rows(write, batches).await?;
+    for proposal in batches.iter().flat_map(|batch| &batch.proposals) {
+        super::knowledge_files::place_proposal_files(write.transaction(), proposal)
+            .await
+            .map_err(KnowledgeError::from)?;
+    }
     if let Some(tenant_id) = tenant_id {
         write.queue_arrivals(tenant_id, arrivals);
     }
     Ok(())
+}
+
+pub(super) async fn replay_knowledge_submission(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    id: Uuid,
+) -> Result<SubmittedPersonRequest, KnowledgeError> {
+    let tx = handle.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let child = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&id.to_string())
+        .await?
+        .filter(|row| row.tenant_id == tenant)
+        .ok_or(KnowledgeError::NotFound)?;
+    let parent = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&caller.tenant_id, &child.request_id.to_string())
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    project_submissions(
+        (handle, state),
+        caller,
+        &[parent],
+        vec![vec![id.to_string()]],
+        None,
+    )
+    .await
+    .map_err(knowledge_error)?
+    .pop()
+    .ok_or(KnowledgeError::NotFound)
 }
 
 async fn persist_proposal_rows(
@@ -1565,8 +1603,8 @@ async fn proposed_model(
         text_folded: String::new(),
         new_content: changes.content,
         new_rule: changes.rule,
-        attached_file_ids: None,
-        removed_file_ids: None,
+        attached_file_ids: super::knowledge_files::stored_file_ids(&changes.files.attach),
+        removed_file_ids: super::knowledge_files::stored_file_ids(&changes.files.remove),
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
@@ -1746,6 +1784,7 @@ async fn proposal_content(
                 summary: None,
                 content: None,
                 rule: None,
+                files: Default::default(),
             },
         )),
     }

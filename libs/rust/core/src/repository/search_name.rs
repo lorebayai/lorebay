@@ -324,7 +324,14 @@ impl<C: ConnectionTrait> SearchNameRepository<'_, C> {
                 .remove(NameKind::Knowledge, &[(entry.tenant_id, entry.id)])
                 .await;
         }
-        let row = SearchName::from(entry);
+        self.upsert(SearchName::from(entry)).await
+    }
+
+    pub async fn set_attachment(&self, file: &space_agent_file::Model) -> Result<(), DbErr> {
+        self.upsert(SearchName::from(file)).await
+    }
+
+    async fn upsert(&self, row: SearchName) -> Result<(), DbErr> {
         let changed = Expr::col((Entity, Column::Name)).ne(row.name.clone());
         Entity::insert(active_model(row))
             .on_conflict(

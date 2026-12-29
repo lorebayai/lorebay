@@ -24,7 +24,7 @@ use crate::entity::{
     member, space, space_agent_file, space_goal, space_knowledge, space_person, space_task,
     space_tenant,
 };
-use crate::repository::{MemberRepository, SpaceRepository};
+use crate::repository::{MemberRepository, SpaceRepository, published_attachment_condition};
 use crate::{
     Caller, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
     TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
@@ -316,6 +316,11 @@ pub const KNOWLEDGE_EDITED: EventKind = EventKind {
 /// `EraseKnowledge`; metadata contains only the erased entry’s short-link token.
 pub const KNOWLEDGE_ERASED: EventKind = EventKind {
     name: "knowledge.erased",
+    version: 1,
+};
+/// A person's file attachment added a Knowledge version.
+pub const KNOWLEDGE_FILE_ATTACHED: EventKind = EventKind {
+    name: "knowledge.file_attached",
     version: 1,
 };
 /// A new version left an open proposal that no longer applies.
@@ -633,6 +638,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_FILE_ATTACHED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
@@ -759,6 +765,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeAppearance => "ChangeAppearance",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
+        WriteOperation::AttachKnowledge => "AttachKnowledge",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
@@ -926,6 +933,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeAppearance => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
+        WriteOperation::AttachKnowledge => Some(KNOWLEDGE_FILE_ATTACHED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
@@ -1197,6 +1205,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember
         | WriteOperation::ChangeNotificationSettings
@@ -1955,8 +1964,18 @@ async fn load_names(
     .await?;
     use space_agent_file::Column as File;
     let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
-    let files: Vec<FileRow> =
-        find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
+    let files: Vec<FileRow> = if let Some(file_ids) = ids.get("file") {
+        space_agent_file::Entity::find()
+            .select_only()
+            .columns(columns)
+            .filter(File::Id.is_in(file_ids.iter().copied()))
+            .filter(published_attachment_condition())
+            .into_tuple()
+            .all(transaction)
+            .await?
+    } else {
+        Vec::new()
+    };
     use space_goal::Column as Goal;
     let goals: Vec<(Uuid, String)> = find_rows::<space_goal::Entity, _, 2>(
         transaction,

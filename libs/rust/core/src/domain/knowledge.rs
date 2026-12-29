@@ -11,6 +11,10 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_files::{
+    KnowledgeEntryFile, publish_entry_files, read_entry_files, remove_entry_files,
+    resolve_removed_files, stored_file_ids,
+};
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_links::{LinkContext, count_entry_broken_links, read_entry_backlinks};
@@ -38,7 +42,7 @@ use crate::messages;
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    AgentFileRepository, KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
     KnowledgeVersionRepository, MemberRepository, PersonRequestRepository, RequestHoldRepository,
     SpaceRepository, TaskRepository, TenantRepository, folded_entry_name,
 };
@@ -90,6 +94,8 @@ pub struct KnowledgeEntry {
     pub state: KnowledgeEntryState,
     pub summary: Option<String>,
     pub content: Option<String>,
+    #[builder(default = Vec::new())]
+    pub files: Vec<KnowledgeEntryFile>,
     /// None for a proposed entry, which has no version in force.
     pub provenance: Option<KnowledgeProvenance>,
     /// None while the entry is in the tree.
@@ -190,7 +196,7 @@ pub async fn change_knowledge_entry(
     caller: &Caller,
     space: &str,
     target: VersionedKnowledgeTarget,
-    changes: KnowledgeChanges,
+    mut changes: KnowledgeChanges,
 ) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
     write
         .begin_operation(
@@ -206,6 +212,17 @@ pub async fn change_knowledge_entry(
     }
     if changes.rule.is_some() {
         return Err(KnowledgeInputError::NotAccepted("rule").into());
+    }
+    if let Some(keep) = changes.files.keep.take() {
+        check_version(&entry, target.version)?;
+        changes.files.remove = resolve_removed_files(write.transaction(), &entry, &keep).await?;
+        if !changes.files.changes_files()
+            && changes.display_name == DisplayNameChange::Keep
+            && changes.summary.is_none()
+            && changes.content.is_none()
+        {
+            return Err(KnowledgeInputError::NoChanges.into());
+        }
     }
     if role == SpaceRole::Contributor {
         return Box::pin(submit_in_space(
@@ -621,19 +638,32 @@ pub(super) async fn named_entries_bulk(
     let (sources, slots) = collect_bulk_sources(&items, &removal_versions);
     let provenances =
         read_provenance((state, handle), caller, (space_id, audience), &sources).await?;
+    let mut files = read_entry_files(
+        tx,
+        state.settings(),
+        items[0].0.tenant_id,
+        &items
+            .iter()
+            .map(|(entry, version)| (entry, version))
+            .collect::<Vec<_>>(),
+    )
+    .await?;
     items
         .into_iter()
         .zip(slots)
         .map(|((entry, version), (own_idx, rem_idx))| {
             let provenance = provenances.get(own_idx).cloned();
             let removal_prov = rem_idx.and_then(|i| provenances.get(i));
-            assemble_named_entry(
+            let attached = files.remove(&entry.id).unwrap_or_default();
+            let mut named = assemble_named_entry(
                 state,
                 &space,
                 &open_counts,
                 (entry, version),
                 (provenance, removal_prov),
-            )
+            )?;
+            named.files = attached;
+            Ok(named)
         })
         .collect()
 }
@@ -739,6 +769,7 @@ fn assemble_named_entry(
         kind: Some(kind),
         summary: version.summary,
         content: version.content,
+        files: Vec::new(),
         provenance,
         removed,
         linked_from: None,
@@ -777,6 +808,15 @@ pub(super) async fn named_entry(
         .deleted_at
         .and(removal_provenance.as_ref().or(provenance.as_ref()))
         .and_then(removal_from_provenance);
+    let files = read_entry_files(
+        handle.transaction(),
+        state.settings(),
+        entry.tenant_id,
+        &[(&entry, &version)],
+    )
+    .await?
+    .remove(&entry.id)
+    .unwrap_or_default();
     Ok(KnowledgeEntry {
         space: Some(space),
         rule: version.rule,
@@ -803,6 +843,7 @@ pub(super) async fn named_entry(
         kind: Some(kind),
         summary: version.summary,
         content: version.content,
+        files,
         provenance,
         removed,
         linked_from: None,
@@ -1081,6 +1122,11 @@ pub(super) async fn append_version(
         None => ("deletion", None, None),
     };
     let (takes_back, restored_from) = copy.map_or((None, None), VersionCopy::columns);
+    let files = AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_knowledge_file_ids(entry.tenant_id, entry.id)
+        .await?;
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -1100,7 +1146,7 @@ pub(super) async fn append_version(
             rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
-            file_ids: Set(None),
+            file_ids: Set(stored_file_ids(&files)),
             applied_by: Set(require_stored_id(&caller.person_id)?),
             person_request_id: Set(person_request_id
                 .map(str::to_owned)
@@ -1256,14 +1302,14 @@ async fn propose_move(
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct DirectChange {
+pub(super) struct DirectChange {
     operation: WriteOperation,
     entry: entry::Model,
     changes: KnowledgeChanges,
     copy: Option<VersionCopy>,
 }
 
-async fn apply_direct_change(
+pub(super) async fn apply_direct_change(
     write: &mut Write<'_>,
     caller: &Caller,
     change: DirectChange,
@@ -1275,6 +1321,8 @@ async fn apply_direct_change(
         copy,
     } = change;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    remove_entry_files(write, caller, &entry, &changes.files.remove).await?;
+    publish_entry_files(write.transaction(), &entry, &changes.files.attach).await?;
     let entry = apply_changes(
         write.transaction(),
         caller,
@@ -1607,6 +1655,7 @@ async fn proposed_entry(
         state: KnowledgeEntryState::Proposed,
         summary: None,
         content: None,
+        files: Vec::new(),
         provenance: None,
         removed: None,
         linked_from: None,
@@ -1774,6 +1823,7 @@ async fn changed_content(
     let content = if changes.content.is_some()
         || changes.summary.is_some()
         || entry.deleted_at.is_some()
+        || changes.files.changes_files()
         || rule_changes
         || name_changes
     {
@@ -1914,12 +1964,11 @@ pub(super) fn clean_changes(
     }
     sanitizer.clean_optional(&mut changes.summary, location);
     sanitizer.clean_optional(&mut changes.content, location);
-    KnowledgeChanges::new(
-        changes.path,
-        changes.display_name,
-        changes.summary,
-        changes.content,
+    KnowledgeChanges::with_files(
+        (changes.path, changes.display_name),
+        (changes.summary, changes.content),
         changes.rule,
+        changes.files,
     )
 }
 

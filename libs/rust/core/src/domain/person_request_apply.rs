@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::KnowledgeError;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
@@ -342,6 +343,10 @@ async fn persist_rejection(
     .await?;
     let (proposal_id, proposer) = (model.id, model.requested_by);
     let from_step_up_page = rejection.from_step_up_page;
+    let actor = require_stored_id(caller.person_id())?;
+    super::knowledge_files::end_proposal_files(write, std::slice::from_ref(&model), Some(actor))
+        .await
+        .map_err(KnowledgeError::from)?;
     let decision = save_decision(
         write.transaction(),
         caller,
@@ -1570,6 +1575,14 @@ async fn apply_target_and_effects(
 ) -> Result<(entry::Model, bool), PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
+    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
+    super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
+        .await
+        .map_err(KnowledgeError::from)?;
+    super::knowledge_files::publish_entry_files(write.transaction(), &entry, &attached)
+        .await
+        .map_err(KnowledgeError::from)?;
     let entry = apply_person_request(write.transaction(), caller, target, entry, &before).await?;
     finish_applied_side_effects(
         write,
