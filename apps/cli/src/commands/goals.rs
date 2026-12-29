@@ -132,8 +132,13 @@ fn gate_approval_line(approval: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("; ");
+    let values = if values.is_empty() {
+        String::new()
+    } else {
+        format!(" · {values}")
+    };
     format!(
-        "   {} · {} · {} · approved by {} · {} · {}",
+        "   {} · {}{} · approved by {} · {} · {}",
         display_value(&approval["request"]["key"]),
         display_value(&approval["action"]),
         values,
@@ -141,7 +146,7 @@ fn gate_approval_line(approval: &Value) -> String {
             &approval["approver"]["name"],
             approval["approver"]["former"] == true
         ),
-        display_value(&approval["when"]),
+        display_time(&approval["when"]),
         display_value(&approval["channel"])
     )
 }
