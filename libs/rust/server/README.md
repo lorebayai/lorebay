@@ -23,7 +23,7 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other; one
-may change people, show parties details alone, or ask fresh sign-in to approve.
+may change people, show details to its parties alone, or ask a fresh sign-in.
 Auth registers disconnect and add/change/remove-person `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or skips `ServerWordPlace` words (missing
