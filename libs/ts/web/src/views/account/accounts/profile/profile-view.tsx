@@ -761,7 +761,6 @@ function ProfileDeleteSignIn(
 
 export function ProfileView(props: ProfileViewProps) {
   const t = useTranslations();
-  const questionPhone = usePhonePreference() === true;
   const { frame, state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
