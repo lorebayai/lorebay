@@ -587,7 +587,7 @@ const questionSheetArgs = {
   facts: [
     ["Tide’s open task, 2 invitations", "Canceled", "canceled"],
     ["4 goals, 3 requests", "Go to Miles Carter and others", "handoffs"],
-    ["Priya’s seat", "Paid until Dec 15", "seat"],
+    ["1 request", "Waiting on nobody yet", "unassigned"],
   ],
   details: [
     {
@@ -638,7 +638,7 @@ export const FactsAndDetailsOnPhone: Story = {
     presentation: "sheet",
     description:
       "Priya and Tide lose access to Rowanfield now. Tide’s open task and 2 invitations are canceled. Priya’s 4 goals and 3 requests go to Miles Carter and others.",
-    facts: [["Priya’s seat", "Paid until Dec 15", "seat"]],
+    facts: [["1 request", "Waiting on nobody yet", "unassigned"]],
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
