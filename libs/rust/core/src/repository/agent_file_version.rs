@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
@@ -289,16 +289,24 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         files: &[file::Model],
         query: Select<Entity>,
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
-        let latest: HashMap<_, _> = files
-            .iter()
-            .filter_map(|file| Some((file.id, file.latest_version?)))
-            .collect();
-        Ok(self
-            .file_number_rows(&latest.into_iter().collect::<Vec<_>>(), query)
-            .await?
-            .into_values()
-            .map(|row| (row.file_id, row))
-            .collect())
+        let mut by_tenant = BTreeMap::<_, Vec<_>>::new();
+        for file in files {
+            if let Some(number) = file.latest_version {
+                by_tenant
+                    .entry(file.tenant_id)
+                    .or_default()
+                    .push((file.id, number));
+            }
+        }
+        let mut found = HashMap::new();
+        for (tenant, mut pairs) in by_tenant {
+            pairs.sort_unstable();
+            pairs.dedup();
+            let scoped = query.clone().filter(Column::TenantId.eq(tenant));
+            let rows = self.file_number_rows(&pairs, scoped).await?;
+            found.extend(rows.into_values().map(|row| (row.file_id, row)));
+        }
+        Ok(found)
     }
 
     pub async fn by_file_and_numbers(
@@ -528,8 +536,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             ScopeKind::Record => query.filter(
                 Condition::any()
                     .add(Column::TaskId.eq(scope.id))
-                    .add(Column::GoalId.eq(scope.id))
-                    .add(Column::KnowledgeId.eq(scope.id)),
+                    .add(Column::GoalId.eq(scope.id)),
             ),
             ScopeKind::File => query.filter(Column::FileId.eq(scope.id)),
             ScopeKind::Version => query.filter(Column::Id.eq(scope.id)),

@@ -19,7 +19,7 @@ use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
 };
-use super::knowledge_files::{file_ids, review_files};
+use super::knowledge_files::{ReviewFiles, file_ids, review_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit::{self as held_edit, HeldEdits};
 use super::knowledge_input::{
@@ -440,7 +440,7 @@ struct HydrateLookups {
     entries: HashMap<Uuid, entry::Model>,
     linkable_entries: HashSet<Uuid>,
     versions: Vec<version::Model>,
-    files: HashMap<Uuid, KnowledgeProposalEntryFile>,
+    files: ReviewFiles,
     folders: HashMap<String, Vec<PublishedFolderEntryRow>>,
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
@@ -986,13 +986,7 @@ async fn load_comparison_material(
     (transaction, settings, caller): (&DatabaseTransaction, &LibrarySettings, &Caller),
     proposals: &HashMap<Uuid, proposal::Model>,
     entries: &HashMap<Uuid, entry::Model>,
-) -> Result<
-    (
-        Vec<version::Model>,
-        HashMap<Uuid, KnowledgeProposalEntryFile>,
-    ),
-    PersonRequestError,
-> {
+) -> Result<(Vec<version::Model>, ReviewFiles), PersonRequestError> {
     let pairs = collect_version_pairs(proposals, entries);
     let versions = KnowledgeVersionRepository::builder()
         .connection(transaction)
@@ -1618,11 +1612,7 @@ fn proposal_effects(
 fn build_change(
     (child, entry, dest_path, after_name): (&proposal::Model, &entry::Model, &str, String),
     (after_summary, after_body, hash, folder): (&str, &str, String, Vec<String>),
-    (versions, limits, files): (
-        &[version::Model],
-        SpaceLimits,
-        &HashMap<Uuid, KnowledgeProposalEntryFile>,
-    ),
+    (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
 ) -> (KnowledgeProposalChange, bool) {
     let mut body_too_large = false;
     let entry_after = if child.action == "delete" {
@@ -1672,7 +1662,7 @@ fn files_after(
     child: &proposal::Model,
     entry: &entry::Model,
     versions: &[version::Model],
-    files: &HashMap<Uuid, KnowledgeProposalEntryFile>,
+    files: &ReviewFiles,
 ) -> Vec<KnowledgeProposalEntryFile> {
     let current = find_content_version(versions, entry.id, entry.latest_version)
         .and_then(|version| version.file_ids.as_ref());
@@ -1682,7 +1672,12 @@ fn files_after(
         .into_iter()
         .filter(|id| !removed.contains(id))
         .chain(file_ids(child.attached_file_ids.as_ref()).unwrap_or_default())
-        .filter_map(|id| files.get(&id).cloned())
+        .filter_map(|id| {
+            files
+                .get(&id)
+                .filter(|file| file.live)
+                .map(|file| file.file.clone())
+        })
         .collect()
 }
 

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
@@ -34,13 +35,16 @@ use crate::{
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
 // agent or person.
 type Members = BTreeMap<(Uuid, Uuid), (Uuid, Option<String>)>;
-type Names = BTreeMap<&'static str, BTreeMap<Uuid, String>>;
+struct Names {
+    records: BTreeMap<&'static str, BTreeMap<Uuid, String>>,
+    files: BTreeMap<(Uuid, Uuid), String>,
+}
 type Roles = BTreeMap<(Uuid, Uuid), SpaceRole>;
 type Tasks = BTreeMap<Uuid, TaskRow>;
 // ID, random ID, agent, planner, person and title.
 type TaskRow = (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Uuid, String);
-// ID, file name, link title and link address.
-type FileRow = (Uuid, Option<String>, Option<String>, Option<String>);
+// Tenant ID, file ID, file name, link title and link address.
+type FileRow = (Uuid, Uuid, Option<String>, Option<String>, Option<String>);
 
 /// Where a drafted event's moment gets its names.
 enum Source<'a> {
@@ -1629,7 +1633,7 @@ fn keep_names(
     keep_scope_names(rows, event, &mut names);
     if let Some(outermost) = &event.refs.outermost {
         let scopes = reference_scopes(event, outermost, None);
-        keep_reference_name(rows.0, outermost, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, outermost), scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
     let notice = [
@@ -1641,7 +1645,7 @@ fn keep_names(
         && !notice.contains(&event.kind.as_str())
     {
         let scopes = reference_scopes(event, record, event.refs.outermost.as_ref());
-        keep_reference_name(rows.0, record, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, record), scopes, &mut names);
     }
     for (id, name) in fact_names {
         let kept = names.entry(*id).or_insert_with(|| name.clone());
@@ -1760,17 +1764,22 @@ fn reference_scopes(
 
 fn keep_reference_name(
     found: &Names,
-    reference: &super::RecordRef,
+    (tenant, reference): (Option<Uuid>, &super::RecordRef),
     scopes: Vec<Scope>,
     names: &mut BTreeMap<Uuid, FactName>,
 ) {
-    if let Some(name) = find_name(found, &reference.kind, reference.id) {
+    let name = if reference.kind == "file" {
+        tenant.and_then(|tenant| found.files.get(&(tenant, reference.id)).cloned())
+    } else {
+        find_name(found, &reference.kind, reference.id)
+    };
+    if let Some(name) = name {
         names.insert(reference.id, FactName { name, scopes });
     }
 }
 
 fn find_name(names: &Names, kind: &str, id: Uuid) -> Option<String> {
-    names.get(kind)?.get(&id).cloned()
+    names.records.get(kind)?.get(&id).cloned()
 }
 
 fn agent_subject(event: &Event) -> Option<Uuid> {
@@ -1927,7 +1936,6 @@ fn collect_name_ids(events: &[Event]) -> BTreeMap<&'static str, BTreeSet<Uuid>> 
             .flatten()
         {
             let kind = match target.kind.as_str() {
-                "file" => "file",
                 "goal" => "goal",
                 "knowledge" => "knowledge",
                 "person" => "person",
@@ -1966,20 +1974,6 @@ async fn load_names(
         [space_person::Column::Id, space_person::Column::Name],
     )
     .await?;
-    use space_agent_file::Column as File;
-    let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
-    let files: Vec<FileRow> = if let Some(file_ids) = ids.get("file") {
-        space_agent_file::Entity::find()
-            .select_only()
-            .columns(columns)
-            .filter(File::Id.is_in(file_ids.iter().copied()))
-            .filter(published_attachment_condition())
-            .into_tuple()
-            .all(transaction)
-            .await?
-    } else {
-        Vec::new()
-    };
     use space_goal::Column as Goal;
     let goals: Vec<(Uuid, String)> = find_rows::<space_goal::Entity, _, 2>(
         transaction,
@@ -1987,20 +1981,67 @@ async fn load_names(
         [Goal::Id, Goal::Title],
     )
     .await?;
-    let files = files
-        .into_iter()
-        .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
+    let files = load_file_names(transaction, events).await?;
     let entries = load_knowledge_names(transaction, ids.get("knowledge")).await?;
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
-    Ok(BTreeMap::from([
-        ("file", files.collect()),
-        ("goal", goals.into_iter().collect()),
-        ("knowledge", entries),
-        ("person", people.into_iter().collect()),
-        ("space", spaces.into_iter().collect()),
-        ("task", tasks.collect()),
-        ("tenant", tenants.into_iter().collect()),
-    ]))
+    Ok(Names {
+        records: BTreeMap::from([
+            ("goal", goals.into_iter().collect()),
+            ("knowledge", entries),
+            ("person", people.into_iter().collect()),
+            ("space", spaces.into_iter().collect()),
+            ("task", tasks.collect()),
+            ("tenant", tenants.into_iter().collect()),
+        ]),
+        files,
+    })
+}
+
+async fn load_file_names(
+    tx: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<BTreeMap<(Uuid, Uuid), String>> {
+    use space_agent_file::Column as File;
+    let pairs = events
+        .iter()
+        .filter_map(|event| Some((event.tenant_id?, &event.refs)))
+        .flat_map(|(tenant, refs)| {
+            [&refs.outermost, &refs.record]
+                .into_iter()
+                .flatten()
+                .filter(|target| target.kind == "file")
+                .map(move |target| (tenant, target.id))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut names = BTreeMap::new();
+    for chunk in pairs.chunks(READ_CHUNK) {
+        let rows: Vec<FileRow> = space_agent_file::Entity::find()
+            .select_only()
+            .columns([
+                File::TenantId,
+                File::Id,
+                File::FileName,
+                File::LinkTitle,
+                File::LinkAddress,
+            ])
+            .filter(
+                Expr::tuple([Expr::col(File::TenantId), Expr::col(File::Id)])
+                    .in_tuples(chunk.iter().copied()),
+            )
+            .filter(published_attachment_condition())
+            .into_tuple()
+            .all(tx)
+            .await?;
+        names.extend(
+            rows.into_iter()
+                .filter_map(|(tenant, id, name, title, address)| {
+                    Some(((tenant, id), name.or(title).or(address)?))
+                }),
+        );
+    }
+    Ok(names)
 }
 
 async fn load_knowledge_names(

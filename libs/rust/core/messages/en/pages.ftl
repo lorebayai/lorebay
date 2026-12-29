@@ -104,8 +104,9 @@ layout-changed-minutes =
        *[other] { $name } changed the layout { $count } minutes ago.
     }
 pin-not-offered = Pins hold goals, Knowledge entries, live views, files and links.
-pin-in-open-proposal = { $name } is in a change still waiting; pin it once the change is approved.
     .title = Pin not offered
+pin-in-open-proposal = { $name } is in a change still waiting; pin it once the change is approved.
+    .title = File is in an open proposal
 pin-not-pinned = { $target } isn't pinned in { $space }.
     .title = Record not pinned
 pin-place-out-of-range =

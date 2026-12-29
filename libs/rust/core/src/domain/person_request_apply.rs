@@ -26,6 +26,7 @@ use crate::repository::{
 };
 use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write, WriteOperation};
 
+use super::agent_files::agent_file_refs;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, clean_changes, ensure_path_available, latest,
@@ -1580,9 +1581,10 @@ async fn apply_target_and_effects(
     super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
         .await
         .map_err(KnowledgeError::from)?;
-    super::knowledge_files::publish_entry_files(write.transaction(), &entry, &attached)
-        .await
-        .map_err(KnowledgeError::from)?;
+    let published =
+        super::knowledge_files::publish_entry_files(write.transaction(), &entry, &attached)
+            .await
+            .map_err(KnowledgeError::from)?;
     let entry = apply_person_request(write.transaction(), caller, target, entry, &before).await?;
     finish_applied_side_effects(
         write,
@@ -1592,6 +1594,15 @@ async fn apply_target_and_effects(
         before_rule,
     )
     .await?;
+    for file in published {
+        let mut refs = agent_file_refs(&file);
+        refs.version = file.latest_version;
+        write.record(
+            WriteOperation::AttachKnowledge,
+            &caller.tenant_id,
+            vec![refs],
+        );
+    }
     Ok((entry, before_rule))
 }
 

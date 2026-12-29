@@ -221,8 +221,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             ScopeKind::Record => query.filter(
                 Condition::any()
                     .add(Column::TaskId.eq(scope.id))
-                    .add(Column::GoalId.eq(scope.id))
-                    .add(Column::KnowledgeId.eq(scope.id)),
+                    .add(Column::GoalId.eq(scope.id)),
             ),
             ScopeKind::File => query.filter(Column::Id.eq(scope.id)),
             _ => return Ok(Vec::new()),
@@ -696,9 +695,18 @@ pub(crate) fn published_attachment_condition() -> Condition {
     )
 }
 
-pub(crate) fn readable_attachment_condition(
+pub(crate) fn readable_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
+    proposal_attachment_condition(person, roles, true)
+}
+
+pub(crate) fn review_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
+    proposal_attachment_condition(person, roles, false)
+}
+
+fn proposal_attachment_condition(
     person: Uuid,
     (leads, contributors): (&[Uuid], &[Uuid]),
+    pending_only: bool,
 ) -> Condition {
     use proposal::Column as Proposal;
     let readable = Condition::any()
@@ -714,7 +722,7 @@ pub(crate) fn readable_attachment_condition(
                         .into_query(),
                 )),
         );
-    let pending = proposal::Entity::find()
+    let proposal = proposal::Entity::find()
         .select_only()
         .column(Proposal::Id)
         .filter(
@@ -727,15 +735,17 @@ pub(crate) fn readable_attachment_condition(
                 .into_expr()
                 .equals((Entity, Column::ProposalId)),
         )
-        .filter(Proposal::Status.eq("pending"))
         .filter(readable)
+        .apply_if(pending_only.then_some("pending"), |query, status| {
+            query.filter(Proposal::Status.eq(status))
+        })
         .into_query();
     published_attachment_condition().add(
         Condition::all()
             .add(Column::LatestVersion.is_not_null())
             .add(Column::KnowledgeName.is_null())
             .add(Expr::exists(attachment_entry().into_query()))
-            .add(Expr::exists(pending)),
+            .add(Expr::exists(proposal)),
     )
 }
 

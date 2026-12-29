@@ -1764,16 +1764,12 @@ async fn proposal_content(
             Ok(("create", entry, changes))
         }
         PersonRequestContent::Change {
-            target, changes, ..
+            target,
+            mut changes,
+            ..
         } => {
             let entry = target_entry(&target.target, entries)?;
-            super::knowledge_rules::check_proposal_rules_limit(
-                transaction,
-                &entry,
-                changes.rule,
-                changes.content.as_deref(),
-            )
-            .await?;
+            prepare_proposed_change(transaction, &entry, &mut changes).await?;
             Ok(("change", entry, changes))
         }
         PersonRequestContent::Delete { target, .. } => Ok((
@@ -1789,4 +1785,20 @@ async fn proposal_content(
             },
         )),
     }
+}
+
+async fn prepare_proposed_change(
+    transaction: &DatabaseTransaction,
+    entry: &entry::Model,
+    changes: &mut super::KnowledgeChanges,
+) -> Result<(), PersonRequestError> {
+    super::knowledge_files::resolve_kept_files(transaction, entry, changes).await?;
+    super::knowledge_rules::check_proposal_rules_limit(
+        transaction,
+        entry,
+        changes.rule,
+        changes.content.as_deref(),
+    )
+    .await?;
+    Ok(())
 }

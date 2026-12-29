@@ -72,6 +72,7 @@ pub(super) enum SpaceAgentFile {
     Id,
     KnowledgeId,
     KnowledgeName,
+    KnowledgeReservedName,
     LatestVersion,
     LinkAddress,
     LinkAudience,

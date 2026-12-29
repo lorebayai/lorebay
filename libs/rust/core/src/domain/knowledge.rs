@@ -13,7 +13,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_files::{
     KnowledgeEntryFile, publish_entry_files, read_entry_files, remove_entry_files,
-    resolve_removed_files, stored_file_ids,
+    resolve_kept_files, stored_file_ids,
 };
 use super::knowledge_flags::{FlagInputs, KnowledgeFlag, derive_entry_flags};
 use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
@@ -265,18 +265,10 @@ async fn prepare_entry_changes(
     if changes.rule.is_some() {
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
-    if let Some(keep) = changes.files.keep.take() {
+    if changes.files.keep.is_some() {
         check_version(entry, version)?;
-        changes.files.remove = resolve_removed_files(tx, entry, &keep).await?;
-        if !changes.files.changes_files()
-            && changes.display_name == DisplayNameChange::Keep
-            && changes.summary.is_none()
-            && changes.content.is_none()
-        {
-            return Err(KnowledgeInputError::NoChanges.into());
-        }
     }
-    Ok(())
+    resolve_kept_files(tx, entry, changes).await
 }
 
 pub async fn delete_knowledge_entry(

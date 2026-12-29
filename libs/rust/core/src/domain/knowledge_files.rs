@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{PurgeClass, StorageError};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -41,7 +41,7 @@ use crate::entity::{
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
     KnowledgeRepository, KnowledgeVersionRepository, PinRepository, published_attachment_condition,
-    readable_attachment_condition,
+    review_attachment_condition,
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, DisplayNameChange,
@@ -344,7 +344,7 @@ pub(super) async fn replay_knowledge_upload(
             .knowledge_id
             .ok_or(AgentFileError::NotFound)?
             .to_string();
-        let target = KnowledgeTarget::from_reference(id.clone()).map_err(KnowledgeError::from)?;
+        let target = KnowledgeTarget::from_reference(id).map_err(KnowledgeError::from)?;
         let entry = KnowledgeRepository::builder()
             .connection(tx)
             .build()
@@ -358,7 +358,7 @@ pub(super) async fn replay_knowledge_upload(
         let version = KnowledgeVersionRepository::builder()
             .connection(tx)
             .build()
-            .by_number(&id, number)
+            .in_tenant_by_number(file.tenant_id, entry.id, number)
             .await?;
         KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
             entry: named_entry((state, caller), handle, entry, version).await?,
@@ -568,9 +568,9 @@ pub(super) async fn publish_entry_files(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
     ids: &[Uuid],
-) -> Result<(), AgentFileError> {
+) -> Result<Vec<file::Model>, AgentFileError> {
     if ids.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let repository = AgentFileRepository::builder().connection(tx).build();
     let rows = repository
@@ -578,20 +578,25 @@ pub(super) async fn publish_entry_files(
         .await?;
     let mut names: HashSet<_> = rows
         .iter()
-        .filter_map(|row| row.knowledge_name.clone())
+        .filter_map(|row| row.knowledge_reserved_name.clone())
         .collect();
     let versions = FileVisibility::load(tx, &rows).await?;
+    let mut published = Vec::new();
     for row in rows.into_iter().filter(|row| {
         ids.contains(&row.id) && row.knowledge_name.is_none() && versions.visible(row)
     }) {
-        let name = numbered_file_name(&names, file_display_name(&row))?;
+        let name = match &row.knowledge_reserved_name {
+            Some(name) => name.clone(),
+            None => numbered_file_name(&names, file_display_name(&row))?,
+        };
         names.insert(name.clone());
         let mut model = row.into_active_model();
+        model.knowledge_reserved_name = Set(Some(name.clone()));
         model.knowledge_name = Set(Some(name.clone()));
         model.file_name = Set(Some(name));
-        repository.update(model).await?;
+        published.push(repository.update(model).await?);
     }
-    Ok(())
+    Ok(published)
 }
 
 pub(super) async fn remove_entry_files(
@@ -620,7 +625,7 @@ pub(super) async fn remove_entry_files(
         else {
             continue;
         };
-        erase_person_file_version(write, version, person).await?;
+        erase_knowledge_file_version(write, version, person).await?;
         if file.knowledge_name.is_some() {
             let mut refs = agent_file_refs(&file);
             refs.version = version.version_number;
@@ -635,26 +640,56 @@ pub(super) async fn end_proposal_files(
     proposals: &[proposal::Model],
     actor: Option<Uuid>,
 ) -> Result<(), AgentFileError> {
+    let mut by_tenant = BTreeMap::<_, HashMap<_, _>>::new();
     for proposal in proposals {
         let ids = file_ids(proposal.attached_file_ids.as_ref())?;
-        if ids.is_empty() {
+        for id in ids {
+            by_tenant
+                .entry(proposal.tenant_id)
+                .or_default()
+                .insert((proposal.id, id), actor.unwrap_or(proposal.requested_by));
+        }
+    }
+    for (tenant, removers) in by_tenant {
+        end_tenant_proposal_files(write, tenant, &removers).await?;
+    }
+    Ok(())
+}
+
+async fn end_tenant_proposal_files(
+    write: &mut Write<'_>,
+    tenant: Uuid,
+    removers: &HashMap<(Uuid, Uuid), Uuid>,
+) -> Result<(), AgentFileError> {
+    let ids = removers.keys().map(|&(_, id)| id).collect::<Vec<_>>();
+    let files = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let rows = files
+        .in_tenant(tenant, &ids)
+        .await?
+        .into_iter()
+        .filter(|file| file.knowledge_name.is_none())
+        .collect::<Vec<_>>();
+    let versions = FileVisibility::load(write.transaction(), &rows).await?;
+    for file in rows.iter().filter(|file| versions.visible(file)) {
+        let Some(actor) = file.proposal_id.and_then(|id| removers.get(&(id, file.id))) else {
             continue;
-        }
-        let files = AgentFileRepository::builder()
-            .connection(write.transaction())
-            .build();
-        let rows = files
-            .in_tenant(proposal.tenant_id, &ids)
-            .await?
-            .into_iter()
-            .filter(|file| file.proposal_id == Some(proposal.id) && file.knowledge_name.is_none())
-            .collect::<Vec<_>>();
-        let versions = FileVisibility::load(write.transaction(), &rows).await?;
-        for file in rows.iter().filter(|file| versions.visible(file)) {
-            let version = versions.version(file.id).ok_or(AgentFileError::NotFound)?;
-            erase_person_file_version(write, version, actor.unwrap_or(proposal.requested_by))
-                .await?;
-        }
+        };
+        let version = versions.version(file.id).ok_or(AgentFileError::NotFound)?;
+        erase_knowledge_file_version(write, version, *actor).await?;
+    }
+    Ok(())
+}
+
+async fn erase_knowledge_file_version(
+    write: &mut Write<'_>,
+    version: &stored::Model,
+    actor: Uuid,
+) -> Result<(), AgentFileError> {
+    let (_, _, record) = erase_person_file_version(write, version, actor).await?;
+    if let Some(record) = record {
+        write.record_erasure(record);
     }
     Ok(())
 }
@@ -702,14 +737,45 @@ pub(super) async fn resolve_removed_files(
         .collect())
 }
 
+pub(super) async fn resolve_kept_files(
+    tx: &DatabaseTransaction,
+    entry: &entry::Model,
+    changes: &mut crate::KnowledgeChanges,
+) -> Result<(), KnowledgeError> {
+    if let Some(keep) = changes.files.keep.take() {
+        changes.files.remove = resolve_removed_files(tx, entry, &keep).await?;
+        if !changes.files.changes_files()
+            && changes.path.is_none()
+            && changes.display_name == DisplayNameChange::Keep
+            && changes.summary.is_none()
+            && changes.content.is_none()
+            && changes.rule.is_none()
+        {
+            return Err(KnowledgeInputError::NoChanges.into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct ReviewFile {
+    pub(super) file: KnowledgeProposalEntryFile,
+    pub(super) live: bool,
+}
+
+pub(super) type ReviewFiles = HashMap<Uuid, ReviewFile>;
+
 pub(super) async fn review_files<'a>(
     (tx, settings, caller): (&DatabaseTransaction, &LibrarySettings, Option<&Caller>),
     tenant: Uuid,
     proposals: impl Iterator<Item = &'a proposal::Model>,
     versions: &[version::Model],
-) -> Result<HashMap<Uuid, KnowledgeProposalEntryFile>, DbErr> {
+) -> Result<ReviewFiles, DbErr> {
     let mut ids = Vec::new();
+    let mut pending = HashSet::new();
     for proposal in proposals {
+        if proposal.status == "pending" {
+            pending.insert(proposal.id);
+        }
         ids.extend(file_ids(proposal.attached_file_ids.as_ref())?);
         ids.extend(file_ids(proposal.removed_file_ids.as_ref())?);
     }
@@ -718,43 +784,53 @@ pub(super) async fn review_files<'a>(
     }
     let files = AgentFileRepository::builder().connection(tx).build();
     let rows = files.in_tenant(tenant, &ids).await?;
-    let access = if let Some(caller) = caller.filter(|caller| !caller.is_agent()) {
-        let spaces = rows
-            .iter()
-            .map(|row| row.space_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let roles = super::space_access::readable_space_roles(tx, caller, &spaces)
-            .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?;
-        let leads = roles
-            .iter()
-            .filter_map(|(space, role)| {
-                matches!(role, SpaceRole::Owner | SpaceRole::Admin).then_some(*space)
-            })
-            .collect::<Vec<_>>();
-        let contributors = roles
-            .iter()
-            .filter_map(|(space, role)| (*role == SpaceRole::Contributor).then_some(*space))
-            .collect::<Vec<_>>();
-        readable_attachment_condition(
-            require_stored_id(caller.person_id())?,
-            (&leads, &contributors),
-        )
-    } else {
-        published_attachment_condition()
-    };
+    let access = review_file_access(tx, caller, &rows).await?;
     let rows = files.in_tenant_with(tenant, &ids, access).await?;
     let visibility = FileVisibility::load(tx, &rows).await?;
     Ok(rows
         .iter()
         .map(|row| {
             let mut file = proposal_file(settings, row);
-            if !visibility.visible(row) {
+            let current = row.knowledge_name.is_some()
+                || row.proposal_id.is_some_and(|id| pending.contains(&id));
+            let live = current && visibility.visible(row);
+            if !live {
                 file.short_link = None;
             }
-            (row.id, file)
+            (row.id, ReviewFile { file, live })
         })
         .collect())
+}
+
+async fn review_file_access(
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    files: &[file::Model],
+) -> Result<Condition, DbErr> {
+    let Some(caller) = caller.filter(|caller| !caller.is_agent()) else {
+        return Ok(published_attachment_condition());
+    };
+    let spaces = files
+        .iter()
+        .map(|file| file.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let roles = super::space_access::readable_space_roles(tx, caller, &spaces)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let leads = roles
+        .iter()
+        .filter_map(|(space, role)| {
+            matches!(role, SpaceRole::Owner | SpaceRole::Admin).then_some(*space)
+        })
+        .collect::<Vec<_>>();
+    let contributors = roles
+        .iter()
+        .filter_map(|(space, role)| (*role == SpaceRole::Contributor).then_some(*space))
+        .collect::<Vec<_>>();
+    Ok(review_attachment_condition(
+        require_stored_id(caller.person_id())?,
+        (&leads, &contributors),
+    ))
 }

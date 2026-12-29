@@ -2047,7 +2047,7 @@ pub async fn resolve_path_target(
         .await
 }
 
-/// Binds a report to its stored file after checking its path and uploader.
+/// Binds a report to a readable file or to the caller's own staged Knowledge file.
 pub async fn resolve_upload_report_target(
     state: &LibraryState,
     caller: &Caller,

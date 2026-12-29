@@ -1141,7 +1141,7 @@ async fn compare_proposals(
         Vec<version::Model>,
     ),
     limits: SpaceLimits,
-    files: HashMap<Uuid, super::KnowledgeProposalEntryFile>,
+    files: super::knowledge_files::ReviewFiles,
 ) -> Result<ComparedProposals, PersonRequestError> {
     if children.is_empty() {
         return Ok((children, versions, HashMap::new()));

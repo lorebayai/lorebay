@@ -151,6 +151,7 @@ fn agent_file() -> TableCreateStatement {
         .col(text_null(SpaceAgentFile::CheckName))
         .col(uuid_null(SpaceAgentFile::KnowledgeId))
         .col(text_null(SpaceAgentFile::KnowledgeName))
+        .col(text_null(SpaceAgentFile::KnowledgeReservedName))
         .col(uuid_null(SpaceAgentFile::ProposalId))
         .col(text_null(SpaceAgentFile::ProposalName))
         .col(uuid_null(SpaceAgentFile::AgentId))
@@ -197,11 +198,11 @@ fn knowledge_file_keys(table: &mut TableCreateStatement) {
         )
         .index(
             Index::create()
-                .name("space_agent_file_knowledge_name_key")
+                .name("space_agent_file_knowledge_reserved_name_key")
                 .unique()
                 .col(File::TenantId)
                 .col(File::KnowledgeId)
-                .col(File::KnowledgeName),
+                .col(File::KnowledgeReservedName),
         )
         .index(
             Index::create()
@@ -383,9 +384,17 @@ fn knowledge_file_checks(table: &mut TableCreateStatement) {
             "space_agent_file_knowledge_name_check",
             Expr::col(File::KnowledgeName)
                 .is_null()
+                .or(Expr::col(File::KnowledgeReservedName)
+                    .is_not_null()
+                    .and(Expr::col(File::KnowledgeName).equals(File::KnowledgeReservedName))),
+        ))
+        .check((
+            "space_agent_file_knowledge_reserved_name_check",
+            Expr::col(File::KnowledgeReservedName)
+                .is_null()
                 .or(Expr::col(File::KnowledgeId)
                     .is_not_null()
-                    .and(length(File::KnowledgeName).between(1, 255))),
+                    .and(length(File::KnowledgeReservedName).between(1, 255))),
         ))
         .check((
             "space_agent_file_proposal_name_check",

@@ -27,14 +27,16 @@ pub struct Model {
         unique_key = "space_agent_file_check_id_check_name_key"
     )]
     pub check_name: Option<String>,
-    #[sea_orm(unique_key = "space_agent_file_knowledge_name_key")]
+    #[sea_orm(unique_key = "space_agent_file_knowledge_reserved_name_key")]
     pub knowledge_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub knowledge_name: Option<String>,
     #[sea_orm(
         column_type = "Text",
         nullable,
-        unique_key = "space_agent_file_knowledge_name_key"
+        unique_key = "space_agent_file_knowledge_reserved_name_key"
     )]
-    pub knowledge_name: Option<String>,
+    pub knowledge_reserved_name: Option<String>,
     #[sea_orm(unique_key = "space_agent_file_proposal_name_key")]
     pub proposal_id: Option<Uuid>,
     #[sea_orm(

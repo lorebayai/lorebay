@@ -1,13 +1,10 @@
-use std::collections::HashMap;
-
 use lorebay_messages::{Value, message};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::KnowledgeProposalEntryFile;
 use super::knowledge::display_name_or_derived;
-use super::knowledge_files::file_ids;
+use super::knowledge_files::{ReviewFiles, file_ids};
 use super::knowledge_input::{KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_title};
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
@@ -45,11 +42,7 @@ impl<'a> DiffOp<'a> {
 pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
-    (versions, limits, files): (
-        &[version::Model],
-        SpaceLimits,
-        &HashMap<Uuid, KnowledgeProposalEntryFile>,
-    ),
+    (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
 ) -> Vec<String> {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     rows.extend(file_rows(child, files));
@@ -63,11 +56,7 @@ pub(super) fn proposal_difference(
 pub(super) fn proposal_difference_within_budget(
     child: &proposal::Model,
     entry: &entry::Model,
-    (versions, limits, files): (
-        &[version::Model],
-        SpaceLimits,
-        &HashMap<Uuid, KnowledgeProposalEntryFile>,
-    ),
+    (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
 ) -> (Result<Vec<String>, (usize, usize)>, bool) {
     let (mut rows, body_diff) = build_difference(child, entry, versions);
     rows.extend(file_rows(child, files));
@@ -83,10 +72,7 @@ pub(super) fn proposal_difference_within_budget(
     (Ok(rows), compares_text)
 }
 
-fn file_rows(
-    child: &proposal::Model,
-    files: &HashMap<Uuid, KnowledgeProposalEntryFile>,
-) -> Vec<String> {
+fn file_rows(child: &proposal::Model, files: &ReviewFiles) -> Vec<String> {
     [
         (true, &child.attached_file_ids),
         (false, &child.removed_file_ids),
@@ -97,7 +83,7 @@ fn file_rows(
             .unwrap_or_default()
             .into_iter()
             .filter_map(move |id| {
-                let file = files.get(&id)?;
+                let file = &files.get(&id)?.file;
                 let name = escape_marks(&file.name);
                 let value = match &file.short_link {
                     Some(link) => {
