@@ -1,4 +1,4 @@
-//! What a new agent name must pass. A stored name is never checked again.
+//! Validation for names an agent is about to take.
 
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
@@ -9,6 +9,7 @@ use lorebay_types::is_id_shaped;
 use sea_orm::{ConnectionTrait, DbErr};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
+use unicode_security::{MixedScript, skeleton};
 use uuid::Uuid;
 
 use super::authorization::validate_agent_name;
@@ -31,13 +32,14 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     if key.is_empty() {
         return Ok(None);
     }
-    let reserved = reserved_keys(connection, tenant).await?;
-    if !reserved.contains(&key) {
-        return Ok(None);
+    let people = person_names(connection, tenant).await?;
+    if !is_reserved(&key, &people) {
+        return Ok(looks_like_person(name, &key, &people)
+            .then(|| message!(messages, "auth-validation-failed-agent-name-confusable")));
     }
     let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
     Ok(Some(
-        match free_tool_name(vendor_name, &reserved, &taken, name_limit) {
+        match free_tool_name(vendor_name, &people, &taken, name_limit) {
             Some(tool) => message!(
                 messages,
                 "auth-validation-failed-agent-name-reserved-tool",
@@ -56,12 +58,12 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     other_vendor_keys: &HashSet<String>,
     name_limit: usize,
 ) -> Result<Result<String, Vec<String>>, DbErr> {
-    let reserved = reserved_keys(connection, tenant).await?;
+    let people = person_names(connection, tenant).await?;
     let mut seen = HashSet::new();
     let mut collided = Vec::new();
     for candidate in [vendor_name.trim(), fallback.trim()] {
         let key = candidate.to_lowercase();
-        if !seen.insert(key.clone()) || !usable_default_name(candidate, &reserved, name_limit) {
+        if !seen.insert(key.clone()) || !usable_default_name(candidate, &people, name_limit) {
             continue;
         }
         if other_vendor_keys.contains(&key) {
@@ -73,16 +75,21 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     Ok(Err(collided))
 }
 
-async fn reserved_keys<C: ConnectionTrait>(
+type PersonName = (String, String);
+
+async fn person_names<C: ConnectionTrait>(
     connection: &C,
     tenant: Uuid,
-) -> Result<HashSet<String>, DbErr> {
+) -> Result<Vec<PersonName>, DbErr> {
     Ok(active_person_names(connection, &tenant.to_string())
         .await?
         .into_iter()
-        .flat_map(|(name, username)| [compare_key(&name), compare_key(&username)])
-        .chain([PRODUCT_KEY.to_owned()])
-        .filter(|key| !key.is_empty())
+        .flat_map(|(name, username)| [name, username])
+        .map(|spelling| {
+            let key = compare_key(&spelling);
+            (spelling, key)
+        })
+        .filter(|(_, key)| !key.is_empty())
         .collect())
 }
 
@@ -101,11 +108,37 @@ async fn sponsor_name_keys<C: ConnectionTrait>(
         .collect())
 }
 
-fn usable_default_name(name: &str, reserved: &HashSet<String>, name_limit: usize) -> bool {
+fn usable_default_name(name: &str, people: &[PersonName], name_limit: usize) -> bool {
+    let key = compare_key(name);
     validate_agent_name(name, name_limit).is_ok()
         && refused_name_text(name).is_none()
         && !name.contains('"')
-        && !reserved.contains(&compare_key(name))
+        && !is_reserved(&key, people)
+        && !looks_like_person(name, &key, people)
+}
+
+fn is_reserved(key: &str, people: &[PersonName]) -> bool {
+    key == PRODUCT_KEY || people.iter().any(|(_, person_key)| person_key == key)
+}
+
+fn looks_like_person(name: &str, key: &str, people: &[PersonName]) -> bool {
+    if name.is_single_script() {
+        return false;
+    }
+    let folded_first: String = skeleton(key).collect();
+    let mapped_first = folded_skeleton(name);
+    let uppercase_first = folded_skeleton(&name.to_uppercase());
+    people.iter().any(|(spelling, person_key)| {
+        skeleton(person_key).eq(folded_first.chars())
+            || (!mapped_first.is_empty() && folded_skeleton(spelling) == mapped_first)
+            || (!uppercase_first.is_empty()
+                && folded_skeleton(&spelling.to_uppercase()) == uppercase_first)
+    })
+}
+
+fn folded_skeleton(name: &str) -> String {
+    // Some capitals have a different confusable mapping from their lowercase form.
+    compare_key(&skeleton(name).collect::<String>())
 }
 
 /// Why nobody's agent can take `name`, decided without reading anyone's name.
@@ -174,12 +207,12 @@ fn is_word_part(character: char) -> bool {
 // The tool's own name, if the sponsor's new agent can take it. A number is never added to it.
 fn free_tool_name<'a>(
     vendor_name: &'a str,
-    reserved: &HashSet<String>,
+    people: &[PersonName],
     taken: &HashSet<String>,
     name_limit: usize,
 ) -> Option<&'a str> {
     let tool = vendor_name.trim();
     let free =
-        usable_default_name(tool, reserved, name_limit) && !taken.contains(&tool.to_lowercase());
+        usable_default_name(tool, people, name_limit) && !taken.contains(&tool.to_lowercase());
     free.then_some(tool)
 }

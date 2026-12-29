@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use crate::helpers::{Server, TEST_USERNAME, done_result, namespace_space_path};
+use crate::helpers::server::TestIssuer;
+use crate::helpers::{
+    DEVICE_A, Server, TEST_USERNAME, create_password_session_for, done_result, namespace_space_path,
+};
 use crate::requests::inbox::{
     email_cfg, get_inbox, mail_contains, wait_for_inbox_update, wait_for_mail,
 };
@@ -219,5 +222,203 @@ async fn assert_no_reply_or_email(
             .iter()
             .any(|m| { m.to.as_deref() == Some(email) && domain.is_none_or(|d| m.domain == d) })
     );
+    Ok(())
+}
+
+struct HeldEnv {
+    _issuer: TestIssuer,
+    stub: MailStub,
+    server: Server,
+    dana: Value,
+    bob: Value,
+    bob_web: Value,
+    slug: String,
+    id: String,
+    key: String,
+}
+
+async fn held_env(prompt: &str) -> Result<HeldEnv> {
+    let (_issuer, stub, stub_url) = email_env().await?;
+    let server = start_mail_server(&_issuer.settings(), &stub_url, None).await;
+    let (_, dana) = person_with_email(&server, TEST_USERNAME, "dana@example.com").await?;
+    let (_, bob) = person_with_email(&server, "bob", "bob@example.com").await?;
+    let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let space = create_space_as(&server, &dana, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?.to_owned();
+    add_member(&server, &dana, &slug, "bob", "contributor").await?;
+    let (id, key) = setup_held_question(&server, &slug, &dana, &bob_web, prompt).await?;
+    Ok(HeldEnv {
+        _issuer,
+        stub,
+        server,
+        dana,
+        bob,
+        bob_web,
+        slug,
+        id,
+        key,
+    })
+}
+
+async fn setup_held_question(
+    server: &Server,
+    slug: &str,
+    asker: &Value,
+    holder: &Value,
+    prompt: &str,
+) -> Result<(String, String)> {
+    let to = person_id(server, asker, "bob").await?;
+    let path = format!("{}/requests/ask", namespace_space_path(slug));
+    let options = json!([{"label": "Run now"}, {"label": "Wait"}]);
+    let res = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(asker["access_token"].as_str().context("asker token")?)
+        .json(&json!({"to": to, "question": prompt, "options": options}))
+        .send()
+        .await?;
+    ensure!(
+        res.status() == StatusCode::CREATED,
+        "ask: {}",
+        res.text().await?
+    );
+    let asked = done_result(res.json().await?);
+    let id = asked["id"].as_str().context("id")?.to_owned();
+    let key = asked["key"].as_str().context("key")?.to_owned();
+    let opt = asked["words"]["options"][0]["id"]
+        .as_str()
+        .context("option")?;
+    let body = json!({"option": opt, "hold": true});
+    post_hold(server, slug, holder, &id, body).await?;
+    Ok((id, key))
+}
+
+async fn post_hold(
+    server: &Server,
+    slug: &str,
+    holder: &Value,
+    id: &str,
+    body: Value,
+) -> Result<()> {
+    let path = format!("{}/requests/{id}/answer", namespace_space_path(slug));
+    let res = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(holder["access_token"].as_str().context("holder token")?)
+        .json(&body)
+        .send()
+        .await?;
+    ensure!(
+        res.status() == StatusCode::OK,
+        "hold: {}",
+        res.text().await?
+    );
+    Ok(())
+}
+
+async fn withdraw_question(server: &Server, slug: &str, asker: &Value, id: &str) -> Result<()> {
+    let path = format!("{}/requests/{id}/withdraw", namespace_space_path(slug));
+    let res = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(asker["access_token"].as_str().context("asker token")?)
+        .json(&json!({}))
+        .send()
+        .await?;
+    ensure!(
+        res.status() == StatusCode::OK,
+        "withdraw: {}",
+        res.text().await?
+    );
+    Ok(())
+}
+
+async fn assert_not_sent_detail(env: &HeldEnv, want: &str) -> Result<Value> {
+    let bob_bearer = env.bob["access_token"].as_str().context("bob token")?;
+    let page = match wait_for_inbox_update(&env.server, bob_bearer, REPLY_INBOX, |item| {
+        item["text"].as_str().is_some_and(|t| t.starts_with(want))
+    })
+    .await
+    {
+        Ok(page) => page,
+        Err(error) => {
+            let actual = get_inbox(&env.server, bob_bearer, REPLY_INBOX).await?;
+            return Err(error.context(format!("want={want:?} actual={actual}")));
+        }
+    };
+    let code = page["items"][0]["id"].as_str().context("code")?;
+    let path = format!("/v1/namespaces/team/inbox/{code}");
+    let shown = get_inbox(&env.server, bob_bearer, &path).await?;
+    assert_eq!(shown["action"], Value::Null);
+    let dana_bearer = env.dana["access_token"].as_str().context("dana token")?;
+    assert_eq!(
+        get_inbox(&env.server, dana_bearer, REPLY_INBOX).await?["items"],
+        json!([])
+    );
+    let bob_mailed = env
+        .stub
+        .messages()
+        .iter()
+        .any(|m| m.to.as_deref() == Some("bob@example.com"));
+    assert!(!bob_mailed);
+    Ok(shown)
+}
+
+#[tokio::test]
+async fn held_answer_reports_withdrawal_to_holder_only() -> Result<()> {
+    let env = held_env("When?").await?;
+    withdraw_question(&env.server, &env.slug, &env.dana, &env.id).await?;
+    let want = format!(
+        "Your answer to {} wasn't sent: the request was withdrawn.",
+        env.key
+    );
+    let shown = assert_not_sent_detail(&env, &want).await?;
+    assert_eq!(shown["records"][0]["key"], env.key);
+    assert!(shown["records"][0]["short_link"].is_string());
+    env.server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_answer_reports_removal_without_request_text() -> Result<()> {
+    let env = held_env("Secret launch?").await?;
+    remove_member(&env.server, &env.dana, &env.slug, "bob").await?;
+    let want = format!(
+        "Your answer to {} wasn't sent: you were removed from the space.\nAnnual plans",
+        env.key
+    );
+    let shown = assert_not_sent_detail(&env, &want).await?;
+    assert_eq!(shown["text"], want);
+    assert_eq!(shown["record_id"], Value::Null);
+    assert_eq!(shown["records"][0]["key"], env.key);
+    assert!(shown["records"][0].get("short_link").is_none());
+    assert!(!shown.to_string().contains("Secret launch?"));
+    env.server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_answer_undo_sends_no_not_sent_notice() -> Result<()> {
+    let env = held_env("First?").await?;
+    post_hold(
+        &env.server,
+        &env.slug,
+        &env.bob_web,
+        &env.id,
+        json!({"undo": true}),
+    )
+    .await?;
+    let (fence_id, fence_key) =
+        setup_held_question(&env.server, &env.slug, &env.dana, &env.bob_web, "Second?").await?;
+    withdraw_question(&env.server, &env.slug, &env.dana, &fence_id).await?;
+    let bob_bearer = env.bob["access_token"].as_str().context("bob token")?;
+    let fence = format!("Your answer to {fence_key} wasn't sent: the request was withdrawn.");
+    let page = wait_for_inbox_update(&env.server, bob_bearer, REPLY_INBOX, |item| {
+        item["text"].as_str().is_some_and(|t| t.starts_with(&fence))
+    })
+    .await?;
+    let items = page["items"].as_array().context("items")?;
+    let mentions_first = items
+        .iter()
+        .any(|item| item["text"].as_str().is_some_and(|t| t.contains(&env.key)));
+    assert!(!mentions_first);
+    env.server.stop().await;
     Ok(())
 }

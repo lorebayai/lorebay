@@ -1997,6 +1997,7 @@ export function OrgMembersStory({
   const resumedPreview = state === "role-resumed-changed-preview";
   const offersHostRole =
     state === "host-role" ||
+    state === "host-role-lift" ||
     state === "host-role-filter" ||
     privateRolePreview ||
     listsCoreRoleIds ||
@@ -2008,7 +2009,9 @@ export function OrgMembersStory({
   const [hostRoles, setHostRoles] = useState<
     Readonly<Record<string, string | undefined>>
   >(() =>
-    state === "host-role-off" || state === "host-role-filter"
+    state === "host-role-off" ||
+    state === "host-role-filter" ||
+    state === "host-role-lift"
       ? { priya: readerRole.id }
       : {},
   );
@@ -2307,6 +2310,7 @@ export function OrgMembersStory({
     }
     preview.push({
       kind: "private_spaces",
+      direction: "lowered",
       spaces: 1,
       goals: 1,
       requests: 2,
@@ -2317,6 +2321,37 @@ export function OrgMembersStory({
       preview,
       access: ["Takes away: writing and deciding in spaces."],
       hostLines: ["They leave the Weekly digest list."],
+    };
+  }
+  function liftReaderChange() {
+    return {
+      applied: false,
+      preview: [
+        {
+          kind: "space" as const,
+          space: { id: "crew", name: crewSpaceName },
+          from: "viewer",
+          to: "admin",
+          goals: [],
+          requests: 0,
+          lines: ["Quill can write again."],
+        },
+        {
+          kind: "space" as const,
+          space: {
+            id: "research",
+            name:
+              world.spaces.find(({ id }) => id === "research")?.name ??
+              "Customer research",
+          },
+          from: "viewer",
+          to: "contributor",
+          goals: [],
+          requests: 0,
+          lines: [],
+        },
+      ],
+      hostLines: [],
     };
   }
   const hostChangeRole: NonNullable<
@@ -2332,11 +2367,13 @@ export function OrgMembersStory({
       });
     }
     if (!confirm) {
-      return Promise.resolve(
-        roleId === readerRole.id
-          ? readerChange(privateRolePreview)
-          : { applied: false, preview: [], hostLines: [] },
-      );
+      if (roleId === readerRole.id) {
+        return Promise.resolve(readerChange(privateRolePreview));
+      }
+      if (hostRoles[target.personId] === readerRole.id) {
+        return Promise.resolve(liftReaderChange());
+      }
+      return Promise.resolve({ applied: false, preview: [], hostLines: [] });
     }
     const { namespaceId, personId } = target;
     if (roleId === readerRole.id) {

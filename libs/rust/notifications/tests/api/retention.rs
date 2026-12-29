@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::delivery::{declaration, email_pipeline};
 use super::helpers::{
-    AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, with_database,
+    AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, verbatim, with_database,
 };
 use super::pipeline::{Directory, account_event, commit_part, consumer, hints_for, run};
 
@@ -163,8 +163,10 @@ fn retention_producer(
         "test.delivery_source",
         NotificationClass::Transactional,
         EmailRule::Always {
-            footer: "Lorebay always sends emails about your file. You can't turn them off.".into(),
-            listed: Some("your file".into()),
+            footer: verbatim(
+                "Lorebay always sends emails about your file. You can't turn them off.",
+            ),
+            listed: Some(verbatim("your file")),
             pace: EmailPace::AtOnce,
         },
     ));

@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, is_unseen, is_visible, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::{Deserialize, Serialize};
@@ -383,8 +383,7 @@ pub struct NewSpace {
 impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
     pub fn new(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        TextSanitizer::new().clean(&mut name, "name");
-        validate_required("name", &name)?;
+        clean_space_name(&mut name)?;
         let slug = match slug.or_else(|| slug_from_name(&name)) {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
             None => NewSlug::Ask,
@@ -394,8 +393,7 @@ impl NewSpace {
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
     pub fn for_agent(mut name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        TextSanitizer::new().clean(&mut name, "name");
-        validate_required("name", &name)?;
+        clean_space_name(&mut name)?;
         let slug = match slug {
             Some(slug) => NewSlug::Given(checked_slug(slug)?),
             None => slug_from_name(&name)
@@ -852,8 +850,7 @@ impl SpaceChanges {
         }
         let (mut name, mut about) = (name, about);
         if let Some(name) = &mut name {
-            TextSanitizer::new().clean(name, "name");
-            validate_required("name", name)?;
+            clean_space_name(name)?;
         }
         if let Some(Some(about)) = &mut about {
             TextSanitizer::new().clean(about, "about");
@@ -1904,6 +1901,15 @@ fn valid_space_position(name: &str, id: Uuid) -> bool {
     !id.is_nil() && !name.contains('\0')
 }
 
+fn clean_space_name(name: &mut String) -> Result<(), SpaceInputError> {
+    TextSanitizer::new().clean(name, "name");
+    super::reject_nul(name, || SpaceInputError::NulByte("name"))?;
+    if !name.chars().any(|c| !is_unseen(c) && is_visible(c)) {
+        return Err(SpaceInputError::Empty("name"));
+    }
+    Ok(())
+}
+
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
     super::reject_nul(value, || SpaceInputError::NulByte(field))?;
     if value.trim().is_empty() {
@@ -2145,9 +2151,9 @@ fn repeat_roles(
         CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
         CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
         DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
-        DeleteExpiredSignIns, DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
         EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HideHomeSuggestion,
@@ -2188,6 +2194,10 @@ fn repeat_roles(
         ArchiveSpace | DeleteSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
+        }
+        DeleteFile => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         CreateExport => {
             caller.person()?;
@@ -2296,7 +2306,6 @@ fn repeat_roles(
         | CreateTenant
         | DeleteAccount
         | DeclineRequest
-        | DeleteAgentFile
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredHandOffs

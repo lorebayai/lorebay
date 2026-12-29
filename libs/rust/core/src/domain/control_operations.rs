@@ -16,6 +16,7 @@ use super::agent_members::renew_join_code;
 use super::agent_only;
 use super::change_reading::{ChangeReading, change_holds, closing};
 use super::control_agents::RemoveAgent;
+use super::control_files::DeleteFile;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
@@ -479,6 +480,7 @@ impl Default for ControlOperations {
     fn default() -> Self {
         Self(vec![
             Arc::new(ChangeSpace),
+            Arc::new(DeleteFile),
             Arc::new(super::control_knowledge::EraseKnowledge),
             Arc::new(RotateJoinCode),
             Arc::new(MemberChange::Add),

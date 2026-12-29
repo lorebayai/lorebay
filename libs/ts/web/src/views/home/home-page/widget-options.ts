@@ -273,13 +273,23 @@ export function widgetOptions(
     "goals" | "agents" | "widgets" | "queue" | "spaces"
   >,
   compare: (a: string, b: string) => number,
-  fullList = false,
+  {
+    fullList = false,
+    agentScope = [],
+  }: {
+    fullList?: boolean;
+    agentScope?: readonly string[];
+  } = {},
 ) {
   const { queue } = data;
   const allowed = (spaceId: string) =>
     data.spaces.some(({ id }) => id === spaceId);
   const goals = data.goals.filter(({ space }) => allowed(space));
-  const agents = data.agents.filter((agent) => agentInSpace(agent, allowed));
+  const inAgentScope = (id: string) =>
+    allowed(id) && (!agentScope.length || agentScope.includes(id));
+  const agents = data.agents.filter((agent) =>
+    agentInSpace(agent, inAgentScope, !agentScope.length),
+  );
   const widgets = {
     ...data.widgets,
     askedByYou: data.widgets.askedByYou.filter(({ request }) =>

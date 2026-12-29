@@ -249,6 +249,13 @@ pub async fn space_for_join(
         .by_join_code(require_stored_id(&caller.tenant_id)?, code)
         .await?
         .ok_or(AgentMembershipError::InvalidCode)?;
+    if found.state == "archived"
+        && read_role(transaction, caller.person_id(), &found.id.to_string())
+            .await?
+            .is_none()
+    {
+        return Err(AgentMembershipError::InvalidCode);
+    }
     let existing = if let Some(agent) = &caller.agent {
         MemberRepository::builder()
             .connection(transaction)
@@ -258,6 +265,19 @@ pub async fn space_for_join(
     } else {
         None
     };
+    if found.state == "archived" {
+        let space = if let Some(member) = existing
+            .as_ref()
+            .filter(|member| member.account_id.to_string() == caller.person_id())
+        {
+            departure_space_name(transaction, member)
+                .await?
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        return Err(SpaceAccessError::Archived { space }.into());
+    }
     let name = caller.agent.as_ref().map_or(name, |agent| &agent.name);
     sponsor_standing(transaction, caller, &found, existing.as_ref(), name).await?;
     Ok(found.id.to_string())

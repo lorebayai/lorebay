@@ -10,8 +10,8 @@ use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
     AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
     PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
-    ResolvedAgentRequestsFacts, ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS,
-    VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
+    ResolvedAgentRequestsFacts, ServerWordsInput, SpaceRole, TenantError, VENDORS, VendorSpec,
+    WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
@@ -40,7 +40,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::{oauth_tool_name, wire_client_id};
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::messages;
-use crate::problem::one_value_message;
+use crate::problem::{one_value_message, sponsor_only_disconnect};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
@@ -1377,10 +1377,11 @@ pub(crate) async fn find_agent_id(
             .tenant(tenant_name)
             .action("disconnect")
             .build();
-        let words = &state.library.settings().server_words;
-        return Err(rule_refusal(
-            words.render(ServerWordPlace::SponsorOnlyAgentControl, &input),
-        ));
+        let settings = state.library.settings();
+        return Err(rule_refusal(sponsor_only_disconnect(
+            &settings.server_words,
+            &input,
+        )));
     }
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let sponsor = sponsor.map(str::to_owned);

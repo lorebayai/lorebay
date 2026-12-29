@@ -89,6 +89,10 @@ step-create-export = Confirm starting an export of { $target } from the Lorebay 
 step-save-export = Confirm saving the export of { $target } from the Lorebay CLI on { $device }? Code { $code }
 storage-keys-unavailable = Couldn't open this file. Try again in a moment.
     .title = Keys unavailable
+
+file-delete-confirm = Its contents will be deleted for good.
+file-delete-reason = Give a one-line reason for deleting this version.
+file-delete-approval = Delete { $file } v{ $version } in { $space }
 file-restored-from = restored by { $name } from v{ $version }
 file-restore-leads = Only an owner or admin of { $space } restores a version. Who can: { $names }.
 file-restore-task-not-done = { $task } isn't Done, so its files can't be restored.
