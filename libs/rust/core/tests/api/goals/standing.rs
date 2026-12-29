@@ -406,6 +406,9 @@ async fn converting_keeps_finite_health_history_and_captures_the_conversion_peri
         tick(&state).await;
         let before = read(&state, &f.person, "G-1").await.health.history;
         assert_eq!(before.len(), 1);
+        send(&state, &f.agent, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
         let converted = convert(&state, &f.person).await.unwrap();
         assert_eq!(converted.health.history.len(), before.len());
         assert_eq!(converted.health.history[0].reason, before[0].reason);

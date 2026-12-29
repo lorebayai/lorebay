@@ -337,7 +337,11 @@ pub(super) async fn capture_conversion(
         .get(&row.id)
         .into_iter()
         .flatten()
-        .filter(|p| p.ended_at == Some(now.fixed_offset()) && p.health_reason.is_none())
+        .filter(|p| {
+            p.starts_at <= now
+                && p.ended_at.is_some_and(|end| end <= now)
+                && p.health_reason.is_none()
+        })
         .map(|p| p.id)
         .collect::<Vec<_>>();
     if ids.is_empty() {
