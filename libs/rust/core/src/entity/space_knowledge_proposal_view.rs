@@ -7,11 +7,11 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_id_proposal_id_person_id_k")]
+    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_proposal_person_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_id_proposal_id_person_id_k")]
+    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_proposal_person_key")]
     pub proposal_id: Uuid,
-    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_id_proposal_id_person_id_k")]
+    #[sea_orm(unique_key = "space_knowledge_proposal_view_tenant_proposal_person_key")]
     pub person_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub proposal_hash: String,

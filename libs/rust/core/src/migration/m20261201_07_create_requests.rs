@@ -787,7 +787,7 @@ async fn create_knowledge_proposal_views(manager: &SchemaManager<'_>) -> Result<
     manager
         .create_index(
             Index::create()
-                .name("space_knowledge_proposal_view_tenant_id_proposal_id_person_id_key")
+                .name("space_knowledge_proposal_view_tenant_proposal_person_key")
                 .table(SpaceKnowledgeProposalView::Table)
                 .col(SpaceKnowledgeProposalView::TenantId)
                 .col(SpaceKnowledgeProposalView::ProposalId)
