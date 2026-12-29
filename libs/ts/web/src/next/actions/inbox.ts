@@ -3,6 +3,7 @@ import "server-only";
 import { host } from "@host";
 import { z } from "zod";
 import { getLocale, getTranslations } from "next-intl/server";
+import { cookies } from "next/headers";
 
 import { getProfile } from "../../api/accounts";
 import type { Endpoint } from "../../api/endpoint";
@@ -38,6 +39,7 @@ import {
 import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { inboxNavigation } from "../../server/gate";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -1173,6 +1175,8 @@ export async function deliverInboxSubmission(
         throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
       return { kind: "write", value: result };
     } catch (error) {
+      const challenge = freshChallengeCookie(error);
+      if (challenge) (await cookies()).set(challenge);
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
       if (intent.kind === "not-me") {
