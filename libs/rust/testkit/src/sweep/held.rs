@@ -188,12 +188,11 @@ async fn refused_person_writes(
         ) {
             continue;
         }
-        let path = target.path(&format!("{SPACE}{suffix}"))?;
         refused_http(
             server,
             &target.owner.browser,
             Method::from_bytes(method.as_bytes())?,
-            &path,
+            &target.path(&format!("{SPACE}{suffix}"))?,
             person_body(operation, fixture, target),
         )
         .await?;
