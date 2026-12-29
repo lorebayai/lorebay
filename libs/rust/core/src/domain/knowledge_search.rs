@@ -282,7 +282,7 @@ mod tests {
     use super::{KnowledgeSearch, MatchKind, split_search_words, split_summary};
 
     #[test]
-    fn knowledge_search_splits_and_matches_by_word_rules() {
+    fn knowledge_search_splits_words_and_summaries() {
         assert_eq!(
             split_search_words("When is the doctor's / doctor\u{2019}s 'quoted' dogs' fridge?"),
             [
@@ -306,7 +306,10 @@ mod tests {
             split_summary("notes\nfridge\nbody line", 1),
             ("notes\nfridge", "body line")
         );
+    }
 
+    #[test]
+    fn knowledge_search_matches_by_word_rules() {
         for (query, text, expected) in [
             ("a", "a cat", Some(MatchKind::Plain)),
             ("a", "cat", None),
