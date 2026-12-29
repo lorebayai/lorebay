@@ -66,6 +66,8 @@ asker counts cover only the agent's allowed spaces. Default order puts Blocking
 requests first, then soonest due, then oldest.
 The text separately
 counts requests the sponsor can also decide; `view=also_decide` remains person-only.
+`view=relayed` on either requests path reads the person's relayed decisions in readable spaces.
+Their own agents can read it too. Narrow by `kind` or `agent` and continue with `cursor`.
 `requests/{request}` reads by UUID or unambiguous R-key.
 
 Knowledge history lists live, decided entries for agents. Proposed and deleted
