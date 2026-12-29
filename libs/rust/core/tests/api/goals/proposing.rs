@@ -478,7 +478,7 @@ async fn assert_returned_history(r: &RelayTeam, goal: &Goal) {
         &owner,
         goal,
         None,
-        goal.proposed.as_ref().unwrap().version,
+        goal.proposed.as_ref().unwrap().expect_full().version,
     )
     .await
     .unwrap();
