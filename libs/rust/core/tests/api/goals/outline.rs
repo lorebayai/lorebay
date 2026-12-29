@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, CancelTaskInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
-    GoalOutlineContent as Content, GoalOutlineInput as Input, NewPlanItem, NewPlanRevision,
-    NewRoundFinding, NewRoundUsed, RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges,
-    TaskGoalChange, TaskReason, TaskState, answer_goal, answer_request, ask_question, block_goal,
-    cancel_task, change_task, get_goal_outline as outline,
+    ActorChannel, AskQuestion, Caller, CancelTaskInput, GoalAnswer, GoalBlock, GoalError,
+    GoalHealthValue, GoalOutlineContent as Content, GoalOutlineInput as Input, NewPlanItem,
+    NewPlanRevision, NewRoundFinding, NewRoundUsed, PersonRequestTarget, RequestAnswer,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState,
+    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_task,
+    get_goal_outline as outline, not_me_request, read_person_request,
 };
 use serde_json::json;
 
@@ -18,6 +19,51 @@ use super::pursuit::{at, drop_key};
 use super::rounds::{finish_planned_task, goal_parent, round_input, send_round};
 use super::updates::{report, send};
 use crate::helpers::{Gates, RefuseRead, SPACE, target};
+use crate::person_requests::backdate;
+use crate::person_requests::relays::relay_state;
+
+#[tokio::test]
+async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
+    for reopen in [false, true] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let (state, relay) = relay_state(f, Gates { clock: Some(t.clock.clone()), ..Gates::default() });
+            let relay = Caller { agent_sign_in_id: relay.agent_sign_in_id, channel: relay.channel, ..t.quill.clone() };
+            let task = goal_parent(&t.state, &t.quill, "Choose launch region").await;
+            let web = Caller { channel: Some(ActorChannel::Web), ..t.sam.clone() };
+            let question = serde_json::from_value(json!({
+                "to": web.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
+                "options": [{"label": "Europe"}, {"label": "Asia"}]
+            })).unwrap();
+            let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
+            let words = serde_json::to_value(request.details.words.as_ref().unwrap()).unwrap();
+            let answer = RequestAnswer::builder()
+                .option(Some(words["options"][0]["id"].as_str().unwrap().into()))
+                .hold((!reopen).then_some(true))
+                .quote(reopen.then(|| "Start in Europe".into())).build();
+            let actor = if reopen { &relay } else { &web };
+            state.run_write(async |w| answer_request(w, actor, SPACE, &request.details.id, answer).await).await.unwrap();
+            if reopen {
+                let answered = read_person_request(&t.state, &web, SPACE, &request.details.id).await.unwrap();
+                let decision = answered.details.resolution.unwrap().not_me.unwrap().decision;
+                let input = serde_json::from_value(json!({"decision": decision, "hold": true})).unwrap();
+                t.state.run_write(async |w| not_me_request(w, &web, PersonRequestTarget::Id(&request.details.id), input).await).await.unwrap();
+            }
+            let deadline = backdate(f, &request.details.id).await.unwrap();
+            let page = outline(&t.state, &web, at("G-1"), Input::builder().build()).await.unwrap();
+            assert_eq!(page.header.unwrap().requests.len(), usize::from(reopen));
+            let outcome = page.objects.iter().find_map(|o| match &o.content {
+                Content::Outcome(r) if r.details.id == request.details.id => Some(r),
+                _ => None,
+            });
+            assert_eq!(outcome.is_none(), reopen);
+            if let Some(outcome) = outcome {
+                assert_eq!(outcome.decided_at, Some(deadline.timestamp_millis()));
+            }
+        }).await;
+    }
+}
 
 #[tokio::test]
 async fn outline_hides_block_words_when_request_read_is_refused() {

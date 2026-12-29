@@ -10,7 +10,7 @@ use crate::domain::agent_names::agent_names_for_caller;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
 use crate::domain::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, effective_requests, project_requests_at,
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
@@ -309,6 +309,7 @@ async fn requests(
     )
     .await
     .map_err(anyhow::Error::from)?;
+    let rows = effective_requests(tx, &rows, now).await?;
     let readable = rows
         .iter()
         .zip(&details)
