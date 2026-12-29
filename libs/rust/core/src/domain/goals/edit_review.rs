@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -216,7 +217,7 @@ pub(super) async fn review_edits(
         (space, goal),
         original.clone(),
         base.as_ref(),
-        edit,
+        (edit, context.1.read_time()),
     )
     .await?;
     let edit_hash = draft_hash(request.target_version, &original, &edited)?;
@@ -285,6 +286,10 @@ pub(super) async fn repeats_edits(
         .await?
         .ok_or(GoalError::NotFound)?;
     let approved = super::change_proposal::version(tx, request).await?;
+    let approved_at = request
+        .decided_at
+        .unwrap_or(approved.written_at)
+        .with_timezone(&Utc);
     let (Some(original), Some(approved)) = (original_version.draft, approved.draft) else {
         return Ok(false);
     };
@@ -302,7 +307,7 @@ pub(super) async fn repeats_edits(
         (space, goal),
         original.clone(),
         base.as_ref(),
-        &input.edit,
+        (&input.edit, approved_at),
     )
     .await
     {
@@ -319,24 +324,19 @@ async fn apply_edits(
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     mut draft: Draft,
     base: Option<&Draft>,
-    edit: &GoalEdits,
+    (edit, now): (&GoalEdits, DateTime<Utc>),
 ) -> Result<Draft, GoalError> {
     if !edit.has_edits() {
         return Ok(draft);
     }
     let limits = &state.settings().core.texts;
     let mut changes = edit.changes(draft.terms.version);
-    super::input::validate_term_fields(
-        &mut changes,
-        state.read_time().date_naive(),
-        limits,
-        &draft.terms,
-    )?;
+    super::input::validate_term_fields(&mut changes, now.date_naive(), limits, &draft.terms)?;
     let original_terms = draft.terms.clone();
     let original_checks = draft.checks.clone();
     change::change_terms(&mut draft.terms, caller, &changes);
     change::change_checks(
-        (tx, limits, state.read_time()),
+        (tx, limits, now),
         (caller, space),
         goal,
         &mut draft,

@@ -18,6 +18,7 @@ use crate::helpers::{
     Fixture, Gates, SPACE, TestCallerResolver, change_space_member_role, target, wait_for_events,
 };
 use crate::person_requests::{backdate, settlement_job_with};
+use crate::task_claims::StepClock;
 
 fn change(version: i64, fields: Value) -> ProposedGoalChange {
     let mut value = json!({"version":version,"rationale":"The release needs a clearer scope"});
@@ -1196,59 +1197,34 @@ async fn revised_change_uses_new_version_and_stale_change_cannot_be_revised() {
 async fn owner_sees_review_before_approving_without_changing_proposal() {
     databases(async |f| {
         f.space().await;
-        set(f, &f.person, SPACE, input()).await.unwrap();
-        let goal = propose(
-            &f.state,
-            &f.agent,
-            change(1, json!({"title":"Small launch","outcome":{"parts":[{"inferred":"Ship a focused launch"}]},"constraints":{"parts":[{"inferred":"Keep existing clients"}]},"budget":{"amount":400,"unit":"USD","words":{"parts":[{"inferred":"400 USD"}]}},"gate":{"wording":{"parts":[{"inferred":"Before publishing"}]},"person":f.person.person_id()}})),
-        )
-        .await;
+        let (state, clock) = super::pursuit::clocked(f);
+        state.run_write(async |w| set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
+        let goal = propose(&state, &f.agent, change(1, json!({"title":"Small launch","outcome":{"parts":[{"inferred":"Ship a focused launch"}]},"constraints":{"parts":[{"inferred":"Keep existing clients"}]},"budget":{"amount":400,"unit":"USD","words":{"parts":[{"inferred":"400 USD"}]}},"gate":{"wording":{"parts":[{"inferred":"Before publishing"}]},"person":f.person.person_id()}}))).await;
         let key = request(&goal);
         let input: lorebay_core::GoalEditReviewInput =
             serde_json::from_value(json!({"request":key,"version":1,"due":"2099-12-30"})).unwrap();
-        let review = edit_review(&f.state, &f.person, input.clone())
-            .await
-            .unwrap();
+        let review = edit_review(&state, &f.person, input.clone()).await.unwrap();
         let mut noop = input.clone();
         noop.edit = serde_json::from_value(json!({"due":goal.terms.deadline,"outcome":"Ship a focused launch","constraints":"Keep existing clients","budget":{"amount":400,"unit":"USD","words":"400 USD"},"gates":{"edit":{"gate":"1","wording":"Before publishing"}}})).unwrap();
         let mut no_edit = input.clone();
         no_edit.edit = Default::default();
         for unedited in [noop, no_edit] {
-            assert!(
-                edit_review(&f.state, &f.person, unedited)
-                    .await
-                    .unwrap()
-                    .edit_hash
-                    .is_none()
-            );
+            assert!(edit_review(&state, &f.person, unedited).await.unwrap().edit_hash.is_none());
         }
         assert!(review.difference.iter().any(|line| line.contains("2099-12-30")));
-        assert_unapplied(&f.state, &f.person, &goal, &key).await;
-        let denied = edit_review(&f.state, &f.agent, input.clone())
-            .await
-            .unwrap_err();
+        assert_unapplied(&state, &f.person, &goal, &key).await;
+        let denied = edit_review(&state, &f.agent, input.clone()).await.unwrap_err();
         assert_eq!(denied.problem().unwrap().code.code, "caller.person_only");
-        let approval = GoalApproval {
-            from_step_up_page: false,
-            request: Some(key),
-            version: 1,
-            quote: None,
-            edit: input.edit,
-        };
+        let approval = GoalApproval { from_step_up_page: false, request: Some(key), version: 1, quote: None, edit: input.edit };
         let ConfirmGoalOutcome::Done(saved) =
-            assert_repeated_goal_edit(&f.state, &f.person, approval).await
-        else {
-            panic!("unexpected wait")
-        };
+            assert_repeated_goal_edit(&state, &f.person, approval).await
+        else { panic!("unexpected wait") };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.terms.made.edited.is_some());
-        let next = propose(&f.state, &f.agent, change(saved.terms.version, json!({"title":"Follow-up launch"}))).await;
-        let ConfirmGoalOutcome::Done(saved) =
-            approve(&f.state, &f.person, &request(&next), 1, None).await.unwrap()
-        else {
-            panic!("unexpected wait")
-        };
+        let next = propose(&state, &f.agent, change(saved.terms.version, json!({"title":"Follow-up launch"}))).await;
+        let ConfirmGoalOutcome::Done(saved) = approve(&state, &f.person, &request(&next), 1, None).await.unwrap() else { panic!("unexpected wait") };
         assert!(saved.terms.made.edited.is_none());
+        assert_post_midnight_due_retry(&state, &clock, &f.person, &f.agent, saved.terms.version).await;
     })
     .await;
 }
@@ -1360,6 +1336,45 @@ async fn approve_edit(
     state
         .run_write(async |w| approve_goal(w, caller, at("G-1"), input).await)
         .await
+}
+
+async fn assert_post_midnight_due_retry(
+    state: &LibraryState,
+    clock: &StepClock,
+    person: &Caller,
+    agent: &Caller,
+    terms_version: i64,
+) {
+    let due_today = propose(
+        state,
+        agent,
+        change(terms_version, json!({"title":"Today launch"})),
+    )
+    .await;
+    let mut approval: GoalApproval = serde_json::from_value(
+        json!({"request":request(&due_today),"version":1,"due":"2026-12-01"}),
+    )
+    .unwrap();
+    assert!(matches!(
+        approve_edit(state, person, approval.clone()).await.unwrap(),
+        ConfirmGoalOutcome::Done(_)
+    ));
+    clock.advance(25 * 3600);
+    assert!(matches!(
+        approve_edit(state, person, approval.clone()).await.unwrap(),
+        ConfirmGoalOutcome::Done(_)
+    ));
+    approval.edit.due = Some("2026-12-02".into());
+    assert_eq!(
+        approve_edit(state, person, approval)
+            .await
+            .unwrap_err()
+            .problem()
+            .unwrap()
+            .code
+            .code,
+        "request.already_decided"
+    );
 }
 
 async fn assert_repeated_goal_edit(
