@@ -160,6 +160,9 @@ export function TaskClient({
 }) {
   const t = useTranslations();
   const notMeMessages = useNotMeMessages();
+  const notMeUnavailable = t("web.tasks.taskPage.changeUnavailable", {
+    brand: t("brand"),
+  });
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -752,7 +755,7 @@ export function TaskClient({
         return;
       }
       const message =
-        (!result.ok && refusalText(t, result)) || notMeMessages.unavailable;
+        (!result.ok && refusalText(t, result)) || notMeUnavailable;
       const refusal =
         !result.ok &&
         (refreshErrorCodes.has(result.code) ||
@@ -772,9 +775,9 @@ export function TaskClient({
       if (preview && !changed)
         setNotMeDialogOutcome({
           kind: "failed",
-          message: notMeMessages.unavailable,
+          message: notMeUnavailable,
         });
-      else setNotMeError(notMeMessages.unavailable);
+      else setNotMeError(notMeUnavailable);
     } finally {
       setNotMePending(undefined);
     }

@@ -152,14 +152,12 @@ export async function notMeRequestAction(
         throw error;
       }
     },
-    {
-      ...(!task && {
-        detail: "Lorebay couldn’t get the result of this change. Try again.",
-      }),
-      messageKey: task
-        ? "web.tasks.taskPage.changeUnavailable"
-        : "web.requests.actions.unavailable",
-    },
+    task
+      ? {}
+      : {
+          detail: "Lorebay couldn’t get the result of this change. Try again.",
+          messageKey: "web.requests.actions.unavailable",
+        },
   );
   return normalizeWriteResult(result);
 }
@@ -180,11 +178,9 @@ async function requireRequestWriteAccess(
       403,
       "access.denied",
       "problem",
-      "This request is unavailable.",
+      task ? undefined : "This request is unavailable.",
     );
-    error.messageKey = task
-      ? "web.tasks.taskPage.changeUnavailable"
-      : "web.requests.actions.unavailableRequest";
+    if (!task) error.messageKey = "web.requests.actions.unavailableRequest";
     throw error;
   }
 }
