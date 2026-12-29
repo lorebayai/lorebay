@@ -53,7 +53,6 @@ impl Arguments {
     pub fn ask_input_with_goal<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
-
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -101,9 +100,7 @@ impl Arguments {
             .get("goal_id")
             .map(|value| parse_goal_id(value, false))
             .transpose()?;
-        let mut arguments = self.clone();
-        arguments.values.remove("goal_id");
-        let mut input: lorebay_core::AskApproval = arguments.ask_input()?;
+        let mut input: lorebay_core::AskApproval = self.ask_input()?;
         input.goal = goal;
         Ok(input)
     }
