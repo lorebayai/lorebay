@@ -4,10 +4,11 @@ use anyhow::Context;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, CallerError, ChangeReading, ControlOperation,
-    ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
-    PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, TenantError,
-    TextSanitizer, Verdict, Write, WriteOperation, active_person_by_username, change_holds,
-    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
+    ControlRequest, OrgRole, OwnSubject, Person, PersonDeparturePreview, PersonError,
+    PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
+    RoleChange, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
+    active_person_by_username, change_holds, lock_person_control_change, namespace_name,
+    person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::Message;
@@ -453,6 +454,7 @@ fn value(name: impl Into<String>, text: impl Into<String>) -> ApprovalValue {
 }
 fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
     let mut values = vec![value("Access", preview.access_line().english())];
+    values.extend(removal_owner_values(&preview.departure));
     values.extend(preview.departure.agents.into_iter().map(|agent| value(format!("Agent {}", agent.agent_name), format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", agent.goals_released, agent.tasks_canceled, agent.planned_tasks_returned, agent.requests_withdrawn))));
     if let Some(work) = preview.departure.private_work {
@@ -510,6 +512,31 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
             .into_iter()
             .map(|line| value("Server", line.english())),
     );
+    values
+}
+
+fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values: Vec<_> = preview
+        .space_owners
+        .iter()
+        .map(|space| {
+            value(
+                format!("New owners in {}", space.space_name),
+                space
+                    .owners
+                    .iter()
+                    .map(|person| format!("{} (@{})", person.name, person.username))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        })
+        .collect();
+    if let Some(private) = &preview.private_space_owners {
+        values.push(value(
+            "Private space owners",
+            format!("{} spaces; {} yours", private.spaces, private.yours),
+        ));
+    }
     values
 }
 

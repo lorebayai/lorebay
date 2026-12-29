@@ -517,6 +517,18 @@ async fn people(auth: &AuthState, username: &str) -> Result<Value> {
 async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
     with_database(async |db| {
         let (_, auth, person, agent, _, _) = sponsored(db).await?;
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::change_person_grants(
+                    write,
+                    &person.tenant_id,
+                    TenantKind::Org,
+                    &person.person_id,
+                    lorebay_core::PersonGrantChanges::new(Some(Some("first".into())))?,
+                )
+                .await
+            })
+            .await?;
         let bob = cli_sign_in(&auth, "bob").await?;
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let input = lorebay_core::NewSpace::new("Confidential board".into(), None)?
@@ -545,6 +557,13 @@ async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
         .await?;
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         let words = serde_json::to_value(read.details.words)?.to_string();
+        assert!(
+            words.contains("New owners in Team")
+                && words.contains("alice (@alice)")
+                && words.contains("Private space owners")
+                && words.contains("1 spaces; 1 yours"),
+            "{words}"
+        );
         assert!(
             !words.contains("Confidential board") && !words.contains("Secret acquisition"),
             "{words}"
