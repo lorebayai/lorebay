@@ -530,6 +530,59 @@ async fn suggest_task_anchors_track_live_revisions_and_canceled_v1_results() {
 }
 
 async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
+    let (task, file_key, checkpoint_id, request_key) = seed_anchor_records(f).await;
+    let past = SuggestTaskInput::builder()
+        .words("Too high revision")
+        .on(vec![
+            SuggestionAnchorInput::builder()
+                .record(file_key.clone())
+                .revision(Some(3))
+                .build(),
+        ])
+        .build();
+    let past_err = state
+        .run_write(async |write| suggest_task(write, &f.person, target(&task), past).await)
+        .await
+        .unwrap_err();
+    assert_eq!(past_err.code(), "validation.failed");
+    let anchored = SuggestTaskInput::builder()
+        .words("Check the earlier file and checkpoint")
+        .on(vec![
+            SuggestionAnchorInput::builder()
+                .record(file_key.clone())
+                .revision(Some(1))
+                .build(),
+            SuggestionAnchorInput::builder()
+                .record(file_key.clone())
+                .revision(Some(2))
+                .build(),
+            SuggestionAnchorInput::builder()
+                .record(checkpoint_id)
+                .build(),
+            SuggestionAnchorInput::builder()
+                .record(request_key.clone())
+                .build(),
+        ])
+        .build();
+    let sent = state
+        .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
+        .await
+        .unwrap();
+    assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
+    assert_eq!(sent.on[1].words, "F-1 · selected at rev 2");
+    assert_eq!(sent.on[2].words, "checkpoint 2 · selected at rev 1");
+    assert_eq!(
+        sent.on[3].words,
+        format!("{request_key} · selected at rev 1")
+    );
+    drop_file_v2(f, &file_key).await;
+    let after_erase = f.read(&task).await;
+    let erased_anchors = &after_erase.suggestions[0].expect_full().on;
+    assert_eq!(erased_anchors[0].words, "F-1 · selected at rev 1");
+    assert_eq!(erased_anchors[1].words, "F-1 · outdated");
+}
+
+async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, String) {
     let task = f.task("Anchor lifecycle").await;
     let file_v1 = finish_registration(
         f,
@@ -563,52 +616,7 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
         .await
         .unwrap();
     let request_key = asked.request.details.key.unwrap();
-    let past = SuggestTaskInput::builder()
-        .words("Too high revision")
-        .on(vec![
-            SuggestionAnchorInput::builder()
-                .record(file_v1.key.clone())
-                .revision(Some(3))
-                .build(),
-        ])
-        .build();
-    let past_err = state
-        .run_write(async |write| suggest_task(write, &f.person, target(&task), past).await)
-        .await
-        .unwrap_err();
-    assert_eq!(past_err.code(), "validation.failed");
-    let anchored = SuggestTaskInput::builder()
-        .words("Check the earlier file and checkpoint")
-        .on(vec![
-            SuggestionAnchorInput::builder()
-                .record(file_v1.key.clone())
-                .revision(Some(1))
-                .build(),
-            SuggestionAnchorInput::builder()
-                .record(file_v1.key.clone())
-                .revision(Some(2))
-                .build(),
-            SuggestionAnchorInput::builder()
-                .record(checkpoint.checkpoint.id.clone())
-                .build(),
-            SuggestionAnchorInput::builder()
-                .record(request_key.clone())
-                .build(),
-        ])
-        .build();
-    let sent = state
-        .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
-        .await
-        .unwrap();
-    assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
-    assert_eq!(sent.on[1].words, "F-1 · selected at rev 2");
-    assert_eq!(sent.on[2].words, "checkpoint 2 · selected at rev 1");
-    assert_eq!(sent.on[3].words, format!("{request_key} · selected at rev 1"));
-    drop_file_v2(f, &file_v1.key).await;
-    let after_erase = f.read(&task).await;
-    let erased_anchors = &after_erase.suggestions[0].expect_full().on;
-    assert_eq!(erased_anchors[0].words, "F-1 · selected at rev 1");
-    assert_eq!(erased_anchors[1].words, "F-1 · outdated");
+    (task, file_v1.key, checkpoint.checkpoint.id, request_key)
 }
 
 async fn drop_file_v2(f: &Fixture, key: &str) {
