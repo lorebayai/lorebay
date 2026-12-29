@@ -15,6 +15,8 @@ use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
+pub(in crate::domain) use ack::not_me_ack;
+pub use ack::{GoalAcknowledgement, ack_goal};
 pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
     get_goal_done_condition,
@@ -82,6 +84,7 @@ pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
 
+mod ack;
 mod bearings;
 mod block;
 mod change;
@@ -1064,6 +1067,8 @@ pub struct GoalWaiting {
     pub since: ApiTime,
     /// What the person needs to supply for a blocked goal; null for other kinds.
     pub needs: Option<String>,
+    /// A Seen label with the promised answer time.
+    pub seen: Option<String>,
 }
 
 /// A request identity.

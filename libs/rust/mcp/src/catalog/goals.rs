@@ -52,6 +52,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id", "on", "needs"],
             false,
         ),
+        ack_goal(texts),
         tool(
             ToolName::AnswerGoal,
             "Relay your person's answer to a blocked goal with quote. Only the person named by the request may answer. Give request when several wait on your person. Returns the goal; the current pursuer hears the answer at its next call.",
@@ -60,6 +61,16 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             false,
         ),
     ]
+}
+
+fn ack_goal(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::AckGoal,
+        "Relay your person's acknowledgment of a blocked goal with quote and a future RFC 3339 by time in UTC. The request stays open, the reminder moves to by and Update missing resumes. Give request when several wait on your person.",
+        json!({"goal_id":{"type":"string"},"request":{"type":"string"},"by":{"type":"string","format":"date-time"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id", "by"],
+        false,
+    )
 }
 
 fn get_goal_history() -> (ToolName, Tool) {

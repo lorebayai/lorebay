@@ -66,6 +66,7 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
     ("ConfirmGoal", "POST", "/goals/{goal}/confirm"),
     ("NotYetGoal", "POST", "/goals/{goal}/not-yet"),
     ("BlockGoal", "POST", "/goals/{goal}/block"),
+    ("AckGoal", "POST", "/goals/{goal}/ack"),
     ("AnswerGoal", "POST", "/goals/{goal}/answer"),
     ("ReopenGoal", "POST", "/goals/{goal}/reopen"),
     (
@@ -535,6 +536,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "DeclineGoal" => json!({"version":1,"reason":"Not needed"}),
         "ConfirmGoal" => json!({"revision":1,"confirm":true}),
         "BlockGoal" => json!({"on":target.goal["owner"]["id"],"needs":"Vendor login"}),
+        "AckGoal" => json!({"by":"2099-12-31T12:00:00.000Z"}),
         "AnswerGoal" => json!({"answer":"Use the team vault"}),
         "NotYetGoal" => json!({"reason":"Not live yet"}),
         "ReopenGoal" => json!({}),
@@ -819,6 +821,7 @@ macro_rules! __archived_write_cases {
             ProposeGoalChange => Refused(Case("archived_propose_goal_change")); held,
             ConfirmGoal => Refused(Case("archived_ConfirmGoal")); held,
             BlockGoal => Refused(Case("archived_BlockGoal")); held,
+            AckGoal => Refused(Case("archived_AckGoal")); held,
             AnswerGoal => Refused(Case("archived_AnswerGoal")); held,
             NotYetGoal => Refused(Case("archived_NotYetGoal")); held,
             PursueGoal => Refused(Case("archived_pursue_goal")); held,

@@ -162,7 +162,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         let query = Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
-            .filter(Column::Kind.eq("blocked_goal"));
+            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::AcknowledgedFor.is_null());
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -996,6 +997,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         Entity::update_many()
             .col_expr(
+                Column::AcknowledgedFor,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(
+                Column::AcknowledgedDecisionId,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .col_expr(
                 Column::WaitsOn,
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
@@ -1216,19 +1225,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
-        cutoff: DateTime<Utc>,
+        (cutoff, now): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
-            // Opened by the person it waits on, so it owes them no reminder.
             .filter(
-                Column::OpenedBy
-                    .is_null()
-                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                Condition::any().add(Column::AcknowledgedFor.lte(now)).add(
+                    Condition::all()
+                        .add(Column::AcknowledgedFor.is_null())
+                        .add(Column::CreatedAt.lte(cutoff))
+                        .add(
+                            Column::OpenedBy
+                                .is_null()
+                                .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                        ),
+                ),
             )
-            .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId

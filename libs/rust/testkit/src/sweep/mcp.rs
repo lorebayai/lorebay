@@ -70,6 +70,7 @@ pub const TOOLS: &[&str] = &[
     "propose_personal_context",
     "join_goal",
     "block_goal",
+    "ack_goal",
     "answer_goal",
     "not_yet_goal",
     "pursue_goal",
@@ -291,6 +292,7 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
         "block_goal" => {
             json!({"goal_id":target.goal["id"],"on":target.goal["owner"]["id"],"needs":"Vendor login"})
         }
+        "ack_goal" => json!({"goal_id":target.goal["id"],"by":"2099-12-31T12:00:00Z"}),
         "answer_goal" => json!({"goal_id":target.goal["id"],"answer":"Use the team vault"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],

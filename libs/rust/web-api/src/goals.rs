@@ -55,6 +55,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
             post(writes::answer::<S>),
         )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
+            post(writes::ack::<S>),
+        )
         .route(spend::SPEND_ROUTE, post(spend::add::<S>))
         .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
         .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))

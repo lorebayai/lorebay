@@ -65,7 +65,8 @@ impl TypeHandler for Recorded {
         if event.schema_version != 1
             || !matches!(
                 event.kind.as_str(),
-                "request.resolved"
+                "request.acknowledged"
+                    | "request.resolved"
                     | "task.accepted"
                     | "task.declined"
                     | "task.returned"
@@ -103,7 +104,10 @@ impl TypeHandler for Recorded {
             fields.insert(ENTRY_ID.into(), json!(record.id));
             fields.insert(MARK_ID.into(), event.metadata.get("decision")?.clone());
         } else {
-            let request = if event.kind == "request.resolved" {
+            let request = if matches!(
+                event.kind.as_str(),
+                "request.acknowledged" | "request.resolved"
+            ) {
                 Some(json!(record.id))
             } else {
                 event.metadata.get("request").cloned()

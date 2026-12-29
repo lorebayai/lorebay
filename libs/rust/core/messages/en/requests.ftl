@@ -142,6 +142,7 @@ request-approval-unapprovable = Nobody can approve { $request } now: this Loreba
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -303,3 +304,5 @@ request-relayed-answer-quote = Relayed words “{ $quote }”
 task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
+
+request-relayed-acknowledgment = Acknowledged

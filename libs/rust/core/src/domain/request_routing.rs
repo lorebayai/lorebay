@@ -235,6 +235,7 @@ pub(crate) async fn pass_ineligible_requests(
 ) -> anyhow::Result<()> {
     let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+    let mut goals = HashSet::new();
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write, tenant, spaces, person).await?;
@@ -285,10 +286,12 @@ pub(crate) async fn pass_ineligible_requests(
         push_handoff_arrivals(&mut arrivals, &row, &assignment);
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
+        goals.extend(row.goal_id);
         handoffs.push(handoff_record(&row, waiter, cause));
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
+    super::goals::refresh_reopened_many(write, &goals.into_iter().collect::<Vec<_>>()).await?;
     end_lost_keeping(write, tenant, spaces, person).await
 }
 

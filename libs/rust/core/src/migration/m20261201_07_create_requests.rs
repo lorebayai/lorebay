@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const RELAY_OPERATIONS: [&str; 14] = [
+const RELAY_OPERATIONS: [&str; 15] = [
     "answer_request",
     "approve_request",
     "decline_request",
@@ -21,11 +21,12 @@ const RELAY_OPERATIONS: [&str; 14] = [
     "approve_goal",
     "decline_goal",
     "confirm_goal",
+    "ack_goal",
     "answer_goal",
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 22] = [
+const ARRIVAL_KINDS: [&str; 23] = [
     "handoff",
     "answer",
     "cancellation",
@@ -38,6 +39,7 @@ const ARRIVAL_KINDS: [&str; 22] = [
     "goal_reopened",
     "goal_dropped",
     "goal_achieved",
+    "goal_acknowledged",
     "goal_answered",
     "goal_not_yet",
     "goal_ready",
@@ -983,6 +985,10 @@ fn request_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(SpacePersonRequest::Options))
         .col(json_binary_null(SpacePersonRequest::Values))
         .col(json_binary_null(SpacePersonRequest::Details))
+        .col(timestamp_with_time_zone_null(
+            SpacePersonRequest::AcknowledgedFor,
+        ))
+        .col(uuid_null(SpacePersonRequest::AcknowledgedDecisionId))
         .col(uuid_null(SpacePersonRequest::DecisionId))
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(uuid_null(SpacePersonRequest::TakeOptionId))

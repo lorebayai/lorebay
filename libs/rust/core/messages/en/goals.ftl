@@ -436,3 +436,6 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+
+goal-ack-future = Give an answer time in the future.
+goal-block-seen = Seen · by { $by }

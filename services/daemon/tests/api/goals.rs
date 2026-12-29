@@ -853,3 +853,47 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
     assert!(saved["terms"]["checks"][0]["evidence_needed"].is_null());
     server.stop().await;
 }
+
+#[tokio::test]
+async fn acknowledgment_reaches_core_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let response = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "block_goal",
+        json!({"goal_id":goal["id"],"on":TEST_USERNAME,"needs":"Vendor login"}),
+    )
+    .await;
+    let path = format!("{GOALS}/G-1/ack");
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &path,
+        json!({"by":"2099-12-30T12:00:00.000Z"}),
+    )
+    .await;
+    let status = response.status();
+    let acknowledged: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{acknowledged}");
+    assert_eq!(
+        acknowledged["waiting"][0]["seen"],
+        "Seen · by Dec 30, 12:00 PM UTC"
+    );
+    let acknowledged = call(&server, &agent, "ack_goal", json!({"goal_id":goal["id"],"by":"2099-12-31T12:00:00Z","quote":"I have seen it and will reply by Friday."})).await;
+    assert_eq!(
+        acknowledged["waiting"][0]["seen"],
+        "Seen · by Dec 31, 12:00 PM UTC"
+    );
+    server.stop().await;
+}

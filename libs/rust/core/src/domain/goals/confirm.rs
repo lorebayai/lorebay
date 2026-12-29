@@ -22,6 +22,7 @@ use super::input::invalid;
 use super::pursuit::{PursuitTarget, apply_health, latest_row, pursuer_name, update_goal};
 use super::read::render;
 use super::{GoalError, GoalText, GoalVerdict, GoalWrite, NewFinding, NewGoalReading};
+use crate::WriteOperation::{AckGoal, AnswerGoal, BlockGoal, ProposeGoalChange};
 use crate::domain::agent_only;
 use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
@@ -308,8 +309,8 @@ pub(crate) async fn authorize_decision_repeat(
     let access = OperationAccess::Read(handle);
     let space = row.space_id.to_string();
     let authorized = check_space(access, caller, &space, READ_ROLES).await?;
-    if operation == WriteOperation::AnswerGoal {
-        return authorize_answer_repeat(state, handle, caller, &row).await;
+    if matches!(operation, AckGoal | AnswerGoal) {
+        return authorize_answer_repeat(state, handle, caller, (&row, operation)).await;
     }
     require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
@@ -347,7 +348,7 @@ async fn authorize_answer_repeat(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    row: &space_goal::Model,
+    (row, operation): (&space_goal::Model, WriteOperation),
 ) -> Result<(), SpaceError> {
     let request = PersonRequestRepository::builder()
         .connection(handle.transaction())
@@ -362,7 +363,14 @@ async fn authorize_answer_repeat(
             goal: row,
             request: Some(&request),
         },
-        (false, RelayAct::AnswerGoal),
+        (
+            false,
+            if operation == WriteOperation::AckGoal {
+                RelayAct::AckGoal
+            } else {
+                RelayAct::AnswerGoal
+            },
+        ),
     )
     .await
     .map_err(repeat_relay_error)?;
@@ -766,7 +774,7 @@ pub(super) async fn lock_decided_goal(
         .ok_or(GoalError::NotFound)?;
     if !matches!(
         operation,
-        WriteOperation::AnswerGoal | WriteOperation::BlockGoal | WriteOperation::ProposeGoalChange
+        AckGoal | AnswerGoal | BlockGoal | ProposeGoalChange
     ) {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }

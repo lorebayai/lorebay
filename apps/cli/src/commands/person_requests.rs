@@ -65,6 +65,12 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Ack {
+            space,
+            person_request,
+            by,
+            quote,
+        } => acknowledge(store, (space, person_request), (by, quote)).await,
         PersonRequestCommand::Answer {
             space,
             person_request,
@@ -111,6 +117,21 @@ pub(super) async fn run(
         } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         other => run_rest(other, store, mode).await,
     }
+}
+
+async fn acknowledge(
+    store: &Store,
+    (space, reference): (Option<String>, String),
+    (by, quote): (String, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal, id) = asked_goal(
+        store,
+        space.as_deref(),
+        &reference,
+        ("blocked_goal", "acknowledge"),
+    )
+    .await?;
+    goals::acknowledge((&space, &goal), (Some(&id), &by, quote.as_deref())).await
 }
 
 async fn run_rest(

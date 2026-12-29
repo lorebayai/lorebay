@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
-use chrono::DateTime;
+use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ArgMatches;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -36,9 +36,9 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        command @ (GoalCommand::Block { .. } | GoalCommand::Answer { .. }) => {
-            block_command(command, store).await
-        }
+        command @ (GoalCommand::Ack { .. }
+        | GoalCommand::Block { .. }
+        | GoalCommand::Answer { .. }) => block_command(command, store).await,
         GoalCommand::Propose(options) => {
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
@@ -89,6 +89,15 @@ pub(super) async fn run(
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
     match command {
+        GoalCommand::Ack {
+            target,
+            request,
+            by,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            acknowledge((&space, &goal), (request.as_deref(), &by, quote.as_deref())).await
+        }
         GoalCommand::Block { target, on, needs } => {
             let (space, goal) = goal_named(store, &target).await?;
             block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
@@ -118,7 +127,8 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Block { .. }
+        GoalCommand::Ack { .. }
+        | GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
@@ -1650,6 +1660,14 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }
+    lines.extend(
+        body["waiting"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["seen"].as_str())
+            .map(str::to_owned),
+    );
     lines.extend(not_yet_line(body));
     lines.extend(pursuit_line(body));
     if !body["doing_now"].is_null() {
@@ -2137,6 +2155,22 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn acknowledge(
+    target: (&Space, &str),
+    (request, by, quote): (Option<&str>, &str, Option<&str>),
+) -> Result<Outcome> {
+    let by = DateTime::parse_from_rfc3339(by)
+        .map_err(|_| usage("Give an RFC 3339 answer time with its time zone."))?
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(SecondsFormat::Millis, true);
+    block_action(
+        target,
+        "ack",
+        json!({"request":request,"by":by,"quote":quote}),
+    )
+    .await
 }
 
 pub(super) async fn block_action(

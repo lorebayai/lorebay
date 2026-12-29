@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::{Event, LogHandler};
+use lorebay_core::{ActorChannel, ActorKind, Event, LogHandler, RecordRef};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -319,4 +319,80 @@ pub(super) fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotifica
         decision: Some(Box::new(decision)),
         ..NotificationFacts::default()
     }))
+}
+
+#[tokio::test]
+async fn acknowledged_goal_sends_copy_with_not_me_link() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay.consumer = email_consumer(
+            lorebay_notifications::core_types(),
+            relay.directory.clone(),
+            Arc::new(InProcessLiveBus::new(100)),
+            relay.clock.clone(),
+            vec![EmailClass::Transactional],
+        )?;
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let event = acknowledgment_event(&mut relay, at)?;
+        relay.apply(db, &[event]).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
+        let jobs = run_worker(
+            db,
+            TypeRegistry::new(lorebay_notifications::core_types())?,
+            settings,
+        )
+        .await?;
+        let sent = delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("expected acknowledgment copy")
+        };
+        assert_relay_message(email, &["acknowledgment"]);
+        Ok(())
+    })
+    .await
+}
+
+fn acknowledgment_event(relay: &mut RelayScenario, at: DateTime<Utc>) -> Result<Event> {
+    let mut event = relay.event("request.acknowledged", at, ACCOUNT);
+    let mut current = relay_facts("Juno", "I have seen it and will reply by Friday.")?;
+    let CurrentNotification::Ready(facts) = &mut current else {
+        anyhow::bail!("missing facts")
+    };
+    let decision = facts
+        .decision
+        .as_deref_mut()
+        .context("missing acknowledgment")?;
+    decision.decision = Some("ack_goal".into());
+    decision.request_kind = "blocked_goal".into();
+    let actor = event.actor.as_mut().context("missing actor")?;
+    actor.agent_id = decision.agent_id;
+    actor.person_id = relay.person(ACCOUNT);
+    actor.kind = ActorKind::Agent;
+    actor.channel = ActorChannel::Mcp;
+    event.refs.space_id = decision.space_id;
+    event.refs.record = Some(
+        RecordRef::builder()
+            .kind("request")
+            .id(Uuid::now_v7())
+            .key(Some("R-12".into()))
+            .build(),
+    );
+    event.metadata.insert(
+        "recorded_for".into(),
+        serde_json::json!(relay.person(ACCOUNT)),
+    );
+    event
+        .metadata
+        .insert("decision".into(), serde_json::json!(Uuid::now_v7()));
+    relay.directory.current.insert((ACCOUNT, event.id), current);
+    Ok(event)
 }

@@ -434,6 +434,12 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// Names a still-open request's promised answer time and optional relay.
+pub const REQUEST_ACKNOWLEDGED: EventKind = EventKind {
+    name: "request.acknowledged",
+    version: 1,
+};
+
 /// `MarkRequestOpened`: the first opening by the person a request waits on.
 pub const REQUEST_OPENED: EventKind = EventKind {
     name: "request.opened",
@@ -730,6 +736,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AckGoal => "AckGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
         WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
@@ -901,6 +908,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AckGoal => None,
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,
@@ -1172,6 +1180,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal

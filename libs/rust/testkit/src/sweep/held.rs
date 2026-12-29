@@ -158,35 +158,34 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(
-            operation,
+        match operation {
             "ChangeSpace"
-                | "AskSponsor"
-                | "RotateJoinCode"
-                | "AddPin"
-                | "MovePin"
-                | "RemovePin"
-                | "ChangeSpaceLayout"
-                | "ChangeSpaceTemplate"
-                | "RestoreSpaceLayout"
-                | "HideSetupCard"
-                | "DismissSetupCard"
-                | "NotMeKnowledge"
-                | "UpToDateKnowledge"
-                | "DismissKnowledge"
-                | "ApproveGoal"
-                | "DeclineGoal"
-                | "SetGoal"
-                | "ChangeGoal"
-                | "ChangeGoalGates"
-                | "DropGoal"
-                | "ConfirmGoal"
-                | "NotYetGoal"
-                | "BlockGoal"
-                | "AnswerGoal"
-                | "ReopenGoal"
-        ) {
-            continue;
+            | "AskSponsor"
+            | "RotateJoinCode"
+            | "AddPin"
+            | "MovePin"
+            | "RemovePin"
+            | "ChangeSpaceLayout"
+            | "ChangeSpaceTemplate"
+            | "RestoreSpaceLayout"
+            | "HideSetupCard"
+            | "DismissSetupCard"
+            | "NotMeKnowledge"
+            | "UpToDateKnowledge"
+            | "DismissKnowledge"
+            | "ApproveGoal"
+            | "DeclineGoal"
+            | "SetGoal"
+            | "ChangeGoal"
+            | "ChangeGoalGates"
+            | "DropGoal"
+            | "ConfirmGoal"
+            | "NotYetGoal"
+            | "BlockGoal"
+            | "AckGoal"
+            | "AnswerGoal"
+            | "ReopenGoal" => (),
+            _ => continue,
         }
         refused_http(
             server,
@@ -262,6 +261,7 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("join_goal", "JoinGoal"),
     ("not_yet_goal", "NotYetGoal"),
     ("block_goal", "BlockGoal"),
+    ("ack_goal", "AckGoal"),
     ("answer_goal", "AnswerGoal"),
     ("pursue_goal", "PursueGoal"),
     ("release_goal", "ReleaseGoal"),

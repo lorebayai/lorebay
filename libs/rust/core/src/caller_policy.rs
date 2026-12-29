@@ -332,6 +332,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ProposeGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
+            | WriteOperation::AckGoal
             | WriteOperation::AnswerGoal
             | WriteOperation::BlockGoal
             | WriteOperation::NotYetGoal

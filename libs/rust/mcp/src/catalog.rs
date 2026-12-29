@@ -24,6 +24,7 @@ mod knowledge;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
     AcceptTask,
+    AckGoal,
     AddCheckpoint,
     AddFinding,
     AddGoalUpdate,
@@ -128,6 +129,7 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::AckGoal => "ack_goal",
             Self::AnswerGoal => "answer_goal",
             Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
@@ -222,6 +224,7 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AckGoal
         | ToolName::AnswerGoal
         | ToolName::BlockGoal
         | ToolName::NotYetGoal

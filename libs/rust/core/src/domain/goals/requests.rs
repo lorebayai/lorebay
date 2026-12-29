@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{TimeStyle, Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ use crate::domain::request_not_me::apply_due_void;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
 use crate::repository::{GoalRepository, PersonRequestRepository};
-use crate::{Caller, PersonRequestError, StoredReason, Write, messages};
+use crate::{Caller, PersonRequestError, StoredReason, Write, WriteOperation, messages};
 
 pub(super) async fn find_waiting(
     write: &mut Write<'_>,
@@ -126,7 +126,12 @@ pub(super) async fn tell_pursuer(
         .await?
         .filter(|row| row.ended_at.is_none())
     {
-        let arrival = NewArrival::goal_answered(
+        let notice = if write.current_operation() == Some(WriteOperation::AckGoal) {
+            NewArrival::goal_acknowledged
+        } else {
+            NewArrival::goal_answered
+        };
+        let arrival = notice(
             (goal.space_id, pursuit.agent_id),
             (pursuit.id, request),
             require_stored_id(actor)?,
@@ -226,6 +231,18 @@ pub(super) async fn waiting(
             waits_on: super::words::person(&names, on)?,
             since: super::words::api_time(row.created_at),
             needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+            seen: row.acknowledged_for.map(|at| {
+                message!(
+                    messages,
+                    "goal-block-seen",
+                    by = MessageValue::Time {
+                        at: at.to_utc(),
+                        zone: None,
+                        style: TimeStyle::DateClock
+                    }
+                )
+                .english()
+            }),
         });
     }
     Ok(waits)

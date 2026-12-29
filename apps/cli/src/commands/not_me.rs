@@ -135,7 +135,11 @@ async fn offered(
     let RequestPlace::Space(space) = place else {
         return Err(decision.map_or_else(nothing, |_| Failure::not_found()));
     };
-    let not_me = &current["resolution"]["not_me"];
+    let not_me = if current["resolution"].is_null() {
+        &current["acknowledged"]["not_me"]
+    } else {
+        &current["resolution"]["not_me"]
+    };
     let available = matches!(not_me["state"].as_str(), Some("available" | "held"));
     if available && decision.is_none() && not_me["operation"] == "not_me_knowledge" {
         let entry = &not_me["entry"];
@@ -209,6 +213,9 @@ async fn by_id(space: Space, record: &Value) -> Result<Space> {
 }
 
 fn noun(request: &Value) -> &'static str {
+    if request["resolution"].is_null() && !request["acknowledged"].is_null() {
+        return "acknowledgment";
+    }
     match request["resolution"]["decision"].as_str() {
         Some("accept_task") => "acceptance",
         Some("answer_request" | "answer_goal") => "answer",

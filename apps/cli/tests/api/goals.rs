@@ -1288,3 +1288,63 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     assert_eq!(saved["terms"]["version"], 2);
     assert_eq!(saved["title"], "Small launch");
 }
+
+#[tokio::test]
+async fn goal_and_request_acknowledge_block_from_the_terminal() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let token = server.agent("Quill").await;
+    let id = find_agent_id(&server, "Quill").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "ack").await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let goal = get(&server, &path).await;
+    let owner = goal["owner"]["id"].as_str().unwrap();
+    assert_success(
+        &run_shell(
+            &server,
+            &env,
+            &[
+                "goal",
+                "block",
+                "G-1",
+                "--on",
+                owner,
+                "--needs",
+                "Vendor login",
+            ],
+        )
+        .await,
+    );
+    let blocked = get(&server, &path).await;
+    let key = blocked["waiting"][0]["request"]["key"].as_str().unwrap();
+    let by = "2099-12-30T12:00:00Z";
+    let output = server
+        .run(&[
+            "request", "ack", key, "--space", &space, "--by", by, "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(
+        body(&output)["waiting"][0]["seen"],
+        "Seen · by Dec 30, 12:00 PM UTC"
+    );
+    assert_success(
+        &server
+            .run(&[
+                "goal",
+                "ack",
+                "G-1",
+                "--space",
+                &space,
+                "--by",
+                "2099-12-31T12:00:00Z",
+            ])
+            .await,
+    );
+    assert_eq!(
+        get(&server, &path).await["waiting"][0]["seen"],
+        "Seen · by Dec 31, 12:00 PM UTC"
+    );
+}

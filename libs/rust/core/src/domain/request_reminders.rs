@@ -68,7 +68,7 @@ pub async fn add_request_reminders(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let candidates = repo.reminder_candidates(after, cutoff).await?;
+    let candidates = repo.reminder_candidates(after, (cutoff, now)).await?;
     let mut candidates = candidates.into_iter();
     let Some(candidate) = candidates.next() else {
         write.finish_without_record();
@@ -104,7 +104,7 @@ pub async fn add_request_reminders(
     let eligible = row.status == "pending"
         && row.reminded_at.is_none()
         && row.waits_on.is_some()
-        && row.opened_by != row.waits_on;
+        && (row.acknowledged_for.is_some() || row.opened_by != row.waits_on);
     let db_now = write.pick_now().await?;
     let pending = repo.pending_ids_at(&[id], db_now).await?;
     if !eligible
@@ -141,6 +141,9 @@ async fn is_reminder_due(
     row: &space_person_request::Model,
     (now_ms, now): (i64, DateTime<Utc>),
 ) -> anyhow::Result<bool> {
+    if let Some(by) = row.acknowledged_for {
+        return Ok(by.with_timezone(&Utc) <= now);
+    }
     let settings = write.request_settings();
     let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo

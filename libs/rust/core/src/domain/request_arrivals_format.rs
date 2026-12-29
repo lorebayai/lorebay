@@ -757,6 +757,7 @@ pub(super) fn format_goal_notice(
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
@@ -805,6 +806,12 @@ fn private_goal_notice_words(
                 .and_then(|id| lookups.pursuits.get(&id))
                 .is_some_and(|pursuit| pursuit.ended_at.is_some());
             reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
+        "goal_acknowledged" => {
+            let request = lookups.requests.get(&row.request_id?)?;
+            let by = request.acknowledged_for?.to_rfc3339();
+            let key = format!("R-{}", request.number?);
+            format!("{actor} has seen {key} and expects to answer by {by}.")
         }
         "goal_answered" => {
             let request = lookups.requests.get(&row.request_id?)?;
