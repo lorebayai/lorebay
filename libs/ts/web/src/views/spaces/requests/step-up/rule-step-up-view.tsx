@@ -23,6 +23,7 @@ import {
   ReasonForm,
 } from "../waiting-on-you/decision-reason";
 import { KnowledgeProposal } from "../waiting-on-you/review-evidence";
+import { sheetDetailLabels } from "../../knowledge/review/change-to-decide";
 import {
   initialCardState,
   type RuleStepUpCardState,
@@ -530,7 +531,7 @@ export function RuleStepUpView({
         );
       })}
       {!model.changes.some(({ kind }) => kind === "open") && (
-        <SheetDetails label={t("web.knowledge.seeDetails")}>
+        <SheetDetails label={sheetDetailLabels(t).seeDetails}>
           {openerDetails}
         </SheetDetails>
       )}

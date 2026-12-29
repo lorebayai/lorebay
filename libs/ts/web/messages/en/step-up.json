@@ -10,7 +10,6 @@
   "openerCli": "Opened from the command line",
   "openerTool": "Opened from {tool}",
   "passwordLabel": "Password",
-  "positionOf": "{position} of {total}",
   "recordedRefreshFailed": "Your decision was recorded, but this page couldn’t refresh. Reload to see the latest state.",
   "refreshUnavailable": "Couldn’t refresh this request. Reload to check the latest state.",
   "reload": "Reload",

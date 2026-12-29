@@ -69,7 +69,10 @@ accept, above its actions.
   path, the version the change was written for, similar entries or “None
   stated”, and the preview as approved. A difference too large to show gives
   its size, the most one read shows, the new text and, open under it, the
-  version in force.
+  version in force. On the Rule approval sheet, an eligible Rule change uses
+  the question title, who follows it, the full text in one quiet filled area
+  (stacked Now and New blocks when changed), the attributed reason, and closed
+  See details.
 - A Rule change the reader can't decide still shows its why and its text, and
   says who decides it, with no decision. Whoever wrote it can take it back.
   A Viewer reads any other change the same way.

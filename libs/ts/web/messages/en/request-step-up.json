@@ -1,5 +1,4 @@
 {
-  "titleOne": "{act, select, new {Add the {name} Rule} becomes {Make {name} a Rule} change {Change the {name} Rule} edit {Change {name}} stops {Stop {name} being a Rule} other {Remove the {name} Rule}}",
   "question": "{act, select, new {Add this Rule?} becomes {Make this a Rule?} change {Change this Rule?} edit {Change this Rule?} stops {Stop following this as a Rule?} other {Remove this Rule?}}",
   "follows": "{act, select, new {Every agent in <space></space> will follow it.} becomes {Every agent in <space></space> will follow it.} change {Every agent in <space></space> will follow the new text.} edit {Every agent in <space></space> will follow the new text.} stops {It stays in Knowledge. Agents don’t have to follow it.} other {Agents in <space></space> stop following it.}}",
   "dialog": {
