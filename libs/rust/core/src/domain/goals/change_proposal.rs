@@ -32,8 +32,9 @@ pub(super) async fn open(
     write: &mut Write<'_>,
     caller: &Caller,
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
-    (input, proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
+    (input, mut proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
 ) -> Result<(), GoalError> {
+    proposed.terms.edited = false;
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
     row.reverses_decision = reversal;

@@ -1193,29 +1193,19 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
             .unwrap();
         let mut noop = input.clone();
         noop.edit = serde_json::from_value(json!({"due":goal.terms.deadline,"outcome":"Ship a focused launch","constraints":"Keep existing clients","budget":{"amount":400,"unit":"USD","words":"400 USD"},"gates":{"edit":{"gate":"1","wording":"Before publishing"}}})).unwrap();
-        assert!(
-            edit_review(&f.state, &f.person, noop)
-                .await
-                .unwrap()
-                .edit_hash
-                .is_none()
-        );
-        assert!(
-            review
-                .difference
-                .iter()
-                .any(|line| line.contains("2099-12-30"))
-        );
-        assert_unapplied(&f.state, &f.person, &goal, &key).await;
         let mut no_edit = input.clone();
         no_edit.edit = Default::default();
-        assert!(
-            edit_review(&f.state, &f.person, no_edit)
-                .await
-                .unwrap()
-                .edit_hash
-                .is_none()
-        );
+        for unedited in [noop, no_edit] {
+            assert!(
+                edit_review(&f.state, &f.person, unedited)
+                    .await
+                    .unwrap()
+                    .edit_hash
+                    .is_none()
+            );
+        }
+        assert!(review.difference.iter().any(|line| line.contains("2099-12-30")));
+        assert_unapplied(&f.state, &f.person, &goal, &key).await;
         let denied = edit_review(&f.state, &f.agent, input.clone())
             .await
             .unwrap_err();
@@ -1234,6 +1224,13 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
         };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.terms.made.edited.is_some());
+        let next = propose(&f.state, &f.agent, change(saved.terms.version, json!({"title":"Follow-up launch"}))).await;
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&f.state, &f.person, &request(&next), 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert!(saved.terms.made.edited.is_none());
     })
     .await;
 }
