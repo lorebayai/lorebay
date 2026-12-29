@@ -4698,6 +4698,7 @@ async fn confirm_link(
             (tenant, sponsor),
             name,
             &connection.vendor_name,
+            write.state().settings().core.texts.name,
         )
         .await?;
         if let Some(detail) = refusal {
