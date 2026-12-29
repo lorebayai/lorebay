@@ -45,6 +45,7 @@ pub struct SuggestionAnchorInput {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct SuggestTaskInput {
+    /// At most 2,000 characters, or the server's lower suggestion limit.
     pub words: String,
     #[builder(default = Vec::new())]
     #[serde(default)]
@@ -151,17 +152,7 @@ pub async fn suggest_task(
         .begin_operation(caller, WriteOperation::SuggestTask, target.into())
         .await??;
     let task = check_task(write.access(), caller, target.check(TaskAction::Suggest)).await?;
-    let mut words = input.words;
-    crate::TextSanitizer::new().clean(&mut words, "suggestion");
-    // The suggestion contract and stored format cap words at 2,000 characters.
-    if words.trim().is_empty() || words.chars().count() > 2_000 {
-        return Err(TaskError::Validation {
-            field: "words",
-            code: "invalid",
-            detail: message!(messages, "core-suggestion-words-invalid"),
-        }
-        .into());
-    }
+    let words = suggestion_words(input.words, write.state().settings().core.texts.suggestion)?;
     let records = anchor_records(write.transaction(), &task).await?;
     let anchors = selected_anchors(&records, input.on)?;
     write.charge_suggestion(caller, task.space_id).await?;
@@ -192,6 +183,22 @@ pub async fn suggest_task(
     let mut sent = suggestions_for_task(write.state(), write.transaction(), caller, &task).await?;
     sent.pop()
         .ok_or_else(|| DbErr::Type("Missing sent suggestion".into()).into())
+}
+
+fn suggestion_words(mut words: String, limit: usize) -> Result<String, TaskError> {
+    crate::TextSanitizer::new().clean(&mut words, "suggestion");
+    if words.trim().is_empty() || words.chars().count() > limit {
+        return Err(TaskError::Validation {
+            field: "words",
+            code: "invalid",
+            detail: message!(
+                messages,
+                "core-suggestion-words-invalid",
+                limit = Value::Number(i64::try_from(limit).unwrap_or(i64::MAX))
+            ),
+        });
+    }
+    Ok(words)
 }
 
 async fn insert_suggestion(

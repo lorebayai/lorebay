@@ -325,3 +325,44 @@ async fn suggestion_link_refuses_other_tenant() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn suggest_task_obeys_configured_length_without_truncating_history() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Compare rollout limits").await;
+        send(
+            &released(f),
+            &f.person,
+            &task,
+            "Keep the existing long suggestion",
+        )
+        .await;
+        let small = f.state_with(Gates {
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            texts: Some(
+                lorebay_core::TextSettings::builder()
+                    .suggestion(12_usize)
+                    .build(),
+            ),
+            ..Gates::default()
+        });
+        let refused = small
+            .run_write(async |write| {
+                suggest_task(write, &f.person, target(&task), input("x".repeat(13))).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "validation.failed");
+        assert!(refused.message().english().contains("12"));
+        let retained = read_task_by_id(&small, &f.person, task.task_id.expose(), None)
+            .await
+            .unwrap();
+        assert_eq!(retained.suggestions.len(), 1);
+        assert_eq!(
+            retained.suggestions[0].words,
+            "Keep the existing long suggestion"
+        );
+    })
+    .await;
+}
