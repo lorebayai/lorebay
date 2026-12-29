@@ -400,8 +400,7 @@ export function projectCompletedReview(
             name: firstName(waiter.name),
           })
         : t("web.tasks.taskReview.waitingForReviewer");
-    const firstOpen = result?.open[0]?.text.trim();
-    const askText = firstOpen || result?.headline?.trim() || task.title;
+    const askText = result?.headline?.trim() || "";
     return {
       attempt,
       version,
@@ -443,7 +442,6 @@ export function projectCompletedReview(
         why: [
           waiterText,
           waitAge && t("web.tasks.taskReview.ageAgo", { age: waitAge }),
-          reviewWords,
         ]
           .filter(Boolean)
           .join(" · "),
