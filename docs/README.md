@@ -13,12 +13,15 @@ written.
   not written yet). <!-- TODO(#358) -->
 - [Files](files.md): searching a space's task files and links, what is indexed
   and who can search.
+- [Knowledge](knowledge.md): how keyword search matches, ranks and shows
+  snippets, and cursor version changes.
 - [People and sign-in administration](people.md): users file, usernames,
   server admins, sign-up policy, allowlist, setup links, bot check, roles and
   OIDC issuers.
 - Upgrades: not written yet. <!-- TODO(#358) -->
 - Backup and restore: not written yet. <!-- TODO(#358) -->
 - Monitoring and operations: not written yet. <!-- TODO(#358) -->
+- [Operator commands](operator.md): export one account and list operator acts.
 - Security hardening: not written yet. <!-- TODO(#358) -->
 - Rules: roles and permissions, task states, keys: not written yet. <!-- TODO(#358) -->
 - CLI reference: not written yet. <!-- TODO(#358) -->

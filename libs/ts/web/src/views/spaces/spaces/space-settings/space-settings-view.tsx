@@ -125,6 +125,8 @@ type SpaceSettingEditor =
       kind: "radio" | "cards" | "select";
       label: string;
       initial: string;
+      /** Display-only label/mark for an initial value filtered out of selectable choices. */
+      initialChoice?: Pick<Choice, "value" | "label" | "tool">;
       choices: readonly Choice[];
       hint?: ReactNode;
     };
@@ -585,7 +587,9 @@ function Editor({
       </Field>
     );
   } else if (field.kind === "select") {
-    const chosen = field.choices.find((choice) => choice.value === value);
+    const chosen =
+      field.choices.find((choice) => choice.value === value) ??
+      (field.initialChoice?.value === value ? field.initialChoice : undefined);
     input = (
       <Field invalid={!!error}>
         <VisuallyHidden>

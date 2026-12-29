@@ -416,7 +416,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
+    .filter(|(_, field)| show_request_field(body, field))
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
@@ -429,7 +429,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
     values.extend(assignment_fields(body));
-    values.extend(answer_fields(body));
+    values.extend(answer_fields(body).chain(taken_back_fields(body)));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
@@ -450,6 +450,18 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     Outcome::new(response, Fields::builder().values(values).build())
 }
 
+fn show_request_field(body: &Value, field: &str) -> bool {
+    match field {
+        "decisions" => body["proposals"][0].is_null(),
+        "waits_on" => {
+            !(body["status"] == "stale"
+                && body["target"]["kind"] == "goal"
+                && body["waits_on"].is_null())
+        }
+        _ => true,
+    }
+}
+
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
     let resolution = &request["resolution"];
     let answered = matches!(
@@ -465,6 +477,17 @@ fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
     .filter_map(move |(label, value)| {
         let text = value.as_str().filter(|_| answered)?;
         Some(Field::Multiline(label, multiline_indent(text)))
+    })
+}
+
+fn taken_back_fields(request: &Value) -> impl Iterator<Item = Field> {
+    let decisions = request["taken_back_decisions"].as_array();
+    decisions.into_iter().flatten().map(|decision| {
+        let outcome = display_value(&decision["outcome"]);
+        let by = &decision["voided_by"];
+        let name = person_name(&by["name"], by["former"] == true);
+        let line = one_line(format!("{outcome} · taken back by {name} (Not me)"));
+        Field::SingleLine("Taken back", line)
     })
 }
 
@@ -828,19 +851,11 @@ fn waiting_field(request: &Value, field: &str) -> String {
 
 fn person_request_field(request: &Value, field: &str) -> String {
     if field == "status"
-        && request["status"] == "withdrawn"
-        && request["cause"] == "task_ended"
-        && let Some(key) = request["task"]["key"].as_str()
+        && let Some(status) = special_status(request)
     {
-        return format!("withdrawn: {key} ended");
+        return status;
     }
     match field {
-        "status"
-            if request["status"] == "stale"
-                && (request.get("action").is_some() || request["kind"] == "proposal") =>
-        {
-            "Entry was removed".into()
-        }
         "outdated" if request["outdated"] == true => format!(
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
@@ -867,39 +882,52 @@ fn person_request_field(request: &Value, field: &str) -> String {
             display_value(&request["target"]["key"]),
             display_value(&request["target"]["path"])
         ),
-        "proposals" => request["proposals"]
-            .as_array()
-            .map(|proposals| {
-                proposals
-                    .iter()
-                    .map(proposal_summary)
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .unwrap_or_default(),
+        "proposals" => listed_proposals(request)
+            .map(proposal_summary)
+            .collect::<Vec<_>>()
+            .join(" · "),
         "rationale" => proposal_rationale(request),
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
 }
 
+fn special_status(request: &Value) -> Option<String> {
+    if request["status"] == "withdrawn"
+        && request["cause"] == "task_ended"
+        && let Some(key) = request["task"]["key"].as_str()
+    {
+        return Some(format!("withdrawn: {key} ended"));
+    }
+    if request["status"] == "stale" {
+        if request["target"]["kind"] == "goal" {
+            return Some(
+                match request["reason"].as_str().filter(|text| !text.is_empty()) {
+                    Some(reason) => format!("stale: {reason}"),
+                    None => "stale".into(),
+                },
+            );
+        }
+        if request.get("action").is_some() || request["kind"] == "proposal" {
+            return Some("Entry was removed".into());
+        }
+    }
+    None
+}
+
 fn ask_text(request: &Value) -> String {
     let words = &request["words"];
-    if let Some(proposals) = request["proposals"]
-        .as_array()
-        .filter(|items| !items.is_empty())
-    {
-        return proposals
-            .iter()
-            .map(|proposal| {
-                format!(
-                    "{} {}",
-                    display_value(&proposal["action"]),
-                    display_value(&proposal["proposed_title"])
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+    let proposals = listed_proposals(request)
+        .map(|proposal| {
+            format!(
+                "{} {}",
+                display_value(&proposal["action"]),
+                display_value(&proposal["proposed_title"])
+            )
+        })
+        .collect::<Vec<_>>();
+    if !proposals.is_empty() {
+        return proposals.join(", ");
     }
     [
         &words["question"],
@@ -911,6 +939,14 @@ fn ask_text(request: &Value) -> String {
     .find_map(Value::as_str)
     .unwrap_or_default()
     .to_owned()
+}
+
+// A closed request has no change left, so its row keeps them all to say what it asked.
+fn listed_proposals(request: &Value) -> impl Iterator<Item = &Value> {
+    let proposals = request["proposals"].as_array().into_iter().flatten();
+    let left = |proposal: &&Value| proposal["status"] == "pending";
+    let any_left = proposals.clone().any(|proposal| left(&proposal));
+    proposals.filter(move |proposal| !any_left || left(proposal))
 }
 
 fn decision_line(record: &Value, unapprovable: bool) -> String {

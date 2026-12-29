@@ -400,7 +400,7 @@ async fn tool(public: SocketAddr, agent: &str, name: &str, arguments: Value) -> 
     Ok(result["structuredContent"].clone())
 }
 
-async fn give_address(auth: &AuthState, username: &str) -> Result<Uuid> {
+pub(super) async fn give_address(auth: &AuthState, username: &str) -> Result<Uuid> {
     let query = qeq("account", "id", "name", username);
     let row = auth.database.connection().query_one(&query).await?;
     let account: Uuid = col(&row.context("no account")?, 0)?;
@@ -811,11 +811,16 @@ async fn query_uuid<V: Into<SimpleExpr>>(
     col(&row, 0)
 }
 
-fn col<T: TryGetable>(r: &QueryResult, i: usize) -> Result<T> {
+pub(super) fn col<T: TryGetable>(r: &QueryResult, i: usize) -> Result<T> {
     Ok(r.try_get_by_index(i)?)
 }
 
-fn qeq<V: Into<SimpleExpr>>(table: &str, cols: &str, key: &str, val: V) -> SelectStatement {
+pub(super) fn qeq<V: Into<SimpleExpr>>(
+    table: &str,
+    cols: &str,
+    key: &str,
+    val: V,
+) -> SelectStatement {
     Query::select()
         .columns(cols.split(',').map(Alias::new))
         .from(Alias::new(table))
@@ -843,7 +848,7 @@ pub(super) async fn serve_auth(
     Ok((h, internal, recv.recv()?))
 }
 
-async fn wait_for<T, F, Fut>(mut f: F) -> Result<T>
+pub(super) async fn wait_for<T, F, Fut>(mut f: F) -> Result<T>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Option<T>>>,

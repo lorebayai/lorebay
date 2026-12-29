@@ -175,16 +175,18 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
 
   await test.step("on a computer, cancelling keeps the role, pursuit and owner", async () => {
     await members.open(org.slug, space.slug);
-    await members.openMember(targetMember.username, targetMember.name);
+    await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
     await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal loses its agent",
-      `${goal.key} ${goal.title} · Pass to ${ownerMember.name}`,
+      "1 goal it worked on",
+      "Free for others",
+      `${goal.key} ${goal.title}`,
+      ownerMember.name,
     ]);
     await owner.page
       .getByRole("alertdialog")
       .getByRole("button", {
-        name: `Keep ${targetMember.name.split(" ")[0] ?? targetMember.name}’s role`,
+        name: "Cancel",
         exact: true,
       })
       .click();
@@ -198,12 +200,19 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
   await test.step("on a phone, confirming applies the server preview", async () => {
     await new Shell(owner.page, web).usePhone();
     await members.open(org.slug, space.slug);
-    await members.openMember(targetMember.username, targetMember.name);
+    await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
-    await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal loses its agent",
-      `${goal.key} ${goal.title} · Pass to ${ownerMember.name}`,
-    ]);
+    await members.expectViewerDialog(
+      targetMember.name,
+      "Planner",
+      [
+        "1 goal it worked on",
+        "Free for others",
+        `${goal.key} ${goal.title}`,
+        ownerMember.name,
+      ],
+      true,
+    );
     await members.confirmViewer(targetMember.name);
     expect(await roleOf(targetMember.username)).toBe("viewer");
     const changed = await showGoal();

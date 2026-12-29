@@ -1,0 +1,401 @@
+use std::fmt::{self, Debug, Formatter};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
+use futures_util::future::BoxFuture;
+use lorebay_auth::{
+    AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress, ExportedAgentSignIn,
+    ExportedAppearance, ExportedCliSignIn, ExportedDevice, ExportedLinkedSignIn, ExportedOrg,
+    ExportedSession, FinishExportInput, RecordExportInput, finish_export, list_operator_acts,
+    read_account_export_in, record_export, resolve_account_target,
+};
+use lorebay_config::Group;
+use lorebay_core::LibraryState;
+use lorebay_database::{Database, begin_read};
+use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue, message};
+use lorebay_notifications::{
+    Action, Channel, Delivery, EmailClass, EmailSettings, ExportEmailSettings, HostFooter,
+    HostMail, Link, Notifier, RenderedText, read_export_settings_in, render_host_mail,
+};
+use lorebay_types::{Clock, HashKey};
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use typed_builder::TypedBuilder;
+use url::Url;
+use uuid::Uuid;
+
+use crate::messages;
+
+/// Callback returning a Host's own export records for one account.
+/// Runs inside the export's read snapshot: do database-only work, and never include secrets,
+/// hashes, codes or content.
+pub type AccountExportRecordsHook = Arc<
+    dyn for<'a> Fn(&'a DatabaseTransaction, Uuid) -> BoxFuture<'a, Result<Map<String, Value>>>
+        + Send
+        + Sync,
+>;
+
+/// Optional Host hooks for operator commands.
+#[derive(Clone, Default)]
+pub struct OperatorHooks {
+    account_records: Option<AccountExportRecordsHook>,
+}
+
+impl OperatorHooks {
+    /// Supplies the Host's own allowlisted records for `account export`.
+    /// Runs inside the read snapshot: do database-only work, and never return secrets, hashes,
+    /// codes or content.
+    pub fn account_records(mut self, hook: AccountExportRecordsHook) -> Self {
+        self.account_records = Some(hook);
+        self
+    }
+
+    async fn read_account_records(
+        &self,
+        tx: &DatabaseTransaction,
+        account_id: Uuid,
+    ) -> Result<Map<String, Value>> {
+        match &self.account_records {
+            Some(hook) => hook(tx, account_id).await,
+            None => Ok(Map::new()),
+        }
+    }
+}
+
+impl Debug for OperatorHooks {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OperatorHooks")
+            .field("has_account_records", &self.account_records.is_some())
+            .finish()
+    }
+}
+
+pub(crate) struct ExportCommand {
+    pub account: String,
+    pub to: PathBuf,
+    pub by: String,
+    pub reason: String,
+    pub proofs: Vec<String>,
+}
+
+pub(crate) struct ExportDeps<'a> {
+    pub database: &'a Database,
+    pub library: &'a LibraryState,
+    pub hash_key: &'a HashKey,
+    pub clock: &'a dyn Clock,
+    pub notifier: &'a dyn Notifier,
+    pub emails: &'a EmailSettings,
+    pub limits: OperatorLimits,
+    pub web_base: &'a Url,
+    pub catalogs: &'a Catalogs,
+    pub hooks: &'a OperatorHooks,
+}
+
+/// The server config's `operator` section, as written.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct OperatorConfig {
+    /// Maximum characters in `--by` and each `--proof`, `1` to `1024`; `1024` by default.
+    pub text_limit: Option<usize>,
+    /// Maximum characters in `--reason`, `1` to `2048`; `2048` by default.
+    pub reason_limit: Option<usize>,
+}
+
+/// Validated operator command text limits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OperatorLimits {
+    pub text_limit: usize,
+    pub reason_limit: usize,
+}
+
+impl OperatorConfig {
+    pub(crate) fn check(&self, group: &mut Group<'_>) -> OperatorLimits {
+        let text_limit = check_limit(self.text_limit, MAX_TEXT, "text_limit", group);
+        let reason_limit = check_limit(self.reason_limit, MAX_REASON, "reason_limit", group);
+        OperatorLimits {
+            text_limit,
+            reason_limit,
+        }
+    }
+}
+
+fn check_limit(value: Option<usize>, max: usize, key: &str, group: &mut Group<'_>) -> usize {
+    match value {
+        None => max,
+        Some(limit) if (1..=max).contains(&limit) => limit,
+        Some(_) => {
+            group.refuse(key, format!("1 to {max}"));
+            max
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ExportDocument {
+    account: ExportedAccount,
+    addresses: Vec<ExportedAddress>,
+    linked_sign_ins: Vec<ExportedLinkedSignIn>,
+    sessions: Vec<ExportedSession>,
+    devices: Vec<ExportedDevice>,
+    cli_sign_ins: Vec<ExportedCliSignIn>,
+    agent_sign_ins: Vec<ExportedAgentSignIn>,
+    settings: ExportSettings,
+    orgs: Vec<ExportedOrg>,
+    host: Map<String, Value>,
+}
+
+#[derive(Serialize)]
+struct ExportSettings {
+    time_zone: String,
+    language: Option<String>,
+    appearance: Option<ExportedAppearance>,
+    notifications: ExportEmailSettings,
+}
+
+const MAX_TEXT: usize = 1024;
+const MAX_REASON: usize = 2048;
+
+pub(crate) async fn list_acts(
+    database: &Database,
+    limits: OperatorLimits,
+    by: &str,
+    reason: &str,
+) -> Result<String> {
+    validate_text("--by", by, limits.text_limit)?;
+    validate_text("--reason", reason, limits.reason_limit)?;
+    let acts = list_operator_acts(database).await?;
+    if acts.is_empty() {
+        return Ok("No operator acts recorded.".to_owned());
+    }
+    let lines: Vec<_> = acts
+        .into_iter()
+        .map(|act| {
+            format!(
+                "{} {} {} account={} by={} reason={} proofs=[{}, {}] created={} updated={}",
+                act.id,
+                act.state,
+                act.command,
+                act.account_id,
+                act.by_name,
+                act.reason,
+                act.proof_one,
+                act.proof_two,
+                act.created_at.to_rfc3339(),
+                act.updated_at.to_rfc3339(),
+            )
+        })
+        .collect();
+    Ok(lines.join("\n"))
+}
+
+pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> Result<String> {
+    let by = validate_text("--by", &cmd.by, deps.limits.text_limit)?;
+    let reason = validate_text("--reason", &cmd.reason, deps.limits.reason_limit)?;
+    let (proof_one, proof_two) = validate_proofs(&cmd.proofs, deps.limits.text_limit)?;
+    let (account_id, expected_email_key) =
+        resolve_account_target(deps.database, deps.hash_key, &cmd.account).await?;
+    let mut file = create_owner_only_file(&cmd.to)?;
+    let run = run_export_steps(
+        &deps,
+        account_id,
+        expected_email_key,
+        (by, &reason, proof_one, proof_two),
+        &mut file,
+    )
+    .await;
+    let (act_id, address, language) = match run {
+        Ok(done) => done,
+        Err(error) => {
+            drop(file);
+            if let Err(cleanup) = fs::remove_file(&cmd.to) {
+                return Err(error.context(format!(
+                    "could not remove incomplete export file {}: {cleanup}",
+                    cmd.to.display()
+                )));
+            }
+            return Err(error);
+        }
+    };
+    let path = cmd.to.display();
+    let mail_note = send_export_mail(&deps, &address, &language, &reason).await;
+    Ok(match mail_note {
+        Some(note) => format!("act={act_id} account={account_id} path={path} {note}"),
+        None => format!("act={act_id} account={account_id} path={path}"),
+    })
+}
+
+async fn run_export_steps(
+    deps: &ExportDeps<'_>,
+    account_id: Uuid,
+    expected_email_key: Option<String>,
+    (by, reason, proof_one, proof_two): (String, &str, String, String),
+    file: &mut File,
+) -> Result<(Uuid, String, AccountLanguage)> {
+    let (act_id, binding) = record_export(
+        deps.database,
+        deps.library,
+        RecordExportInput::builder()
+            .account_id(account_id)
+            .expected_email_key(expected_email_key)
+            .proof_one(proof_one)
+            .proof_two(proof_two)
+            .by_name(by)
+            .reason(reason.to_owned())
+            .now(deps.clock.now())
+            .build(),
+    )
+    .await?;
+    let (core, notifications, host) = read_snapshot(deps, &binding).await?;
+    let language = core.language;
+    let live_tenants = core.live_tenants.clone();
+    let document = build_document(core, notifications, host);
+    let bytes = serde_json::to_vec_pretty(&document)?;
+    file.write_all(&bytes)
+        .context("could not write export file")?;
+    file.sync_all().context("could not sync export file")?;
+    finish_export(
+        deps.database,
+        deps.library,
+        FinishExportInput::builder()
+            .act_id(act_id)
+            .binding(binding.clone())
+            .live_tenants(live_tenants)
+            .now(deps.clock.now())
+            .build(),
+    )
+    .await?;
+    Ok((act_id, binding.email, language))
+}
+
+async fn read_snapshot(
+    deps: &ExportDeps<'_>,
+    binding: &AccountExportBinding,
+) -> Result<(AccountExportCore, ExportEmailSettings, Map<String, Value>)> {
+    let tx = begin_read(deps.database.connection()).await?;
+    let core = read_account_export_in(&tx, binding, deps.clock.now()).await?;
+    let notifications =
+        read_export_settings_in(&tx, binding.account_id, deps.emails.digest_hour).await?;
+    let host = deps
+        .hooks
+        .read_account_records(&tx, binding.account_id)
+        .await?;
+    tx.commit().await?;
+    Ok((core, notifications, host))
+}
+
+fn build_document(
+    core: AccountExportCore,
+    notifications: ExportEmailSettings,
+    host: Map<String, Value>,
+) -> ExportDocument {
+    let language = core
+        .language
+        .language
+        .or(core.language.language_detected)
+        .map(|locale| locale.as_str().to_owned());
+    ExportDocument {
+        account: core.account,
+        addresses: core.addresses,
+        linked_sign_ins: core.linked_sign_ins,
+        sessions: core.sessions,
+        devices: core.devices,
+        cli_sign_ins: core.cli_sign_ins,
+        agent_sign_ins: core.agent_sign_ins,
+        settings: ExportSettings {
+            time_zone: core.time_zone,
+            language,
+            appearance: core.appearance,
+            notifications,
+        },
+        orgs: core.orgs,
+        host,
+    }
+}
+
+async fn send_export_mail(
+    deps: &ExportDeps<'_>,
+    address: &str,
+    language: &AccountLanguage,
+    reason: &str,
+) -> Option<String> {
+    let capabilities = deps.notifier.capabilities();
+    if !capabilities.channels.contains(&Channel::Email) {
+        return None;
+    }
+    if !capabilities.offers_email(EmailClass::Security) {
+        return Some(format!("unmailed={address}"));
+    }
+    let text = RenderedText::builder()
+        .subject(message!(messages, "server-account-export-subject"))
+        .lines(vec![message!(
+            messages,
+            "server-account-export-body",
+            reason = MessageValue::Text(reason.to_owned()),
+        )])
+        .action(Some(
+            Action::builder()
+                .link(Some(
+                    Link::builder()
+                        .label(message!(messages, "server-account-export-action"))
+                        .url(deps.web_base.clone())
+                        .build(),
+                ))
+                .build(),
+        ))
+        .build();
+    let mail = HostMail::builder()
+        .class(EmailClass::Security)
+        .to(address.to_owned())
+        .text(text)
+        .footer(HostFooter::Security)
+        .build();
+    let Ok(rendered) = render_host_mail(
+        &mail,
+        deps.notifier,
+        deps.web_base,
+        &deps.catalogs.pick(language),
+    ) else {
+        return Some(format!("unmailed={address}"));
+    };
+    match deps.notifier.deliver(&rendered).await {
+        Delivery::Sent { .. } => None,
+        Delivery::Failed { .. } | Delivery::Retry { .. } => Some(format!("unmailed={address}")),
+    }
+}
+
+fn validate_text(flag: &str, value: &str, max_chars: usize) -> Result<String> {
+    let trimmed = value.trim();
+    ensure!(!trimmed.is_empty(), "{flag} must not be empty");
+    ensure!(
+        trimmed.chars().count() <= max_chars,
+        "{flag} must be at most {max_chars} characters"
+    );
+    Ok(trimmed.to_owned())
+}
+
+fn validate_proofs(proofs: &[String], max_chars: usize) -> Result<(String, String)> {
+    ensure!(proofs.len() == 2, "--proof must be given exactly twice");
+    let one = validate_text("--proof", &proofs[0], max_chars)?;
+    let two = validate_text("--proof", &proofs[1], max_chars)?;
+    ensure!(one != two, "the two --proof values must differ");
+    Ok((one, two))
+}
+
+fn create_owner_only_file(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .with_context(|| format!("could not create export file {}", path.display()))
+}
