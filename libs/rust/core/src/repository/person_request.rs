@@ -1145,7 +1145,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn typical_wait_ms(
         &self,
         row: &Model,
-        since: DateTime<Utc>,
+        (since, through): (DateTime<Utc>, Option<DateTime<Utc>>),
         min_samples: i64,
     ) -> Result<Option<f64>, DbErr> {
         let wait = Alias::new("wait");
@@ -1154,7 +1154,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let waits = resolved_waits(
             self.connection.get_database_backend(),
             row,
-            since,
+            (since, through),
             wait.clone(),
         );
         let ranked = Query::select()
@@ -1276,7 +1276,7 @@ fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
 fn resolved_waits(
     backend: DbBackend,
     row: &Model,
-    since: DateTime<Utc>,
+    (since, through): (DateTime<Utc>, Option<DateTime<Utc>>),
     wait_alias: Alias,
 ) -> SelectStatement {
     let raw_wait = if backend == DbBackend::Postgres {
@@ -1303,6 +1303,9 @@ fn resolved_waits(
         .and_where(Expr::col(Column::Status).eq("resolved"))
         .and_where(Expr::col(Column::DecidedAt).is_not_null())
         .and_where(Expr::col(Column::DecidedAt).gte(since));
+    if let Some(through) = through {
+        query.and_where(Expr::col(Column::DecidedAt).lte(through));
+    }
     if let Some(space_id) = row.space_id {
         query.and_where(Expr::col(Column::SpaceId).eq(space_id));
     } else {

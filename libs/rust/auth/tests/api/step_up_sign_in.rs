@@ -347,14 +347,17 @@ async fn seed_account_links(
 ) -> Result<()> {
     use chrono::TimeDelta;
     let expires = now + TimeDelta::hours(1);
-    db.database
-        .write(async |tx| -> Result<(), sea_orm::DbErr> {
-            for index in 0..count {
-                insert_one_account_link(tx, now, expires, index).await?;
-            }
-            Ok(())
-        })
-        .await?;
+    let indices: Vec<usize> = (0..count).collect();
+    for chunk in indices.chunks(100) {
+        db.database
+            .write(async |tx| -> Result<(), sea_orm::DbErr> {
+                for &index in chunk {
+                    insert_one_account_link(tx, now, expires, index).await?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
     Ok(())
 }
 

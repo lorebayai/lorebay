@@ -194,20 +194,19 @@ async fn drain_and_finish(
     release_credentials(database, hold_id, clock.now(), auth.accounts_batch).await?;
     close_waiting_deliveries(database, hold_id, clock.now(), emails.emails_batch).await?;
     mark_due_request_reminders(database, hold_id, &core.requests, clock.now()).await?;
-    let final_now = clock.now();
-    let final_keep = keep_until.max(DateTimeUtc::from(final_now + keep.0).fixed_offset());
+    let pre_keep = keep_until.max(DateTimeUtc::from(clock.now() + keep.0).fixed_offset());
     if let Some(marks) = marks {
-        marks.publish_keep_until(final_keep.into()).await?;
+        marks.publish_keep_until(pre_keep.into()).await?;
     }
-    delay_queued_bytes(database, hold_id, final_keep, storage.purge_step).await?;
+    delay_queued_bytes(database, hold_id, pre_keep, storage.purge_step).await?;
     let (next_seq, committed_keep) = finish_release(
         database,
         hold_id,
-        (final_now, keep.0),
+        (clock.as_ref(), keep.0),
         (observed_seq, store_keep),
     )
     .await?;
-    let extra_keep = (committed_keep > final_keep).then_some(committed_keep);
+    let extra_keep = (committed_keep > pre_keep).then_some(committed_keep);
     publish_release(marks, extra_keep, next_seq).await
 }
 

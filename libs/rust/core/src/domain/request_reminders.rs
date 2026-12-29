@@ -213,7 +213,7 @@ async fn mark_next_due_reminder(
     let pending = repo.pending_ids_at(&[id], now).await?;
     let due = eligible
         && !pending.is_empty()
-        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now)).await?;
+        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now, None)).await?;
     if due {
         let mut active = candidate.into_active_model();
         active.reminded_at = Set(Some(now.fixed_offset()));
@@ -233,7 +233,7 @@ async fn is_reminder_due(
         repo,
         row,
         write.request_settings(),
-        (now_ms, now),
+        (now_ms, now, None),
     )
     .await
 }
@@ -256,7 +256,7 @@ async fn due_at_release(
         repo,
         row,
         write.request_settings(),
-        (released_ms, released_utc),
+        (released_ms, released_utc, Some(released_utc)),
     )
     .await
 }
@@ -266,11 +266,15 @@ async fn reminder_due_for(
     repo: &PersonRequestRepository<'_, DatabaseTransaction>,
     row: &space_person_request::Model,
     settings: &RequestSettings,
-    (now_ms, now): (i64, DateTime<Utc>),
+    (now_ms, now, through): (i64, DateTime<Utc>, Option<DateTime<Utc>>),
 ) -> Result<bool, DbErr> {
     let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo
-        .typical_wait_ms(row, since, i64::from(settings.typical_wait_samples))
+        .typical_wait_ms(
+            row,
+            (since, through),
+            i64::from(settings.typical_wait_samples),
+        )
         .await?
         .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
     let floor_ms = settings.remind_after.as_millis() as f64;

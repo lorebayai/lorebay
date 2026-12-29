@@ -420,6 +420,7 @@ async fn restore_keep_window_protects_files_and_second_release_never_shortens() 
     let root = Root::new("scan").unwrap();
     let marks = RestoreMarks::new(store.clone(), root.clone(), Duration::from_secs(5));
     let owners = seed_owner_objects(&store, &root).await;
+    fixture.clock.advance(Duration::from_micros(456));
     let now = fixture.clock.now();
     let queued = Location::ext("ext/restore/queued").unwrap();
     bytes(
@@ -431,6 +432,8 @@ async fn restore_keep_window_protects_files_and_second_release_never_shortens() 
     .await;
 
     let (_, keep) = hold_and_release(&fixture, &marks, Duration::from_secs(35 * 86_400)).await;
+    let saved = marks.latest_keep_until().await.unwrap().unwrap();
+    assert!(saved >= SystemTime::from(keep));
     assert_eq!(queued_due_at(&fixture.db.database, &queued).await, keep);
     assert_requeue_keeps_deadline(&fixture, &queued, now, keep).await;
 
@@ -466,18 +469,16 @@ async fn assert_requeue_keeps_deadline(
     use lorebay_storage::{queue_erased_bytes, record_bytes_many, take_bytes};
     use std::slice::from_ref;
     let now_tz = DateTime::<Utc>::from(now).fixed_offset();
-    queue_erased_bytes(
-        &fixture.db.database,
-        from_ref(queued),
-        PurgeClass::Hour,
-        now_tz,
-    )
-    .await
-    .unwrap();
+    let tx = write_tx(&fixture.db.database).await;
+    queue_erased_bytes(&tx, from_ref(queued), PurgeClass::Hour, now_tz)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(queued_due_at(&fixture.db.database, queued).await, keep);
-    assert!(take_bytes(&fixture.db.database, queued).await.unwrap());
+    let tx = write_tx(&fixture.db.database).await;
+    assert!(take_bytes(&tx, queued).await.unwrap());
     record_bytes_many(
-        &fixture.db.database,
+        &tx,
         from_ref(queued),
         PurgeClass::Hour,
         now + Duration::from_secs(60),
@@ -485,6 +486,7 @@ async fn assert_requeue_keeps_deadline(
     )
     .await
     .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(queued_due_at(&fixture.db.database, queued).await, keep);
 }
 
@@ -529,11 +531,12 @@ async fn hold_and_release(
     let (next_seq, committed) = finish_release(
         &fixture.db.runtime,
         hold,
-        (now, keep_for),
+        (fixture.clock.as_ref(), keep_for),
         (observed_seq, store_keep),
     )
     .await
     .unwrap();
+    marks.publish_keep_until(committed.into()).await.unwrap();
     marks.publish_mark(next_seq).await.unwrap();
     (hold, committed)
 }

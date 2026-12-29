@@ -301,7 +301,7 @@ async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> 
     use sea_orm::ConnectionTrait;
     with_database(async |db| {
         let released: DateTime<Utc> = "2026-12-04T09:00:00Z".parse()?;
-        let slot: DateTime<Utc> = "2026-12-04T07:00:00Z".parse()?;
+        let slot: DateTime<Utc> = "2026-12-04T08:00:00Z".parse()?;
         let clock = Arc::new(TestClock::new(slot));
         let account = Uuid::from_u128(11);
         let directory = seed_pre_release_state(db, &clock, account, slot).await?;
@@ -370,9 +370,9 @@ async fn seed_pre_release_state(
         .write(async |tx| {
             tx.execute(&interrupted_intents(
                 account,
-                slot,
-                floor,
-                ":daily:calendar:2026-12-04",
+                slot - TimeDelta::days(1),
+                floor - TimeDelta::days(1),
+                ":daily:calendar:2026-12-03",
             ))
             .await?;
             tx.execute(

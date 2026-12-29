@@ -40,10 +40,10 @@ const KEEP_PREFIX: &str = "keep-";
 pub enum ReleaseError {
     #[error("database error: {0}")]
     Database(#[from] DbErr),
-    #[error("hold ID does not match the current restore hold")]
-    HoldMismatch,
     #[error("store marks advanced; rerun restore release with hold {0}")]
     HoldChanged(Uuid),
+    #[error("hold ID does not match the current restore hold")]
+    HoldMismatch,
 }
 
 /// Outcome of starting a restore release against the observed store marks.
@@ -126,19 +126,19 @@ impl RestoreMarks {
             .await
     }
 
-    /// Writes a retention deadline object and deletes strictly older ones.
+    /// Writes a retention deadline object rounded up to milliseconds and deletes strictly older ones.
     pub async fn publish_keep_until(&self, until: SystemTime) -> Result<()> {
         let prefix = self.root.marks_prefix();
-        let millis = until
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+        let millis = ceil_millis(until);
+        let encoded = SystemTime::UNIX_EPOCH + Duration::from_millis(millis);
         let location = format!("{prefix}{KEEP_PREFIX}{millis:020}");
         create_if_absent(self.store.as_ref(), self.call_time, &location).await?;
         let mut pages = self.pages(&prefix);
         while let Some(objects) = pages.try_next().await? {
             for object in objects {
-                if keep_time(&prefix, &object.location).is_some_and(|old| old < until) {
+                if object.location != location
+                    && keep_time(&prefix, &object.location).is_some_and(|old| old < encoded)
+                {
                     let delete = self.store.delete(&object.location);
                     timeout(self.call_time, delete).await??;
                 }
@@ -353,15 +353,13 @@ pub async fn begin_release(
     outcome.map_err(ReleaseError::HoldChanged)
 }
 
-/// Durably marks `hold_id` released and advances `seq` past all observed marks.
+/// Durably marks `hold_id` released using the lock-time clock and advances `seq` past observed marks.
 pub async fn finish_release(
     database: &Database,
     hold_id: Uuid,
-    (now, keep_after): (SystemTime, Duration),
+    (clock, keep_after): (&dyn Clock, Duration),
     (observed_seq, store_keep): (i64, Option<DateTimeWithTimeZone>),
 ) -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
-    let now_at = to_tz(now);
-    let candidate = to_tz(now + keep_after);
     let durable = database
         .durable()
         .await
@@ -374,6 +372,9 @@ pub async fn finish_release(
                     if row.hold_id != Some(hold_id) {
                         return Err(ReleaseError::HoldMismatch);
                     }
+                    let now = clock.now();
+                    let now_at = to_tz(now);
+                    let candidate = to_tz(now + keep_after);
                     let keep_until =
                         max_time(max_time(row.keep_until, store_keep), Some(candidate))
                             .unwrap_or(candidate);
@@ -530,13 +531,26 @@ fn keep_time(prefix: &str, location: &str) -> Option<SystemTime> {
     None
 }
 
+fn ceil_millis(time: SystemTime) -> u64 {
+    let elapsed = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let nanos = elapsed.subsec_nanos();
+    let extra = u64::from(nanos % 1_000_000 != 0);
+    elapsed
+        .as_secs()
+        .saturating_mul(1_000)
+        .saturating_add(u64::from(nanos / 1_000_000))
+        .saturating_add(extra)
+}
+
 async fn create_if_absent(
     store: &dyn BlobStore,
     call_time: Duration,
     location: &str,
 ) -> Result<()> {
     match timeout(call_time, store.create(location, Bytes::new())).await? {
-        Ok(()) | Err(StorageError::AlreadyExists(_) | StorageError::Conflict(_)) => Ok(()),
+        Ok(()) | Err(StorageError::AlreadyExists(_)) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
