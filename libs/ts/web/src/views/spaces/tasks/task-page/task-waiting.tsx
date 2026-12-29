@@ -756,7 +756,10 @@ export function Side({
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       {view.scene.facts.some(
-        ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+        ({ id, figure }) =>
+          (id.startsWith("wait-") &&
+            (!view.scene.ask?.id || id !== `wait-${view.scene.ask.id}`)) ||
+          figure === "off",
       ) && (
         <Facts
           view={{
@@ -764,7 +767,11 @@ export function Side({
             scene: {
               ...view.scene,
               facts: view.scene.facts.filter(
-                ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+                ({ id, figure }) =>
+                  (id.startsWith("wait-") &&
+                    (!view.scene.ask?.id ||
+                      id !== `wait-${view.scene.ask.id}`)) ||
+                  figure === "off",
               ),
             },
           }}

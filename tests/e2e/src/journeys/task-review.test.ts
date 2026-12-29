@@ -133,16 +133,19 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
       }),
     );
   }
+  const reviewerSession = await signIn(org, reviewer);
+  const { caller_person_id: reviewerId } = cliRecord<{
+    caller_person_id: string;
+  }>(await reviewerSession.cli.run("space", "show", space.slug));
   toolRecord(
     await toolWrite(agent, "finish_task", {
       task_id,
       state: "done",
-      review: true,
+      reviewer: reviewerId,
       result: { headline: "Two documents are ready." },
     }),
   );
 
-  const reviewerSession = await signIn(org, reviewer);
   const view = new TaskPage(
     reviewerSession.page,
     org.web ?? discovery.bases.web,
@@ -157,8 +160,25 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   const looksGood = bar.getByRole("button", { name: "Looks good" });
   await expect(looksGood).toHaveCount(0);
   await expect(readRest).toBeVisible();
-  // Read both documents end to end; acceptance stays locked until both are read.
-  for (let step = 0; step < 40 && (await readRest.isVisible()); step += 1) {
+  // Read the first file to its end; acceptance stays locked until the second file is read.
+  const firstTab = reviewerSession.page.getByRole("tab", {
+    name: "summary.md",
+  });
+  for (let step = 0; step < 25; step += 1) {
+    if (
+      (await reviewerSession.page
+        .getByRole("tab", { name: "appendix.md" })
+        .getAttribute("aria-selected")) === "true"
+    )
+      break;
+    await expect(looksGood).toHaveCount(0);
+    await readRest.click();
+  }
+  await expect(firstTab).toBeVisible();
+  await expect(
+    reviewerSession.page.getByRole("tab", { name: "appendix.md" }),
+  ).toHaveAttribute("aria-selected", "true");
+  for (let step = 0; step < 25 && (await readRest.isVisible()); step += 1) {
     await readRest.click();
   }
   await expect(looksGood).toBeVisible();

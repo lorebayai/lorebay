@@ -751,16 +751,25 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   useLayoutEffect(() => {
     if (!open || view.phone) return;
     const frame = requestAnimationFrame(() => {
+      const root = view.rootRef.current;
       setAnchor(
-        document.querySelector<HTMLElement>("[data-review-open]") ??
-          document.querySelector<HTMLElement>("[data-task-menu]") ??
-          document.querySelector<HTMLElement>("[data-task-status]"),
+        root?.querySelector<HTMLElement>("[data-review-open]") ??
+          root?.querySelector<HTMLElement>("[data-task-menu]") ??
+          root?.querySelector<HTMLElement>("[data-task-status]") ??
+          null,
       );
     });
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [open, view.phone, version, view.verdictDialog, view.reviewChanged]);
+  }, [
+    open,
+    view.phone,
+    view.rootRef,
+    version,
+    view.verdictDialog,
+    view.reviewChanged,
+  ]);
   // The page's own form lays its words out differently, so the sheet keeps its own.
   const keptAs = open ? `${view.scene.id}:${String(version)}` : undefined;
   const [changes, setChanges] = useKeptDraft(
@@ -953,7 +962,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
         // A side panel goes full screen and takes focus before this view hears of the phone width.
         if (
           details.reason === "focus-out" &&
-          document.querySelector("[data-side-panel-screen]")
+          view.rootRef.current?.closest("[data-side-panel-screen]")
         ) {
           details.cancel();
           return;

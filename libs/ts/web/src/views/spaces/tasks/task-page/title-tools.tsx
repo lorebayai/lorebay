@@ -218,19 +218,7 @@ export function TitleTools({
             {choices.length > 1 && (
               <MenuItem
                 onSelect={() => {
-                  if (view.phone) {
-                    view.setDetailsOpen(true);
-                    return;
-                  }
-                  const section = document.querySelector<HTMLElement>(
-                    "[data-earlier-versions]",
-                  );
-                  const trigger =
-                    section?.querySelector<HTMLButtonElement>("button");
-                  if (trigger?.getAttribute("aria-expanded") !== "true") {
-                    trigger?.click();
-                  }
-                  section?.scrollIntoView({ block: "nearest" });
+                  view.openEarlierVersions();
                 }}
               >
                 {t("web.tasks.taskPage.earlierVersionsTitle")}

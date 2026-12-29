@@ -23,6 +23,8 @@ export function TaskFolds({
 }) {
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [dismissedVersionsReq, setDismissedVersionsReq] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activityChapter, setActivityChapter] = useState<number | undefined>(
     () => view.content.history?.at(-1)?.number,
@@ -31,6 +33,7 @@ export function TaskFolds({
     last: number;
     length: number;
   }>();
+  const versionsRef = useRef<HTMLDivElement>(null);
   const activityRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const choices = resultChoices(view, t);
@@ -46,6 +49,8 @@ export function TaskFolds({
       : undefined;
   const effectiveActivityChapter =
     loadedChapter ?? activityChapter ?? latestChapterNumber;
+  const effectiveVersionsOpen =
+    versionsOpen || view.earlierVersionsRequest > dismissedVersionsReq;
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
@@ -63,6 +68,12 @@ export function TaskFolds({
       detailsRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [view.detailsOpen, view.phone]);
+
+  useEffect(() => {
+    if (view.earlierVersionsRequest <= 0) return;
+    versionsRef.current?.scrollIntoView({ block: "nearest" });
+    versionsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [view.earlierVersionsRequest]);
 
   if (view.historyRequest) return null;
 
@@ -107,10 +118,15 @@ export function TaskFolds({
         </TaskFold>
       )}
       {hasEarlierVersions && (
-        <div data-earlier-versions="">
+        <div ref={versionsRef} data-earlier-versions="">
           <TaskFold
             label={t("web.tasks.taskPage.earlierVersionsTitle")}
             count={choices.length - 1}
+            open={effectiveVersionsOpen}
+            onOpenChange={(next) => {
+              setVersionsOpen(next);
+              if (!next) setDismissedVersionsReq(view.earlierVersionsRequest);
+            }}
           >
             <div className={css.foldBody}>
               <VersionSwitcher view={view} />
@@ -169,10 +185,12 @@ export function TaskFolds({
                           ...view.historyPage,
                           onMore: () => {
                             if (
+                              effectiveActivityChapter !== undefined &&
                               effectiveActivityChapter === latestChapterNumber
                             ) {
+                              setActivityChapter(effectiveActivityChapter);
                               setBoundaryWait({
-                                last: latestChapterNumber,
+                                last: effectiveActivityChapter,
                                 length: history.length,
                               });
                             }

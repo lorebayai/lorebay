@@ -580,6 +580,9 @@ export function useTask(
   const [animateVerdict, setAnimateVerdict] = useState(false);
   const [chapterToken, setChapterToken] = useState(0);
   const [readingRequest, setReadingRequest] = useState<ReadingRequest>();
+  const [earlierVersionsRequest, setEarlierVersionsRequest] = useState(0);
+  const [focusReviewToken, setFocusReviewToken] = useState(0);
+  const rootRef = useRef<HTMLElement | null>(null);
   const resultCommentsHeading = useId();
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
@@ -1840,6 +1843,20 @@ export function useTask(
       readingRequest?.id === resultFile || readingRequest?.id === ":summary"
         ? readingRequest
         : undefined,
+    rootRef,
+    bindRoot: (node: HTMLElement | null) => {
+      rootRef.current = node;
+    },
+    earlierVersionsRequest,
+    openEarlierVersions: () => {
+      setEarlierVersionsRequest((count) => count + 1);
+      if (phone) showDetails(true);
+    },
+    focusReviewToken,
+    focusReview: () => {
+      showDetails(false);
+      setFocusReviewToken((count) => count + 1);
+    },
     openResultFile,
     revealInReader,
   };

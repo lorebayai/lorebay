@@ -318,6 +318,19 @@ function ResultDecisionBar({
   }, [failedKey, failedIds, view.version]);
   const shownAt = useRef(0);
   const hadUnread = useRef(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (view.focusReviewToken <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      const node = barRef.current;
+      if (!node) return;
+      node.scrollIntoView({ block: "nearest" });
+      node.querySelector<HTMLButtonElement>("button")?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [view.focusReviewToken]);
   const unread = unreadResultPart(view, view.version);
   const isUnread = Boolean(unread);
   const unavailableHidden = hasUnavailableHiddenRuns(view);
@@ -353,7 +366,7 @@ function ResultDecisionBar({
     : t("web.tasks.taskReview.noChecksAgreed");
 
   return (
-    <div className={css.pinnedFooter} data-result-decision-bar="">
+    <div ref={barRef} className={css.pinnedFooter} data-result-decision-bar="">
       {conflict && (
         <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
       )}

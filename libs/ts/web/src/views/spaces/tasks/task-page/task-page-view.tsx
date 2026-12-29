@@ -221,6 +221,9 @@ function TaskPage({
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
   const foot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    view.bindRoot(page.current);
+  });
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [manualReturn, setManualReturn] = useState<string>();

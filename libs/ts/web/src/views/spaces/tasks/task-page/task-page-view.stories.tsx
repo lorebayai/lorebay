@@ -468,57 +468,6 @@ export const ServedPassagesPhone: Story = {
 export const ServedPassagesSecondFile: Story = {
   name: "A result waiting for review with passages in two files, served",
   args: { state: "served-passages-two-files" },
-  async play({ canvasElement }) {
-    const canvas = within(canvasElement);
-    const bar = canvasElement.querySelector<HTMLElement>(
-      "[data-result-decision-bar]",
-    );
-    if (!bar) throw new Error("missing decision bar");
-    await expect(
-      within(bar).getByRole("button", { name: "Read the rest" }),
-    ).toBeVisible();
-    await expect(
-      within(bar).queryByRole("button", { name: "Looks good" }),
-    ).not.toBeInTheDocument();
-    const askBlock = () => {
-      const block = canvasElement.querySelector<HTMLElement>(
-        "[data-block][data-ask]",
-      );
-      if (!block) throw new Error("missing ask block");
-      return within(block);
-    };
-    await waitFor(async () => {
-      await expect(
-        askBlock().getByText(
-          "Keep the heading plain so the help center can match it.",
-        ),
-      ).toBeVisible();
-    });
-    await userEvent.click(
-      canvas.getByRole("tab", { name: /Handoff checklist/u }),
-    );
-    await waitFor(async () => {
-      await expect(
-        canvas.getByRole("region", { name: "Handoff checklist" }),
-      ).toBeVisible();
-      await expect(
-        askBlock().getByText(
-          "Use the checklist title the field team already knows.",
-        ),
-      ).toBeVisible();
-    });
-    await expect(
-      within(bar).queryByRole("button", { name: "Looks good" }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(canvas.getByRole("tab", { name: /Crew FAQ/u }));
-    await waitFor(async () => {
-      await expect(
-        askBlock().getByText(
-          "Keep the heading plain so the help center can match it.",
-        ),
-      ).toBeVisible();
-    });
-  },
 };
 
 export const FailedCheckAutoOpen: Story = {
