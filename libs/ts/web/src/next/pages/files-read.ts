@@ -24,7 +24,7 @@ async function resolveBrowseFilter(
   if (!name || isBrowseFileName(name)) return query;
   const slash = name.indexOf("/");
   if (slash > 0) {
-    // Task-ID paths such as `<task_id>/Brief` filter browse by owning task.
+    // Task-ID paths such as `<task_id>/<name>` filter browse by owning task.
     const owner = name.slice(0, slash);
     return { ...query, task: query.task ?? owner, name: undefined };
   }
