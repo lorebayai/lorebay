@@ -140,19 +140,6 @@ export function StepUpShell({
           navigation={navigation}
         />
       }
-      closing={
-        kind === "goal" &&
-        model.hears && (
-          <span dir="auto">
-            {model.hears.kind === "both"
-              ? t("web.stepUp.hearsBoth", {
-                  agent: model.hears.agent,
-                  person: model.hears.person,
-                })
-              : t("web.stepUp.hears", { name: model.hears.name })}
-          </span>
-        )
-      }
     >
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
@@ -191,6 +178,18 @@ export function StepUpShell({
       {children}
     </Frame>
   );
+}
+
+/** Who receives the decision, for a sheet's Details. */
+export function useHearsLine(hears: StepUpShared["hears"]) {
+  const t = useTranslations();
+  if (!hears) return undefined;
+  return hears.kind === "both"
+    ? t("web.stepUp.hearsBoth", {
+        agent: hears.agent,
+        person: hears.person,
+      })
+    : t("web.stepUp.hears", { name: hears.name });
 }
 
 /** Where a request was opened from, for a sheet's Details. */

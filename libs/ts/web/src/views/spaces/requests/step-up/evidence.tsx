@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPip } from "@lorebay/ui/check-pips";
+import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
 import {
@@ -18,6 +19,7 @@ import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId, type ReactNode } from "react";
+import { SheetDetails as SharedSheetDetails } from "../../knowledge/review/change-to-decide";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -178,22 +180,29 @@ export function Provenance({
 /** A sheet's last row, for what a decision doesn't turn on. */
 export function SheetDetails({
   label,
+  phone = false,
+  phoneLabel,
+  backLabel,
   children,
 }: {
   label?: string;
+  phone?: boolean;
+  phoneLabel?: string;
+  backLabel?: string;
   children?: ReactNode;
 }) {
   const t = useTranslations();
   if (!children) return null;
+  const fallback = label ?? t("web.requestReview.shared.details");
   return (
-    <Disclosure>
-      <DisclosureTrigger>
-        {label ?? t("web.requestReview.shared.details")}
-      </DisclosureTrigger>
-      <DisclosurePanel>
-        <div className={css.details}>{children}</div>
-      </DisclosurePanel>
-    </Disclosure>
+    <SharedSheetDetails
+      phone={phone}
+      label={fallback}
+      phoneLabel={phoneLabel ?? fallback}
+      backLabel={backLabel ?? t("web.requestReview.shared.backToInbox")}
+    >
+      {children}
+    </SharedSheetDetails>
   );
 }
 

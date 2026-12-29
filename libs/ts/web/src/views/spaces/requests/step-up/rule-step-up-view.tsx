@@ -41,6 +41,7 @@ import {
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
+  useHearsLine,
   useOpenerLine,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -58,7 +59,6 @@ export type RuleStepUpViewProps = {
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
   onReload?: () => void;
-  onOpenConfirm?: (changeId: string) => void;
   onCloseConfirm: (changeId: string) => void;
   onPasswordChange: (changeId: string, password: string) => void;
   onApprove: (change: RuleStepUpOpenChange) => void;
@@ -108,6 +108,14 @@ export function RuleStepUpView({
   const askerName = model.asker.name;
   const headingId = `${idBase}-heading`;
   const opener = useOpenerLine(model.opener);
+  const hears = useHearsLine(model.hears);
+  const eligibleCount =
+    model.status === "pending"
+      ? model.changes.filter(
+          (change) =>
+            change.kind === "open" && change.canApprove && !change.outdated,
+        ).length
+      : 0;
   const requestFacts = [
     ...(model.age
       ? [
@@ -142,6 +150,7 @@ export function RuleStepUpView({
     <>
       <FactList variant="sheet" facts={requestFacts} />
       {opener && <p>{opener}</p>}
+      {hears && <p dir="auto">{hears}</p>}
     </>
   );
   const single = model.changes.length === 1 ? model.changes[0] : undefined;
@@ -168,6 +177,7 @@ export function RuleStepUpView({
   function followsFor(change: RuleStepUpOpenChange) {
     return t.rich("web.requestStepUp.follows", {
       act: actFor(change),
+      textChanged: change.proposal.change.text_changed ? "yes" : "no",
       space: () => <bdi>{model.target.space}</bdi>,
     });
   }
@@ -346,7 +356,7 @@ export function RuleStepUpView({
                     named: true,
                     why: change.rationale ?? undefined,
                   }}
-                  ruleSheet={{ eligible: canConfirm }}
+                  ruleSheet={{ eligible: canConfirm, listed: true }}
                   sheet={{
                     why: change.rationale && (
                       <figure className={css.claim}>
@@ -483,7 +493,7 @@ export function RuleStepUpView({
                   <ReadFirstButton
                     textKey={readKey}
                     type="button"
-                    variant="primary"
+                    variant={eligibleCount === 1 ? "primary" : "secondary"}
                     size="page-action"
                     loading={card.pending}
                     disabled={disabled}
@@ -531,7 +541,12 @@ export function RuleStepUpView({
         );
       })}
       {!model.changes.some(({ kind }) => kind === "open") && (
-        <SheetDetails label={sheetDetailLabels(t).seeDetails}>
+        <SheetDetails
+          phone={phone}
+          label={sheetDetailLabels(t).seeDetails}
+          phoneLabel={sheetDetailLabels(t).whyAndDetails}
+          backLabel={t("web.stepUp.back")}
+        >
           {openerDetails}
         </SheetDetails>
       )}

@@ -25,7 +25,6 @@ const meta = {
     navigation: sampleNavigation(sharedFrame, fn()),
     onRetryOnline: fn(),
     onReload: fn(),
-    onOpenConfirm: fn(),
     onCloseConfirm: fn(),
     onPasswordChange: fn(),
     onApprove: fn(),

@@ -22,6 +22,7 @@ import {
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
+  useHearsLine,
   useOpenerLine,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -77,6 +78,7 @@ export function GoalStepUpView({
     : 0;
   const disabled = !online || card.pending;
   const opener = useOpenerLine(model.opener);
+  const hears = useHearsLine(model.hears);
   const resolution = model.resolution;
   const move = (target: "confirm" | "decline" | "continue" | "settled") => {
     pendingFocusRef.current = { changeId: model.requestId, target };
@@ -130,7 +132,14 @@ export function GoalStepUpView({
               )}
             </>
           )}
-          <SheetDetails>{opener && <p>{opener}</p>}</SheetDetails>
+          <SheetDetails phone={phone} backLabel={t("web.stepUp.back")}>
+            {(opener || hears) && (
+              <>
+                {opener && <p>{opener}</p>}
+                {hears && <p dir="auto">{hears}</p>}
+              </>
+            )}
+          </SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
           {!pending ? (
             resolution ? (

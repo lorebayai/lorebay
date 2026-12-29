@@ -134,6 +134,97 @@ function Facts({
   separateEffects?: boolean;
 }) {
   const t = useTranslations();
+  if (separateEffects) {
+    const rows: Fact[] = [
+      ...(goesIn
+        ? [
+            {
+              id: "goesIn",
+              label: t("web.knowledge.folder"),
+              value: <span dir="auto">{goesIn}</span>,
+            },
+          ]
+        : []),
+      ...(movesTo
+        ? [
+            {
+              id: "movesTo",
+              label: t("web.knowledge.movesToLabel"),
+              value: <span dir="auto">{movesTo}</span>,
+            },
+          ]
+        : []),
+      ...(was?.title
+        ? [
+            {
+              id: "oldTitle",
+              label: t("web.knowledge.oldTitleLabel"),
+              value: <span dir="auto">{was.title}</span>,
+            },
+          ]
+        : []),
+      ...(title
+        ? [
+            {
+              id: "newTitle",
+              label: t("web.knowledge.newTitleLabel"),
+              value: <span dir="auto">{title}</span>,
+            },
+          ]
+        : []),
+      ...(was?.address
+        ? [
+            {
+              id: "oldAddress",
+              label: t("web.knowledge.oldAddressLabel"),
+              value: <LtrValue>{was.address}</LtrValue>,
+            },
+          ]
+        : []),
+      ...(address
+        ? [
+            {
+              id: "newAddress",
+              label: t("web.knowledge.newAddressLabel"),
+              value: <LtrValue>{address}</LtrValue>,
+            },
+          ]
+        : []),
+      ...(rule
+        ? [
+            {
+              id: "rule",
+              label: t("web.knowledge.ruleLabel"),
+              value: t("web.knowledge.ruleMark", { rule }),
+            },
+          ]
+        : []),
+      ...(removes
+        ? [
+            {
+              id: "removes",
+              label: t("web.knowledge.actionLabel"),
+              value: t("web.knowledge.removes"),
+            },
+          ]
+        : []),
+    ];
+    return (
+      <>
+        {rows.length > 0 && <FactList variant="sheet" facts={rows} />}
+        {effects.length > 0 && (
+          <div className={css.factLines}>
+            {effects.map((sentence, index) => (
+              <p key={index} dir="auto">
+                {renderSentence(sentence)}
+              </p>
+            ))}
+          </div>
+        )}
+        {!hideSummary && summary && <SummaryDiff summary={summary} />}
+      </>
+    );
+  }
   const sentences = [
     goesIn && t("web.knowledge.goesIn", { folder: goesIn }),
     movesTo && t("web.knowledge.movesTo", { folder: movesTo }),
@@ -148,27 +239,17 @@ function Facts({
   ].filter(Boolean);
   return (
     <>
-      {sentences.length > 0 &&
-        (separateEffects ? (
-          <div className={css.factLines}>
-            {sentences.map((sentence, index) => (
-              <p key={index} dir="auto">
-                {/* Not every server sentence ends with a full stop. */}
-                {renderSentence(sentence)}
-              </p>
-            ))}
-          </div>
-        ) : (
-          <p>
-            {sentences.map((sentence, index) => (
-              <Fragment key={index}>
-                {index > 0 && " "}
-                {/* Not every server sentence ends with a full stop. */}
-                {renderSentence(sentence)}
-              </Fragment>
-            ))}
-          </p>
-        ))}
+      {sentences.length > 0 && (
+        <p>
+          {sentences.map((sentence, index) => (
+            <Fragment key={index}>
+              {index > 0 && " "}
+              {/* Not every server sentence ends with a full stop. */}
+              {renderSentence(sentence)}
+            </Fragment>
+          ))}
+        </p>
+      )}
       {title && <p dir="auto">{t("web.knowledge.newTitle", { title })}</p>}
       {was?.title && (
         <p dir="auto">{t("web.knowledge.oldTitle", { title: was.title })}</p>
@@ -183,6 +264,66 @@ function Facts({
       )}
       {!hideSummary && summary && <SummaryDiff summary={summary} />}
     </>
+  );
+}
+
+/** A sheet's last row, for what a decision doesn't turn on. */
+export function SheetDetails({
+  label,
+  phone = false,
+  phoneLabel,
+  backLabel,
+  defaultOpen,
+  children,
+}: {
+  label?: string;
+  phone?: boolean;
+  phoneLabel?: string;
+  backLabel?: string;
+  defaultOpen?: boolean;
+  children?: ReactNode;
+}) {
+  const t = useTranslations();
+  if (!children) return null;
+  const triggerLabel = label ?? t("web.knowledge.seeDetails");
+  if (phone) {
+    const sheetTitle = phoneLabel ?? label ?? t("web.knowledge.whyAndDetails");
+    return (
+      <Dialog presentation="sheet">
+        <DialogTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              trailingIcon={ChevronRight}
+              className={css.phoneDetails}
+            />
+          }
+        >
+          {sheetTitle}
+        </DialogTrigger>
+        <DialogBackdrop />
+        <DialogContent layout="divided">
+          <DialogTitle>{sheetTitle}</DialogTitle>
+          <DialogBody>
+            <div className={css.details}>{children}</div>
+          </DialogBody>
+          <DialogFooter>
+            <DialogClose render={<Button variant="secondary" size="touch" />}>
+              {backLabel ?? t("web.knowledge.back")}
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return (
+    <Disclosure defaultOpen={defaultOpen}>
+      <DisclosureTrigger>{triggerLabel}</DisclosureTrigger>
+      <DisclosurePanel>
+        <div className={css.details}>{children}</div>
+      </DisclosurePanel>
+    </Disclosure>
   );
 }
 
@@ -310,46 +451,29 @@ export function ChangeToDecide({
           {end}
         </>
       )}
-      {phoneSheet ? (
-        <Dialog presentation="sheet">
-          <DialogTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                trailingIcon={ChevronRight}
-                className={css.phoneDetails}
-              />
-            }
-          >
-            {phoneTriggerLabel}
-          </DialogTrigger>
-          <DialogBackdrop />
-          <DialogContent layout="divided">
-            <DialogTitle>{phoneTriggerLabel}</DialogTitle>
-            <DialogBody>
-              <div className={css.details}>
-                {sheet?.why}
-                {quote}
-                {details}
-                {sheet?.details}
-              </div>
-            </DialogBody>
-            <DialogFooter>
-              <DialogClose render={<Button variant="secondary" size="touch" />}>
-                {t("web.knowledge.back")}
-              </DialogClose>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : (
-        detailsBody && (
-          <Disclosure defaultOpen={detailsOpen}>
-            <DisclosureTrigger>{triggerLabel}</DisclosureTrigger>
-            <DisclosurePanel>{detailsBody}</DisclosurePanel>
-          </Disclosure>
-        )
-      )}
+      <SheetDetails
+        phone={phoneSheet}
+        label={triggerLabel}
+        phoneLabel={phoneTriggerLabel}
+        backLabel={t("web.knowledge.back")}
+        defaultOpen={detailsOpen}
+      >
+        {phoneSheet ? (
+          <>
+            {sheet?.why}
+            {quote}
+            {details}
+            {sheet?.details}
+          </>
+        ) : (
+          detailsBody && (
+            <>
+              {details}
+              {sheet?.details}
+            </>
+          )
+        )}
+      </SheetDetails>
     </div>
   );
 }

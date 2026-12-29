@@ -901,12 +901,6 @@ export function RequestStepUpClient({
           onReload={() => {
             window.location.reload();
           }}
-          onOpenConfirm={(changeId) => {
-            updateCard(changeId, () => ({
-              ...initialCardState,
-              mode: "confirming",
-            }));
-          }}
           onCloseConfirm={(changeId) => {
             const retry = heldRetries.current.get(changeId);
             if (retry) {
