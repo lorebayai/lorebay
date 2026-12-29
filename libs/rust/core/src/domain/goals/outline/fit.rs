@@ -75,7 +75,7 @@ fn fit_body(
         cuts.rounds += 1;
         body = render(&cuts);
     }
-    while body.chars() > budget && cuts.objects < data.objects.len() {
+    while body.chars() > budget && cuts.objects < render::oldest_objects(data).len() {
         cuts.objects += 1;
         body = render(&cuts);
     }
@@ -125,7 +125,7 @@ fn fit_selected(
     let heading = query
         .chapter
         .and_then(|n| data.chapters.get(&n))
-        .map(|ch| render::chapter_heading(ch, 200))
+        .map(|ch| render::chapter_heading(data, ch, 200))
         .unwrap_or_else(|| format!("Round {number}"));
     let items = render::selected(data, query, forms)
         .ok()?

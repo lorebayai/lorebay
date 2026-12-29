@@ -146,7 +146,7 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
     let tx = c.handle.transaction();
     let (mut periods, terms) = history::load_chapters(tx, c.state, read.goal).await?;
     periods.reverse();
-    let records = Records::load(tx, (read.goal, terms), &periods).await?;
+    let records = Records::load(tx, (read.goal, terms), &periods, c.state.read_time()).await?;
     let (mut objects, mut chapters) = records::load(read, &periods, &records).await?;
     let mut header = super::header(read, None)
         .await?
@@ -156,23 +156,8 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
         ch.count = objects.keys().filter(|key| key.0 == *number).count();
     }
     let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
-    for content in objects.values_mut() {
-        if let super::GoalOutlineContent::Result {
-            by,
-            used_at: Some(at),
-            ..
-        } = content
-            && let Some(round) = records
-                .rounds
-                .iter()
-                .find(|r| r.created_at.timestamp_millis() == at.0.timestamp_millis())
-            && let Some(name) = agents.get(&round.agent_id)
-        {
-            by.clone_from(name);
-        }
-    }
     canonical_header(read, &records, &agents, &mut header).await?;
-    if let Some(chapter) = chapters.values().find(|ch| ch.heading.state == "live") {
+    if let Some(chapter) = chapters.values().next_back() {
         header.goal.checks.clone_from(&chapter.checks);
     }
     Ok(Loaded {
@@ -207,7 +192,7 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
         .filter(|ch| query.chapter.is_none_or(|n| ch.heading.number == n))
         .map(|ch| GoalOutlineTextChapter {
             number: ch.heading.number,
-            name: super::render::chapter_name(ch, 200),
+            name: super::render::chapter_name(loaded, ch, 200),
             state: ch.heading.state.clone(),
             dates: ch.heading.dates.clone(),
         })

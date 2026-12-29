@@ -911,7 +911,11 @@ pub(crate) fn validate_schema(
         errors.retain(|error| error.field != "chapter");
     }
     if skips_outline_text_fields(tool) {
-        errors.retain(|error| !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref()));
+        errors.retain(|error| {
+            !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref())
+                || (error.field == "round"
+                    && !matches!(tool.handler, ToolHandler::Core(ToolName::GetGoalOutline)))
+        });
     }
     if skips_personal_context_fields(tool) {
         errors.retain(|error| {

@@ -1,19 +1,19 @@
 use crate::domain::outline_text::fit::omitted_line;
 use crate::domain::task_outline::cursor::invalid;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
 use super::super::{GoalError, bearings, spend_words};
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
-use crate::TaskState;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{
     AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line,
     format_outcome_line, format_waiting_request_whole, truncate_chars,
 };
+use crate::{TaskState, TaskVerdict};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -36,23 +36,33 @@ fn bounded(text: &str, ordinary: usize, cuts: &Cuts) -> String {
 }
 
 fn health_words(text: &str, data: &Loaded, cuts: &Cuts) -> String {
-    let mut fields = data.agents.values().map(String::as_str).collect::<Vec<_>>();
-    fields.push(&data.header.goal.goal.owner.name);
-    fields.extend(data.records.updates.iter().map(|u| u.headline.as_str()));
-    fields.extend(data.records.terms.iter().map(|t| t.title.as_str()));
+    let mut fields = data
+        .agents
+        .values()
+        .map(|s| (s.as_str(), 100))
+        .collect::<Vec<_>>();
+    fields.push((&data.header.goal.goal.owner.name, 100));
+    fields.extend(
+        data.records
+            .updates
+            .iter()
+            .map(|u| (u.headline.as_str(), 200)),
+    );
+    fields.extend(data.records.terms.iter().map(|t| (t.title.as_str(), 200)));
     fields.extend(
         data.periods
             .iter()
             .flat_map(|c| c.periods.iter())
-            .filter_map(|p| p.finish_reason.as_deref()),
+            .filter_map(|p| p.finish_reason.as_deref())
+            .map(|s| (s, usize::MAX)),
     );
-    fields.sort_by_key(|s| Reverse(s.len()));
-    fields.dedup();
+    fields.sort_by_key(|(s, max)| (Reverse(s.len()), *max));
+    fields.dedup_by_key(|(s, _)| *s);
     fields
         .into_iter()
-        .filter(|s| !s.is_empty())
-        .fold(text.to_owned(), |line, field| {
-            line.replace(field, &bounded(field, 200, cuts))
+        .filter(|(s, _)| !s.is_empty())
+        .fold(text.to_owned(), |line, (field, max)| {
+            line.replace(field, &bounded(field, max, cuts))
         })
 }
 
@@ -122,23 +132,37 @@ pub(super) fn waiting(data: &Loaded, forms: AgentForms<'_>, newest: bool) -> Vec
     lines
 }
 
-pub(super) fn chapter_name(ch: &GoalOutlineChapter, max: usize) -> String {
+pub(super) fn chapter_name(data: &Loaded, ch: &GoalOutlineChapter, max: usize) -> String {
+    let mut decisions = 0;
+    let mut results = 0;
+    for (_, content) in data
+        .objects
+        .iter()
+        .filter(|(k, _)| k.0 == ch.heading.number)
+    {
+        match content {
+            Content::Round(r) => decisions += r.decisions.len(),
+            Content::Result { .. } => results += 1,
+            _ => {}
+        }
+    }
+    let failed = ch
+        .checks
+        .iter()
+        .filter(|c| c.state == super::super::check_state::FAILED)
+        .count();
     format!(
-        "{}: {} objects, {} done, {} failed, {} open",
-        cap(&ch.heading.name, max),
-        ch.count,
-        ch.tasks.done,
-        ch.tasks.failed,
-        ch.tasks.open
+        "{}: {decisions} decisions, {failed} failed checks, {results} results",
+        cap(&ch.heading.name, max)
     )
 }
 
-pub(super) fn chapter_heading(ch: &GoalOutlineChapter, max: usize) -> String {
+pub(super) fn chapter_heading(data: &Loaded, ch: &GoalOutlineChapter, max: usize) -> String {
     format!(
         "Chapter {} · {} · {}",
         ch.heading.number,
         ch.heading.dates,
-        chapter_name(ch, max)
+        chapter_name(data, ch, max)
     )
 }
 
@@ -152,7 +176,7 @@ fn checks(ch: &GoalOutlineChapter) -> Vec<Marked> {
                 .map(|f| {
                     format!(
                         " · {} · {}",
-                        f.source.by.name,
+                        cap(&f.source.by.name, 100),
                         format_month_day(f.recorded_at.0.fixed_offset())
                     )
                 })
@@ -258,7 +282,7 @@ pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option
         } => result_line(
             (task_key, by, *version),
             result.headline.as_deref(),
-            !verdicts.is_empty(),
+            verdicts,
             *used_at,
         ),
         Content::Task(t) => format!("{}: {} · {:?}", t.key, cap(&t.title, 200), t.state).into(),
@@ -320,18 +344,21 @@ fn chapter(
     cuts: &Cuts,
 ) -> Vec<Marked> {
     let mut lines = chapter_preface(data, ch);
+    let omitted = if query.chapter.is_some() {
+        BTreeSet::new()
+    } else {
+        oldest_objects(data)
+            .into_iter()
+            .take(cuts.objects)
+            .collect()
+    };
     let mut rows = data
         .objects
         .iter()
-        .skip(if query.chapter.is_some() {
-            0
-        } else {
-            cuts.objects
-        })
-        .filter(|(k, _)| k.0 == ch.heading.number)
+        .filter(|(k, _)| k.0 == ch.heading.number && !omitted.contains(k))
         .collect::<Vec<_>>();
     if query.newest {
-        rows.sort_by(|(a, _), (b, _)| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(b.3.cmp(&a.3)));
+        rows.sort_by_key(|(k, _)| Reverse((k.2, k.3)));
     }
     let oldest_full = data
         .records
@@ -360,10 +387,29 @@ fn chapter(
             lines.extend(group);
         }
     }
+    lines.extend(chapter_tail(data, ch, &rows, forms));
+    lines
+}
+
+fn chapter_tail(
+    data: &Loaded,
+    ch: &GoalOutlineChapter,
+    rows: &[(&Position, &Content)],
+    forms: AgentForms<'_>,
+) -> Vec<Marked> {
+    let mut lines = Vec::new();
     lines.extend(
         rows.iter()
             .filter(|(_, o)| section(o) == 3 && !matches!(o, Content::Task(_)))
-            .map(|(_, o)| object(o, forms, None)),
+            .map(|(_, o)| {
+                let line = object(o, forms, None);
+                match o {
+                    Content::PlanRevision { number, .. } => {
+                        line.then(plan_mark(data, *number, forms))
+                    }
+                    _ => line,
+                }
+            }),
     );
     lines.push(
         format!(
@@ -459,11 +505,11 @@ pub(super) fn whole(
     out.extend(header_checks(data, cuts, forms));
     if let Some(plan) = &data.header.plan {
         out.push(
-            format!(
+            Marked::from(format!(
                 "Plan rev {} · {} of {} items done",
                 plan.number, plan.done_count, plan.total_count
-            )
-            .into(),
+            ))
+            .then(plan_mark(data, plan.number, forms)),
         );
     }
     out.extend(unclaimed_tasks(read, data, cuts));
@@ -649,8 +695,8 @@ fn history_tail(data: &Loaded, query: &Query, forms: AgentForms<'_>, cuts: &Cuts
         out.push(
             omitted_line(
                 cuts.objects,
-                data.objects
-                    .keys()
+                oldest_objects(data)
+                    .into_iter()
                     .take(cuts.objects)
                     .map(|k| k.0)
                     .max()
@@ -667,7 +713,7 @@ fn history_tail(data: &Loaded, query: &Query, forms: AgentForms<'_>, cuts: &Cuts
         if cuts.free.is_some() && ch.heading.state != "live" {
             continue;
         }
-        out.push(chapter_heading(ch, cuts.free.unwrap_or(200)).into());
+        out.push(chapter_heading(data, ch, cuts.free.unwrap_or(200)).into());
         if cuts.free.is_none() {
             out.extend(chapter(data, ch, forms, query, cuts));
         }
@@ -730,7 +776,7 @@ fn round_excerpt(r: &GoalOutlineRound, forms: AgentForms<'_>, round_cap: Option<
 fn result_line(
     (task_key, by, version): (&str, &str, i64),
     headline: Option<&str>,
-    reviewed: bool,
+    verdicts: &[TaskVerdict],
     used_at: Option<lorebay_http::ApiTime>,
 ) -> Marked {
     let used = used_at
@@ -745,7 +791,11 @@ fn result_line(
     format!(
         "{task_key} result v{version}: {} · {}{used}",
         cap(headline.unwrap_or("Result"), 200),
-        if !reviewed { "unreviewed" } else { "reviewed" }
+        verdicts
+            .iter()
+            .filter(|v| v.voided_by.is_none())
+            .max_by_key(|v| v.sequence)
+            .map_or("unreviewed", |v| v.verdict.group_words())
     )
     .into()
 }
@@ -811,4 +861,33 @@ fn task_date(data: &Loaded, key: &str) -> String {
         .find(|t| format!("T-{}", t.number) == key)
         .map(|t| format_month_day(t.state_changed_at))
         .unwrap_or_default()
+}
+
+fn plan_mark(data: &Loaded, number: i64, forms: AgentForms<'_>) -> Marked {
+    let mine = data
+        .records
+        .plans
+        .iter()
+        .find(|p| p.number == number)
+        .is_some_and(|p| forms.is_viewer(&p.agent_id.to_string()));
+    Marked::mark("", " · yours", mine)
+}
+
+pub(super) fn oldest_objects(data: &Loaded) -> Vec<Position> {
+    let earliest = data
+        .chapters
+        .keys()
+        .rev()
+        .take(2)
+        .next_back()
+        .copied()
+        .unwrap_or(1);
+    let mut keys = data
+        .objects
+        .iter()
+        .filter(|(k, v)| k.0 >= earliest && !matches!(v, Content::Task(_)))
+        .map(|(k, _)| *k)
+        .collect::<Vec<_>>();
+    keys.sort_by_key(|k| (k.2, k.3, k.1));
+    keys
 }

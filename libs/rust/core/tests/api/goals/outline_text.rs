@@ -249,6 +249,9 @@ async fn large_outline_lists_ten_unclaimed_tasks_inside_the_cap() {
             t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
         }
         let first = outline(&t.state, &t.sam, at("G-1"), Input::default()).await.unwrap();
+        let agent = outline(&t.state, &t.quill, at("G-1"), Input::default()).await.unwrap();
+        assert_eq!(agent.revision, first.revision);
+        assert_eq!(agent.text.replace(" (you)", "").replace(" · yours", ""), first.text);
         assert!(first.text.chars().count() <= 8_000, "{}", first.text.chars().count());
         assert_eq!(first.text.matches("· unclaimed · planned").count(), 10);
         assert!(first.text.contains("ask for chapter"));

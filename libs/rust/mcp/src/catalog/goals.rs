@@ -19,7 +19,6 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id"],
             true,
         ),
-
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",

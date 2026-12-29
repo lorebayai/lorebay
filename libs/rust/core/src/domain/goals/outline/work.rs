@@ -182,7 +182,7 @@ impl Results {
         })
     }
 
-    fn append(&self, chapters: &[Chapter], objects: &mut Objects) {
+    fn append(&self, chapters: &[Chapter], objects: &mut Objects, text: bool) {
         for row in &self.rows {
             let Some(result) = self.hydrated.get(&row.id) else {
                 continue;
@@ -224,7 +224,11 @@ impl Results {
                         task_key: task_key.clone(),
                         by: self
                             .agents
-                            .get(&row.agent_id)
+                            .get(&if text {
+                                row.used_by_agent_id.unwrap_or(row.agent_id)
+                            } else {
+                                row.agent_id
+                            })
                             .cloned()
                             .unwrap_or_else(|| row.agent_id.to_string()),
                         version: row.version,
@@ -281,7 +285,9 @@ async fn results(
     objects: &mut Objects,
     tasks: &[space_task::Model],
 ) -> Result<(), GoalError> {
-    Results::load(read, tasks).await?.append(chapters, objects);
+    Results::load(read, tasks)
+        .await?
+        .append(chapters, objects, read.text);
     Ok(())
 }
 
@@ -628,7 +634,7 @@ async fn project_goal_requests(
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let now = live_database_now(tx).await?;
-    project_requests_at(
+    let mut details = project_requests_at(
         (c.handle, c.state),
         &c.caller.tenant_id,
         Some(c.caller),
@@ -636,5 +642,16 @@ async fn project_goal_requests(
         (RequestProjectionMode::Full, now),
     )
     .await
-    .map_err(|error| anyhow::Error::from(error).into())
+    .map_err(anyhow::Error::from)?;
+    if read.text {
+        let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
+        for item in &mut details {
+            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
+                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
+            {
+                name.clone_from(canonical);
+            }
+        }
+    }
+    Ok(details)
 }
