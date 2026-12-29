@@ -25,16 +25,19 @@ export function ApprovalControls({
   view,
   ask,
   initialDeclining,
+  onCancelDecline,
 }: {
   view: TaskView;
   ask: Ask;
   initialDeclining?: boolean;
+  onCancelDecline?: () => void;
 }) {
   return (
     <TaskApprovalControls
       view={view}
       ask={ask}
       initialDeclining={initialDeclining}
+      onCancelDecline={onCancelDecline}
     />
   );
 }

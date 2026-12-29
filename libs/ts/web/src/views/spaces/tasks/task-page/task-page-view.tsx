@@ -52,6 +52,7 @@ import { Facts } from "./task-facts";
 import { Header, PhoneHeaderRow, PhoneTaskNotices } from "./task-header";
 import {
   approvalReadKey,
+  ApprovalReceipt,
   QuestionFallback,
   ReadOnlyRequestDrafts,
   ReadOnlyTaskRequestDetail,
@@ -59,6 +60,7 @@ import {
   TaskQuestionAnswerStatus,
   TaskRequestPager,
 } from "./task-request-controls";
+import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
 import {
   AcceptanceAuthorityNotice,
   AskSponsor,
@@ -265,6 +267,31 @@ function TaskPage({
   const phoneFull = phone && !phoneSheet && !view.onCloseFocus;
   const [declineSheet, setDeclineSheet] = useState(false);
   const approvalTooSoon = usePressHold(view.decisionAsk?.id ?? "");
+  const phoneQuestionUndoRef = useRef<HTMLButtonElement>(null);
+  const phoneQuestionReceiptRef = useRef<HTMLSpanElement>(null);
+  const phoneQuestionOptionsRef = useRef<HTMLDivElement>(null);
+  const phoneQuestionShouldFocus = useRef(false);
+  useEffect(() => {
+    if (!phoneQuestionShouldFocus.current || view.requestPending) return;
+    phoneQuestionShouldFocus.current = false;
+    if (view.requestError && !view.answerRecord) return;
+    if (view.answerRecord) {
+      if (view.undoable && phoneQuestionUndoRef.current) {
+        phoneQuestionUndoRef.current.focus({ preventScroll: true });
+      } else {
+        phoneQuestionReceiptRef.current?.focus({ preventScroll: true });
+      }
+    } else {
+      phoneQuestionOptionsRef.current
+        ?.querySelector("button")
+        ?.focus({ preventScroll: true });
+    }
+  }, [
+    view.answerRecord,
+    view.undoable,
+    view.requestError,
+    view.requestPending,
+  ]);
   const [manualReturn, setManualReturn] = useState<string>();
   const [manualReturnAttempt, setManualReturnAttempt] = useState(0);
   const [wide, setWide] = useState(false);
@@ -459,7 +486,16 @@ function TaskPage({
       {view.notMeError}
     </Notice>
   );
-  const action = currentAction(view, t, { initialDeclining: declineSheet });
+  const handleDecisionOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setDeclineSheet(false);
+    view.openDecision(nextOpen);
+  };
+  const action = currentAction(view, t, {
+    initialDeclining: declineSheet,
+    onLeave: () => {
+      handleDecisionOpenChange(false);
+    },
+  });
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
   const readOnlyPanelWaiting =
@@ -469,13 +505,22 @@ function TaskPage({
       ? readOnlyWaiting
       : undefined;
   const waiting = action ?? readOnlyWaiting;
-  const handleDecisionOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) setDeclineSheet(false);
-    view.openDecision(nextOpen);
-  };
+  const safeRequestPager = view.requestPager
+    ? {
+        ...view.requestPager,
+        onPrevious: () => {
+          setDeclineSheet(false);
+          view.requestPager?.onPrevious();
+        },
+        onNext: () => {
+          setDeclineSheet(false);
+          view.requestPager?.onNext();
+        },
+      }
+    : undefined;
   const pager =
-    waiting && view.requestPager ? (
-      <TaskRequestPager {...view.requestPager} phone={phone} />
+    waiting && safeRequestPager ? (
+      <TaskRequestPager {...safeRequestPager} phone={phone} />
     ) : undefined;
   const retry = scene.kind === "failed" &&
     view.content.failed &&
@@ -962,34 +1007,28 @@ function TaskPage({
           : undefined;
       const busy = view.requestPending || view.answerNote?.kind === "unknown";
       return (
-        <div className={css.phoneDecisionScreen}>
-          <div className={css.phoneMid}>
+        <PhoneTaskScreen
+          align="start"
+          center={
             <div className={css.phoneAsk}>
-              {view.requestPager && (
-                <TaskRequestPager {...view.requestPager} phone />
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
               )}
-              <div className={css.phoneIdentity}>
-                <Mark
-                  name={ask.who}
-                  bareName={ask.bareName}
-                  harness={ask.harness}
-                  size="lg"
-                />
-                <div className={css.phoneIdentityText}>
-                  <strong>
-                    {t("web.tasks.taskPage.phoneAsks", {
-                      who: ask.name ?? ask.who,
-                    })}
-                  </strong>
-                  <span>
-                    {ask.blocking !== false
-                      ? t("web.tasks.taskPage.phoneSpaceHoldsUp", {
-                          space: scene.space,
-                        })
-                      : scene.space}
-                  </span>
-                </div>
-              </div>
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={t("web.tasks.taskPage.phoneAsks", {
+                  who: ask.name ?? ask.who,
+                })}
+                subtitle={
+                  ask.blocking !== false
+                    ? t("web.tasks.taskPage.phoneSpaceHoldsUp", {
+                        space: scene.spaceName ?? scene.space,
+                      })
+                    : (scene.spaceName ?? scene.space)
+                }
+              />
               <h2 className={css.phoneQuestion}>{ask.title}</h2>
               {ask.note && (
                 <p className={css.phoneNote} dir="auto">
@@ -1009,80 +1048,100 @@ function TaskPage({
               />
               <OutcomeLine outcome={view.answerNote} />
             </div>
-          </div>
-          <div className={css.phoneFoot}>
-            {view.answerRecord ? (
-              <TaskQuestionAnswerStatus view={view} ask={ask} />
-            ) : options.length > 0 && firstOption ? (
-              <>
-                {recommended && (
-                  <span className={css.phoneRecommends}>
-                    <Mark
-                      name={ask.who}
-                      bareName={ask.bareName}
-                      harness={ask.harness}
-                      size="sm"
-                    />
-                    <span>
-                      {t("web.tasks.taskPage.phoneRecommends", {
-                        who: ask.name ?? ask.who,
-                      })}
-                    </span>
-                  </span>
-                )}
-                <Button
-                  variant="primary"
-                  size="touch"
-                  disabled={busy}
-                  onClick={() => {
-                    if (busy) return;
-                    view.answer(ask, { optionId: firstOption.id, hold: true });
-                  }}
-                >
-                  {firstOption.label}
-                </Button>
-                {secondOption ? (
+          }
+          foot={
+            <>
+              <div
+                ref={phoneQuestionOptionsRef}
+                className={css.phoneFootActions}
+              >
+                {view.answerRecord ? (
+                  <TaskQuestionAnswerStatus
+                    view={view}
+                    ask={ask}
+                    undoRef={phoneQuestionUndoRef}
+                    receiptRef={phoneQuestionReceiptRef}
+                    onUndoStart={() => {
+                      phoneQuestionShouldFocus.current = true;
+                    }}
+                  />
+                ) : options.length > 0 && firstOption ? (
+                  <>
+                    {recommended && (
+                      <span className={css.phoneRecommends}>
+                        <Mark
+                          name={ask.who}
+                          bareName={ask.bareName}
+                          harness={ask.harness}
+                          size="sm"
+                        />
+                        <span>
+                          {t("web.tasks.taskPage.phoneRecommends", {
+                            who: ask.name ?? ask.who,
+                          })}
+                        </span>
+                      </span>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      disabled={busy}
+                      onClick={() => {
+                        if (busy) return;
+                        phoneQuestionShouldFocus.current = true;
+                        view.answer(ask, {
+                          optionId: firstOption.id,
+                          hold: true,
+                        });
+                      }}
+                    >
+                      {firstOption.label}
+                    </Button>
+                    {secondOption ? (
+                      <Button
+                        variant="secondary"
+                        size="touch"
+                        disabled={busy}
+                        onClick={() => {
+                          if (busy) return;
+                          phoneQuestionShouldFocus.current = true;
+                          view.answer(ask, {
+                            optionId: secondOption.id,
+                            hold: true,
+                          });
+                        }}
+                      >
+                        {secondOption.label}
+                      </Button>
+                    ) : options.length > 1 || !ask.optionOnly ? (
+                      <Button
+                        variant="secondary"
+                        size="touch"
+                        onClick={() => {
+                          handleDecisionOpenChange(true);
+                        }}
+                      >
+                        {t("web.tasks.taskPage.moreAnswers")}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : (
                   <Button
-                    variant="secondary"
+                    variant="primary"
                     size="touch"
                     disabled={busy}
-                    onClick={() => {
-                      if (busy) return;
-                      view.answer(ask, {
-                        optionId: secondOption.id,
-                        hold: true,
-                      });
-                    }}
-                  >
-                    {secondOption.label}
-                  </Button>
-                ) : options.length > 1 || !ask.optionOnly ? (
-                  <Button
-                    variant="secondary"
-                    size="touch"
                     onClick={() => {
                       handleDecisionOpenChange(true);
                     }}
                   >
-                    {t("web.tasks.taskPage.moreAnswers")}
+                    {ask.act}
                   </Button>
-                ) : null}
-              </>
-            ) : (
-              <Button
-                variant="primary"
-                size="touch"
-                disabled={busy}
-                onClick={() => {
-                  handleDecisionOpenChange(true);
-                }}
-              >
-                {ask.act}
-              </Button>
-            )}
-            <SeeDetailsLine view={view} />
-          </div>
-        </div>
+                )}
+              </div>
+              <SeeDetailsLine view={view} />
+            </>
+          }
+        />
       );
     }
     if (phoneApproval && view.decisionAsk?.approval) {
@@ -1096,28 +1155,22 @@ function TaskPage({
         .join(" · ");
       const hasFigure = Boolean(approval.amount && !approval.values?.length);
       return (
-        <div className={css.phoneDecisionScreen}>
-          <div className={css.phoneMid}>
+        <PhoneTaskScreen
+          align="start"
+          center={
             <div className={css.phoneAsk}>
-              {view.requestPager && (
-                <TaskRequestPager {...view.requestPager} phone />
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
               )}
-              <div className={css.phoneIdentity}>
-                <Mark
-                  name={ask.who}
-                  bareName={ask.bareName}
-                  harness={ask.harness}
-                  size="lg"
-                />
-                <div className={css.phoneIdentityText}>
-                  <strong>
-                    {t("web.tasks.taskPage.phoneAsksForApproval", {
-                      who: ask.name ?? ask.who,
-                    })}
-                  </strong>
-                  <span>{scene.space}</span>
-                </div>
-              </div>
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={t("web.tasks.taskPage.phoneAsksForApproval", {
+                  who: ask.name ?? ask.who,
+                })}
+                subtitle={scene.spaceName ?? scene.space}
+              />
               <h2 className={css.phoneQuestion}>{ask.title}</h2>
               {hasFigure ? (
                 <div className={css.phoneFigure}>
@@ -1152,58 +1205,55 @@ function TaskPage({
                 }
               />
             </div>
-          </div>
-          <div className={css.phoneFoot}>
-            {view.answerRecord ? (
-              <div className={css.phoneReceipt} role="status">
-                <strong>{view.answerRecord.words}</strong>
-                {view.answerRecord.reason && (
-                  <span>{view.answerRecord.reason}</span>
-                )}
-              </div>
-            ) : (
-              <>
-                {eligible && (
-                  <ReadFirstButton
-                    textKey={readKey}
-                    variant="primary"
-                    size="touch"
-                    data-approval-approve=""
-                    data-main-action=""
-                    disabled={busy}
-                    onClick={(event) => {
-                      if (
-                        busy ||
-                        !isTextRead(readKey) ||
-                        approvalTooSoon(event.detail > 0)
-                      )
-                        return;
-                      if (view.canApprovePayment)
-                        view.decidePayment("approve_request");
-                      else view.setStepUp(true);
-                    }}
-                  >
-                    {t("web.tasks.taskPage.approveAct")}
-                  </ReadFirstButton>
-                )}
-                {view.canDeclinePayment && (
-                  <Button
-                    variant="secondary"
-                    size="touch"
-                    disabled={busy}
-                    onClick={() => {
-                      setDeclineSheet(true);
-                      view.openDecision(true);
-                    }}
-                  >
-                    {t("web.tasks.taskReview.declineAction")}
-                  </Button>
-                )}
-              </>
-            )}
-            <SeeDetailsLine view={view} />
-          </div>
-        </div>
+          }
+          foot={
+            <>
+              {view.answerRecord ? (
+                <ApprovalReceipt view={view} ask={ask} />
+              ) : (
+                <>
+                  {eligible && (
+                    <ReadFirstButton
+                      textKey={readKey}
+                      variant="primary"
+                      size="touch"
+                      data-approval-approve=""
+                      data-main-action=""
+                      disabled={busy}
+                      onClick={(event) => {
+                        if (
+                          busy ||
+                          !isTextRead(readKey) ||
+                          approvalTooSoon(event.detail > 0)
+                        )
+                          return;
+                        if (view.canApprovePayment)
+                          view.decidePayment("approve_request");
+                        else view.setStepUp(true);
+                      }}
+                    >
+                      {t("web.tasks.taskPage.approveAct")}
+                    </ReadFirstButton>
+                  )}
+                  {view.canDeclinePayment && (
+                    <Button
+                      variant="secondary"
+                      size="touch"
+                      disabled={busy}
+                      onClick={() => {
+                        setDeclineSheet(true);
+                        view.openDecision(true);
+                      }}
+                    >
+                      {t("web.tasks.taskReview.declineAction")}
+                    </Button>
+                  )}
+                </>
+              )}
+              <SeeDetailsLine view={view} />
+            </>
+          }
+        />
       );
     }
     if (phoneReadOnlyAsk && scene.ask) {
@@ -1218,24 +1268,20 @@ function TaskPage({
           ? t("web.tasks.taskReview.waitingOnPerson", { name: first })
           : t("web.tasks.taskPage.waitingForDecision");
       return (
-        <div className={css.phoneDecisionScreen}>
-          <div className={css.phoneMid}>
+        <PhoneTaskScreen
+          align="start"
+          center={
             <div className={css.phoneAsk}>
-              {view.requestPager && (
-                <TaskRequestPager {...view.requestPager} phone />
+              {safeRequestPager && (
+                <TaskRequestPager {...safeRequestPager} phone />
               )}
-              <div className={css.phoneIdentity}>
-                <Mark
-                  name={ask.who}
-                  bareName={ask.bareName}
-                  harness={ask.harness}
-                  size="lg"
-                />
-                <div className={css.phoneIdentityText}>
-                  <strong>{ask.name ?? ask.who}</strong>
-                  <span>{whoLine}</span>
-                </div>
-              </div>
+              <PhoneAskHeader
+                name={ask.who}
+                bareName={ask.bareName}
+                harness={ask.harness}
+                title={ask.name ?? ask.who}
+                subtitle={whoLine}
+              />
               <h2 className={css.phoneQuestion}>{ask.title}</h2>
               <ReadOnlyTaskRequestDetail
                 ask={ask}
@@ -1244,11 +1290,9 @@ function TaskPage({
                 age={ask.age}
               />
             </div>
-          </div>
-          <div className={css.phoneFoot}>
-            <SeeDetailsLine view={view} />
-          </div>
-        </div>
+          }
+          foot={<SeeDetailsLine view={view} />}
+        />
       );
     }
     return null;

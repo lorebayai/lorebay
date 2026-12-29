@@ -3585,11 +3585,12 @@ export const SomeoneElseDecided: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await clickReviewAction(canvasElement, userEvent);
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Looks good" }),
+      await reviewDialog.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Looks good" }),
+      await reviewDialog.findByRole("button", { name: "Looks good" }),
     );
     await waitFor(async () => {
       await expect(
@@ -3693,15 +3694,16 @@ export const NewerResultArrivedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
+    const reviewDialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("radio", { name: "Looks good" }),
+      await reviewDialog.findByRole("radio", { name: "Looks good" }),
     );
     await userEvent.click(
-      await page.findByRole("button", { name: "Looks good" }),
+      await reviewDialog.findByRole("button", { name: "Looks good" }),
     );
     await expect(
-      await page.findByText(
+      await reviewDialog.findByText(
         "Nothing was recorded. T-78’s result is at v2; the answer was for v1.",
       ),
     ).toBeVisible();

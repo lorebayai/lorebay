@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
   ChapterSpine,
@@ -48,6 +49,7 @@ import { fileKindName } from "./files-model";
 import { HostText } from "./host-text";
 import { CommentsPanel } from "../../comments/comments-panel";
 import { AskSponsor } from "./task-waiting";
+import { PhoneTaskScreen } from "./phone-task-screen";
 import { PromptCopyAction } from "../../prompt-copy-action";
 import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
@@ -606,21 +608,22 @@ export function NowView({
   const t = useTranslations();
   const [live, setLive] = useState(compact);
   const outlineId = useId();
-  if (!content) return null;
+  if (!content && !phoneFull) return null;
   const { scene } = view;
   const isQuiet =
     scene.tone === "quiet" ||
-    Boolean(view.quietPrompt || view.quietSponsor || content.quietPrompt);
+    Boolean(view.quietPrompt || view.quietSponsor || content?.quietPrompt);
   const canCopy =
     Boolean(view.quietPrompt) &&
     (!view.phone || phoneFull || Boolean(scene.ask));
   const askQuiet =
-    Boolean(content.quietPrompt) &&
+    Boolean(content?.quietPrompt) &&
     view.canAct &&
     !view.isSponsor &&
     view.onAskSponsor;
   const historyChapter = outlineChapter(view);
-  const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
+  const hasOutline =
+    historyChapter !== undefined || Boolean(content?.chapters?.length);
   const displayOutline = view.phone || compact || historyChapter !== undefined;
   const outlineOpen = historyChapter === undefined && live;
   // The full page follows a run on its own page; panels keep the embedded outline.
@@ -636,33 +639,34 @@ export function NowView({
     historyChapter === undefined
       ? { "aria-expanded": live, "aria-controls": live ? outlineId : undefined }
       : { "data-history-strip": "" };
-  const asked = content.waitingFor && scene.ask;
-  const sentence = asked || content.headline;
+  const asked = content?.waitingFor && scene.ask;
+  const sentence = asked || content?.headline;
   const speaker =
-    content.headlineBy === undefined ? scene.agent : content.headlineBy;
+    content?.headlineBy === undefined ? scene.agent : content.headlineBy;
   const speakerHarness =
-    content.headlineBy === undefined
+    content?.headlineBy === undefined
       ? scene.harness
       : content.headlineByHarness;
   const canSuggest =
-    view.canAct && (Boolean(view.onSuggest) || !!content.suggestions?.length);
-  const drafts = content.drafts ?? [];
+    view.canAct &&
+    (Boolean(view.onSuggest) || Boolean(content?.suggestions?.length));
+  const drafts = content?.drafts ?? [];
   const hasFigure = Boolean(
-    content.emails || content.steps || content.looking?.length,
+    content?.emails || content?.steps || content?.looking?.length,
   );
   if (phoneFull) {
-    const emailTotal = content.emails?.total ?? 0;
-    const stepTotal = content.steps?.total ?? 0;
-    const progressCurrent = content.emails
+    const emailTotal = content?.emails?.total ?? 0;
+    const stepTotal = content?.steps?.total ?? 0;
+    const progressCurrent = content?.emails
       ? content.emails.sent
-      : content.steps?.current;
-    const progressTotal = content.emails ? emailTotal : stepTotal;
-    const progressText = content.emails
+      : content?.steps?.current;
+    const progressTotal = content?.emails ? emailTotal : stepTotal;
+    const progressText = content?.emails
       ? t("web.tasks.taskPage.phoneProgressChecked", {
           done: content.emails.sent,
           total: emailTotal,
         })
-      : content.steps
+      : content?.steps
         ? t("web.tasks.taskPage.phoneProgressSteps", {
             done: content.steps.current,
             total: stepTotal,
@@ -716,53 +720,62 @@ export function NowView({
         )))
       )
     ) : null;
+    const statusHeading = progressText ?? content?.headline ?? scene.word;
+    const statusSub = scene.why || content?.elapsed;
+    const quietHeading = content?.headline ?? scene.word;
     return (
-      <div className={css.phoneScreen}>
-        <div className={css.phoneCenter}>
-          <Mark
-            name={speaker ?? scene.agent}
-            harness={speakerHarness}
-            size="xl"
-          />
-          {isQuiet ? (
+      <>
+        <PhoneTaskScreen
+          center={
             <>
-              <h2 className={css.phoneStatusHeading}>
-                {content.headline ? (
-                  <q dir="auto">{content.headline}</q>
-                ) : (
-                  scene.word
-                )}
-              </h2>
-              <p className={css.phoneMuted}>{scene.word}</p>
+              <Mark
+                name={speaker ?? scene.agent}
+                harness={speakerHarness}
+                size="xl"
+              />
+              {isQuiet ? (
+                <>
+                  <h2 className={css.phoneStatusHeading}>
+                    {content?.headline ? (
+                      <q dir="auto">{content.headline}</q>
+                    ) : (
+                      scene.word
+                    )}
+                  </h2>
+                  {scene.word !== quietHeading && (
+                    <p className={css.phoneMuted}>{scene.word}</p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h2 className={css.phoneStatusHeading}>{statusHeading}</h2>
+                  {statusSub && statusSub !== statusHeading && (
+                    <p className={css.phoneMuted}>{statusSub}</p>
+                  )}
+                  {progressTotal > 0 && (
+                    <div
+                      className={css.phoneProgress}
+                      role="progressbar"
+                      aria-valuenow={progressCurrent}
+                      aria-valuemin={0}
+                      aria-valuemax={progressTotal}
+                    >
+                      <i style={{ inlineSize: `${String(percent)}%` }} />
+                    </div>
+                  )}
+                </>
+              )}
             </>
-          ) : (
+          }
+          foot={
             <>
-              <h2 className={css.phoneStatusHeading}>
-                {progressText ?? content.headline ?? scene.word}
-              </h2>
-              {(scene.why || content.elapsed) && (
-                <p className={css.phoneMuted}>{scene.why || content.elapsed}</p>
-              )}
-              {progressTotal > 0 && (
-                <div
-                  className={css.phoneProgress}
-                  role="progressbar"
-                  aria-valuenow={progressCurrent}
-                  aria-valuemin={0}
-                  aria-valuemax={progressTotal}
-                >
-                  <i style={{ inlineSize: `${String(percent)}%` }} />
-                </div>
-              )}
+              {quietPrimary}
+              {liveButton}
+              <SeeDetailsLine view={view} />
             </>
-          )}
-        </div>
-        <div className={css.phoneFoot}>
-          {quietPrimary}
-          {liveButton}
-          <SeeDetailsLine view={view} />
-        </div>
-        {historyChapter === undefined && content.chapters && (
+          }
+        />
+        {historyChapter === undefined && content?.chapters && (
           <PhoneSheet open={outlineOpen} onOpenChange={setLive}>
             <PhoneSheetContent
               variant="question"
@@ -777,9 +790,10 @@ export function NowView({
             </PhoneSheetContent>
           </PhoneSheet>
         )}
-      </div>
+      </>
     );
   }
+  if (!content) return null;
   const body = Boolean(
     sentence ||
     hasFigure ||
@@ -1076,7 +1090,7 @@ function ReasonRows({ rows }: { rows: readonly Reason[] }) {
 }
 
 function failedReasonRows(
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   content: FailedContent,
   headingLevel: 2 | 3,
 ): Reason[] {
@@ -1110,7 +1124,7 @@ function failedReasonRows(
 }
 
 function canceledReasonRows(
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   content: CanceledContent,
   headingLevel: 2 | 3,
 ): Reason[] {
@@ -1173,70 +1187,60 @@ export function FailedView({
   const [shown, setShown] = useState(false);
   const [manual, setManual] = useState<string>();
   const [manualAttempt, setManualAttempt] = useState(0);
-  if (!content) return null;
-  const failure = content.expired ? undefined : content.failure;
-  const rows = failedReasonRows(t, content, underTitle(view));
+  if (!content && !phoneFull) return null;
+  const failure = content?.expired ? undefined : content?.failure;
+  const rows = content ? failedReasonRows(t, content, underTitle(view)) : [];
   const prompt =
     view.decisionAsk?.kind === "prompt" ? view.decisionAsk.prompt : undefined;
-  const reporter = failureReporter(view.scene, content);
+  const reporter = content ? failureReporter(view.scene, content) : undefined;
   const reporterHarness =
-    content.failureBy === undefined
+    content?.failureBy === undefined
       ? view.scene.harness
       : content.failureByHarness;
   if (phoneFull) {
+    const failedHeading = failure ?? view.scene.word;
+    const failedSub = view.scene.settledAge
+      ? t("web.tasks.taskPage.failedAgo", {
+          age: view.scene.settledAge,
+        })
+      : view.scene.word;
     return (
-      <div className={css.phoneScreen}>
-        <div className={css.phoneCenter}>
-          <Mark
-            name={reporter ?? view.scene.agent}
-            harness={reporterHarness}
-            size="xl"
-          />
-          <h2 className={css.phoneStatusHeading}>
-            {failure ? <q dir="auto">{failure}</q> : view.scene.word}
-          </h2>
-          <p className={css.phoneMuted}>
-            {view.scene.settledAge
-              ? t("web.tasks.taskPage.failedAgo", {
-                  age: view.scene.settledAge,
-                })
-              : view.scene.word}
-          </p>
-        </div>
-        <div className={css.phoneFoot}>
-          {prompt ? (
-            <>
-              <CopyButton
+      <PhoneTaskScreen
+        center={
+          <>
+            <Mark
+              name={reporter ?? view.scene.agent}
+              harness={reporterHarness}
+              size="xl"
+            />
+            <h2 className={css.phoneStatusHeading}>
+              {failure ? <q dir="auto">{failure}</q> : view.scene.word}
+            </h2>
+            {failedSub !== failedHeading && (
+              <p className={css.phoneMuted}>{failedSub}</p>
+            )}
+          </>
+        }
+        foot={
+          <>
+            {prompt ? (
+              <PromptCopyAction
                 variant="primary"
                 size="touch"
                 text={prompt.text}
                 label={t("web.tasks.taskReview.copyPromptShort")}
-                copiedLabel={t("web.tasks.taskPage.copied")}
-                failureAnnouncement=""
-                onResult={(result) => {
-                  setManual(result === "failed" ? prompt.text : undefined);
-                  if (result === "failed") {
-                    setManualAttempt((attempt) => attempt + 1);
-                  }
-                }}
+                fallbackLabel={t("web.tasks.taskPage.taskPromptCopyFallback")}
               />
-              {manual === prompt.text && (
-                <ManualCopy
-                  key={manualAttempt}
-                  label={t("web.tasks.taskPage.taskPromptCopyFallback")}
-                  value={prompt.text}
-                />
-              )}
-            </>
-          ) : (
-            retry
-          )}
-          <SeeDetailsLine view={view} />
-        </div>
-      </div>
+            ) : (
+              retry
+            )}
+            <SeeDetailsLine view={view} />
+          </>
+        }
+      />
     );
   }
-  if (!failure && rows.length === 0) return null;
+  if (!content || (!failure && rows.length === 0)) return null;
   const showFailedCard = !view.phone && Boolean(failure) && Boolean(prompt);
   const hint =
     prompt?.hint ||
@@ -1310,7 +1314,7 @@ export function FailedView({
       ) : (
         failure && (
           <ReportedReason
-            actor={reporter}
+            actor={reporter ?? null}
             harness={reporterHarness}
             words={failure}
             failure
@@ -1423,43 +1427,47 @@ export function PlannedView({
   const { blockedBy = [], blocks = [], knowledge = [] } = content ?? {};
   if (phoneFull) {
     return (
-      <div className={css.phoneScreen}>
-        <div className={css.phoneCenter}>
-          <Mark name={scene.agent} harness={scene.harness} size="xl" />
-          <h2 className={css.phoneQuestionHeading}>
-            {content?.status || scene.word}
-          </h2>
-          {scene.why && scene.why !== (content?.status || scene.word) && (
-            <p className={css.phoneMuted}>{scene.why}</p>
-          )}
-          {blockedBy.length > 0 && (
-            <div className={css.phoneBlockers}>
-              {blockedBy.map((item) => (
-                <TaskReferenceRow
-                  key={`${item.href} ${item.label}`}
-                  item={item}
-                />
-              ))}
-            </div>
-          )}
-          {offerConnect}
-        </div>
-        <div className={css.phoneFoot}>
-          {claimOffer?.copyText ? (
-            <PromptCopyAction
-              variant="primary"
-              size="touch"
-              text={claimOffer.copyText}
-              label={
-                claimOffer.openLabel ||
-                t("web.tasks.taskReview.copyPromptShort")
-              }
-              fallbackLabel={t("web.tasks.taskPage.taskPromptCopyFallback")}
-            />
-          ) : null}
-          <SeeDetailsLine view={view} />
-        </div>
-      </div>
+      <PhoneTaskScreen
+        center={
+          <>
+            <Mark name={scene.agent} harness={scene.harness} size="xl" />
+            <h2 className={css.phoneQuestionHeading}>
+              {content?.status || scene.word}
+            </h2>
+            {scene.why && scene.why !== (content?.status || scene.word) && (
+              <p className={css.phoneMuted}>{scene.why}</p>
+            )}
+            {blockedBy.length > 0 && (
+              <div className={css.phoneBlockers}>
+                {blockedBy.map((item) => (
+                  <TaskReferenceRow
+                    key={`${item.href} ${item.label}`}
+                    item={item}
+                  />
+                ))}
+              </div>
+            )}
+            {offerConnect}
+          </>
+        }
+        foot={
+          <>
+            {claimOffer?.copyText ? (
+              <PromptCopyAction
+                variant="primary"
+                size="touch"
+                text={claimOffer.copyText}
+                label={
+                  claimOffer.openLabel ||
+                  t("web.tasks.taskReview.copyPromptShort")
+                }
+                fallbackLabel={t("web.tasks.taskPage.taskPromptCopyFallback")}
+              />
+            ) : null}
+            <SeeDetailsLine view={view} />
+          </>
+        }
+      />
     );
   }
   if (!content) return null;
@@ -1557,115 +1565,69 @@ export function CanceledView({
   const t = useTranslations();
   const [manualFollowUp, setManualFollowUp] = useState<string>();
   const [manualFollowUpAttempt, setManualFollowUpAttempt] = useState(0);
-  if (!content) return null;
-  const why = view.cancelReason || content.why;
-  const actor = view.cancelReason ? view.scene.viewer : content.actor;
+  if (!content && !phoneFull) return null;
+  const why = view.cancelReason || content?.why;
+  const actor = view.cancelReason ? view.scene.viewer : content?.actor;
   const followUp =
-    view.availability === "ready" ? content.followUpPrompt : undefined;
-  const sideEffect = content.sideEffect;
+    view.availability === "ready" ? content?.followUpPrompt : undefined;
+  const sideEffect = content?.sideEffect;
   if (phoneFull) {
+    const canceledHeading = why ?? view.scene.word;
+    const canceledSub = view.scene.settledAge
+      ? t("web.tasks.taskPage.canceledAgo", {
+          age: view.scene.settledAge,
+        })
+      : view.scene.word;
     return (
-      <div className={css.phoneScreen}>
-        <div className={css.phoneCenter}>
-          <Mark
-            name={actor ?? view.scene.agent}
-            harness={view.cancelReason ? undefined : content.actorHarness}
-            size="xl"
-          />
-          <h2 className={css.phoneQuestionHeading}>
-            {why ? <q dir="auto">{why}</q> : view.scene.word}
-          </h2>
-          <p className={css.phoneMuted}>
-            {view.scene.settledAge
-              ? t("web.tasks.taskPage.canceledAgo", {
-                  age: view.scene.settledAge,
-                })
-              : view.scene.word}
-          </p>
-          {sideEffect && (
-            <p className={css.phoneSideEffect}>
-              <strong>{t("web.tasks.taskPage.sideEffectsLabel")}:</strong>{" "}
-              {sideEffect}
-            </p>
-          )}
-        </div>
-        <div className={css.phoneFoot}>
-          {followUp && (
-            <>
-              <CopyButton
+      <PhoneTaskScreen
+        center={
+          <>
+            <Mark
+              name={actor ?? view.scene.agent}
+              harness={view.cancelReason ? undefined : content?.actorHarness}
+              size="xl"
+            />
+            <h2 className={css.phoneQuestionHeading}>
+              {why ? <q dir="auto">{why}</q> : view.scene.word}
+            </h2>
+            {canceledSub !== canceledHeading && (
+              <p className={css.phoneMuted}>{canceledSub}</p>
+            )}
+            {sideEffect && (
+              <p className={css.phoneSideEffect}>
+                <strong>{t("web.tasks.taskPage.sideEffectsLabel")}:</strong>{" "}
+                {sideEffect}
+              </p>
+            )}
+          </>
+        }
+        foot={
+          <>
+            {followUp && (
+              <PromptCopyAction
                 variant="primary"
                 size="touch"
                 text={followUp}
                 label={t("web.tasks.taskReview.copyPromptShort")}
-                copiedLabel={t("web.tasks.taskPage.copied")}
-                failureAnnouncement=""
-                onResult={(result) => {
-                  if (result === "failed")
-                    setManualFollowUpAttempt((attempt) => attempt + 1);
-                  setManualFollowUp(result === "failed" ? followUp : undefined);
-                }}
+                fallbackLabel={t(
+                  "web.tasks.taskPage.followUpPromptCopyFallback",
+                )}
               />
-              {manualFollowUp === followUp && (
-                <ManualCopy
-                  key={manualFollowUpAttempt}
-                  label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
-                  value={manualFollowUp}
-                />
-              )}
-            </>
-          )}
-          <SeeDetailsLine view={view} />
-        </div>
-      </div>
+            )}
+            <SeeDetailsLine view={view} />
+          </>
+        }
+      />
     );
   }
-  const rows: Reason[] = [];
-  if (content.result || content.notices?.length)
-    rows.push({
-      icon: FileText,
-      label: t("web.tasks.taskPage.partialResultLabel"),
-      detail: (
-        <>
-          {content.result && (
-            <TaskMarkdown
-              markdown={content.result}
-              variant="compact"
-              headingLevel={underTitle(view)}
-              topDepth="first"
-              className={css.reasonBody}
-            />
-          )}
-          <PlainNotices notices={content.notices} />
-        </>
-      ),
-    });
-  else if (content.partial)
-    rows.push({
-      icon: FileText,
-      label: t("web.tasks.taskPage.partialResultLabel"),
-      detail: content.partial,
-    });
-  if (content.replacement) {
-    const { href, label, agent, harness, state } = content.replacement;
-    rows.unshift({
-      icon: ArrowRight,
-      label: t("web.tasks.taskPage.supersededByLabel"),
-      detail: (
-        <span className={css.replacement}>
-          <Link href={href}>{label}</Link>
-          <small>
-            <Who name={agent} size="xs" harness={harness} /> · {state}
-          </small>
-        </span>
-      ),
-    });
-  }
+  if (!content) return null;
+  const rows = canceledReasonRows(t, content, underTitle(view));
   if (!why && !sideEffect && rows.length === 0 && !followUp) return null;
   return (
     <div className={css.now} data-phone={view.phone || undefined}>
       {why && (
         <ReportedReason
-          actor={actor}
+          actor={actor ?? null}
           harness={view.cancelReason ? undefined : content.actorHarness}
           words={why}
         />
@@ -1721,11 +1683,25 @@ export function CanceledView({
 export function PhoneTaskExtraDetails({ view }: { view: TaskView }) {
   const t = useTranslations();
   const [promptShown, setPromptShown] = useState(false);
+  const [outlineShown, setOutlineShown] = useState(false);
   const { scene, content } = view;
   const now = content.now;
   const failed = content.failed;
   const canceled = content.canceled;
   const planned = content.planned;
+  const historyChapter = outlineChapter(view);
+  const liveHref =
+    scene.kind === "now" && view.layout === "page" && !view.embedded
+      ? sceneRouteHref(view.webBase ?? "", view, "task_live", view.taskKey)
+      : undefined;
+  const hasOutline =
+    scene.kind === "now" &&
+    (historyChapter !== undefined || Boolean(now?.chapters?.length));
+  const showLiveControl =
+    scene.kind === "now" &&
+    Boolean(scene.ask) &&
+    (Boolean(liveHref) || hasOutline);
+  const hasNowHeadline = scene.kind === "now" && Boolean(now?.headline);
   const canSuggest =
     scene.kind === "now" &&
     view.canAct &&
@@ -1775,12 +1751,49 @@ export function PhoneTaskExtraDetails({ view }: { view: TaskView }) {
     whatHappenedRows.length === 0 &&
     !checkedPrompt &&
     !hasPlannedExtra &&
-    !showCanceledComments
+    !showCanceledComments &&
+    !hasNowHeadline &&
+    !showLiveControl
   ) {
     return null;
   }
   return (
     <div className={css.phoneExtra}>
+      {showLiveControl &&
+        (liveHref ? (
+          <Button
+            render={<a href={liveHref} />}
+            variant="secondary"
+            size="touch"
+            onClick={(event) => {
+              view.setDetailsOpen(false);
+              followRouteLink(event, liveHref, view.navigate);
+            }}
+          >
+            {t("web.tasks.taskPage.openLiveView")}
+          </Button>
+        ) : historyChapter !== undefined ? (
+          <Button
+            variant="secondary"
+            size="touch"
+            data-history-strip=""
+            onClick={() => {
+              view.setDetailsOpen(false);
+              view.openHistory(historyChapter);
+            }}
+          >
+            {t("web.tasks.taskPage.openLiveView")}
+          </Button>
+        ) : now?.chapters ? (
+          <TaskFold
+            label={t("web.tasks.taskPage.openLiveView")}
+            count={now.chapters.length}
+            open={outlineShown}
+            onOpenChange={setOutlineShown}
+          >
+            <ChapterSpine chapters={now.chapters} variant="down" />
+          </TaskFold>
+        ) : null)}
       {checkedPrompt && (
         <div className={css.phonePromptReveal}>
           <Button

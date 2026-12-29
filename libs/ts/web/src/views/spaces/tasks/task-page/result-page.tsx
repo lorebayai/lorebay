@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
 import { PromptCopyAction } from "../../prompt-copy-action";
+import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
 import {
   Disclosure,
   DisclosurePanel,
@@ -143,36 +144,42 @@ export function ReturnedPhoneView({
     : scene.word;
   const meta = [ageText, scene.verdictTag].filter(Boolean).join(" · ");
   return (
-    <div className={css.returnedPhoneScreen}>
-      <div className={css.returnedPhoneCenter}>
-        <Mark
-          name={scene.statusBy ?? scene.agent}
-          harness={scene.harness}
-          size="xl"
-        />
-        <h2 className={css.returnedPhoneHeading}>
-          {reason ? <q dir="auto">{reason}</q> : scene.word}
-        </h2>
-        <p className={css.returnedPhoneMeta}>{meta}</p>
-      </div>
-      <div className={css.returnedPhoneFoot}>
-        {prompt && (
-          <PromptCopyAction
-            variant="primary"
-            size="touch"
-            text={prompt.text}
-            label={t("web.tasks.taskReview.copyPromptShort")}
-            fallbackLabel={t(
-              "web.tasks.taskPage.nextAttemptPromptCopyFallback",
-            )}
+    <PhoneTaskScreen
+      center={
+        <>
+          <Mark
+            name={scene.statusBy ?? scene.agent}
+            harness={scene.harness}
+            size="xl"
           />
-        )}
-        <Button variant="secondary" size="touch" onClick={onOpenResult}>
-          {t("web.tasks.taskPage.openResult")}
-        </Button>
-        <SeeDetailsLine view={view} />
-      </div>
-    </div>
+          <h2 className={css.returnedPhoneHeading}>
+            {reason ? <q dir="auto">{reason}</q> : scene.word}
+          </h2>
+          {meta !== (reason || scene.word) && (
+            <p className={css.returnedPhoneMeta}>{meta}</p>
+          )}
+        </>
+      }
+      foot={
+        <>
+          {prompt && (
+            <PromptCopyAction
+              variant="primary"
+              size="touch"
+              text={prompt.text}
+              label={t("web.tasks.taskReview.copyPromptShort")}
+              fallbackLabel={t(
+                "web.tasks.taskPage.nextAttemptPromptCopyFallback",
+              )}
+            />
+          )}
+          <Button variant="secondary" size="touch" onClick={onOpenResult}>
+            {t("web.tasks.taskPage.openResult")}
+          </Button>
+          <SeeDetailsLine view={view} />
+        </>
+      }
+    />
   );
 }
 
@@ -416,7 +423,12 @@ function ResultChecks({
       )}
       {hasChecks ? (
         <Disclosure open={open} onOpenChange={onOpenChange}>
-          <DisclosureTrigger variant="row" className={css.checksTrigger}>
+          <DisclosureTrigger
+            variant={
+              view.phone && isWaitingResultReview(view) ? "detail" : "row"
+            }
+            className={css.checksTrigger}
+          >
             <span className={css.checksInline}>
               <Pips items={view.tested} />
               <span>{checksSummary}</span>
@@ -670,6 +682,7 @@ export function ResultPage({
         phone={view.phone}
         lineInBar={view.decisionAsk?.kind === "verdict"}
         modeControl={false}
+        hideStartButton={clipPhone}
         mode={mode}
         onModeChange={onMode}
         documents={view.documents}
@@ -742,20 +755,17 @@ export function ResultPage({
   const selectedItem = items.find(({ id }) => id === selected);
   const phoneReviewIntro = view.phone && waitingReview && !view.compareOpen && (
     <div className={css.phoneReviewBody}>
-      <div className={css.phoneIdentity}>
-        <Mark name={view.scene.agent} harness={view.scene.harness} size="lg" />
-        <div className={css.phoneIdentityText}>
-          <strong>
-            {t(
-              view.decisionAsk?.kind === "verdict"
-                ? "web.tasks.taskPage.phoneAsksForReview"
-                : "web.tasks.taskPage.phoneDelivered",
-              { who: view.scene.agent },
-            )}
-          </strong>
-          <span>{view.scene.space}</span>
-        </div>
-      </div>
+      <PhoneAskHeader
+        name={view.scene.agent}
+        harness={view.scene.harness}
+        title={t(
+          view.decisionAsk?.kind === "verdict"
+            ? "web.tasks.taskPage.phoneAsksForReview"
+            : "web.tasks.taskPage.phoneDelivered",
+          { who: view.scene.agent },
+        )}
+        subtitle={view.scene.spaceName ?? view.scene.space}
+      />
       <h2 className={css.phoneReviewHeadline}>
         {view.scene.headline || view.scene.title}
       </h2>
@@ -822,11 +832,16 @@ export function ResultPage({
   const checksNode = (
     <ResultChecks view={view} open={checksOpen} onOpenChange={setChecksOpen} />
   );
+  const clipHasMore =
+    previewOverflow ||
+    items.length > 1 ||
+    reading ||
+    Boolean(view.fileComments?.length);
   const decisionBarNode = (
     <ResultDecisionBar
       view={view}
       showActions={waitingReview}
-      clipOverflow={clipPhone && previewOverflow}
+      clipOverflow={clipPhone && clipHasMore}
       onExpandPhone={() => {
         setPhoneExpanded(true);
       }}

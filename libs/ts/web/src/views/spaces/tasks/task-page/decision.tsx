@@ -294,6 +294,7 @@ export function Controls({
         view={view}
         ask={ask}
         initialDeclining={initialDeclining}
+        onCancelDecline={initialDeclining ? onLeave : undefined}
       />
     );
   return <TaskQuestionControls view={view} ask={ask} onCloseSheet={onLeave} />;

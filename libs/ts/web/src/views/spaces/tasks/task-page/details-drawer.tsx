@@ -22,7 +22,12 @@ import { Facts } from "./task-facts";
 import { AsksCount, resultHasSummaryTab } from "./result-page";
 import { TaskFilesTab } from "./task-files-tab";
 import { TaskFolds } from "./task-sheet";
-import { DeliveredActs, NoReviewerNotice } from "./task-waiting";
+import { TaskLink as Link } from "./frame";
+import {
+  AcceptanceAuthorityNotice,
+  DeliveredActs,
+  NoReviewerNotice,
+} from "./task-waiting";
 import type { TaskView } from "./use-task";
 import { PhoneTaskExtraDetails, TaskStateDetails } from "./views";
 import css from "./details-drawer.module.css";
@@ -138,6 +143,31 @@ function DetailsBody({
         <>
           <NoReviewerNotice view={view} />
           <DeliveredActs view={view} />
+          <AcceptanceAuthorityNotice view={view} />
+          {view.scene.ask &&
+            (view.scene.ask.meanwhile ||
+              view.scene.ask.chatHint ||
+              view.scene.ask.from) && (
+              <div className={css.verdictBlock}>
+                {view.scene.ask.meanwhile && (
+                  <p className={css.verdictText} dir="auto">
+                    {view.scene.ask.meanwhile}
+                  </p>
+                )}
+                {view.scene.ask.chatHint && (
+                  <p className={css.verdictText} dir="auto">
+                    {view.scene.ask.chatHint}
+                  </p>
+                )}
+                {view.scene.ask.from && (
+                  <p className={css.verdictText}>
+                    <Link href={view.scene.ask.from.href}>
+                      {view.scene.ask.from.title}
+                    </Link>
+                  </p>
+                )}
+              </div>
+            )}
           {extra}
           <PhoneTaskExtraDetails view={view} />
           <TaskFolds view={view} includeDetails={false} />

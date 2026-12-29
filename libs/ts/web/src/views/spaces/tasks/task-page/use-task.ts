@@ -1582,6 +1582,7 @@ export function useTask(
     },
     compareOpen,
     openCompare() {
+      setDetailsOpen(false);
       setCompareOpen(true);
     },
     closeCompare() {

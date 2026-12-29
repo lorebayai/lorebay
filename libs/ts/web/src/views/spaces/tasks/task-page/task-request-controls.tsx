@@ -402,14 +402,50 @@ export function ReadOnlyRequestDrafts({
   );
 }
 
+/** Shared approval receipt markup with focus target and responder metadata. */
+export function ApprovalReceipt({ view, ask }: { view: TaskView; ask: Ask }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const { answerRecord } = view;
+  if (!answerRecord) return null;
+  const responder = isAskForReader(ask, view.scene.viewer)
+    ? t("web.tasks.taskPage.you")
+    : ask.answerer || view.scene.viewer;
+  return (
+    <div className={css.receiptBlock}>
+      <p
+        className={css.receiptLine}
+        role="status"
+        tabIndex={-1}
+        data-decision-receipt=""
+      >
+        {format.list(
+          [
+            answerRecord.words,
+            responder,
+            answerRecord.date,
+            answerRecord.channel,
+          ].filter((part): part is string => Boolean(part)),
+          "dot",
+        )}
+      </p>
+      {answerRecord.reason && (
+        <p className={css.receiptReason}>{answerRecord.reason}</p>
+      )}
+    </div>
+  );
+}
+
 export function TaskApprovalControls({
   view,
   ask,
   initialDeclining = false,
+  onCancelDecline,
 }: {
   view: TaskView;
   ask: Ask;
   initialDeclining?: boolean;
+  onCancelDecline?: () => void;
 }) {
   return (
     <ScopedApproval
@@ -417,6 +453,7 @@ export function TaskApprovalControls({
       view={view}
       ask={ask}
       initialDeclining={initialDeclining}
+      onCancelDecline={onCancelDecline}
     />
   );
 }
@@ -425,14 +462,15 @@ function ScopedApproval({
   view,
   ask,
   initialDeclining = false,
+  onCancelDecline,
 }: {
   view: TaskView;
   ask: Ask;
   initialDeclining?: boolean;
+  onCancelDecline?: () => void;
 }) {
   const tooSoon = usePressHold(ask.id);
   const t = useTranslations();
-  const format = useFormats();
   const [picked, setDeclining] = useState<boolean | undefined>(
     initialDeclining ? true : undefined,
   );
@@ -451,11 +489,19 @@ function ScopedApproval({
       : t("web.tasks.taskPage.declineApproval");
   const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
-  const responder = isAskForReader(ask, view.scene.viewer)
-    ? t("web.tasks.taskPage.you")
-    : ask.answerer || view.scene.viewer;
   const busy = view.requestPending;
   const readKey = approvalReadKey(view, ask);
+  const cancelDecline = () => {
+    view.discardRequestDraft(ask.id);
+    if (onCancelDecline) {
+      onCancelDecline();
+      return;
+    }
+    setDeclining(false);
+    requestAnimationFrame(() => {
+      declineTrigger.current?.focus({ preventScroll: true });
+    });
+  };
 
   return (
     <div className={css.content}>
@@ -472,22 +518,7 @@ function ScopedApproval({
         }
       />
       {answerRecord ? (
-        <div className={css.receiptBlock}>
-          <p className={css.receiptLine} role="status">
-            {format.list(
-              [
-                answerRecord.words,
-                responder,
-                answerRecord.date,
-                answerRecord.channel,
-              ].filter((part): part is string => Boolean(part)),
-              "dot",
-            )}
-          </p>
-          {answerRecord.reason && (
-            <p className={css.receiptReason}>{answerRecord.reason}</p>
-          )}
-        </div>
+        <ApprovalReceipt view={view} ask={ask} />
       ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
           className={css.form}
@@ -513,11 +544,7 @@ function ScopedApproval({
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              view.discardRequestDraft(ask.id);
-              setDeclining(false);
-              requestAnimationFrame(() => {
-                declineTrigger.current?.focus({ preventScroll: true });
-              });
+              cancelDecline();
             }
           }}
         >
@@ -545,13 +572,7 @@ function ScopedApproval({
               variant="ghost"
               size={view.buttonSize}
               disabled={!view.canDeclinePayment || busy}
-              onClick={() => {
-                view.discardRequestDraft(ask.id);
-                setDeclining(false);
-                requestAnimationFrame(() => {
-                  declineTrigger.current?.focus({ preventScroll: true });
-                });
-              }}
+              onClick={cancelDecline}
             >
               {t("web.tasks.taskPage.backAction")}
             </Button>

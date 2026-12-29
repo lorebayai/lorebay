@@ -1351,6 +1351,7 @@ export function projectTask(
       key: task.key,
       title: task.title,
       space: task.space.slug,
+      spaceName: task.space.name,
       viewer: isSponsor ? task.person : "",
       sponsor: task.person,
       sponsorFormer: task.person_former,
@@ -1467,6 +1468,7 @@ export function projectTask(
     key: task.key,
     title: task.title,
     space: task.space.slug,
+    spaceName: task.space.name,
     // Keep viewer strictly for the sponsor so namesakes do not resolve as "you".
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,

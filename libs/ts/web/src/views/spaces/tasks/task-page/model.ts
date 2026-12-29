@@ -269,6 +269,7 @@ export interface Scene {
   key: string;
   title: string;
   space: string;
+  spaceName?: string;
   viewer: string;
   agent: string;
   harness?: string;

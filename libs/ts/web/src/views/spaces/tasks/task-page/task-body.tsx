@@ -47,14 +47,23 @@ export function TaskBody({
 }): ReactNode {
   const t = useTranslations();
   const [returnedResultOpen, setReturnedResultOpen] = useState(false);
+  const [initialCommentJump] = useState(() => view.commentJump);
+  const [initialFileToken] = useState(
+    () => view.readingFileRequest?.token ?? 0,
+  );
   const { kind } = view.scene;
+  const revealedReturned =
+    returnedResultOpen ||
+    view.version !== view.latestVersion ||
+    view.commentJump > initialCommentJump ||
+    (view.readingFileRequest?.token ?? 0) > initialFileToken;
   if (kind === "result" || kind === "delivered") {
     if (
       phoneFull &&
       view.scene.status === "returned" &&
       !view.historyRequest &&
       !view.compareOpen &&
-      !returnedResultOpen
+      !revealedReturned
     ) {
       return (
         <ReturnedPhoneView
@@ -71,7 +80,8 @@ export function TaskBody({
       <>
         {phoneFull &&
           view.scene.status === "returned" &&
-          returnedResultOpen &&
+          revealedReturned &&
+          view.version === view.latestVersion &&
           !view.historyRequest &&
           !view.compareOpen && (
             <Button

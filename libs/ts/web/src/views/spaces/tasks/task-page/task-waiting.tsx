@@ -383,7 +383,7 @@ function RecordWaitingMark({
 export function currentAction(
   view: TaskView,
   t: Translate,
-  options?: { initialDeclining?: boolean },
+  options?: { initialDeclining?: boolean; onLeave?: () => void },
 ): WaitingAction | undefined {
   if (view.historyRequest) return undefined;
   const ask = view.decisionAsk;
@@ -533,7 +533,8 @@ export function currentAction(
         ask={ask}
         initialDeclining={options?.initialDeclining}
         onLeave={() => {
-          view.openDecision(false);
+          if (options?.onLeave) options.onLeave();
+          else view.openDecision(false);
         }}
       />
     ),
@@ -872,46 +873,50 @@ export function PhoneDecisionSheet({
   const t = useTranslations();
   if (!action && !receipt) return null;
   const heading = action?.title ?? receipt?.text ?? view.scene.title;
-  const context = (
-    <>
-      {pager}
-      {pager && action?.lead ? " " : null}
-      {action?.lead}
-    </>
-  );
   const showContext = Boolean(pager || action?.lead);
-  const showDetail = Boolean(action?.detail || action?.hint);
+  const context = showContext ? (
+    <span className={css.sheetContext}>
+      {pager}
+      {action?.lead && <span>{action.lead}</span>}
+    </span>
+  ) : undefined;
+  const showDetail = Boolean(action?.detail);
+  const detailNode =
+    action?.detail || action?.hint ? (
+      <>
+        {action.detail}
+        {action.hint && <p className={css.actionOrigin}>{action.hint}</p>}
+      </>
+    ) : undefined;
   return (
     <PhoneSheet open={view.showDecision} onOpenChange={onOpenChange}>
       <PhoneSheetContent
         variant="question"
         size={showDetail ? "tall" : "resting"}
-        title={heading}
-        context={showContext ? context : undefined}
-        detail={
-          showDetail ? (
-            <>
-              {action?.detail}
-              {action?.hint && (
-                <p className={css.actionOrigin}>{action.hint}</p>
-              )}
-            </>
-          ) : undefined
+        initialFocus="[data-waiting-title]"
+        title={
+          <span className={css.titleFocus} tabIndex={-1} data-waiting-title="">
+            {heading}
+          </span>
         }
+        context={context}
+        detail={detailNode}
       >
-        {action?.actions ?? null}
-        {receipt && !action?.actions && (
-          <div className={css.reviewDockBody}>
-            <p role="status" data-decision-receipt="">
-              {receipt.text}
-            </p>
-            {receipt.onUndo && (
-              <Button variant="ghost" size="touch" onClick={receipt.onUndo}>
-                {t("web.tasks.taskPage.undo")}
-              </Button>
-            )}
-          </div>
-        )}
+        <div data-drawer-no-drag="">
+          {action?.actions ?? null}
+          {receipt && !action?.actions && (
+            <div className={css.reviewDockBody}>
+              <p role="status" data-decision-receipt="">
+                {receipt.text}
+              </p>
+              {receipt.onUndo && (
+                <Button variant="ghost" size="touch" onClick={receipt.onUndo}>
+                  {t("web.tasks.taskPage.undo")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </PhoneSheetContent>
     </PhoneSheet>
   );
