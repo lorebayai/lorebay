@@ -403,7 +403,9 @@ export function AnswerOptions({
       if (!(active instanceof HTMLElement)) return;
       const inPane = Boolean(active.closest("[data-request-pane]"));
       const inSelectedRow = Boolean(
-        active.closest('[data-queue-row][aria-pressed="true"]'),
+        active.closest(
+          '[data-queue-row][aria-pressed="true"], [data-all-row][aria-pressed="true"]',
+        ),
       );
       if (
         (inPane || inSelectedRow || root.current?.contains(active)) &&

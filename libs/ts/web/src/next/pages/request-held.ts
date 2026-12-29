@@ -25,6 +25,25 @@ const words = {
   { kind: WriteOutcome["kind"]; key: WebMessageKey }
 >;
 
+/** Every decision write settles into accepted, unknown, or refused. */
+export type DecisionOutcome<R extends ActionResult<unknown>> =
+  | { kind: "accepted"; value: Extract<R, { ok: true }>["value"] }
+  | { kind: "unknown" }
+  | { kind: "refused"; response: Exclude<R, { ok: true }> };
+
+export function decisionOutcome<R extends ActionResult<unknown>>(
+  result: R,
+  lost = false,
+): DecisionOutcome<R> {
+  if (result.ok)
+    return {
+      kind: "accepted",
+      value: result.value as Extract<R, { ok: true }>["value"],
+    };
+  if (lost || result.code === "unavailable") return { kind: "unknown" };
+  return { kind: "refused", response: result as Exclude<R, { ok: true }> };
+}
+
 /** A send that left while online and then dropped may still have arrived. */
 export async function answerResult<T extends ActionResult<unknown>>(
   send: () => Promise<T>,

@@ -75,6 +75,11 @@
   min-block-size: calc(100% - 1px);
 }
 
+.page[data-phone][data-empty],
+.page[data-phone][data-only-resolved] {
+  padding-block-end: 0;
+}
+
 .page[data-empty] > [data-orientation="horizontal"],
 .page[data-empty] .tabPanel,
 .page[data-only-resolved] > [data-orientation="horizontal"],
@@ -82,6 +87,11 @@
   flex: 1;
   display: flex;
   flex-direction: column;
+}
+
+.page[data-phone][data-empty] .tabPanel,
+.page[data-phone][data-only-resolved] .tabPanel {
+  padding-block: var(--shell-inset-bottom, var(--space-lg)) 0;
 }
 
 .page[data-empty] .emptyCenter,

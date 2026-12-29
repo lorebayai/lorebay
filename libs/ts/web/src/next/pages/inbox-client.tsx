@@ -126,7 +126,7 @@ import {
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
-import { answerResult, useHeldNotes } from "./request-held";
+import { answerResult, decisionOutcome, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
 import { watchReadReturn } from "./use-fresh-read";
@@ -450,8 +450,6 @@ type Accepted = {
   respond: (receipt: InboxReceipt) => void;
   execute?: () => Promise<InboxSubmission>;
   pending: boolean;
-  /** An answer sent while online whose reply never came. */
-  lost?: boolean;
 };
 
 /** An Undo of a held answer or of a held Not me. */
@@ -580,39 +578,11 @@ function writeWords(t: Translate, intent: InboxIntent) {
 type GoalIntent = Extract<InboxIntent, { kind: "goal-preview" }>;
 type GoalConsent = { intent: GoalIntent; preview: GoalConfirmation };
 
-function isQuestionWrite(
-  intent: InboxIntent,
-  data: InboxData,
-  selected?: InboxItem,
-) {
-  const rowOf = (id: string) =>
-    selected && "row" in selected && selected.row.id === id
-      ? selected.row
-      : requestRowsOf(data).find((row) => row.id === id);
-  if (intent.kind === "decision") {
-    if (intent.operation === "answer_request") return true;
-    if (intent.operation === "decline_request")
-      return rowOf(intent.request.id)?.kind === "question";
-  }
-  if (
-    intent.kind === "not-me" &&
-    intent.phase === "undo" &&
-    intent.target.operation === "not_me_request"
-  )
-    return rowOf(intent.target.request.id)?.kind === "question";
-  return false;
-}
-
-// The same choice on the same record, worded or picked anew.
-function replaces(next: InboxIntent, earlier: InboxIntent) {
+function isDecisionWrite(intent: InboxIntent) {
   return (
-    next.kind === "decision" &&
-    earlier.kind === "decision" &&
-    !next.undo &&
-    !earlier.undo &&
-    next.operation === earlier.operation &&
-    next.targetId === earlier.targetId &&
-    samePayload(next.bound, earlier.bound)
+    intent.kind === "decision" ||
+    intent.kind === "goal-confirm" ||
+    (intent.kind === "not-me" && intent.phase !== "preview")
   );
 }
 
@@ -719,6 +689,7 @@ export function InboxClient({
     { accepted: Accepted; detail: ClientText }[]
   >([]);
   const acceptedWrites = useRef(new Set<Accepted>());
+  const pendingUnknown = useRef(new Map<string, "decision" | "undo">());
   const resumedKey = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<Preview>();
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
@@ -824,14 +795,26 @@ export function InboxClient({
         row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
       ),
     );
-    setFailedWrites((previous) =>
-      previous.filter(
-        ({ accepted }) =>
-          !accepted.lost ||
-          !covered.has(accepted.row) ||
-          unanswered.has(accepted.row),
-      ),
-    );
+    for (const [id, kind] of pendingUnknown.current) {
+      if (!covered.has(id)) continue;
+      pendingUnknown.current.delete(id);
+      const openWithoutHold = unanswered.has(id);
+      if (kind === "undo") {
+        recordError(
+          id,
+          openWithoutHold
+            ? undefined
+            : { kind: "key", key: "web.catchUp.inbox.undoFailed" },
+        );
+      } else {
+        recordError(
+          id,
+          openWithoutHold
+            ? { kind: "key", key: "web.catchUp.inbox.questionWriteFailed" }
+            : undefined,
+        );
+      }
+    }
     heldNotes.read(
       (id) => !unanswered.has(id),
       (id) => unanswered.has(id),
@@ -844,7 +827,12 @@ export function InboxClient({
     const listed = requestRowsOf(latest.current.data).some(
       ({ id }) => id === row.id,
     );
-    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
+    if (
+      !listed &&
+      (heldNotes.notes[row.id] === "unknown" ||
+        pendingUnknown.current.has(row.id))
+    )
+      settleAnswers([row]);
   });
 
   const evictRecord = useEffectEvent((id: string) => {
@@ -1406,6 +1394,7 @@ export function InboxClient({
         return accepted.execute();
       };
       let response: InboxSubmission | undefined;
+      let sentLost = false;
       if (isUndo(intent)) {
         const notMe = intent.kind === "not-me";
         const held = notMe ? heldNotMe(intent.target) : undefined;
@@ -1420,39 +1409,90 @@ export function InboxClient({
       } else {
         const sent = await answerResult(deliver);
         response = sent.result;
-        // A drop while still preparing never sent the answer.
-        accepted.lost =
-          sent.lost &&
-          accepted.execute !== undefined &&
-          intent.kind === "decision" &&
-          intent.operation === "answer_request";
-        if (accepted.lost) {
-          heldNotes.note(row, "unknown");
-          void refresh(latest.current.filters);
-        }
+        sentLost = sent.lost;
       }
       if (!response) {
         // The card's note says it, and nothing is left to send.
         acceptedWrites.current.delete(accepted);
         return true;
       }
-      if (!response.ok) {
-        if (response.code === "unavailable") {
+      if (isDecisionWrite(intent)) {
+        const outcome = decisionOutcome(response, sentLost);
+        if (outcome.kind === "unknown") {
+          acceptedWrites.current.delete(accepted);
+          pendingUnknown.current.set(row, isUndo(intent) ? "undo" : "decision");
+          heldNotes.note(row, "unknown");
+          const listed = requestRowsOf(latest.current.data).some(
+            (candidate) => candidate.id === row,
+          );
           if (
-            isQuestionWrite(intent, latest.current.data, selectedRef.current)
+            !listed &&
+            selectedRef.current &&
+            itemId(selectedRef.current) === row
+          )
+            rerunFocus();
+          else void refresh(latest.current.filters);
+          return false;
+        }
+        if (outcome.kind === "refused") {
+          const failure = outcome.response;
+          if (
+            failure.code === "session.fresh_sign_in_required" &&
+            intent.kind === "decision" &&
+            intent.operation === "approve_request" &&
+            resumedKey.current !== key
           ) {
-            acceptedWrites.current.delete(accepted);
-            recordError(row, {
-              kind: "key",
-              key: isUndo(intent)
-                ? "web.catchUp.inbox.undoFailed"
-                : "web.catchUp.inbox.questionWriteFailed",
-            });
-            if (selectedRef.current && itemId(selectedRef.current) === row)
-              rerunFocus();
-            void refresh(latest.current.filters);
+            const entry: InboxApprovalResume = {
+              action: "approveInboxRequest",
+              key,
+              viewerId: scope.viewer,
+              namespaceId: scope.namespaceId,
+              request: intent.request,
+              targetId: intent.targetId,
+              bound: intent.bound,
+              made: Date.now(),
+            };
+            const saved = saveResume(entry);
+            const returnUrl = new URL(window.location.href);
+            returnUrl.searchParams.set("request", intent.request.id);
+            window.history.replaceState(null, "", returnUrl);
+            window.location.assign(
+              freshSignInUrl(webBase, saved ? { resumeKey: key } : undefined),
+            );
             return false;
           }
+          finishApprovalResume(key);
+          const problem: ClientText = {
+            kind: "refusal",
+            messageKey: failure.messageKey,
+            detail: failure.detail,
+            fieldErrors:
+              "fieldErrors" in failure ? failure.fieldErrors : undefined,
+            fallback: "web.catchUp.inbox.saveFailed",
+            brand: true,
+          };
+          recordError(row, problem);
+          setReceipt({ row, message: problem, refused: true });
+          acceptedWrites.current.delete(accepted);
+          // A refused pick rereads too, to show the pick another tab holds.
+          if (
+            refreshErrorCodes.has(failure.code) ||
+            (intent.kind === "decision" &&
+              (intent.operation === "answer_request" ||
+                intent.operation === "approve_knowledge" ||
+                intent.operation === "decline_knowledge" ||
+                intent.operation === "dismiss_knowledge"))
+          )
+            void refresh(latest.current.filters);
+          return false;
+        }
+        acceptedWrites.current.delete(accepted);
+        finishApprovalResume(key);
+        accepted.respond(outcome.value);
+        return true;
+      }
+      if (!response.ok) {
+        if (response.code === "unavailable") {
           const failure = {
             accepted,
             detail: {
@@ -1470,32 +1510,6 @@ export function InboxClient({
           );
           return false;
         }
-        if (
-          response.code === "session.fresh_sign_in_required" &&
-          intent.kind === "decision" &&
-          intent.operation === "approve_request" &&
-          resumedKey.current !== key
-        ) {
-          const entry: InboxApprovalResume = {
-            action: "approveInboxRequest",
-            key,
-            viewerId: scope.viewer,
-            namespaceId: scope.namespaceId,
-            request: intent.request,
-            targetId: intent.targetId,
-            bound: intent.bound,
-            made: Date.now(),
-          };
-          const saved = saveResume(entry);
-          const returnUrl = new URL(window.location.href);
-          returnUrl.searchParams.set("request", intent.request.id);
-          window.history.replaceState(null, "", returnUrl);
-          window.location.assign(
-            freshSignInUrl(webBase, saved ? { resumeKey: key } : undefined),
-          );
-          return false;
-        }
-        finishApprovalResume(key);
         const problem: ClientText = {
           kind: "refusal",
           messageKey: response.messageKey,
@@ -1511,15 +1525,7 @@ export function InboxClient({
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
         );
-        // A refused pick rereads too, to show the pick another tab holds.
-        if (
-          refreshErrorCodes.has(response.code) ||
-          (intent.kind === "decision" &&
-            (intent.operation === "answer_request" ||
-              intent.operation === "approve_knowledge" ||
-              intent.operation === "decline_knowledge" ||
-              intent.operation === "dismiss_knowledge"))
-        )
+        if (refreshErrorCodes.has(response.code))
           void refresh(latest.current.filters);
         return false;
       }
@@ -1621,22 +1627,10 @@ export function InboxClient({
       sameSubmission(accepted.intent, intent),
     );
     if (same) {
-      if (same.pending || intent.kind !== "decision")
+      if (same.pending || isDecisionWrite(intent))
         return Promise.resolve(false);
       same.respond = respond;
       return send(same);
-    }
-    const rivals = earlier.filter((accepted) =>
-      replaces(intent, accepted.intent),
-    );
-    // A send still out may yet be recorded, so no other words follow it.
-    if (rivals.some((accepted) => accepted.pending))
-      return Promise.resolve(false);
-    if (rivals.length) {
-      rivals.forEach((failed) => acceptedWrites.current.delete(failed));
-      setFailedWrites((previous) =>
-        previous.filter((item) => !rivals.includes(item.accepted)),
-      );
     }
     const accepted = {
       intent,
@@ -2008,11 +2002,7 @@ export function InboxClient({
   }
 
   function retryWrite(accepted: Accepted) {
-    if (
-      sendingPreview ||
-      isQuestionWrite(accepted.intent, latest.current.data, selectedRef.current)
-    )
-      return;
+    if (sendingPreview || isDecisionWrite(accepted.intent)) return;
     setSendingPreview(true);
     void send(accepted).finally(() => {
       setSendingPreview(false);
@@ -2560,24 +2550,6 @@ export function InboxClient({
     alsoDecide: waiting.also_decide_count,
     resolved: waiting.resolved_today_count,
   };
-  const failedGoal = goalConsent
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "goal-confirm" &&
-          row === goalConsent.intent.request.id &&
-          intent.preview.revision === goalConsent.preview.revision,
-      )
-    : undefined;
-  const failedReversal = preview
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "not-me" &&
-          intent.phase === "confirm" &&
-          row === preview.row &&
-          sameReversal(intent.target, preview.target) &&
-          samePayload(intent.preview, preview.items),
-      )
-    : undefined;
   const shownErrors = Object.fromEntries(
     Object.entries(errorRows).map(([id, text]) => [id, showText(t, text)]),
   );
@@ -2588,12 +2560,7 @@ export function InboxClient({
   let reversalOutcome: WriteOutcome | undefined;
   if (preview && !sendingPreview) {
     const refusal = shownErrors[preview.row];
-    if (failedReversal)
-      reversalOutcome = {
-        kind: "failed",
-        message: showText(t, failedReversal.detail),
-      };
-    else if (refusal) reversalOutcome = { kind: "refused", message: refusal };
+    if (refusal) reversalOutcome = { kind: "refused", message: refusal };
     else if (preview.changed)
       reversalOutcome = {
         kind: "refused",
@@ -2638,16 +2605,7 @@ export function InboxClient({
             error={
               sendingPreview
                 ? undefined
-                : failedGoal
-                  ? showText(t, failedGoal.detail)
-                  : shownErrors[goalConsent.intent.request.id]
-            }
-            retry={
-              failedGoal
-                ? () => {
-                    retryWrite(failedGoal.accepted);
-                  }
-                : undefined
+                : shownErrors[goalConsent.intent.request.id]
             }
             handoff={
               focusedRequest?.row.id === goalConsent.intent.request.id
@@ -2674,10 +2632,6 @@ export function InboxClient({
               pending={sendingPreview}
               outcome={reversalOutcome}
               onConfirm={() => {
-                if (failedReversal) {
-                  retryWrite(failedReversal.accepted);
-                  return;
-                }
                 setSendingPreview(true);
                 void reverse(preview, "confirm", preview.items).finally(() => {
                   setSendingPreview(false);
@@ -2692,13 +2646,7 @@ export function InboxClient({
         }
       : undefined;
   const writeRetries = failedWrites
-    .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry on questions, or until a read says whether an answer arrived.
-    .filter(
-      ({ accepted }) =>
-        !isQuestionWrite(accepted.intent, windowState.data, selected) &&
-        heldNotes.notes[accepted.row] !== "unknown",
-    )
+    .filter(({ accepted }) => !isDecisionWrite(accepted.intent))
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
@@ -2744,26 +2692,28 @@ export function InboxClient({
       proposal: change.id,
       idempotencyKey,
     });
-    if (!result.ok && result.code === "unavailable")
+    const outcome = decisionOutcome(result);
+    if (outcome.kind === "unknown")
       return {
         kind: "unknown",
-        message: refusalText(t, result),
+        message: !result.ok ? refusalText(t, result) : undefined,
       };
     takeBackKeys.current.delete(attempt);
     // A withdrawn request answers only as a link, so the record closes and the list says what happened.
     changeFilters(latest.current.filters);
     setReceipt({
       row: change.request.id,
-      message: result.ok
-        ? { kind: "key", key: "web.catchUp.inbox.tookChangeBack" }
-        : {
-            kind: "refusal",
-            messageKey: result.messageKey,
-            detail: result.detail,
-            fallback: "web.catchUp.inbox.takeChangeBackFailed",
-            brand: true,
-          },
-      refused: !result.ok,
+      message:
+        outcome.kind === "accepted"
+          ? { kind: "key", key: "web.catchUp.inbox.tookChangeBack" }
+          : {
+              kind: "refusal",
+              messageKey: outcome.response.messageKey,
+              detail: outcome.response.detail,
+              fallback: "web.catchUp.inbox.takeChangeBackFailed",
+              brand: true,
+            },
+      refused: outcome.kind === "refused",
       closed: true,
     });
     return undefined;
