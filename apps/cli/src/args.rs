@@ -2039,6 +2039,21 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         filters: TaskFilters,
     },
+    /// Take back a verdict an agent recorded in your name on a task.
+    NotMe {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "ID of the verdict to take back, as task show prints it"
+        )]
+        decision: Uuid,
+        #[arg(long, help = "Take back without a prompt")]
+        yes: bool,
+    },
     /// Read a task's outline as text: its records by chapter, and what waits on people.
     Outline {
         #[arg(long, help = "Space containing the task")]
@@ -2086,21 +2101,7 @@ pub(crate) enum TaskCommand {
         reviewer: Option<String>,
     },
     /// Show task fields and the latest result, or list every result version with --results.
-    Show {
-        #[arg(long, help = "Space containing the task")]
-        space: Option<String>,
-        #[arg(help = "Task key, ID, text reference, address or short link")]
-        task: String,
-        #[arg(long, help = "List every result version, newest first, each in full")]
-        results: bool,
-        #[arg(
-            long,
-            requires = "results",
-            allow_hyphen_values = true,
-            help = "Continue after the cursor from a previous part"
-        )]
-        after: Option<String>,
-    },
+    Show(TaskShowOptions),
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
     Verify {
@@ -2432,6 +2433,24 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskShowOptions {
+    #[arg(long, help = "Space containing the task")]
+    pub space: Option<String>,
+    #[arg(help = "Task key, ID, text reference, address or short link")]
+    pub task: String,
+    #[arg(long, help = "List every result version, newest first, each in full")]
+    pub results: bool,
+    #[arg(
+        long,
+        requires = "results",
+        allow_hyphen_values = true,
+        help = "Continue after the cursor from a previous part"
+    )]
+    pub after: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

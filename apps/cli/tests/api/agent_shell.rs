@@ -689,6 +689,16 @@ async fn agent_shell_refuses_person_only_command() {
             vec!["knowledge", "not-me", "K-1", "--version", "1"],
             "knowledge not-me",
         ),
+        (
+            vec![
+                "task",
+                "not-me",
+                "T-1",
+                "--decision",
+                "00000000-0000-4000-8000-000000000001",
+            ],
+            "task not-me",
+        ),
     ] {
         let args = [&args[..], &["--json"]].concat();
         let refused = run_shell(&server, &env, &args).await;

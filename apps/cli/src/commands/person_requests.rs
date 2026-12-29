@@ -1655,6 +1655,7 @@ fn decision_call(
             }
             place.path(&[&id, action])?
         }
+        WriteTargetKind::TaskVerdict => return Err(invalid_response()),
     };
     Ok((path, body))
 }
