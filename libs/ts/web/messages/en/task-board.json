@@ -15,7 +15,7 @@
     "reviewActions": "Review actions",
     "reviewActionsFor": "Review actions for {title}",
     "acceptVersion": "Accept version {version}",
-    "requestChanges": "Request changes",
+    "requestChanges": "Ask for changes",
     "expandColumn": "Expand {name}",
     "foldColumn": "Fold {name}",
     "columnTaskCount": "{count, plural, one {# task} other {# tasks}}",

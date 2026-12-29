@@ -153,7 +153,7 @@
     "childTasksWaiting": "{count, plural, one {# child task waiting} other {# child tasks waiting}}",
     "childTasksWaitingOn": "{count, plural, one {# child task waiting on <person></person>} other {# child tasks waiting on <person></person>}}",
     "childTasksFailed": "{count, plural, one {# child task failed} other {# child tasks failed}}",
-    "requestedChanges": "Requested changes"
+    "requestedChanges": "Asked for changes"
   },
   "bar": {
     "viewQuestion": "View question",
