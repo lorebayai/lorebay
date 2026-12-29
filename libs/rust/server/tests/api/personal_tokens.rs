@@ -14,7 +14,8 @@ use lorebay_core::{
 use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::auth_boundary::mounted_body;
@@ -152,6 +153,62 @@ async fn declined_token_stops_with_the_hosts_reason() {
 }
 
 #[tokio::test]
+async fn waiting_token_departure_notice_names_the_space() {
+    let policy = Arc::new(TokenPolicy {
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, internal, alice) = start(policy).await;
+    let bob = browser_session(internal, "bob").await;
+    json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Ops"}),
+        201,
+    )
+    .await;
+    let member = "/v1/namespaces/team/spaces/ops/members";
+    json_call(
+        internal,
+        ("POST", member),
+        &alice,
+        json!({"person":"bob", "role":"contributor"}),
+        201,
+    )
+    .await;
+    let input = json!({"name":"ops-bot", "space":"ops"});
+    make(internal, &bob, (&input, &Uuid::now_v7().to_string()), 202).await;
+    json_call(
+        internal,
+        ("DELETE", &format!("{member}/bob")),
+        &alice,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+    let notice = timeout(Duration::from_secs(60), async {
+        loop {
+            let inbox = read(internal, &bob, "/inbox", 200).await;
+            if let Some(notice) = inbox["items"].as_array().unwrap().iter().find(|item| {
+                item["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("ops-bot"))
+            }) {
+                break notice.clone();
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("stopped token notice did not reach the Inbox");
+    assert_eq!(notice["text"], "Your token ops-bot stopped: you left Ops");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn existing_token_is_held_only_while_policy_holds_it() {
     let policy = Arc::new(TokenPolicy::default());
     let (fixture, serving, internal, alice) = start(policy.clone()).await;
@@ -247,7 +304,7 @@ async fn start(
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",
-        &["alice"],
+        &["alice", "bob"],
     ));
     let host = Arc::new(TestHostJoinKind(Mutex::new(None)));
     let builder = users_file_builder(fixture.config.clone())
@@ -257,6 +314,13 @@ async fn start(
     let (serving, (_, internal, _)) = serve(builder).await;
     let alice = browser_session(internal, "alice").await;
     let people = read(internal, &alice, "/people", 200).await;
-    *host.0.lock().unwrap() = people["items"][0]["id"].as_str().map(str::to_owned);
+    *host.0.lock().unwrap() = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .map(str::to_owned);
     (fixture, serving, internal, alice)
 }

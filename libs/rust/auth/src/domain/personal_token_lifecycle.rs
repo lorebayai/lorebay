@@ -85,7 +85,7 @@ impl ChangeConsumer for TokenLifecycle {
                 } else {
                     format!("you left {name}")
                 };
-                stop(&self.log, tx, rows, (reason, &line), now).await?;
+                stop(&self.log, tx, rows, (reason, &line, reason), now).await?;
             }
             Ok(())
         })
@@ -96,7 +96,7 @@ pub(crate) async fn stop(
     log: &EventLog,
     tx: &DatabaseTransaction,
     rows: Vec<Model>,
-    reason: (&str, &str),
+    (code, line, event_code): (&str, &str, &str),
     now: i64,
 ) -> Result<(), DbErr> {
     if rows.is_empty() {
@@ -106,7 +106,7 @@ pub(crate) async fn stop(
     let changed = PersonalTokenRepository::builder()
         .connection(tx)
         .build()
-        .end(&ids, stored_time(now)?, "stopped", Some(reason))
+        .end(&ids, stored_time(now)?, "stopped", Some((code, line)))
         .await?;
     if changed.is_empty() {
         return Ok(());
@@ -127,14 +127,7 @@ pub(crate) async fn stop(
                         .build(),
                 ])
                 .metadata(BTreeMap::from([
-                    (
-                        "reason".into(),
-                        json!(if row.request_id.is_some() {
-                            "server_rule"
-                        } else {
-                            reason.0
-                        }),
-                    ),
+                    ("reason".into(), json!(event_code)),
                     ("person_id".into(), json!(row.person_id)),
                 ]))
                 .fact_names(BTreeMap::from([(
@@ -183,7 +176,14 @@ async fn resolve_token_request(
                 row.reason_code.clone().unwrap_or_default(),
                 row.reason_name.clone().unwrap_or_default(),
             );
-            stop(log, tx, vec![row], (&reason.0, &reason.1), now).await?;
+            stop(
+                log,
+                tx,
+                vec![row],
+                (&reason.0, &reason.1, "server_rule"),
+                now,
+            )
+            .await?;
         }
         _ => {}
     }
