@@ -28,7 +28,7 @@ pub(super) struct RuleInputs {
     pub questions: Vec<space_person_request::Model>,
     waits: HashMap<Uuid, (f64, f64)>,
     hold_due: Vec<(Uuid, DateTime<Utc>)>,
-    serving: Vec<(Uuid, Uuid, i64)>,
+    pub serving: Vec<(Uuid, Uuid, i64)>,
     records: HashMap<(Uuid, Uuid), DateTime<Utc>>,
 }
 

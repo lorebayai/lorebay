@@ -92,6 +92,39 @@ async fn approved_change_becomes_next_terms_version() {
 }
 
 #[tokio::test]
+async fn change_preview_clears_failure_streak_when_check_is_removed() {
+    databases(async |f| {
+        let (state, _) = super::health::failure_setup(f).await;
+        super::health::fail_health_task(f, &state, "T-3", None).await;
+        assert_eq!(
+            read(&state, &f.person).await.health.health,
+            Some(GoalHealthValue::AtRisk)
+        );
+        let fields = json!({
+            "remove":["C-1"],
+            "checks":[{"wording":{"parts":[{"inferred":"The replacement release is usable"}]}}]
+        });
+        let proposed = propose(&state, &f.agent, change(1, fields)).await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = &detail["words"]["proposals"][0]["preview"];
+        assert_eq!(preview["health"], "on_track", "{preview}");
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&state, &f.person, &key, 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn change_preview_keeps_update_derived_health() {
     databases(async |f| {
         f.space().await;

@@ -1092,7 +1092,12 @@ pub(super) async fn render_draft(
     identities.extend(draft.identities);
     draft.identities = identities;
     let mut goal = Box::pin(render(context, row.clone(), space, None)).await?;
-    let inputs = RuleInputs::load((tx, state), from_ref(row)).await?;
+    let mut inputs = RuleInputs::load((tx, state), from_ref(row)).await?;
+    inputs.serving.retain(|(_, _, number)| {
+        draft.identities.iter().any(|id| {
+            id.number == *number && draft.checks.iter().any(|check| check.check_id == id.id)
+        })
+    });
     goal.health = draft_health(context, row, (&draft, &goal), &inputs).await?;
     for check in &mut draft.checks {
         if check.wording_version == 0 {

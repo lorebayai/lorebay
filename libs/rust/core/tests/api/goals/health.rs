@@ -587,7 +587,7 @@ async fn failure_plan(f: &Fixture, state: &LibraryState, attempts: usize) {
         .unwrap();
 }
 
-async fn fail_health_task(
+pub(super) async fn fail_health_task(
     f: &Fixture,
     state: &LibraryState,
     key: &str,
@@ -846,7 +846,7 @@ async fn freeze_health_hold(f: &Fixture, id: &str) {
         .unwrap();
 }
 
-async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+pub(super) async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     f.space().await;
     let clock = clock();
     let state = f.state_with(Gates {
