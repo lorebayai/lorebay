@@ -296,17 +296,10 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       {versionPage?.error &&
         versionPage.loading === undefined &&
         (!view.detailsOpen || unavailable) && (
-          <>
-            <OutcomeLine
-              outcome={{ kind: "failed", message: versionPage.error }}
-              onRetry={unavailable && phone ? undefined : retry}
-            />
-            {unavailable && phone && (
-              <Button variant="primary" size="touch" onClick={retry}>
-                {t("web.tasks.retry")}
-              </Button>
-            )}
-          </>
+          <OutcomeLine
+            outcome={{ kind: "failed", message: versionPage.error }}
+            onRetry={unavailable && phone ? undefined : retry}
+          />
         )}
       {!unavailable &&
         (view.availability === "offline" ||

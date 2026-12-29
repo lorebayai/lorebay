@@ -374,6 +374,16 @@ function TaskPage({
       >
         <PhoneHeaderRow view={view} />
         <Header view={view} level={view.layout === "page" ? 1 : 2} />
+        {phone && (
+          <Button
+            className={css.versionRetry}
+            variant="primary"
+            size="touch"
+            onClick={versionPage.onRetry}
+          >
+            {t("web.tasks.retry")}
+          </Button>
+        )}
       </article>
     );
   }
