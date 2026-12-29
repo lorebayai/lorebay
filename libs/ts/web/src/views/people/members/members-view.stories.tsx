@@ -563,6 +563,53 @@ export const GiveRoleCappingSpaceRoles: Story = {
   },
 };
 
+async function openLiftPreview({
+  args,
+  canvas,
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  await userEvent.click(
+    await canvas.findByRole("button", {
+      name: "Role for \u2068Priya Nair\u2069: Reader",
+    }),
+  );
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole(args.phone ? "radio" : "menuitemradio", {
+      name: /^Member\b/u,
+    }),
+  );
+  if (args.phone) {
+    await userEvent.click(
+      await page.findByRole("button", {
+        name: /^Make \u2068Priya\u2069 a member$/u,
+      }),
+    );
+  }
+  const dialog = await page.findByRole("alertdialog", {
+    name: "Make \u2068Priya\u2069 a member?",
+  });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
+}
+
+export const LiftRoleCappingSpaceRoles: Story = {
+  name: "Lift a role that caps Space roles",
+  args: { state: "host-role-lift", addressedUsername: "priya" },
+  play: async (context) => {
+    await openLiftPreview(context);
+  },
+};
+
+export const LiftRoleCappingSpaceRolesOnAPhone: Story = {
+  ...LiftRoleCappingSpaceRoles,
+  name: "Lift a role that caps Space roles on a phone",
+  args: { ...LiftRoleCappingSpaceRoles.args, phone: true },
+  globals: phone,
+};
+
 export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
   name: "A Host that lists Core role IDs",
   args: { state: "host-role-core-ids", addressedUsername: "priya" },
@@ -697,7 +744,7 @@ export const MembersWithoutAgentTiles: Story = {
   args: { state: "no-agent-tiles" },
   play: async ({ canvas }) => {
     const list = within(await canvas.findByRole("list", { name: "Members" }));
-    await expect(list.getByText("+2", { exact: true })).toBeVisible();
-    await expect(list.getAllByText("+1", { exact: true })).toHaveLength(3);
+    await expect(list.getByText("2 agents", { exact: true })).toBeVisible();
+    await expect(list.getAllByText("1 agent", { exact: true })).toHaveLength(3);
   },
 };

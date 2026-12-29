@@ -26,6 +26,7 @@ use lorebay_web_api::WebApiState;
 use serde_json::{Map, Value};
 use url::form_urlencoded;
 
+use crate::agent_tools::agent_only;
 use crate::{AppState, messages};
 
 /// Attaches authorized `session_start` or `space_context` delivery to eligible agent JSON replies.
@@ -340,7 +341,7 @@ fn problem_response(problem: Problem, notice: Option<String>) -> Response {
     if let Some(notice) = notice {
         response
             .extensions_mut()
-            .insert(ProblemNotice(notice.into()));
+            .insert(ProblemNotice(agent_only(notice)));
     }
     response
 }

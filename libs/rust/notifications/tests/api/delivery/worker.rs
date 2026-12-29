@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::{account_mail, declaration, delivery_when, email_pipeline, queue_mail, queue_through};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, moment, named, run_worker, seed_directory,
-    until, with_database, worker_settings,
+    until, verbatim, with_database, worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
@@ -420,8 +420,8 @@ fn extra_policy_notice() -> NotificationType {
         .class(NotificationClass::Transactional)
         .update_kind(Some(UpdateKind::Result))
         .email(EmailRule::Always {
-            footer: "Lorebay always sends urgent notices. You can't turn them off.".into(),
-            listed: Some("urgent notices".into()),
+            footer: verbatim("Lorebay always sends urgent notices. You can't turn them off."),
+            listed: Some(verbatim("urgent notices")),
             pace: EmailPace::AtOnce,
         })
         .build();
@@ -600,8 +600,8 @@ impl TypeHandler for ExtraPolicyNotice {
         let words = format!("Notice {mode}");
         Some(
             RenderedText::builder()
-                .subject(words.clone())
-                .lines(vec![words.into()])
+                .subject(verbatim(words.clone()))
+                .lines(vec![verbatim(words)])
                 .build(),
         )
     }
