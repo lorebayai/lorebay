@@ -20,7 +20,7 @@ use crate::listeners::{configure, serve};
 
 #[tokio::test]
 async fn web_api_and_mcp_share_persons_large_body_room() {
-    let (fixture, router, agent) = setup().await;
+    let (fixture, router, person, agent) = setup().await;
     let entered = Arc::new(Notify::new());
     let done = Arc::new(Notify::new());
     let (seen, finish) = (entered.clone(), done.clone());
@@ -34,7 +34,7 @@ async fn web_api_and_mcp_share_persons_large_body_room() {
         "/api/v1/namespaces/team/spaces/team/goals/{}/plan/revisions",
         Uuid::now_v7()
     );
-    let web = request(&path, &agent, Body::from_stream(bytes));
+    let web = request(&path, &person, Body::from_stream(bytes));
     let held = tokio::spawn(router.clone().oneshot(web));
     timeout(Duration::from_secs(60), entered.notified())
         .await
@@ -79,7 +79,7 @@ fn request(path: &str, token: &str, body: Body) -> Request<Body> {
         .unwrap()
 }
 
-async fn setup() -> (Fixture, Router, String) {
+async fn setup() -> (Fixture, Router, String, String) {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.users_file = Some(write_users_file(
@@ -115,5 +115,5 @@ async fn setup() -> (Fixture, Router, String) {
         .build()
         .await
         .unwrap();
-    (fixture, router, agent)
+    (fixture, router, person, agent)
 }

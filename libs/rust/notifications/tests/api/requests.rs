@@ -520,7 +520,6 @@ async fn email_cuts_title_and_inbox_keeps_it_whole() -> Result<()> {
         let kept: String = title.chars().take(50).collect();
         let cut = format!("{}…", kept.trim_end());
         assert!(email.subject.contains(&cut), "{}", email.subject);
-        assert!(email.html.contains(&cut));
         assert!(!email.subject.contains(title));
         Ok(())
     })

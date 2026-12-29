@@ -2,10 +2,10 @@ use crate::helpers as api_helpers;
 use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
 use base64::{Engine, prelude::BASE64_STANDARD};
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, future::join_all, stream};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{io, sync::Arc};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Barrier;
 
@@ -571,7 +571,7 @@ async fn inline_uploads_share_room_across_api_and_mcp_without_length_headers() {
     let task = create(&server, &agent, SPACE, "Collect eight binary attachments").await;
     let gate = Arc::new(Barrier::new(8));
     let uploads = (0..8).map(|index| inline_upload(&server, &agent, &task, (index, gate.clone())));
-    for response in futures_util::future::join_all(uploads).await {
+    for response in join_all(uploads).await {
         assert!(response.status().is_success());
         let stored: Value = response.json().await.unwrap();
         if stored.get("result").is_some() {
@@ -608,12 +608,11 @@ async fn inline_upload(
     };
     let mut body = body.to_string();
     let last = body.pop().unwrap().to_string();
-    let body = stream::once(async move { Ok::<_, std::io::Error>(body) }).chain(stream::once(
-        async move {
+    let body =
+        stream::once(async move { Ok::<_, io::Error>(body) }).chain(stream::once(async move {
             gate.wait().await;
             Ok(last)
-        },
-    ));
+        }));
     server
         .client
         .post(format!("http://{}{path}", server.address))
