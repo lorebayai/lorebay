@@ -64,8 +64,13 @@ export function matchesComboboxQuery(label: string, query: string) {
   if (!needle) return false;
   const name = foldLetters(label);
   if (name.startsWith(needle)) return true;
-  // Keep raw punctuated tokens (like UTC-5 or G-2) alongside segmented words.
-  const words = [...name.split(/[\s.@_,()（）]+/u), ...searchWords(label)];
+  // Keep raw tokens (UTC-5, G-2, (EU)) and original separator tokens alongside segmented words.
+  const words = [
+    ...name.split(/\s+/u),
+    ...name.split(/[\s.@_-]+/u),
+    ...name.split(/[\s.@_,()（）]+/u),
+    ...searchWords(label),
+  ];
   return needle
     .split(/\s+/u)
     .every((part) => matchesFoldedTerm(words, name, part));
