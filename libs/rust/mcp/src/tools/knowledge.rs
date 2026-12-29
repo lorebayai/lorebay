@@ -241,6 +241,29 @@ pub(super) async fn person_requests(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    match arguments.optional_string("view").as_deref() {
+        Some("relayed") => {
+            arguments.refuse_fields(&["status", "keyword"])?;
+            let filters = lorebay_core::WaitingRequestFilters {
+                space: arguments.optional_id("space_id"),
+                agent: arguments.optional_id("agent"),
+                kind: arguments.optional_string("kind"),
+                ..Default::default()
+            };
+            return value(
+                lorebay_core::list_relayed_decisions(state, caller, arguments.page()?, filters)
+                    .await?,
+            );
+        }
+        None | Some("all") => arguments.refuse_fields(&["agent", "kind"])?,
+        _ => {
+            return Err(ToolError::validation_field(
+                "view",
+                "invalid",
+                "Choose all or relayed.",
+            ));
+        }
+    }
     page_response(
         list_request_reads(
             state,

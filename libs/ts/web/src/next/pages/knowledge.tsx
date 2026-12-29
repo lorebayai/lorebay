@@ -60,7 +60,7 @@ function singleQuery(value: string | string[] | undefined): string | undefined {
   return trimmed || undefined;
 }
 
-async function redirectUnpublishedProposal(
+async function redirectFromEntryAddress(
   scope: { namespace: string; space: string },
   requestKey: string,
   requestedSpace: string,
@@ -74,6 +74,22 @@ async function redirectUnpublishedProposal(
       return;
     throw error;
   }
+  const key = detail.key ?? detail.id;
+  if (
+    detail.kind === "approval" ||
+    (detail.proposals.length === 0 && detail.words?.erased_at)
+  ) {
+    const target = webAddress(
+      host.bases,
+      routePath("request", { ...scope, key }),
+    );
+    noteMovedSpace(target, requestedSpace, space);
+    redirectWithPageQuery(host.bases.web, target.href, await requestAddress(), [
+      "r",
+      "view",
+      "request",
+    ]);
+  }
   const [only] = detail.proposals;
   if (
     detail.proposals.length !== 1 ||
@@ -83,7 +99,7 @@ async function redirectUnpublishedProposal(
     return;
   const target = webAddress(host.bases, routePath("knowledge", scope));
   target.searchParams.set("view", "review");
-  target.searchParams.set("request", detail.key ?? detail.id);
+  target.searchParams.set("request", key);
   noteMovedSpace(target, requestedSpace, space);
   redirectWithPageQuery(host.bases.web, target.href, await requestAddress(), [
     "r",
@@ -139,12 +155,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     return { kind: "redirect", ...page, redirect: resolvedBase } as const;
   }
   if (!resolvedBase && requestKey) {
-    await redirectUnpublishedProposal(
-      scope,
-      requestKey,
-      params.space,
-      page.space,
-    );
+    await redirectFromEntryAddress(scope, requestKey, params.space, page.space);
     notFound();
   }
 
@@ -204,12 +215,26 @@ async function readKnowledgePage(params: Params, search: Search) {
 
   if (requestKey && review) {
     const matched = review.proposals.find((p) => p.id === review.focusedKey);
-    if (!matched) notFound();
+    if (!matched) {
+      await redirectFromEntryAddress(
+        scope,
+        requestKey,
+        params.space,
+        page.space,
+      );
+      notFound();
+    }
     if (
       !reviewView &&
       resolvedBase?.mode === "entry" &&
       !matched.changes.some((c) => c.entryId === resolvedBase.entry.id)
     ) {
+      await redirectFromEntryAddress(
+        scope,
+        requestKey,
+        params.space,
+        page.space,
+      );
       notFound();
     }
   }
