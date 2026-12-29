@@ -939,7 +939,7 @@ function TaskPage({
       )}
       {cancel}
       <ReviewSheet view={view} />
-      {phone && detailed && <DetailsDrawer view={view} />}
+      {phone && <DetailsDrawer view={view} />}
     </article>
   );
 }

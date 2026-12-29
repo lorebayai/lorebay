@@ -410,6 +410,7 @@ export interface TaskFileOptions {
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
   hiddenRuns?: ReadonlyMap<string, number>;
+  unavailableHidden?: ReadonlySet<string>;
   t?: Translate;
   clock?: TaskClock;
 }
@@ -1212,6 +1213,7 @@ export function projectTask(
     documents = [],
     files = task.files,
     hiddenRuns,
+    unavailableHidden,
   }: {
     t: Translate;
     /** The reader's person ID, when the server gives it. */
@@ -1235,6 +1237,7 @@ export function projectTask(
     documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
     hiddenRuns?: ReadonlyMap<string, number>;
+    unavailableHidden?: ReadonlySet<string>;
   } & TaskFileOptions,
 ) {
   const isSponsor = isTaskSponsor(task, reader);
@@ -1244,6 +1247,7 @@ export function projectTask(
     fileThumbnail,
     downloadUrl,
     hiddenRuns,
+    unavailableHidden,
   };
 
   if (completed) {
@@ -1650,6 +1654,10 @@ export function deliverableFiles(
       hiddenRuns:
         item.version !== undefined
           ? options.hiddenRuns?.get(`${item.id}:${String(item.version)}`)
+          : undefined,
+      hiddenRunsUnavailable:
+        item.version !== undefined
+          ? options.unavailableHidden?.has(`${item.id}:${String(item.version)}`)
           : undefined,
       download:
         item.version === undefined

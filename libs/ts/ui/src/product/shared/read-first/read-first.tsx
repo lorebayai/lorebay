@@ -287,8 +287,16 @@ export function TextEnd({
       data-text-end=""
       onFocus={() => {
         const el = ref.current;
-        if (!el || clipped || visibilityState(el) !== "visible") return;
-        setState(textKey, true);
+        if (!el || clipped) return;
+        const hit = evaluateMarker(el);
+        if (hit === true) {
+          setState(textKey, true);
+          return;
+        }
+        if (visibilityState(el) === "visible") {
+          el.scrollIntoView({ block: "center", behavior: "instant" });
+          if (evaluateMarker(el) === true) setState(textKey, true);
+        }
       }}
     >
       <span className={css.label}>{t("ui.shared.readFirst.endOfText")}</span>

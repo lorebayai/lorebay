@@ -50,6 +50,7 @@ export function useTaskFiles(
       files,
       result,
       hidden_runs: hiddenRunsRecord,
+      hidden_runs_unavailable: hiddenRunsUnavailable = [],
     } = (await response.json()) as TaskFilesRead;
     const texts = new Map<string, string>();
     const refused = new Map<string, number>();
@@ -60,8 +61,16 @@ export function useTaskFiles(
         hiddenRuns.set(key, count);
       }
     }
+    const unavailableHidden = new Set(hiddenRunsUnavailable);
     if (!result || version === undefined)
-      return { files, result, texts, failedFiles, hiddenRuns };
+      return {
+        files,
+        result,
+        texts,
+        failedFiles,
+        hiddenRuns,
+        unavailableHidden,
+      };
 
     const deliverableNames = new Map(
       result.deliverables.flatMap((item) =>
@@ -120,11 +129,22 @@ export function useTaskFiles(
         const status = refused.get(item.id);
         if (status === undefined) return [item];
         const tombstone = refreshed.get(item.key);
-        return tombstone ? [tombstone] : [];
+        if (tombstone) return [tombstone];
+        failedFiles.push({
+          id: item.id,
+          key: item.key,
+          name: item.name,
+          version: item.version ?? version,
+          status,
+        });
+        return [item];
       },
     );
     const open = result.open.filter(
-      ({ passage }) => !passage || !refused.has(passage.file.id),
+      ({ passage }) =>
+        !passage ||
+        !refused.has(passage.file.id) ||
+        failedFiles.some((file) => file.id === passage.file.id),
     );
     return {
       files,
@@ -132,6 +152,7 @@ export function useTaskFiles(
       texts,
       failedFiles,
       hiddenRuns,
+      unavailableHidden,
     };
   });
 }

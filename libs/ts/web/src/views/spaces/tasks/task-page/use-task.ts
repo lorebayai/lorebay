@@ -26,8 +26,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isTextRead } from "@lorebay/ui/read-first";
-import { resultPartReadKey } from "../../requests/read-first-keys";
+import { unreadResultPart } from "./result-read";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
@@ -1291,34 +1290,21 @@ export function useTask(
     }
     const isDirect = Boolean(direct);
     const hasFailedDocs = Boolean(props.failedDocuments?.length);
-    const requiredPartIds = (() => {
-      const hasBody =
-        scene.kind === "delivered" &&
-        Boolean(
-          props.content.delivered?.markdown ||
-          props.content.delivered?.document ||
-          props.content.delivered?.notices?.length,
-        );
-      const ids = new Set<string>();
-      for (const doc of props.documents) ids.add(doc.id);
-      for (const file of props.files) {
-        if (file.group === "review") ids.add(file.id);
-      }
-      for (const failed of props.failedDocuments ?? []) ids.add(failed.id);
-      const list = [...ids];
-      if (hasBody && list.length > 0) return [":summary", ...list];
-      if (list.length > 0) return list;
-      if (hasBody) return [":summary"];
-      return [""];
-    })();
     const hasUnread =
       next === "accepted" &&
-      requiredPartIds.some(
-        (partId) =>
-          !isTextRead(
-            resultPartReadKey(scene.spaceId, scene.id, version, partId),
-          ),
-      );
+      unreadResultPart(
+        {
+          spaceId: scene.spaceId,
+          scene,
+          content: props.content,
+          documents: props.documents,
+          files: props.files,
+          failedDocuments: props.failedDocuments ?? [],
+          reading: props.reading,
+          version,
+        },
+        version,
+      ) !== undefined;
     if (
       props.pendingVerdict ||
       !canDecideResult ||

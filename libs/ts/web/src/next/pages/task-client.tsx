@@ -272,6 +272,21 @@ export function TaskClient({
   const shown = result;
   const fileVersion = version > 0 ? version : undefined;
   const fileData = useTaskFiles(source, fileVersion, task);
+  const manifestFailed = completed && fileData === null;
+  const failedDocuments = useMemo(
+    () =>
+      manifestFailed
+        ? [
+            {
+              id: `manifest:${String(fileVersion ?? 0)}`,
+              key: task.key,
+              name: task.title,
+              version: fileVersion ?? 0,
+            },
+          ]
+        : (fileData?.failedFiles ?? []),
+    [manifestFailed, fileVersion, task.key, task.title, fileData?.failedFiles],
+  );
   const shownResult = shown && {
     ...shown,
     deliverables: fileData?.result?.deliverables ?? [],
@@ -510,6 +525,7 @@ export function TaskClient({
     placedNotes: read?.placed,
     documents: read?.documents,
     hiddenRuns: fileData?.hiddenRuns,
+    unavailableHidden: fileData?.unavailableHidden,
   });
   const visibleFileIds = new Set(projected.files.map(({ id }) => id));
   const retireUploads = uploads.retire;
@@ -946,7 +962,7 @@ export function TaskClient({
         onRetry={refresh}
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
-        failedDocuments={fileData?.failedFiles}
+        failedDocuments={failedDocuments}
         reviewers={[]}
         documents={read?.documents ?? []}
         reading={read?.reading}

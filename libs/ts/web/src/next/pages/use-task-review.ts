@@ -143,6 +143,7 @@ export function useTaskReview(
     if (verdictState !== undefined) setVerdictState(undefined);
   } else if (
     verdictState?.conflict?.kind === "version_changed" &&
+    !verdictState.conflict.direct &&
     verdictState.conflict.fromVersion !== undefined &&
     viewedVersion > verdictState.conflict.fromVersion
   ) {

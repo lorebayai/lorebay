@@ -168,8 +168,18 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     !showsReviewDock(view) &&
     scene.ask?.kind === "verdict" &&
     scene.ask.title === scene.headline;
+  const hasResultBody =
+    view.documents.length > 0 ||
+    view.files.some(({ group }) => group === "review") ||
+    Boolean(
+      view.content.delivered?.markdown ||
+      view.content.delivered?.document ||
+      view.content.delivered?.notices?.length,
+    );
   const showHeadline =
-    scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
+    scene.kind === "delivered" &&
+    !view.historyRequest &&
+    (!hasResultBody || (!askQuotesHeadline && !view.content.history?.length));
   const showReturnContext =
     !view.historyRequest &&
     (scene.status === "working" || scene.status === "waiting") &&
@@ -217,7 +227,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
-      {showHeadline && scene.headline && !view.content.history?.length && (
+      {showHeadline && scene.headline && (
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}
           <span>

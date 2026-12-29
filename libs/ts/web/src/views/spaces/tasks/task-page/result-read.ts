@@ -12,17 +12,33 @@ export interface UnreadResultPart {
   key: string;
 }
 
+export type ResultReadSubject = {
+  spaceId: string;
+  scene: { id: string; kind: string };
+  content: {
+    delivered?: {
+      markdown?: string;
+      document?: unknown;
+      notices?: readonly unknown[];
+    };
+  };
+  documents: readonly { id: string }[];
+  files: readonly { id: string; group: string }[];
+  failedDocuments: readonly { id: string }[];
+  reading?: { fileId?: string };
+};
+
 export function isResultSummaryPart(partId: string): boolean {
   return partId === SUMMARY;
 }
 
-export function resultHasBody(view: TaskView): boolean {
+export function resultHasBody(view: ResultReadSubject): boolean {
   if (view.scene.kind !== "delivered") return false;
   const body = view.content.delivered;
   return Boolean(body?.markdown || body?.document || body?.notices?.length);
 }
 
-export function resultItemIds(view: TaskView): string[] {
+export function resultItemIds(view: ResultReadSubject): string[] {
   const requested = view.reading?.fileId;
   const ids = new Set<string>();
   for (const doc of view.documents) ids.add(doc.id);
@@ -35,7 +51,7 @@ export function resultItemIds(view: TaskView): string[] {
   );
 }
 
-export function resultReadPartIds(view: TaskView): string[] {
+export function resultReadPartIds(view: ResultReadSubject): string[] {
   const hasBody = resultHasBody(view);
   const found = resultItemIds(view);
   if (hasBody && found.length > 0) return [SUMMARY, ...found];
@@ -45,7 +61,7 @@ export function resultReadPartIds(view: TaskView): string[] {
 }
 
 export function unreadResultPart(
-  view: TaskView,
+  view: ResultReadSubject & { version: number },
   version: number = view.version,
 ): UnreadResultPart | undefined {
   return resultReadPartIds(view)
@@ -87,6 +103,10 @@ export function hiddenTextFilesCount(view: TaskView): number {
     if (hidden.length) ids.add(id);
   }
   return ids.size;
+}
+
+export function hasUnavailableHiddenRuns(view: TaskView): boolean {
+  return view.files.some((file) => Boolean(file.hiddenRunsUnavailable));
 }
 
 export function revealUnreadPart(
