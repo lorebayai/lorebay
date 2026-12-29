@@ -145,7 +145,11 @@ export interface MyAgentsViewProps {
   phone: boolean;
   /** With a page, the loaded records in server order for the current search and filters. */
   records: readonly AgentRecord[];
-  unjoinedTools?: readonly { id: string; name: string }[];
+  unjoinedTools?: readonly {
+    id: string;
+    name: string;
+    state: "live" | "unused";
+  }[];
   page?: AgentRosterPage & {
     /** Authorized choices and known counts across the roster, independent of the loaded rows. */
     filters: readonly FilterField[];
@@ -1505,10 +1509,11 @@ export function MyAgentsView({
             </Link>
           </p>
         )}
-        {unjoinedTools?.map(({ id, name }) => (
+        {unjoinedTools?.map(({ id, name, state }) => (
           <Notice key={id}>
             {t("web.agents.myAgents.connectedWithoutAgent", {
               tool: `\u2068${name}\u2069`,
+              state,
             })}
           </Notice>
         ))}

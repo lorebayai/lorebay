@@ -46,16 +46,20 @@ import { guardedRead } from "./read-guard";
 export const generateMetadata = pageTitleMetadata("my_agents");
 
 async function readUnjoinedTools(namespace: string, t: Translate) {
-  const tools: { id: string; name: string }[] = [];
+  const tools: { id: string; name: string; state: "live" | "unused" }[] = [];
   let cursor: string | undefined;
   do {
     const page = await call(listSignIns, { namespace, cursor });
     for (const signIn of page.items) {
       if (
-        signIn.state === "live" &&
+        signIn.state !== "disconnected" &&
         !signIn.agents.some((agent) => !agent.ended_at)
       ) {
-        tools.push({ id: signIn.id, name: oauthToolLabel(signIn.tool, t) });
+        tools.push({
+          id: signIn.id,
+          name: oauthToolLabel(signIn.tool, t),
+          state: signIn.state,
+        });
       }
     }
     cursor = page.next_cursor ?? undefined;
