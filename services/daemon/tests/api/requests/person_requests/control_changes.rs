@@ -330,6 +330,16 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
         .await,
     )
     .await;
+    assert_waits_on_alice(&asked);
+    let asked = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(), "operation":"erase_knowledge",
+            "arguments":{"proposal":child["id"], "name":child["proposed_title"]}}),
+    )
+    .await;
+    assert_waits_on_alice(&asked);
     assert!(
         read(&server, &owner, request_id).await["proposals"][0]
             .get("erased")
