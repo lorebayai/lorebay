@@ -1566,7 +1566,7 @@ async fn eligible_people_detail(
     }
     let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
     let names = people_names(transaction, tenant_id, &ids).await?;
-    let mut entries: Vec<(String, String)> = ids
+    let entries: Vec<(String, String)> = ids
         .into_iter()
         .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
         .collect();
