@@ -835,7 +835,7 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
         return Ok(body);
     }
     let mut body = if let Some(code) = body[ERROR].as_str() {
-        json!({(CODE): code, (EXIT_CODE): FAILURE_EXIT, (DETAIL): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
+        json!({(CODE): body[CODE].as_str().unwrap_or(code), (EXIT_CODE): FAILURE_EXIT, (DETAIL): body["error_description"].as_str().unwrap_or("OAuth request failed.")})
     } else {
         body
     };
