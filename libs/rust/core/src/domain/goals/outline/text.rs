@@ -397,9 +397,11 @@ fn revision(
                 || (query.chapter.is_none()
                     && query.round.is_none()
                     && query.part > 1
-                    && given
-                        .split_once('.')
-                        .is_some_and(|(first, _)| first == waiting_hash)) =>
+                    && given.split_once('.').is_some_and(|(first, rest)| {
+                        first == waiting_hash
+                            && rest.len() == 16
+                            && rest.bytes().all(|b| b.is_ascii_hexdigit())
+                    })) =>
         {
             Ok(given.clone())
         }

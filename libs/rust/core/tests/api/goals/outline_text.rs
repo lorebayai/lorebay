@@ -221,6 +221,8 @@ async fn waiting_parts_preserve_questions_and_refuse_an_answered_revision() {
         let after = outline(&t.state, &t.sam, at("G-1"), later.clone()).await.unwrap();
         assert_eq!(before.text, after.text);
         assert_eq!(after.revision, first.revision);
+        let malformed = Input { revision: Some(Text(format!("{}.invalid", first.revision.split_once('.').unwrap().0))), ..later.clone() };
+        assert!(matches!(outline(&t.state, &t.sam, at("G-1"), malformed).await, Err(GoalError::Validation { field, .. }) if field == "revision"));
         let reversed = Input { order: Some(Text("newest".into())), ..later.clone() };
         assert!(matches!(outline(&t.state, &t.sam, at("G-1"), reversed).await, Err(GoalError::Validation { field, .. }) if field == "revision"));
         t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &request_id, RequestAnswer::builder().text(Some("Europe".into())).build()).await).await.unwrap();
