@@ -62,6 +62,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub plan_agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
+    pub concealed: bool,
     pub zone: TimeZone,
 }
 
@@ -920,14 +921,14 @@ pub(super) fn format_readable_request(
     row: &agent_arrival::Model,
     projected: PersonRequestListItem,
     words_input: &ServerWordsInput,
-    audience: RequestAudience,
+    (audience, concealed): (RequestAudience, bool),
 ) -> ArrivalItem {
     let shared = audience == RequestAudience::SharedChannel;
     let key = (!shared).then(|| projected.key.clone()).flatten();
     let request_kind = (!shared).then(|| projected.kind.clone());
     let title = (!shared).then(|| projected.verb.clone());
     let request_id = projected.id.clone();
-    let (waiting, line) = worded_request(projected, words_input, shared);
+    let (waiting, line) = worded_request(projected, words_input, (shared, concealed));
     ArrivalItem::builder()
         .id(row.id.to_string())
         .kind("request")
@@ -1267,6 +1268,12 @@ fn request_web_address(
         return Some(inbox_with_request(&inbox, request.id));
     };
     let slug = lookups.space_slugs.get(&space_id)?;
+    let id = request.id.to_string();
+    let key = if lookups.concealed {
+        Some(id.as_str())
+    } else {
+        key
+    };
     Some(match key {
         Some(key) => format!(
             "{}/requests/{}",
@@ -1547,6 +1554,7 @@ mod tests {
             plan_agents: &plan_agents,
             words_input: &words_input,
             audience: RequestAudience::SharedChannel,
+            concealed: false,
             zone: TimeZone::UTC,
         };
         format_goal_ready(&row, &lookups)

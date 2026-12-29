@@ -66,7 +66,7 @@ pub struct PersonRequest {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct SubmittedPersonRequest {
+pub struct SubmittedPersonRequest<R = PersonRequest> {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
@@ -75,7 +75,7 @@ pub struct SubmittedPersonRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     #[serde(flatten)]
-    pub person_request: PersonRequest,
+    pub person_request: R,
     pub proposal_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_title: Option<String>,
@@ -334,7 +334,7 @@ pub async fn read_submitted_person_requests(
     state: &LibraryState,
     caller: &Caller,
     ids: &[Uuid],
-) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+) -> Result<Vec<SubmittedPersonRequest<crate::RequestRead<PersonRequest>>>, PersonRequestError> {
     state
         .run_read(caller, "get_request", CallTarget::None, async |handle| {
             let proposals = KnowledgeProposalRepository::builder()
@@ -383,15 +383,44 @@ pub async fn read_submitted_person_requests(
                 }
                 None => None,
             };
-            let mut read =
-                project_submissions((handle, state), caller, &rows, selected, task.as_ref())
-                    .await?;
-            for item in &mut read {
-                append_rule_step_up_note(item, state.settings());
-            }
-            Ok(read)
+            let read = project_submissions((handle, state), caller, &rows, selected, task.as_ref())
+                .await?;
+            present_submissions((handle, state), caller, read).await
         })
         .await
+}
+
+async fn present_submissions(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    read: Vec<SubmittedPersonRequest>,
+) -> Result<Vec<SubmittedPersonRequest<crate::RequestRead<PersonRequest>>>, PersonRequestError> {
+    let words = super::request_reads::task_request_words((state, handle.transaction()), caller)
+        .await
+        .map_err(super::agent_waiting_list::audience_refusal)?;
+    Ok(read
+        .into_iter()
+        .map(|mut item| {
+            let request = if let Some(words) = &words {
+                item.say = None;
+                item.address = None;
+                item.task_title = None;
+                item.removed.clear();
+                super::request_reads::waiting_read(&item.person_request.details, words)
+            } else {
+                append_rule_step_up_note(&mut item, state.settings());
+                crate::RequestRead::Full(item.person_request)
+            };
+            SubmittedPersonRequest {
+                person_request: request,
+                proposal_ids: item.proposal_ids,
+                say: item.say,
+                address: item.address,
+                task_title: item.task_title,
+                removed: item.removed,
+            }
+        })
+        .collect())
 }
 
 fn select_proposal_ids(
@@ -1717,6 +1746,12 @@ async fn request_in_space_mode(
     item: ItemRef<'_>,
     held_edits: HeldEdits,
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+    if super::request_reads::conceals_request_details(state, handle.transaction(), caller)
+        .await
+        .map_err(super::agent_waiting_list::audience_refusal)?
+    {
+        check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    }
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
         .connection(handle.transaction())

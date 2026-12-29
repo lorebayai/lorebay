@@ -15,6 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::request_reads::task_request_words;
 use super::short_links::{LinkKind, short_link_address};
 use super::space_access::{AuthorizedSpace, SpaceRole};
 use super::spaces::{SpaceIdentity, space_address, space_identity, space_namespace};
@@ -23,8 +24,7 @@ use super::task_offers::claimable_exclusions;
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
     LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
-    listing_space, named_task, names_for, parents_for, task_request_words, waiting_holding_for,
-    waiting_request_record,
+    listing_space, named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
