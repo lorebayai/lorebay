@@ -457,19 +457,16 @@ pub(super) async fn withdrawn_error(
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let mut read = parent.clone();
     withhold_change_words(&mut read, is_party(caller, parent));
-    let detail = withdrawn_receipt(
-        &read,
-        write.handle().catalogs(),
-        (actor, at.with_timezone(&Utc)),
-    );
+    let detail = withdrawn_receipt(&read, write, caller, (actor, at.with_timezone(&Utc))).await?;
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
-fn withdrawn_receipt(
+async fn withdrawn_receipt(
     parent: &request::Model,
-    catalogs: &lorebay_messages::Catalogs,
+    write: &Write<'_>,
+    caller: &Caller,
     (actor, at): (&str, DateTime<Utc>),
-) -> Message {
+) -> anyhow::Result<Message> {
     let name = request_name(parent);
     let label = |place: &str| {
         name.clone().map_or_else(
@@ -480,12 +477,7 @@ fn withdrawn_receipt(
             Value::Text,
         )
     };
-    let time = Value::Time {
-        at,
-        zone: None,
-        style: TimeStyle::Time,
-    };
-    if let Some(reason) = withdrawal_reason(parent, catalogs) {
+    let detail = if let Some(reason) = withdrawal_reason(parent, write.handle().catalogs()) {
         if reason.english().ends_with(['.', '!', '?']) {
             message!(
                 messages,
@@ -508,23 +500,30 @@ fn withdrawn_receipt(
             request = label("the-start"),
             reason = Value::Text(cause.replace('_', " "))
         )
-    } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
-        // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
-        message!(
-            messages,
-            "core-request-withdrawn-without-actor",
-            request = label("the-start"),
-            time = time
-        )
     } else {
-        message!(
-            messages,
-            "request-already-withdrawn-by",
-            actor = Value::Text(actor.to_owned()),
-            request = label("the"),
-            time = time
-        )
-    }
+        let time = write
+            .state()
+            .reader_time(write.transaction(), caller, at, TimeStyle::Time)
+            .await?;
+        if parent.status == "withdrawn" && parent.decided_by.is_none() {
+            // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
+            message!(
+                messages,
+                "core-request-withdrawn-without-actor",
+                request = label("the-start"),
+                time = time
+            )
+        } else {
+            message!(
+                messages,
+                "request-already-withdrawn-by",
+                actor = Value::Text(actor.to_owned()),
+                request = label("the"),
+                time = time
+            )
+        }
+    };
+    Ok(detail)
 }
 
 pub(super) async fn check_join_withdrawal_access(

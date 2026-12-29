@@ -1117,9 +1117,14 @@ pub async fn plan_task(
         let waiting = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        return Err(display_error(write.transaction(), caller, &parent, waiting)
-            .await?
-            .into());
+        return Err(display_error(
+            (write.state(), write.transaction()),
+            caller,
+            &parent,
+            waiting,
+        )
+        .await?
+        .into());
     }
     if let Some(goal) = goal.as_ref() {
         let at = (write.transaction(), write.state().settings());
@@ -1355,7 +1360,9 @@ async fn apply_task_changes(
     };
     match result {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
-            Err(display_error(tx, caller, task, error).await?.into())
+            Err(display_error((write.state(), tx), caller, task, error)
+                .await?
+                .into())
         }
         result => result,
     }

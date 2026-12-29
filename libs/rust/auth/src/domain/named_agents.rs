@@ -3951,7 +3951,11 @@ async fn finish_join(
     .await?;
     if !matches!(intent.allowance, Allowance::Refused(_)) {
         write
-            .charge_agent_write(&named.id.to_string(), &named.name)
+            .charge_agent_write(
+                (named.tenant_id, named.sponsor_person_id),
+                &named.id.to_string(),
+                &named.name,
+            )
             .await??;
     }
     Box::pin(attach_and_admit(write, caller, named, intent)).await
@@ -4023,7 +4027,11 @@ async fn rename_join(
         return Err(NamedAgentError::InvalidName(sentence));
     }
     write
-        .charge_agent_write(&target.id.to_string(), &target.name)
+        .charge_agent_write(
+            (target.tenant_id, target.sponsor_person_id),
+            &target.id.to_string(),
+            &target.name,
+        )
         .await??;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
@@ -4092,7 +4100,11 @@ async fn continue_named_join(
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
         if !matches!(intent.allowance, Allowance::Refused(_)) {
             write
-                .charge_agent_write(&named.id.to_string(), &named.name)
+                .charge_agent_write(
+                    (named.tenant_id, named.sponsor_person_id),
+                    &named.id.to_string(),
+                    &named.name,
+                )
                 .await??;
         }
         return Box::pin(attach_and_admit(write, caller, named, intent)).await;
@@ -4106,7 +4118,11 @@ async fn continue_named_join(
         if carried.is_empty() {
             if !matches!(intent.allowance, Allowance::Refused(_)) {
                 write
-                    .charge_agent_write(&named.id.to_string(), &named.name)
+                    .charge_agent_write(
+                        (named.tenant_id, named.sponsor_person_id),
+                        &named.id.to_string(),
+                        &named.name,
+                    )
                     .await??;
             }
             return Box::pin(attach_and_admit(write, caller, named, intent)).await;
