@@ -232,8 +232,14 @@ pub(super) async fn declining_request(
     write: &Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
-    reference: Option<&str>,
+    (reference, version): (Option<&str>, Option<i64>),
 ) -> Result<Option<space_person_request::Model>, GoalError> {
+    if reference.is_none()
+        && version.is_some()
+        && stored_id(caller.person_id()) == Some(goal.owner_person_id)
+    {
+        return Ok(None);
+    }
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();

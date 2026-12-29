@@ -97,9 +97,8 @@ pub async fn decline_goal(
     }
     let (space, row) =
         lock_decided_goal(write, caller, target, WriteOperation::DeclineGoal).await?;
-    if let Some(request) =
-        super::offer::declining_request(write, caller, &row, input.request.as_deref()).await?
-    {
+    let decision = (input.request.as_deref(), input.version);
+    if let Some(request) = super::offer::declining_request(write, caller, &row, decision).await? {
         if input.version.is_some() {
             return Err(super::input::invalid(
                 "version",

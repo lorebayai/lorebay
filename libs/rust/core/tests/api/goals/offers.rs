@@ -418,6 +418,19 @@ async fn accepting_offer_passes_pending_change_to_new_owner() {
             sam.person_id()
         );
         assert!(!read.details.decisions.is_empty());
+        let decline = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: Some(1),
+            reason: "Keep the scope".into(),
+            quote: None,
+        };
+        for _ in 0..2 {
+            f.state
+                .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
+                .await
+                .unwrap();
+        }
     })
     .await;
 }
