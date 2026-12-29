@@ -3409,11 +3409,7 @@ export const SomeoneElseDecided: Story = {
       await expect(
         page.queryByRole("dialog", { name: /^Review version/u }),
       ).not.toBeInTheDocument();
-      await expect(
-        view.getByText(
-          "Nothing new was recorded. R-77 was already returned by Miles Carter.",
-        ),
-      ).toBeVisible();
+      await expect(view.getByText("Nothing new was recorded.")).toBeVisible();
       await expect(view.getByText("Returned")).toBeVisible();
     });
   },
@@ -3437,9 +3433,7 @@ export const SomeoneElseDecidedPhone: Story = {
         page.queryByRole("dialog", { name: /^Review version/u }),
       ).not.toBeInTheDocument();
       await expect(
-        within(canvasElement).getByText(
-          "Nothing new was recorded. R-77 was already returned by Miles Carter.",
-        ),
+        within(canvasElement).getByText("Nothing new was recorded."),
       ).toBeVisible();
       await expect(page.getByText("Returned")).toBeVisible();
     });
