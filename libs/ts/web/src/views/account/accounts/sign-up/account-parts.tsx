@@ -733,7 +733,7 @@ export function AccountAuthPanel({
         ) : undefined
       }
     >
-      {before}
+      {before && <div className={styles.newAccountNotice}>{before}</div>}
       {alertFirst && alert}
       {hasProviders && <NewAccountNotice>{newAccountNotice}</NewAccountNotice>}
       {providers}

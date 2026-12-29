@@ -1,8 +1,3 @@
-.lead {
-  margin: 0;
-  text-align: center;
-}
-
 .digits {
   display: grid;
   min-inline-size: 0;

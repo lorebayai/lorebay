@@ -818,7 +818,7 @@ export function NotificationSettingsStory({
                 ? (preferences.digest.frequency === "weekly"
                     ? "Weekly "
                     : "Daily ") + digestTime(preferences.digest.time, locale)
-                : "Digest off",
+                : "Summary email off",
             ].join(" · ")
           : undefined
       }

@@ -17,7 +17,7 @@ import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { Monitor, Smartphone } from "lucide-react";
-import { Activity, useCallback, useEffect, useRef } from "react";
+import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountPage,
@@ -198,6 +198,7 @@ export function SecurityView({
   const orderedBrowsers = [...liveBrowsers].sort(
     (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
   );
+  const [currentExpanded, setCurrentExpanded] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (feedback) status.current?.focus({ preventScroll: true });
@@ -379,10 +380,10 @@ export function SecurityView({
                   const shortDate = browser.lastSignInShort;
                   const hasShort =
                     shortDate !== undefined && shortDate !== browser.lastSignIn;
+                  const phoneCurrent = phone && Boolean(browser.current);
                   const rowActivates = phone && !offline && !browser.current;
                   const showDetails =
-                    (hasShort && !rowActivates) ||
-                    (phone && Boolean(browser.current));
+                    hasShort && !rowActivates && !phoneCurrent;
                   return (
                     <SettingsRow
                       key={browser.id}
@@ -397,10 +398,17 @@ export function SecurityView({
                               {t("web.account.security.sessions.thisBrowser")}
                             </strong>
                           ) : null}
-                          {!(phone && browser.current) && (
+                          {!phoneCurrent && (
                             <span>
                               {t("web.account.security.sessions.signedInAt", {
                                 date: hasShort ? shortDate : browser.lastSignIn,
+                              })}
+                            </span>
+                          )}
+                          {phoneCurrent && currentExpanded && (
+                            <span className={styles.sessionExactTime}>
+                              {t("web.account.security.sessions.signedInAt", {
+                                date: browser.lastSignIn,
                               })}
                             </span>
                           )}
@@ -425,22 +433,28 @@ export function SecurityView({
                         </span>
                       }
                       onActivate={
-                        rowActivates
+                        phoneCurrent
                           ? () => {
-                              openChange({
-                                kind: "sign-out-browser",
-                                session: browser,
-                              });
+                              setCurrentExpanded((open) => !open);
                             }
-                          : undefined
+                          : rowActivates
+                            ? () => {
+                                openChange({
+                                  kind: "sign-out-browser",
+                                  session: browser,
+                                });
+                              }
+                            : undefined
                       }
                       activateLabel={
-                        rowActivates
-                          ? t(
-                              "web.account.security.sessions.signOutBrowserLabel",
-                              { name: isolate(browser.name) },
-                            )
-                          : undefined
+                        phoneCurrent
+                          ? undefined
+                          : rowActivates
+                            ? t(
+                                "web.account.security.sessions.signOutBrowserLabel",
+                                { name: isolate(browser.name) },
+                              )
+                            : undefined
                       }
                       action={
                         phone || browser.current ? undefined : (

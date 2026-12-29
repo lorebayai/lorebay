@@ -405,7 +405,7 @@ function ProfileContent({
       <Button
         size="lg"
         variant={compact && !active ? "primary" : "secondary"}
-        disabled={blocked}
+        disabled={blocked || active !== null}
         onClick={() => {
           props.onSaveField("zone", offer);
         }}
@@ -433,7 +433,7 @@ function ProfileContent({
   const showDesktopDeletionRow =
     !compact && canShowDeletion && (deletion || deletionRefusal);
   const showPhoneRefusalRow =
-    compact && canShowDeletion && Boolean(deletionRefusal) && !canOpenDeletion;
+    compact && canShowDeletion && Boolean(deletionRefusal);
   const showSecondaryCard =
     (!compact && Boolean(exportHref)) ||
     Boolean(showDesktopDeletionRow) ||

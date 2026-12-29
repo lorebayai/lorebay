@@ -95,7 +95,7 @@
   justify-items: start;
   gap: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block-start: var(--space-sm);
+  padding-block: var(--space-sm) var(--space-md);
   text-align: start;
 }
 

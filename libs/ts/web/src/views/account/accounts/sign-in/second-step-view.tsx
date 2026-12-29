@@ -140,11 +140,11 @@ export function SaveBackupCodesView({
       pinPhoneActions
       title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
+      description={
+        <span dir="auto">{t("web.account.secondStep.backupCodesLead")}</span>
+      }
       actionLayout="stack"
     >
-      <p className={styles.lead} dir="auto">
-        {t("web.account.secondStep.backupCodesLead")}
-      </p>
       <BackupCodesPanel
         codes={codes}
         copyable={copyable}
@@ -294,6 +294,9 @@ function SecondStepForm({
       appearance="outcome"
       title={t("web.account.secondStep.title")}
       titleSize="section"
+      description={
+        codeRules ? <span dir="auto">{codeRules[method]}</span> : undefined
+      }
       actionLayout="stack"
       primaryAction={
         <Button
@@ -330,11 +333,6 @@ function SecondStepForm({
         </Button>
       }
     >
-      {codeRules && (
-        <p className={styles.lead} dir="auto">
-          {codeRules[method]}
-        </p>
-      )}
       {verification.kind === "refused" && (
         <Notice tone="warning" role="status">
           {refusal ?? t("web.account.secondStep.refused")}
