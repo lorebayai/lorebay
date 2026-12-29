@@ -10,16 +10,15 @@ use std::time::SystemTime;
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller, DeletePersonalContextInput,
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason, KnowledgeFilters, LibraryState,
-    NewTenant, PERSONAL_CONTEXT_DISCLOSURE, PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
-    PersonalContextTextError, PersonalContextVendor, PersonalContextWriter, Position,
-    RemovalConfirmation, RemovedTextItem, RemovedTextKind, SetPersonalContextInput,
-    SpaceMemberError, SpaceRole, StoredReason, TenantDetails, TenantKind, WriteCall,
-    WriteOperation, Written, add_person, add_space_member, authorize_repeat, create_tenant,
-    delete_personal_context, delete_personal_namespace, get_personal_context,
-    get_personal_context_with_selectors, list_knowledge, list_spaces, preview_agent_departure,
-    read_events, read_space_knowledge_part5, remove_agent, set_personal_context,
-    validate_personal_context_selectors, write_once,
+    NewTenant, PERSONAL_CONTEXT_DISCLOSURE, PersonDetails, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextError, PersonalContextTextError,
+    PersonalContextVendor, PersonalContextWriter, Position, RemovalConfirmation, RemovedTextItem,
+    RemovedTextKind, SetPersonalContextInput, SpaceMemberError, SpaceRole, StoredReason,
+    TenantDetails, TenantKind, TextSettings, WriteCall, WriteOperation, Written, add_person,
+    add_space_member, authorize_repeat, create_tenant, delete_personal_context,
+    delete_personal_namespace, get_personal_context, get_personal_context_with_selectors,
+    list_knowledge, list_spaces, preview_agent_departure, read_events, read_space_knowledge_part5,
+    remove_agent, set_personal_context, validate_personal_context_selectors, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite,
@@ -290,8 +289,9 @@ async fn assert_multiline_readback(fixture: &Fixture, h: &Harness) {
 }
 
 async fn assert_length_edges(h: &Harness, rev: &str) {
-    let at_limit = "x".repeat(PERSONAL_CONTEXT_MAX_CHARACTERS);
-    let too_long = "x".repeat(PERSONAL_CONTEXT_MAX_CHARACTERS + 1);
+    let limit = TextSettings::default().personal_context;
+    let at_limit = "x".repeat(limit);
+    let too_long = "x".repeat(limit + 1);
     let ok_save = h
         .save(
             &h.agent,

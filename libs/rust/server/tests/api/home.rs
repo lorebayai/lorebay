@@ -42,6 +42,50 @@ async fn change_home_layout_returns_layout_changed_when_revision_is_stale() -> R
 }
 
 #[tokio::test]
+async fn change_home_layout_saves_and_resizes_space_filter_when_name_limit_is_twenty() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("home".into(), true);
+    fixture.config.texts.advanced.name = Some(20);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let space = json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Planning"}),
+        201,
+    )
+    .await;
+    let path = "/v1/namespaces/team/home/layout";
+    let home = json_call(internal, ("POST", path), &alice, json!({}), 201).await;
+    let filters = json!({"spaces":[space["id"]]});
+    let save = json!({
+        "revision":home["layout"]["revision"],
+        "widgets":[{"kind":"waiting_on_you","size":"s","filters":filters}],
+        "pins":[]
+    });
+    let saved = json_call(internal, ("PATCH", path), &alice, save, 200).await;
+    let mut widgets = saved["layout"]["widgets"].clone();
+    assert_eq!(widgets[0]["filters"], filters);
+    widgets[0]["size"] = json!("l");
+    let resize = json!({
+        "revision":saved["layout"]["revision"],"widgets":widgets,"pins":[]
+    });
+
+    json_call(internal, ("PATCH", path), &alice, resize, 200).await;
+
+    let read = json_call(internal, ("GET", path), &alice, json!({}), 200).await;
+    assert_eq!(read["layout"]["widgets"][0]["size"], "l");
+    assert_eq!(read["layout"]["widgets"][0]["filters"], filters);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn change_home_pins_returns_too_many_pins_when_person_holds_configured_number() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
