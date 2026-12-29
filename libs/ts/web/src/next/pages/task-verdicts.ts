@@ -11,7 +11,6 @@ export type VerdictConflict =
       kind: "already_decided";
       fromVersion: number;
       message: string;
-      revision: number;
       knownWithdrawn: ReadonlySet<string>;
     };
 
@@ -79,12 +78,27 @@ export function resolveTaskVerdicts(
     ({ version, verdict }) => version < latest && verdict === "accepted",
   );
   const rows = new Map(history.map((row) => [row.version, row]));
+  const staleStanding = verdicts.find(
+    ({ id, version, sequence }) =>
+      version === latest &&
+      sequence === task.review_revision &&
+      withdrawn.has(id),
+  );
   const versions = new Map(
     [...new Set([latest, ...rows.keys()])].map((number) => {
+      // The live outline can update its review summary before the verdict records arrive.
+      const summary =
+        number === latest && !rows.has(number) && !pending && !staleStanding
+          ? task
+          : undefined;
       const standing = verdicts.find(
-        ({ version, id }) => version === number && !withdrawn.has(id),
+        ({ version, id, sequence }) =>
+          version === number &&
+          !withdrawn.has(id) &&
+          (!summary || sequence === summary.review_revision),
       );
-      const state = standing?.verdict ?? "unreviewed";
+      const state = standing?.verdict ?? summary?.review ?? "unreviewed";
+      const revision = standing?.sequence ?? summary?.review_revision ?? 0;
       const sources =
         number === latest
           ? [pending, rows.get(number), task]
@@ -96,29 +110,18 @@ export function resolveTaskVerdicts(
           ? undefined
           : sources.find(
               (source) =>
-                source?.review === state &&
-                source.review_revision === (standing?.sequence ?? 0),
+                source?.review === state && source.review_revision === revision,
             )?.review_words;
-      return [number, { standing, state, words }] as const;
+      return [number, { standing, state, revision, words }] as const;
     }),
   );
   const current = versions.get(latest);
   const standing = versions.get(version)?.standing;
-  const staleStanding =
-    task.state === "done"
-      ? task.verdicts.find(
-          ({ id, sequence, voided_by }) =>
-            sequence === task.review_revision &&
-            !voided_by &&
-            withdrawn.has(id),
-        )?.id
-      : undefined;
   const dismissedConflict =
     conflict?.kind === "already_decided" &&
     verdicts.some(
-      ({ id, version, sequence }) =>
+      ({ id, version }) =>
         version === conflict.fromVersion &&
-        sequence >= conflict.revision &&
         withdrawn.has(id) &&
         !conflict.knownWithdrawn.has(id),
     );
@@ -129,15 +132,13 @@ export function resolveTaskVerdicts(
         ? {
             ...task,
             review: current.state,
-            review_revision: staleStanding
-              ? null
-              : (current.standing?.sequence ?? 0),
+            review_revision: staleStanding ? null : current.revision,
             review_words: current.words ?? null,
-            review_reason:
-              current.standing?.reason ??
-              (task.review === "unreviewed" && current.state === "unreviewed"
+            review_reason: current.standing
+              ? current.standing.reason
+              : task.review === current.state
                 ? task.review_reason
-                : null),
+                : null,
             return_tag: current.standing?.tag ?? null,
             review_request:
               current.state === "unreviewed" ? task.review_request : null,
@@ -171,7 +172,9 @@ export function resolveTaskVerdicts(
         : undefined,
     readSaved,
     refreshFor:
-      staleStanding && marks.has(staleStanding) ? staleStanding : undefined,
+      staleStanding && marks.has(staleStanding.id)
+        ? staleStanding.id
+        : undefined,
   };
 }
 

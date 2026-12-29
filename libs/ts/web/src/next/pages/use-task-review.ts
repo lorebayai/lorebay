@@ -402,7 +402,6 @@ export function useTaskReview(
             version: submittedVersion,
             conflict: {
               kind: "already_decided",
-              revision,
               knownWithdrawn: callbacks.withdrawn,
               message,
               fromVersion: submittedVersion,
