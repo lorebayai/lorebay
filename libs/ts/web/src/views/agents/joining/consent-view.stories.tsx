@@ -201,7 +201,9 @@ export const ChoosePosting: Story = {
   ...story("choose-posting"),
   name: "Choose where the tool posts",
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByText("Change this."));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Change who reads its replies" }),
+    );
     await userEvent.click(
       canvas.getByRole("radio", { name: "In a shared team channel" }),
     );
