@@ -311,14 +311,30 @@ fn format_parts(parts: &[Part<'_>], style: PartStyle) -> String {
     parts
         .iter()
         .map(|part| match part {
-            Part::Inferred(text) => format!("[inferred: {}]", escape_markers(text)),
+            Part::Inferred(text) => message!(
+                messages,
+                "goal-change-part-inferred",
+                text = Value::Text(escape_markers(text))
+            )
+            .english(),
             Part::Quoted(text, by) => {
                 let text = escape_markers(text);
                 match style {
                     PartStyle::Plain => text,
                     PartStyle::WithAuthor => match by {
-                        Some(id) => format!("{text} [quoted by {id}]"),
-                        None => format!("{text} [quoted]"),
+                        Some(id) => message!(
+                            messages,
+                            "goal-change-part-quoted-by",
+                            text = Value::Text(text),
+                            by = Value::Text((*id).to_owned())
+                        )
+                        .english(),
+                        None => message!(
+                            messages,
+                            "goal-change-part-quoted",
+                            text = Value::Text(text)
+                        )
+                        .english(),
                     },
                 }
             }
