@@ -183,6 +183,37 @@ export function TaskQuestionControls({
   }, [answer, view.undoable, view.requestError, view.requestPending]);
 
   const busy = view.requestPending;
+  if (ask.withdrawnLine) {
+    return (
+      <div className={css.stack} data-phone={view.phone || undefined}>
+        <OutcomeLine
+          outcome={{ kind: "refused", message: ask.withdrawnLine }}
+        />
+        {(view.answerDraft ?? "").trim() ? (
+          <UnsentWords
+            words={view.answerDraft ?? ""}
+            phone={view.phone}
+            onDismiss={() => {
+              view.discardRequestDraft(ask.id);
+              ask.onDismissWithdrawn?.();
+            }}
+          />
+        ) : (
+          ask.onDismissWithdrawn && (
+            <div className={css.answerReceipt}>
+              <Button
+                variant="ghost"
+                size={view.buttonSize}
+                onClick={ask.onDismissWithdrawn}
+              >
+                {t("web.tasks.taskPage.dismiss")}
+              </Button>
+            </div>
+          )
+        )}
+      </div>
+    );
+  }
   const responder = isAskForReader(ask, view.scene.viewer)
     ? t("web.tasks.taskPage.you")
     : ask.answerer || view.scene.viewer;

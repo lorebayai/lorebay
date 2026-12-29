@@ -784,20 +784,52 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
+  function retireDecisionWrites(id: string, includeLost = false) {
+    for (const accepted of acceptedWrites.current) {
+      if (
+        (includeLost || !accepted.lost) &&
+        accepted.row === id &&
+        accepted.intent.kind === "decision"
+      ) {
+        acceptedWrites.current.delete(accepted);
+      }
+    }
+    setFailedWrites((before) =>
+      before.filter(
+        ({ accepted }) =>
+          (!includeLost && accepted.lost) ||
+          accepted.row !== id ||
+          accepted.intent.kind !== "decision",
+      ),
+    );
+  }
+
   // A row past the first page is not in the read, which then says nothing about its answer.
   function settleAnswers(rows: readonly InboxRequest[]) {
     const covered = new Set(rows.map(({ id }) => id));
+    const confirmedUnrecorded = new Set(
+      rows.flatMap((row) => (row.state === "withdrawn" ? [row.id] : [])),
+    );
     const unanswered = new Set(
       rows.flatMap((row) =>
-        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
+        (row.state === "open" && row.hold?.state !== "held") ||
+        confirmedUnrecorded.has(row.id)
+          ? [row.id]
+          : [],
       ),
     );
+    for (const row of rows) {
+      if (row.state === "withdrawn") {
+        retireDecisionWrites(row.id, confirmedUnrecorded.has(row.id));
+      }
+    }
     setFailedWrites((previous) =>
       previous.filter(
         ({ accepted }) =>
-          !accepted.lost ||
-          !covered.has(accepted.row) ||
-          unanswered.has(accepted.row),
+          !(accepted.lost && confirmedUnrecorded.has(accepted.row)) &&
+          (!accepted.lost ||
+            !covered.has(accepted.row) ||
+            unanswered.has(accepted.row)),
       ),
     );
     heldNotes.read(
@@ -812,7 +844,11 @@ export function InboxClient({
     const listed = requestRowsOf(latest.current.data).some(
       ({ id }) => id === row.id,
     );
-    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
+    if (
+      !listed &&
+      (heldNotes.notes[row.id] === "unknown" || row.state === "withdrawn")
+    )
+      settleAnswers([row]);
   });
 
   const evictRecord = useEffectEvent((id: string) => {
@@ -865,28 +901,15 @@ export function InboxClient({
         ? before
         : { ...before, [id]: { state, message } };
     });
-    for (const accepted of acceptedWrites.current) {
-      if (
-        !accepted.lost &&
-        accepted.row === id &&
-        accepted.intent.kind === "decision"
-      ) {
-        acceptedWrites.current.delete(accepted);
-      }
-    }
-    setFailedWrites((before) =>
-      before.filter(
-        ({ accepted }) =>
-          accepted.lost ||
-          accepted.row !== id ||
-          accepted.intent.kind !== "decision",
-      ),
-    );
+    retireDecisionWrites(id);
     recordError(id);
     setReceipt((before) => (before?.row === id ? undefined : before));
   }
 
   const markClosed = useEffectEvent(applyClosed);
+  const isKnownClosed = useEffectEvent((id: string) =>
+    Boolean(closedRecords[id]),
+  );
   const wasSelectedOpen = useEffectEvent(
     (id: string) =>
       selection?.source !== undefined &&
@@ -988,6 +1011,14 @@ export function InboxClient({
             markClosed(selected.row.id, state, line);
             return;
           }
+          if (
+            "row" in selected &&
+            (selected.row.state === "withdrawn" ||
+              isKnownClosed(selected.row.id))
+          ) {
+            setFocusError(undefined);
+            return;
+          }
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
@@ -1051,7 +1082,15 @@ export function InboxClient({
     const now = Date.now();
     setListReadAt(now);
     setHolds((before) => syncHolds(before, read, now, true, gen));
-    settleAnswers(requestRowsOf(read));
+    const listRows = requestRowsOf(read);
+    const active = selectedRef.current;
+    if (active && "row" in active && active.row.state === "open") {
+      const listed = listRows.find(({ id }) => id === active.row.id);
+      if (listed?.state === "withdrawn") {
+        applyClosed(listed.id, "withdrawn", questionWithdrawnLine(t, listed));
+      }
+    }
+    settleAnswers(listRows);
   }
 
   async function refresh(
@@ -2490,11 +2529,12 @@ export function InboxClient({
       ready: focusedRow,
     };
   const selectedClosed = selectedId ? closedRecords[selectedId] : undefined;
-  if (selectedId && selectedClosed) {
+  const selectedClosedMessage = selectedClosed?.message;
+  if (selectedId && selectedClosed && selectedClosedMessage) {
     outcomes[selectedId] = {
       verb: selectedClosed.state === "withdrawn" ? "Withdrawn" : "Resolved",
       answer: "",
-      message: selectedClosed.message,
+      message: selectedClosedMessage,
       channel: "",
     };
   } else if (
@@ -2510,7 +2550,7 @@ export function InboxClient({
     selected &&
     !(focusError?.source === selected && focusError.missing)
       ? "row" in selected
-        ? selectedClosed
+        ? selectedClosed && selectedClosedMessage
           ? {
               ...showRequest(selected.row),
               waiting: undefined,
@@ -2519,7 +2559,7 @@ export function InboxClient({
                   selectedClosed.state === "withdrawn"
                     ? "Withdrawn"
                     : "Resolved",
-                text: selectedClosed.message ?? "",
+                text: selectedClosedMessage,
                 channel: "",
               },
             }
@@ -2949,6 +2989,14 @@ export function InboxClient({
       initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
       older={older}
       onTabChange={(tab) => {
+        if (selectedId) {
+          setClosedRecords((before) => {
+            const prior = before[selectedId];
+            return !prior || prior.message === undefined
+              ? before
+              : { ...before, [selectedId]: { ...prior, message: undefined } };
+          });
+        }
         changeFilters({
           tab,
           order: "default",
@@ -2974,7 +3022,13 @@ export function InboxClient({
         select({ position: next, source });
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
-        if (selectedId !== next.id) {
+        if (selectedId && selectedId !== next.id) {
+          setClosedRecords((before) => {
+            const prior = before[selectedId];
+            return !prior || prior.message === undefined
+              ? before
+              : { ...before, [selectedId]: { ...prior, message: undefined } };
+          });
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);

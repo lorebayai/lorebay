@@ -81,6 +81,7 @@ export type FocusedRequestModel = {
   outcome?: Outcome;
   receipt?: Receipt;
   notice?: Receipt;
+  withdrawnLine?: string;
   staleDecisionText?: string;
   readOnlyHint?: string;
   waitsOnReader: boolean;
@@ -845,6 +846,8 @@ export function projectFocusedRequest(
     outcome,
     receipt,
     notice,
+    withdrawnLine:
+      req.status === "withdrawn" ? questionWithdrawnLine(t, req) : undefined,
     staleDecisionText,
     readOnlyHint,
     knowledge,

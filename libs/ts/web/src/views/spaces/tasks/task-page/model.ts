@@ -246,6 +246,8 @@ export interface Ask {
   meanwhile?: string;
   fallback?: string;
   fallbackBy?: string;
+  withdrawnLine?: string;
+  onDismissWithdrawn?: () => void;
   approval?: {
     decisions?: readonly InboxDecision[];
     values?: readonly { name: string; value: string }[];
