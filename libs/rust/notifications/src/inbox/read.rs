@@ -584,6 +584,12 @@ struct RenderedResolved {
     update: StoredUpdate,
 }
 
+struct BatchRender<'a, 'b> {
+    kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
+    named: &'a InboxRecords,
+    req: &'a ScanRequest<'b>,
+}
+
 struct Resolved {
     agent_person: Option<String>,
     agent_sponsor: Option<(Uuid, String)>,
@@ -928,51 +934,64 @@ impl<'a> InboxReader<'a> {
             .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
         let named = self.records_of(&ready, req).await?;
+        let batch = BatchRender {
+            kept: &kept,
+            named: &named,
+            req,
+        };
         for r in ready {
-            if !out.takes(req.filter.delivered, r.update.row.record_id, &named) {
-                continue;
-            }
-            let record_id = record_id(
-                &r.fields,
-                r.update.row.record_id,
-                r.comment.as_deref(),
-                &named,
-            );
-            let Some((context, rendered)) = render_text(
-                self.state,
-                req.base,
-                RenderCandidate {
-                    agent_person: r.agent_person,
-                    comment: r.comment,
-                    current: r.names,
-                    decision: r.decision,
-                    fields: &r.fields,
-                    goal: r.goal,
-                    kept: &kept,
-                    operator_reason: r.operator_reason,
-                    proposal: r.proposal,
-                    update: &r.update,
-                },
-            ) else {
-                continue;
-            };
-            out.seen.extend(r.update.row.record_id);
-            let item = RenderedUpdate {
-                agent_sponsor: r.agent_sponsor.as_ref(),
-                context: &context,
-                fields: &r.fields,
-                kind: &r.kind,
-                record_id,
-                record_title: task_title(r.update.row.record_id, &named),
-                rendered: &rendered,
-                update: &r.update,
-            };
-            out.push_rendered(self.scope, &item, req.page);
+            self.push_resolved(r, &batch, out);
             if req.page.is_some() && req.after.is_some() && out.more {
                 break;
             }
         }
         Ok(())
+    }
+
+    fn push_resolved(&self, r: Resolved, batch: &BatchRender<'_, '_>, out: &mut ScanState) {
+        if !out.takes(
+            batch.req.filter.delivered,
+            r.update.row.record_id,
+            batch.named,
+        ) {
+            return;
+        }
+        let record_id = record_id(
+            &r.fields,
+            r.update.row.record_id,
+            r.comment.as_deref(),
+            batch.named,
+        );
+        let Some((context, rendered)) = render_text(
+            self.state,
+            batch.req.base,
+            RenderCandidate {
+                agent_person: r.agent_person,
+                comment: r.comment,
+                current: r.names,
+                decision: r.decision,
+                fields: &r.fields,
+                goal: r.goal,
+                kept: batch.kept,
+                operator_reason: r.operator_reason,
+                proposal: r.proposal,
+                update: &r.update,
+            },
+        ) else {
+            return;
+        };
+        out.seen.extend(r.update.row.record_id);
+        let item = RenderedUpdate {
+            agent_sponsor: r.agent_sponsor.as_ref(),
+            context: &context,
+            fields: &r.fields,
+            kind: &r.kind,
+            record_id,
+            record_title: task_title(r.update.row.record_id, batch.named),
+            rendered: &rendered,
+            update: &r.update,
+        };
+        out.push_rendered(self.scope, &item, batch.req.page);
     }
 
     /// The records a batch names, when its items show them or New for you picks by them.

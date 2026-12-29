@@ -108,6 +108,17 @@ impl ServerNotificationDirectory {
         out.extend(self.export_reads(tx, r, &exports).await?);
         out.extend(self.operator_export_reads(tx, r, &operator_exports).await?);
         out.extend(self.answer_reads(tx, r, &answers).await?);
+        out.extend(self.comment_reads(tx, r, &comments).await?);
+        Ok(out)
+    }
+
+    async fn comment_reads(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+        comments: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        let mut out = HashMap::new();
         if comments.is_empty() {
             return Ok(out);
         }

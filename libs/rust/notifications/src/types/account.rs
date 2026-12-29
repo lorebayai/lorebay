@@ -62,35 +62,39 @@ pub(super) fn types() -> Vec<NotificationType> {
         ),
     ]
     .into_iter()
-    .map(|(key, moment, event)| {
-        NotificationType::builder()
-            .key(key)
-            .class(NotificationClass::Security)
-            .update_kind(Some(UpdateKind::Security))
-            .email(EmailRule::Always {
-                footer: message!(messages, "notifications-always-security"),
-                listed: None,
-                pace: EmailPace::AtOnce,
-            })
-            .moments(BTreeMap::from([(moment.into(), vec![1])]))
-            .handler(Arc::new(AccountNotice { event }))
-            .build()
-    })
+    .map(|(key, moment, event)| security_type(key, moment, event))
     .collect();
-    types.push(
-        NotificationType::builder()
-            .key(ACCOUNT_EXPORTED_TYPE_KEY)
-            .class(NotificationClass::Transactional)
-            .update_kind(Some(UpdateKind::Security))
-            .email(EmailRule::Never)
-            .moments(BTreeMap::from([(
-                ACCOUNT_EXPORTED_TYPE_KEY.into(),
-                vec![1],
-            )]))
-            .handler(Arc::new(AccountExported))
-            .build(),
-    );
+    types.push(exported_type());
     types
+}
+
+fn security_type(key: &'static str, moment: &'static str, event: AccountEvent) -> NotificationType {
+    NotificationType::builder()
+        .key(key)
+        .class(NotificationClass::Security)
+        .update_kind(Some(UpdateKind::Security))
+        .email(EmailRule::Always {
+            footer: message!(messages, "notifications-always-security"),
+            listed: None,
+            pace: EmailPace::AtOnce,
+        })
+        .moments(BTreeMap::from([(moment.into(), vec![1])]))
+        .handler(Arc::new(AccountNotice { event }))
+        .build()
+}
+
+fn exported_type() -> NotificationType {
+    NotificationType::builder()
+        .key(ACCOUNT_EXPORTED_TYPE_KEY)
+        .class(NotificationClass::Transactional)
+        .update_kind(Some(UpdateKind::Security))
+        .email(EmailRule::Never)
+        .moments(BTreeMap::from([(
+            ACCOUNT_EXPORTED_TYPE_KEY.into(),
+            vec![1],
+        )]))
+        .handler(Arc::new(AccountExported))
+        .build()
 }
 
 struct AccountExported;
