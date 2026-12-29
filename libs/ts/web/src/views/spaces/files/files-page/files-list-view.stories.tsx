@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FilesListStory } from "../../../../sample/files-list-story";
 
 const meta = {
-  title: "Web/Spaces/Files/FilesListView",
+  title: "Spaces/Files/Files page",
   component: FilesListStory,
   parameters: { layout: "padded" },
 } satisfies Meta<typeof FilesListStory>;
@@ -10,12 +10,16 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const GridSmall: Story = {
+export const FilesList: Story = {
   args: { state: "grid", phone: false },
 };
 
 export const GridOpenSearch: Story = {
   args: { state: "grid-open-search", phone: false },
+};
+
+export const ActiveFilters: Story = {
+  args: { state: "active-filters", phone: false },
 };
 
 export const ListView: Story = {
@@ -26,11 +30,11 @@ export const SearchHits: Story = {
   args: { state: "search-hits", phone: false },
 };
 
-export const NoMatch: Story = {
+export const NothingFound: Story = {
   args: { state: "no-match", phone: false },
 };
 
-export const SearchFailed: Story = {
+export const Failed: Story = {
   args: { state: "search-failed", phone: false },
 };
 
@@ -42,7 +46,7 @@ export const EmptyConnectAi: Story = {
   args: { state: "empty-connect", phone: false },
 };
 
-export const PhoneRows: Story = {
+export const PhoneFilesList: Story = {
   args: { state: "grid", phone: true },
   globals: { viewport: { value: "mobile1" } },
 };

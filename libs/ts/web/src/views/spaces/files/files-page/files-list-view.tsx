@@ -4,7 +4,6 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { DisplayMenu, type DisplayMenuProps } from "@lorebay/ui/display-menu";
 import { EmptyState } from "@lorebay/ui/empty-state";
-import { FileListRow } from "@lorebay/ui/file-list-row";
 import {
   FileThumbnail,
   type FileCoverPreview,
@@ -20,9 +19,10 @@ import {
 } from "@lorebay/ui/menu";
 import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { SearchField } from "@lorebay/ui/search-field";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tag } from "@lorebay/ui/tag";
-import { ListFilter, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ListFilter, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { filesTitle } from "./files-loading";
 import css from "./files-list-view.module.css";
@@ -62,9 +62,16 @@ export type FilesTaskChoice = {
   readonly label: string;
 };
 
+export type ActiveFilterChip = {
+  readonly id: "task" | "name";
+  readonly label: string;
+  readonly onRemove: () => void;
+};
+
 export type FilesListViewProps = {
   spaceId: string;
   phone: boolean;
+  loading?: boolean;
   mode: "grid" | "list";
   items?: readonly FilesListItem[];
   hitGroups?: readonly FilesHitGroup[];
@@ -74,6 +81,7 @@ export type FilesListViewProps = {
     readonly count: number;
   }[];
   activeTask?: string;
+  activeFilters?: readonly ActiveFilterChip[];
   taskChoices?: readonly FilesTaskChoice[];
   onSelectTask?: (taskId: string | undefined) => void;
   searchValue: string;
@@ -88,6 +96,11 @@ export type FilesListViewProps = {
     failed?: boolean;
     onRetry: () => void;
   };
+  notice?: {
+    readonly text: string;
+    readonly actionLabel?: string;
+    readonly onAction?: () => void;
+  };
   paging?: {
     rangeLabel?: string;
     canPrev?: boolean;
@@ -99,13 +112,97 @@ export type FilesListViewProps = {
   empty?: {
     kind: "space" | "query" | "filter" | "error";
     query?: string;
-    actionLabel: string;
+    actionLabel?: string;
     actionHref?: string;
     onAction?: () => void;
     copyPrompt?: () => void;
     promptCopied?: boolean;
   };
 };
+
+function StatusMarks({
+  toReview,
+  warnings,
+}: {
+  toReview?: boolean;
+  warnings: readonly string[];
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      {toReview && (
+        <span className={css.statusLine} data-tone="to-review">
+          <span className={css.dot} aria-hidden="true" />
+          {t("web.files.filesPage.toReview")}
+        </span>
+      )}
+      {warnings.map((warning) => (
+        <span key={warning} className={css.statusLine} data-tone="warning">
+          <span className={css.dot} data-tone="warning" aria-hidden="true" />
+          {warning}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function ItemShell({
+  className,
+  onOpen,
+  children,
+}: {
+  className?: string;
+  onOpen?: () => void;
+  children: ReactNode;
+}) {
+  return onOpen ? (
+    <button
+      type="button"
+      className={className}
+      data-open-file=""
+      onClick={onOpen}
+    >
+      {children}
+    </button>
+  ) : (
+    <div className={className}>{children}</div>
+  );
+}
+
+function DisplayControl({
+  display,
+  phone,
+}: {
+  display: Omit<DisplayMenuProps, "presentation">;
+  phone: boolean;
+}) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  if (!phone) return <DisplayMenu {...display} presentation="popover" />;
+  return (
+    <>
+      <Button
+        ref={triggerRef}
+        variant={display.changed ? "secondary" : "ghost"}
+        size="sm"
+        leadingIcon={SlidersHorizontal}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        {t("web.files.filesPage.display")}
+      </Button>
+      <DisplayMenu
+        {...display}
+        presentation="sheet"
+        open={open}
+        onOpenChange={setOpen}
+        finalFocus={() => triggerRef.current}
+      />
+    </>
+  );
+}
 
 function TaskFilterMenu({
   choices,
@@ -124,11 +221,7 @@ function TaskFilterMenu({
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
-          <Button
-            variant={activeTask ? "secondary" : "ghost"}
-            size="sm"
-            leadingIcon={ListFilter}
-          >
+          <Button variant="secondary" size="sm" leadingIcon={ListFilter}>
             {t("web.files.filesPage.filter")}
           </Button>
         }
@@ -154,6 +247,59 @@ function TaskFilterMenu({
   );
 }
 
+function MatchCountStrip({
+  counts,
+  phone,
+}: {
+  counts: NonNullable<FilesListViewProps["matchCounts"]>;
+  phone: boolean;
+}) {
+  const t = useTranslations();
+  if (counts.length === 0) return null;
+  const jump = (taskId: string) => {
+    document
+      .getElementById(`task-${taskId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const chips = counts.map((entry) => (
+    <Button
+      key={entry.taskId}
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        jump(entry.taskId);
+      }}
+    >
+      {t("web.files.filesPage.taskMatchChip", {
+        key: entry.key,
+        count: entry.count,
+      })}
+    </Button>
+  ));
+  if (phone && counts.length > 2) {
+    return (
+      <FoldRow
+        label={t("web.files.filesPage.tasksWithMatchesCount", {
+          count: counts.length,
+        })}
+      >
+        <div className={css.taskStrip}>{chips}</div>
+      </FoldRow>
+    );
+  }
+  return (
+    <div
+      className={css.taskStrip}
+      aria-label={t("web.files.filesPage.tasksWithMatches")}
+    >
+      <span className={css.taskStripLabel}>
+        {t("web.files.filesPage.tasksWithMatches")}
+      </span>
+      {chips}
+    </div>
+  );
+}
+
 /** Unified Files list: grid or list rows, search hits, pins disclosure, and centered states. */
 export function FilesListView(props: FilesListViewProps) {
   const t = useTranslations();
@@ -161,6 +307,7 @@ export function FilesListView(props: FilesListViewProps) {
   const [searchOpened, setSearchOpened] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchIconRef = useRef<HTMLButtonElement>(null);
+  const restoreIconFocus = useRef(false);
 
   const searchExpanded =
     props.showSearchControl &&
@@ -168,11 +315,17 @@ export function FilesListView(props: FilesListViewProps) {
 
   useEffect(() => {
     if (searchOpened) inputRef.current?.focus();
-  }, [searchOpened]);
+    else if (restoreIconFocus.current) {
+      restoreIconFocus.current = false;
+      searchIconRef.current?.focus();
+    }
+  }, [searchOpened, searchExpanded]);
 
   const hideHeading =
     props.empty?.kind === "space" ||
-    (props.empty?.kind === "error" && !props.searchValue);
+    (props.empty?.kind === "error" &&
+      !props.searchValue &&
+      !(props.activeFilters && props.activeFilters.length > 0));
   const showPinned = Boolean(
     props.pinned &&
     (props.pinned.records.length > 0 || props.pinned.failed) &&
@@ -180,12 +333,29 @@ export function FilesListView(props: FilesListViewProps) {
   );
   const items = props.items ?? [];
   const hitGroups = props.hitGroups ?? [];
+  const activeFilters = props.activeFilters ?? [];
 
   function closeSearch() {
+    restoreIconFocus.current = true;
     setSearchOpened(false);
     props.onSearchChange("");
-    searchIconRef.current?.focus();
   }
+
+  const filterAndDisplay = (
+    <>
+      {props.showFilterControl && props.taskChoices && props.onSelectTask && (
+        <TaskFilterMenu
+          choices={props.taskChoices}
+          activeTask={props.activeTask}
+          onSelect={props.onSelectTask}
+          phone={props.phone}
+        />
+      )}
+      {props.display && (
+        <DisplayControl display={props.display} phone={props.phone} />
+      )}
+    </>
+  );
 
   return (
     <div className={css.page}>
@@ -198,28 +368,14 @@ export function FilesListView(props: FilesListViewProps) {
                 <IconButton
                   ref={searchIconRef}
                   icon={Search}
+                  data-section-search=""
                   label={t("web.files.filesPage.searchFiles")}
                   onClick={() => {
                     setSearchOpened(true);
                   }}
                 />
               )}
-              {props.showFilterControl &&
-                props.taskChoices &&
-                props.onSelectTask && (
-                  <TaskFilterMenu
-                    choices={props.taskChoices}
-                    activeTask={props.activeTask}
-                    onSelect={props.onSelectTask}
-                    phone={props.phone}
-                  />
-                )}
-              {props.display && (
-                <DisplayMenu
-                  {...props.display}
-                  presentation={props.phone ? "sheet" : "popover"}
-                />
-              )}
+              {filterAndDisplay}
             </div>
           )}
         </div>
@@ -229,6 +385,7 @@ export function FilesListView(props: FilesListViewProps) {
         <div className={css.toolbar}>
           <form
             className={css.searchWrap}
+            data-section-search=""
             onSubmit={(event) => {
               event.preventDefault();
               props.onSearchSubmit?.();
@@ -264,18 +421,66 @@ export function FilesListView(props: FilesListViewProps) {
             )}
           {props.display && (
             <div className={css.toolbarEnd}>
-              <DisplayMenu
-                {...props.display}
-                presentation={props.phone ? "sheet" : "popover"}
-              />
+              <DisplayControl display={props.display} phone={props.phone} />
             </div>
           )}
         </div>
       )}
 
+      {!hideHeading && activeFilters.length > 0 && (
+        <div className={css.activeFilters}>
+          {activeFilters.map((chip) => (
+            <Button
+              key={chip.id}
+              variant="secondary"
+              size="sm"
+              trailingIcon={X}
+              aria-label={t("web.files.filesPage.removeFilter", {
+                label: chip.label,
+              })}
+              onClick={chip.onRemove}
+            >
+              {chip.label}
+            </Button>
+          ))}
+        </div>
+      )}
+
       <FrameOfflineNotice />
 
-      {props.empty ? (
+      {props.notice && (
+        <div className={css.activeFilters} role="status">
+          <span className={css.statusNote}>{props.notice.text}</span>
+          {props.notice.actionLabel && props.notice.onAction && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={props.notice.onAction}
+            >
+              {props.notice.actionLabel}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {props.loading ? (
+        <div
+          className={props.phone || props.mode === "list" ? css.rows : css.grid}
+          aria-busy="true"
+        >
+          {[1, 2, 3, 4].map((slot) => (
+            <Skeleton
+              key={slot}
+              className={
+                props.phone || props.mode === "list"
+                  ? css.loadingRow
+                  : css.loadingTile
+              }
+              shape="block"
+            />
+          ))}
+        </div>
+      ) : props.empty ? (
         <div className={css.centerState}>
           <EmptyState
             role={props.empty.kind === "error" ? "alert" : "status"}
@@ -302,18 +507,21 @@ export function FilesListView(props: FilesListViewProps) {
                     : t("web.files.filesPage.errorLine")
             }
             action={
-              <Button
-                variant="primary"
-                size="lg"
-                render={
-                  props.empty.actionHref ? (
-                    <a href={props.empty.actionHref} />
-                  ) : undefined
-                }
-                onClick={props.empty.onAction}
-              >
-                {props.empty.actionLabel}
-              </Button>
+              props.empty.actionLabel &&
+              (props.empty.actionHref || props.empty.onAction) ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  render={
+                    props.empty.actionHref ? (
+                      <a href={props.empty.actionHref} />
+                    ) : undefined
+                  }
+                  onClick={props.empty.onAction}
+                >
+                  {props.empty.actionLabel}
+                </Button>
+              ) : undefined
             }
           />
           {props.empty.copyPrompt && (
@@ -326,52 +534,48 @@ export function FilesListView(props: FilesListViewProps) {
         </div>
       ) : hitGroups.length > 0 ? (
         <>
-          {props.matchCounts && props.matchCounts.length > 0 && (
-            <div
-              className={css.taskStrip}
-              aria-label={t("web.files.filesPage.tasksWithMatches")}
-            >
-              <span className={css.taskStripLabel}>
-                {t("web.files.filesPage.tasksWithMatches")}
-              </span>
-              {props.matchCounts.map((entry) => {
-                const selected = props.activeTask === entry.taskId;
-                return (
-                  <Button
-                    key={entry.taskId}
-                    variant={selected ? "secondary" : "ghost"}
-                    size="sm"
-                    onClick={() => {
-                      props.onSelectTask?.(selected ? undefined : entry.taskId);
-                    }}
-                  >
-                    {t("web.files.filesPage.taskMatchChip", {
-                      key: entry.key,
-                      count: entry.count,
-                    })}
-                  </Button>
-                );
-              })}
-            </div>
+          {props.matchCounts && (
+            <MatchCountStrip counts={props.matchCounts} phone={props.phone} />
           )}
-          <div className={css.hitGroups}>
+          <div
+            className={css.hitGroups}
+            data-list-keys="[data-file]"
+            data-list-opener="[data-open-file]"
+          >
             {hitGroups.map((group) => (
-              <section key={group.taskId} className={css.hitGroup}>
+              <section
+                key={group.taskId}
+                id={`task-${group.taskId}`}
+                className={css.hitGroup}
+              >
                 <h2 className={css.hitGroupTitle}>
                   {group.key} · {group.title}
                 </h2>
                 <ul className={css.rows} role="list">
                   {group.files.map((hit) => (
-                    <li key={`${hit.id}:${String(hit.version ?? 0)}`}>
-                      <button
-                        type="button"
-                        className={css.hitRow}
-                        onClick={hit.onOpen}
+                    <li
+                      key={`${hit.id}:${String(hit.version ?? 0)}`}
+                      data-file=""
+                    >
+                      <ItemShell
+                        className={[
+                          css.hitRow,
+                          props.phone ? css.hitRowPhone : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        onOpen={hit.onOpen}
                       >
-                        <span className={css.hitThumb} aria-hidden="true">
+                        <span
+                          className={
+                            props.phone ? css.phoneThumb : css.hitThumb
+                          }
+                          aria-hidden="true"
+                        >
                           <FileThumbnail
                             preview={{ kind: "cover", file: hit.cover }}
-                            fit="wide"
+                            fit={props.phone ? undefined : "wide"}
+                            size={props.phone ? "xs" : undefined}
                           />
                         </span>
                         <span className={css.hitBody}>
@@ -384,17 +588,15 @@ export function FilesListView(props: FilesListViewProps) {
                                 })}
                               </Tag>
                             )}
-                            <span className={css.hitPlace}>{hit.place}</span>
+                            <span className={css.hitMeta}>{hit.place}</span>
                           </span>
-                          {hit.snippet && (
+                          {!props.phone && hit.snippet && (
                             <p className={css.hitSnippet} dir="auto">
                               {hit.snippet}
                             </p>
                           )}
                           {hit.warnings.length > 0 && (
-                            <span className={css.tileWarning}>
-                              {hit.warnings.join(" · ")}
-                            </span>
+                            <StatusMarks warnings={hit.warnings} />
                           )}
                           {hit.searchedLabel && (
                             <span className={css.hitMeta}>
@@ -402,7 +604,7 @@ export function FilesListView(props: FilesListViewProps) {
                             </span>
                           )}
                         </span>
-                      </button>
+                      </ItemShell>
                     </li>
                   ))}
                 </ul>
@@ -411,40 +613,38 @@ export function FilesListView(props: FilesListViewProps) {
           </div>
         </>
       ) : props.phone ? (
-        <ul className={css.rows} role="list" aria-label={title}>
-          {items.map((item) => {
-            const end = item.toReview
-              ? t("web.files.filesPage.toReview")
-              : (item.warnings[0] ?? item.facts[0]);
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={css.phoneRow}
-                  onClick={item.onOpen}
-                >
-                  <span className={css.phoneThumb} aria-hidden="true">
-                    <FileThumbnail
-                      preview={{ kind: "cover", file: item.cover }}
-                      size="xs"
+        <ul
+          className={css.rows}
+          role="list"
+          aria-label={title}
+          data-list-keys="[data-file]"
+          data-list-opener="[data-open-file]"
+        >
+          {items.map((item) => (
+            <li key={item.id} data-file="">
+              <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
+                <span className={css.phoneThumb} aria-hidden="true">
+                  <FileThumbnail
+                    preview={{ kind: "cover", file: item.cover }}
+                    size="xs"
+                  />
+                </span>
+                <span className={css.phoneTitle}>{item.title}</span>
+                {item.toReview || item.warnings.length > 0 ? (
+                  <span className={css.phoneMarks}>
+                    <StatusMarks
+                      toReview={item.toReview}
+                      warnings={item.warnings}
                     />
                   </span>
-                  <span className={css.phoneTitle}>{item.title}</span>
-                  {end && (
-                    <span
-                      className={css.tileEnd}
-                      data-tone={item.toReview ? "to-review" : undefined}
-                    >
-                      {item.toReview && (
-                        <span className={css.dot} aria-hidden="true" />
-                      )}
-                      {end}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
+                ) : (
+                  item.facts[0] && (
+                    <span className={css.statusLine}>{item.facts[0]}</span>
+                  )
+                )}
+              </ItemShell>
+            </li>
+          ))}
         </ul>
       ) : props.mode === "list" ? (
         <ul
@@ -455,34 +655,47 @@ export function FilesListView(props: FilesListViewProps) {
           data-list-opener="[data-open-file]"
         >
           {items.map((item) => (
-            <FileListRow
-              key={item.id}
-              id={item.id}
-              title={item.title}
-              description={[...item.warnings, ...item.facts].join(" · ")}
-              cover={item.cover}
-              mark={
-                item.toReview
-                  ? t("web.files.filesPage.toReview")
-                  : item.warnings[0]
-              }
-              markTone={item.toReview ? "to-review" : undefined}
-              warning={!item.toReview && item.warnings.length > 0}
-              reviewAge={
-                !item.toReview && item.warnings.length === 0
-                  ? item.age
-                  : undefined
-              }
-              phone={false}
-              onOpen={item.onOpen}
-            />
+            <li key={item.id} data-file="">
+              <ItemShell className={css.desktopListRow} onOpen={item.onOpen}>
+                <span className={css.desktopListThumb} aria-hidden="true">
+                  <FileThumbnail
+                    preview={{ kind: "cover", file: item.cover }}
+                    fit="wide"
+                  />
+                </span>
+                <span className={css.desktopListBody}>
+                  <span className={css.tileTitle}>{item.title}</span>
+                  {item.facts.length > 0 && (
+                    <span className={css.tileFacts}>
+                      {item.facts.join(" · ")}
+                    </span>
+                  )}
+                </span>
+                <span className={css.desktopListEnd}>
+                  {item.toReview || item.warnings.length > 0 ? (
+                    <StatusMarks
+                      toReview={item.toReview}
+                      warnings={item.warnings}
+                    />
+                  ) : (
+                    <span className={css.statusLine}>{item.age}</span>
+                  )}
+                </span>
+              </ItemShell>
+            </li>
           ))}
         </ul>
       ) : (
-        <ul className={css.grid} role="list" aria-label={title}>
+        <ul
+          className={css.grid}
+          role="list"
+          aria-label={title}
+          data-list-keys="[data-file]"
+          data-list-opener="[data-open-file]"
+        >
           {items.map((item) => (
-            <li key={item.id}>
-              <button type="button" className={css.tile} onClick={item.onOpen}>
+            <li key={item.id} data-file="">
+              <ItemShell className={css.tile} onOpen={item.onOpen}>
                 <span className={css.tileThumb} aria-hidden="true">
                   <FileThumbnail
                     preview={{ kind: "cover", file: item.cover }}
@@ -491,29 +704,21 @@ export function FilesListView(props: FilesListViewProps) {
                 </span>
                 <span className={css.tileMeta}>
                   <span className={css.tileTitle}>{item.title}</span>
-                  <span
-                    className={css.tileEnd}
-                    data-tone={item.toReview ? "to-review" : undefined}
-                  >
-                    {item.toReview && (
-                      <span className={css.dot} aria-hidden="true" />
-                    )}
-                    {item.toReview
-                      ? t("web.files.filesPage.toReview")
-                      : item.age}
-                  </span>
+                  {item.toReview ? (
+                    <StatusMarks toReview warnings={[]} />
+                  ) : (
+                    <span className={css.statusLine}>{item.age}</span>
+                  )}
                 </span>
                 {item.warnings.length > 0 && (
-                  <span className={css.tileWarning}>
-                    {item.warnings.join(" · ")}
-                  </span>
+                  <StatusMarks warnings={item.warnings} />
                 )}
                 {item.facts.length > 0 && (
                   <span className={css.tileFacts}>
                     {item.facts.join(" · ")}
                   </span>
                 )}
-              </button>
+              </ItemShell>
             </li>
           ))}
         </ul>
@@ -558,6 +763,7 @@ export function FilesListView(props: FilesListViewProps) {
           <Pinned
             headingLevel={2}
             size={props.phone ? "phone" : "M"}
+            showAll
             state={
               props.pinned.failed
                 ? { kind: "failed", onRetry: props.pinned.onRetry }

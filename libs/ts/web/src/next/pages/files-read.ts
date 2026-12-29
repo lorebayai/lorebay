@@ -12,12 +12,7 @@ import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
-import {
-  busyResponse,
-  emptyResponse,
-  privateHeaders,
-  readFailure,
-} from "../handlers/response";
+import { busyResponse, emptyResponse, readFailure } from "../handlers/response";
 
 export type FilesListPayload = {
   readonly mode: "list";
@@ -83,21 +78,6 @@ export async function readFiles(input: {
       if (busy) return busy;
       if (error instanceof WebApiError && error.status === 501) {
         return emptyResponse(501);
-      }
-      if (
-        error instanceof WebApiError &&
-        error.status === 422 &&
-        error.code === "validation.failed"
-      ) {
-        const field = error.fieldErrors?.find(({ field }) =>
-          searchValidationFields.includes(field),
-        )?.field;
-        if (field) {
-          return Response.json(
-            { field },
-            { status: 422, headers: privateHeaders },
-          );
-        }
       }
       return readFailure(error, searchValidationFields);
     }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { formats } from "@lorebay/ui/format";
 import { world } from "@lorebay/ui/story-data";
 import {
   FilesListView,
@@ -44,13 +45,9 @@ const baseItems: readonly FilesListItem[] = [
     id: "file-2",
     title: "Budget update sheet",
     age: "2h",
+    toReview: true,
     warnings: ["Not scanned for secrets"],
-    facts: [
-      `T-14 · ${sampleSpace.name}`,
-      samplePerson.name,
-      "1.2 MB",
-      "Spreadsheet",
-    ],
+    facts: [`T-14 · ${sampleSpace.name}`, "1.2 MB", "Spreadsheet"],
     cover: { kind: "sheet" },
   },
   {
@@ -86,7 +83,7 @@ const baseItems: readonly FilesListItem[] = [
     id: "file-6",
     title: "Support handoff notes",
     age: "1w",
-    warnings: ["work declined"],
+    warnings: ["Not scanned for secrets", "work declined"],
     facts: [
       `T-20 · ${sampleSpace.name}`,
       sampleAgent.name,
@@ -110,7 +107,7 @@ const sampleHits: readonly FilesHitGroup[] = [
         place: "in the file text",
         snippet:
           "Confirm renewal dates before sending the final rollout packet.",
-        searchedLabel: "Searched the first 1 MB",
+        searchedLabel: `Searched the first ${formats("en").decimalSize(1_000_000)}`,
         warnings: [],
         cover: { kind: "document" },
       },
@@ -137,6 +134,7 @@ const sampleHits: readonly FilesHitGroup[] = [
 export type FilesListStoryState =
   | "grid"
   | "grid-open-search"
+  | "active-filters"
   | "list"
   | "search-hits"
   | "no-match"
@@ -186,6 +184,7 @@ export function FilesListStory({
   const items = manyItems.map((item) => ({
     ...item,
     facts: showFacts ? item.facts : [],
+    onOpen: () => {},
   }));
 
   const baseProps: FilesListViewProps = {
@@ -195,11 +194,30 @@ export function FilesListStory({
     searchValue: search,
     searchOpenByDefault:
       state === "grid-open-search" ||
+      state === "active-filters" ||
       state === "search-hits" ||
       state === "no-match" ||
       state === "search-failed",
     showSearchControl: state !== "empty-tasks" && state !== "empty-connect",
-    showFilterControl: state === "grid-open-search" || state === "search-hits",
+    showFilterControl:
+      state === "grid-open-search" ||
+      state === "active-filters" ||
+      state === "search-hits",
+    activeFilters:
+      state === "active-filters"
+        ? [
+            {
+              id: "task",
+              label: "Task: T-12 · Onboarding rollout",
+              onRemove: () => {},
+            },
+            {
+              id: "name",
+              label: "File: F-1",
+              onRemove: () => {},
+            },
+          ]
+        : undefined,
     onSearchChange: setSearch,
     taskChoices: [
       { value: "task-12", label: "T-12 · Onboarding rollout" },
@@ -207,36 +225,51 @@ export function FilesListStory({
     ],
     onSelectTask: () => {},
     display:
-      state === "empty-tasks" || state === "empty-connect"
+      state === "empty-tasks" ||
+      state === "empty-connect" ||
+      state === "search-failed"
         ? undefined
-        : {
-            views: phone
-              ? undefined
-              : {
-                  options: [
-                    { id: "grid", label: "Grid" },
-                    { id: "list", label: "List" },
-                  ],
-                  value: mode,
-                  onChange: (value) => {
-                    setMode(value === "list" ? "list" : "grid");
+        : state === "search-hits"
+          ? {
+              sorts: {
+                options: [
+                  { id: "best", label: "Best match" },
+                  { id: "newest", label: "Newest" },
+                ],
+                value: "best",
+                onChange: () => {},
+              },
+              changed: false,
+              onReset: () => {},
+            }
+          : {
+              views: phone
+                ? undefined
+                : {
+                    options: [
+                      { id: "grid", label: "Grid" },
+                      { id: "list", label: "List" },
+                    ],
+                    value: mode,
+                    onChange: (value) => {
+                      setMode(value === "list" ? "list" : "grid");
+                    },
                   },
-                },
-            facts: [
-              { id: "task", label: "Task it came from", shown: showFacts },
-              { id: "agent", label: "Agent", shown: showFacts },
-              { id: "size", label: "Size", shown: showFacts },
-              { id: "kind", label: "Kind", shown: showFacts },
-            ],
-            onFactChange: (_id, shown) => {
-              setShowFacts(shown);
+              facts: [
+                { id: "task", label: "Task it came from", shown: showFacts },
+                { id: "agent", label: "Agent", shown: showFacts },
+                { id: "size", label: "Size", shown: showFacts },
+                { id: "kind", label: "Kind", shown: showFacts },
+              ],
+              onFactChange: (_id, shown) => {
+                setShowFacts(shown);
+              },
+              changed: mode !== "grid" || showFacts,
+              onReset: () => {
+                setMode("grid");
+                setShowFacts(false);
+              },
             },
-            changed: mode !== "grid" || showFacts,
-            onReset: () => {
-              setMode("grid");
-              setShowFacts(false);
-            },
-          },
   };
 
   if (state === "search-hits") {

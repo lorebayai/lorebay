@@ -48,5 +48,7 @@ the query visible and offer `Load again`.
 ## Phone, Files list
 
 Phone rows are flat 56 px lines: 36 px thumbnail, one-line title with ellipsis,
-and `To review` (or a warning, or the first toggled Display fact when there is
-no status). Display opens as a bottom sheet.
+and `To review` together with any warnings (or the first toggled Display fact
+when there is no status). Warnings never hide behind `To review` or each other.
+Display opens as a bottom sheet from an explicit `Display` button offering one
+optional fact at a time.

@@ -94,6 +94,7 @@ export const fileStateSchema = z.enum([
   "final",
   "superseded",
 ]);
+export type FileVersionState = z.output<typeof fileStateSchema>;
 
 const former = z.boolean().optional();
 export const fileAdderSchema = z.object({
@@ -226,6 +227,8 @@ export const fileMatchSchema = z.object({
   by: z.string().nullable(),
   snippet: z.string(),
   searched_bytes: z.number().int().positive().nullable(),
+  scanned: z.boolean().optional(),
+  state: fileStateSchema.optional(),
 });
 
 export type FileMatch = z.output<typeof fileMatchSchema>;
