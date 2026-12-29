@@ -358,3 +358,22 @@ async fn accepting_offer_passes_pending_change_to_new_owner() {
         assert!(!read.decisions.is_empty());
     }).await;
 }
+
+#[tokio::test]
+async fn not_me_acceptance_withdraws_offer_to_restored_owner() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("Ready")], (false, false)).await;
+        offer(&r.state, &r.sam, &f.person, None).await.unwrap();
+        accept(&r.state, &f.person, None).await.unwrap();
+        offer(&r.state, &f.person, &r.sam, None).await.unwrap();
+        accept(&r.state, &r.quill, Some("I will own this goal")).await.unwrap();
+        let decision = super::proposing::relayed_decision(&r, "R-2").await;
+        offer(&r.state, &r.sam, &f.person, None).await.unwrap();
+        confirm_not_me(&r, "R-2", decision).await;
+        let returned = get_goal(&r.state, &r.sam, SPACE, "G-1", None).await.unwrap().goal;
+        assert_eq!(returned.owner.id.to_string(), f.person.person_id());
+        assert!(returned.waiting.is_empty());
+        let withdrawn = read_person_request(&r.state, &r.sam, SPACE, "R-3").await.unwrap();
+        assert_eq!(withdrawn.reason.as_deref(), Some("The person offered G-1 already owns it."));
+    }).await;
+}
