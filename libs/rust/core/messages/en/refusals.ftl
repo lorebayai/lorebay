@@ -96,7 +96,7 @@ space-archived-unnamed = The space is archived. Ask an Owner to restore it in th
     .title = Space archived
 space-archived-session-start = { $space } is archived and only an Owner can restore it.
 space-not-found = Space not found
-task-agent-only = An agent is required
+task-agent-only = Only agents start and claim tasks. Ask your agent to start it.
     .title = Agents only
 task-not-found = Task not found
 

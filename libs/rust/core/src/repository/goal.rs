@@ -397,6 +397,7 @@ fn open_achievement() -> SelectStatement {
         .and_where(Expr::col((request::Entity, request::Column::Kind)).is_in([
             "achievement",
             "goal_proposal",
+            "blocked_goal",
             "goal_change",
         ]))
         .and_where(Expr::col((request::Entity, request::Column::Status)).eq("pending"))

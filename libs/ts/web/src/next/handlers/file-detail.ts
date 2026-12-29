@@ -1,12 +1,18 @@
 import { z } from "zod";
 
 import {
+  compareSpaceFile,
+  fileCompareSelector,
   fileVersionSelector,
   getSpaceFile,
   listSpaceFiles,
+  type FileComparison,
 } from "../../api/files";
+import { readTask } from "../../api/tasks";
+import { isReleased } from "../../capabilities";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { liveSlug } from "../../live/scope";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { browserRead } from "./browser-read";
 import { readFileVersion } from "./file-version";
 
@@ -15,25 +21,85 @@ const query = z.object({
   space: liveSlug,
   file: z.string().min(1),
   v: fileVersionSelector.optional(),
+  compare: fileCompareSelector.optional(),
 });
 
 export async function readFileView(input: z.output<typeof query>) {
-  const { file, notKept } = await readFileVersion(
-    (v) => call(getSpaceFile, { ...input, v }),
-    input.v,
+  const { compare, v, ...target } = input;
+  const [from, to] = compare?.split("..") ?? [];
+  const previews =
+    !compare || isReleased("previews", await readReleasedSurfaces());
+  const pair = previews && from && to && from !== to ? { from, to } : undefined;
+  const read = (v?: string) => call(getSpaceFile, { ...target, v });
+  let { file, notKept } = await readFileVersion(
+    read,
+    pair || !previews ? undefined : (from ?? v),
   );
-  if ("tombstone" in file) return { kind: "erased", ...file } as const;
-  const siblings = file.task
-    ? (
-        await call(listSpaceFiles, {
-          namespace: input.namespace,
-          space: input.space,
-          task: file.task.key,
-          limit: 1,
-        })
-      ).items[0]?.files
-    : undefined;
-  return { kind: "open", file, siblings, notKept } as const;
+  let comparison: FileComparison | undefined;
+  let missingPair: string | undefined;
+  const ignoredPair =
+    !previews || ("link" in file && file.link) ? compare : undefined;
+  if (pair && compare && !ignoredPair) {
+    const live = "id" in file ? file : undefined;
+    if (
+      live &&
+      ![pair.from, pair.to].every((number) =>
+        live.versions.some((version) => String(version.number) === number),
+      )
+    ) {
+      missingPair = compare;
+    } else {
+      comparison = await call(compareSpaceFile, {
+        ...target,
+        file: live?.id ?? target.file,
+        ...pair,
+      }).catch((error: unknown) => {
+        if (error instanceof WebApiError && error.code === "validation.failed")
+          return undefined;
+        throw error;
+      });
+      if (!comparison) missingPair = compare;
+      else if (comparison.unavailable === "deleted")
+        return { kind: "erased-comparison", comparison } as const;
+      else if (live?.version !== comparison.to.number) {
+        const id = comparison.id;
+        ({ file, notKept } = await readFileVersion(
+          (v) => call(getSpaceFile, { ...target, file: id, v }),
+          pair.to,
+        ));
+        if (!("version" in file) || file.version !== comparison.to.number) {
+          comparison = undefined;
+          missingPair = compare;
+        }
+      }
+    }
+  }
+  if ("tombstone" in file)
+    return { kind: "erased", ...file, missingPair, ignoredPair } as const;
+  const task = file.task?.task_id;
+  const scope = { namespace: target.namespace, space: file.space.id };
+  const [siblings, restorable] = task
+    ? await Promise.all([
+        call(listSpaceFiles, { ...scope, task, limit: 1 }).then(
+          ({ items }) => items[0]?.files,
+        ),
+        !file.link &&
+          call(readTask, { ...scope, task, limit: 1 }).then(
+            ({ state }) => state === "done",
+            () => false,
+          ),
+      ])
+    : [undefined, false];
+  return {
+    kind: "open",
+    file,
+    siblings,
+    restorable,
+    notKept,
+    ignoredPair,
+    missingPair,
+    comparison,
+  } as const;
 }
 
 export function GET(request: Request): Promise<Response> {

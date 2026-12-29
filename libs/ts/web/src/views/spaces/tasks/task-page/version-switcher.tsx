@@ -144,7 +144,9 @@ export function VersionSwitcher({
     view.documents.find(({ id }) =>
       [view.resultFile, view.previewFile, view.reading?.fileId].includes(id),
     ) ?? view.documents[0];
-  const comparable = Boolean(selectedDoc && !selectedDoc.singleVersion);
+  const comparable = Boolean(
+    !view.versionPage?.unavailable && selectedDoc && !selectedDoc.singleVersion,
+  );
   const latest =
     view.latestVersion ??
     choices.reduce(

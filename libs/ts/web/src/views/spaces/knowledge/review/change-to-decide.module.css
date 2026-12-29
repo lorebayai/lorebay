@@ -48,9 +48,17 @@
   display: none;
 }
 
-.details {
+.stackedChange {
   display: grid;
-  gap: var(--space-sm);
-  margin-inline: calc(-1 * var(--space-2xs));
-  padding: var(--space-2xs);
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.quietBand {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
 }

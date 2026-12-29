@@ -24,6 +24,7 @@ export function StepUpShell({
   model,
   title,
   headingId,
+  subtitle,
   kind = "rule",
   online,
   allDecided,
@@ -36,6 +37,7 @@ export function StepUpShell({
   model: StepUpShared;
   title: string;
   headingId?: string;
+  subtitle?: ReactNode;
   kind?: "rule" | "goal";
   online: boolean;
   allDecided: boolean;
@@ -121,6 +123,7 @@ export function StepUpShell({
     <Frame
       title={title}
       headingId={headingId}
+      subtitle={subtitle}
       back={
         <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
       }
@@ -132,21 +135,10 @@ export function StepUpShell({
             requestKey: model.requestKey ?? undefined,
             target: model.target,
           }}
+          compactRule={kind === "rule"}
           showTargetKey={kind === "goal"}
           navigation={navigation}
         />
-      }
-      closing={
-        model.hears && (
-          <span dir="auto">
-            {model.hears.kind === "both"
-              ? t("web.stepUp.hearsBoth", {
-                  agent: model.hears.agent,
-                  person: model.hears.person,
-                })
-              : t("web.stepUp.hears", { name: model.hears.name })}
-          </span>
-        )
       }
     >
       {!online && !allDecided && (
@@ -188,12 +180,41 @@ export function StepUpShell({
   );
 }
 
-/** Where a request was opened from, for a sheet's Details. */
-export function useOpenerLine(opener: StepUpShared["opener"]) {
+/** Labeled opener and recipient rows for a step-up sheet's Details. */
+export function useRequestFactRows(
+  opener: StepUpShared["opener"],
+  hears: StepUpShared["hears"],
+) {
   const t = useTranslations();
-  if (!opener) return undefined;
-  if (opener.kind === "cli") return t("web.stepUp.openerCli");
-  return t("web.stepUp.openerTool", { tool: opener.name });
+  const rows = [];
+  if (opener) {
+    rows.push({
+      id: "opener",
+      label: t("web.stepUp.openedFromLabel"),
+      value: (
+        <bdi>
+          {opener.kind === "cli" ? t("web.stepUp.commandLine") : opener.name}
+        </bdi>
+      ),
+    });
+  }
+  if (hears) {
+    rows.push({
+      id: "hears",
+      label: t("web.stepUp.notifiedLabel"),
+      value: (
+        <bdi>
+          {hears.kind === "both"
+            ? t("web.stepUp.hearsBothValue", {
+                agent: hears.agent,
+                person: hears.person,
+              })
+            : hears.name}
+        </bdi>
+      ),
+    });
+  }
+  return rows;
 }
 
 /** The buttons that end a sheet: two share its width, one takes it all. */
