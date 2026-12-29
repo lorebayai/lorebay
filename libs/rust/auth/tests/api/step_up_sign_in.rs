@@ -257,18 +257,20 @@ async fn restore_release_refuses_hosted_session_for_missing_account() -> Result<
     use sea_orm::ConnectionTrait;
     use sea_orm::sea_query::{Alias, Query};
     with_database(async |db| {
-        let (harness, issuer, guard, key, store) = start_hosted(db, string_claims()).await?;
-        let subject = create_passwordless_identity(&store).await?;
+        let (harness, issuer, guard, key, _store) = start_hosted(db, string_claims()).await?;
+        let subject = Uuid::now_v7().to_string();
         let now = harness.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
         harness.clock.set(UNIX_EPOCH + Duration::from_secs(now));
         let released = chrono::DateTime::<Utc>::from(harness.clock.now()).fixed_offset();
         db.database
-            .connection()
-            .execute(
-                Query::update()
-                    .table(Alias::new("restore_state"))
-                    .value(Alias::new("released_at"), released),
-            )
+            .write(async |tx| {
+                tx.execute(
+                    Query::update()
+                        .table(Alias::new("restore_state"))
+                        .value(Alias::new("released_at"), released),
+                )
+                .await
+            })
             .await?;
         let claims = json!({
             "iss": issuer.url,
@@ -284,7 +286,7 @@ async fn restore_release_refuses_hosted_session_for_missing_account() -> Result<
             "preferred_username": "carol",
             "name": "Carol",
         });
-        let bearer = issuer.issue(&key, &claims).await?;
+        let bearer = key.sign(&claims)?;
         let body = auth_json(
             &harness.state,
             (Method::POST, "/me/sessions"),
@@ -307,4 +309,139 @@ async fn restore_release_refuses_hosted_session_for_missing_account() -> Result<
         guard.finish().await
     })
     .await
+}
+
+#[tokio::test]
+async fn restore_release_deletes_many_account_links() -> Result<()> {
+    use chrono::Utc;
+    use lorebay_auth::release_credentials;
+    use lorebay_storage::check_restore;
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    with_database(async |db| {
+        let now = Utc::now().fixed_offset();
+        let hold_id = check_restore(&db.database, None, Some(Uuid::now_v7()))
+            .await?
+            .context("missing hold")?;
+        seed_account_links(db, now, 1_050).await?;
+        release_credentials(&db.database, hold_id, now.into(), 1_000).await?;
+        let left = db
+            .database
+            .connection()
+            .query_all(
+                Query::select()
+                    .column(Alias::new("account_id"))
+                    .from(Alias::new("account_link")),
+            )
+            .await?;
+        assert!(left.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+async fn seed_account_links(
+    db: &TestDatabase,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    count: usize,
+) -> Result<()> {
+    use chrono::TimeDelta;
+    let expires = now + TimeDelta::hours(1);
+    db.database
+        .write(async |tx| -> Result<(), sea_orm::DbErr> {
+            for index in 0..count {
+                insert_one_account_link(tx, now, expires, index).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
+async fn insert_one_account_link(
+    tx: &sea_orm::DatabaseTransaction,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    expires: chrono::DateTime<chrono::FixedOffset>,
+    index: usize,
+) -> Result<(), sea_orm::DbErr> {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    let (account, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    insert_tenant_and_account(tx, (tenant, account), now, index).await?;
+    tx.execute(
+        Query::insert()
+            .into_table(Alias::new("account_link"))
+            .columns(
+                [
+                    "account_id",
+                    "purpose",
+                    "code_hash",
+                    "expires_at",
+                    "created_at",
+                    "updated_at",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                account.into(),
+                "recovery".into(),
+                format!("code-{index}").into(),
+                expires.into(),
+                now.into(),
+                now.into(),
+            ]),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn insert_tenant_and_account(
+    tx: &sea_orm::DatabaseTransaction,
+    (tenant, account): (Uuid, Uuid),
+    now: chrono::DateTime<chrono::FixedOffset>,
+    index: usize,
+) -> Result<(), sea_orm::DbErr> {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    tx.execute(
+        Query::insert()
+            .into_table(Alias::new("space_tenant"))
+            .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+            .values_panic([
+                tenant.into(),
+                format!("T{index}").into(),
+                format!("t-{index}").into(),
+                now.into(),
+            ]),
+    )
+    .await?;
+    tx.execute(
+        Query::insert()
+            .into_table(Alias::new("account"))
+            .columns(
+                [
+                    "id",
+                    "namespace_tenant_id",
+                    "name",
+                    "time_zone",
+                    "signed_in_before",
+                    "display_revision",
+                    "created_at",
+                    "updated_at",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                account.into(),
+                tenant.into(),
+                "U".into(),
+                "UTC".into(),
+                true.into(),
+                0_i64.into(),
+                now.into(),
+                now.into(),
+            ]),
+    )
+    .await?;
+    Ok(())
 }

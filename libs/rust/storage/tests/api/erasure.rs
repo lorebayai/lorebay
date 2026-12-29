@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -412,62 +412,130 @@ async fn assert_membership_failure_keeps_objects(
 
 #[tokio::test]
 async fn restore_keep_window_protects_files_and_second_release_never_shortens() {
-    use lorebay_storage::delay_queued_bytes;
+    use lorebay_storage::RestoreMarks;
     let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let second = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     let root = Root::new("scan").unwrap();
+    let marks = RestoreMarks::new(store.clone(), root.clone(), Duration::from_secs(5));
     let owners = seed_owner_objects(&store, &root).await;
     let now = fixture.clock.now();
     let queued = Location::ext("ext/restore/queued").unwrap();
-    let due_before = now + Duration::from_secs(3_600);
-    bytes(&fixture.db.database, &queued, PurgeClass::Hour, due_before).await;
+    bytes(
+        &fixture.db.database,
+        &queued,
+        PurgeClass::Hour,
+        now + Duration::from_secs(3_600),
+    )
+    .await;
 
-    let keep = hold_and_release(&fixture, Duration::from_secs(35 * 86_400)).await;
-    assert_eq!(
-        delay_queued_bytes(&fixture.db.runtime, keep, 10)
-            .await
-            .unwrap(),
-        1
-    );
+    let (_, keep) = hold_and_release(&fixture, &marks, Duration::from_secs(35 * 86_400)).await;
     assert_eq!(queued_due_at(&fixture.db.database, &queued).await, keep);
+    assert_requeue_keeps_deadline(&fixture, &queued, now, keep).await;
 
     fixture.clock.advance(Duration::from_secs(2 * 86_400));
     run_orphan_scan(&fixture, store.clone(), root.clone()).await;
+    second.clock.set(fixture.clock.now());
+    let (_, second_keep) = hold_and_release(&second, &marks, Duration::from_secs(7 * 86_400)).await;
+    assert!(second_keep >= keep);
+    second.clock.advance(Duration::from_secs(10 * 86_400));
+    run_orphan_scan(&second, store.clone(), root.clone()).await;
     for loc in &owners {
         assert!(store.read(loc.as_str(), None, 16).await.is_ok());
     }
 
-    assert_eq!(
-        hold_and_release(&fixture, Duration::from_secs(7 * 86_400)).await,
-        keep
-    );
-    fixture.clock.advance(Duration::from_secs(34 * 86_400));
-    run_orphan_scan(&fixture, store.clone(), root).await;
+    second.clock.advance(Duration::from_secs(25 * 86_400));
+    run_orphan_scan(&second, store.clone(), root).await;
     for loc in &owners {
         assert!(matches!(
             store.read(loc.as_str(), None, 16).await,
             Err(StorageError::NotFound)
         ));
     }
+    second.db.close().await;
     fixture.db.close().await;
 }
 
-async fn hold_and_release(fixture: &Fixture, keep_for: Duration) -> DateTime<chrono::FixedOffset> {
-    use lorebay_storage::{begin_release, check_restore, finish_release};
+async fn assert_requeue_keeps_deadline(
+    fixture: &Fixture,
+    queued: &Location,
+    now: SystemTime,
+    keep: DateTime<chrono::FixedOffset>,
+) {
+    use lorebay_storage::{queue_erased_bytes, record_bytes_many, take_bytes};
+    use std::slice::from_ref;
+    let now_tz = DateTime::<Utc>::from(now).fixed_offset();
+    queue_erased_bytes(
+        &fixture.db.database,
+        from_ref(queued),
+        PurgeClass::Hour,
+        now_tz,
+    )
+    .await
+    .unwrap();
+    assert_eq!(queued_due_at(&fixture.db.database, queued).await, keep);
+    assert!(take_bytes(&fixture.db.database, queued).await.unwrap());
+    record_bytes_many(
+        &fixture.db.database,
+        from_ref(queued),
+        PurgeClass::Hour,
+        now + Duration::from_secs(60),
+        now_tz,
+    )
+    .await
+    .unwrap();
+    assert_eq!(queued_due_at(&fixture.db.database, queued).await, keep);
+}
+
+async fn hold_and_release(
+    fixture: &Fixture,
+    marks: &lorebay_storage::RestoreMarks,
+    keep_for: Duration,
+) -> (Uuid, DateTime<chrono::FixedOffset>) {
+    use lorebay_storage::{
+        ReleasePlan, begin_release, check_restore, delay_queued_bytes, finish_release,
+    };
     let now = fixture.clock.now();
-    let hold = check_restore(&fixture.db.runtime, None, Some(Uuid::now_v7()))
+    let latest = marks.latest().await.unwrap();
+    let store_keep = marks
+        .latest_keep_until()
+        .await
+        .unwrap()
+        .map(|at| DateTime::<Utc>::from(at).fixed_offset());
+    let hold = check_restore(&fixture.db.runtime, latest, Some(Uuid::now_v7()))
         .await
         .unwrap()
         .unwrap();
-    let keep = begin_release(&fixture.db.runtime, hold, now, keep_for)
+    let ReleasePlan::Proceed {
+        keep_until,
+        observed_seq,
+    } = begin_release(
+        &fixture.db.runtime,
+        hold,
+        latest,
+        (now, keep_for),
+        store_keep,
+    )
+    .await
+    .unwrap()
+    else {
+        panic!("expected Proceed");
+    };
+    marks.publish_keep_until(keep_until.into()).await.unwrap();
+    delay_queued_bytes(&fixture.db.runtime, hold, keep_until, 10)
         .await
-        .unwrap()
         .unwrap();
-    finish_release(&fixture.db.runtime, hold, now)
-        .await
-        .unwrap();
-    keep
+    let (next_seq, committed) = finish_release(
+        &fixture.db.runtime,
+        hold,
+        (now, keep_for),
+        (observed_seq, store_keep),
+    )
+    .await
+    .unwrap();
+    marks.publish_mark(next_seq).await.unwrap();
+    (hold, committed)
 }
 
 async fn seed_owner_objects(store: &Arc<dyn BlobStore>, root: &Root) -> [Location; 2] {

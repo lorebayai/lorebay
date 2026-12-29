@@ -79,10 +79,14 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
 6. Run `restore release <hold_id>` with the same configuration to end all
    sessions, sign-ins, and unused links, close waiting deliveries unsent, mark
    due request reminders as made, delay queued byte deletes for
-   `files.advanced.keep_after_restore` (35 days by default), and lift the hold.
-   Re-running the same command after an interruption finishes the release and
-   prints the hold ID again.
-7. After releasing, tell everyone that work since the backup is lost and ask
+   `files.advanced.keep_after_restore` (35 days by default; set it to cover
+   the full backup lifetime), and lift the hold. Re-running the same command
+   after an interruption finishes publishing the release mark and prints the
+   hold ID again.
+7. Restart all held services after `restore release` succeeds and before
+   reopening traffic; already running held processes keep returning `503`
+   until restarted.
+8. After releasing, tell everyone that work since the backup is lost and ask
    Owners to check their people. Redo any account stops and allowlist removals
    made since the backup.
 

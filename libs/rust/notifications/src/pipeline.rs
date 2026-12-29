@@ -64,6 +64,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "relayed-decision-copies-and-agent-sentence",
     "relayed-decisions-in-your-name",
     "resolved-request-reply-updates-and-email",
+    "restore-release-skips-prior-mail",
     "setup-links-through-confirm-links",
     "space-archived-updates",
     "space-owner-addition-and-succession-updates",
@@ -230,11 +231,11 @@ impl LogHandler for NotificationConsumer {
                 .context("missing prepared notifications")?;
             let now = DateTime::from(self.settings.clock.now());
             let prefix = self
-                .claim_event_prefix(transaction, prepared, event, after, now)
+                .claim_event_prefix(transaction, &prepared, event, after, now)
                 .await?;
             let delivers =
                 gate.delivers() && !is_before_release(transaction, event.occurred_at).await?;
-            self.reschedule_if_delivered(transaction, prepared, event, (after, delivers, now))
+            self.reschedule_if_delivered(transaction, &prepared, event, (after, delivers, now))
                 .await?;
             let Some(update) = prepared.by_event.get(&event.id) else {
                 return Ok(Applied::Done);

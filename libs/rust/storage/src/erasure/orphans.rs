@@ -11,7 +11,8 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySe
 use super::{BYTES, database_error};
 use crate::entity::purge_rows::{Column, Entity};
 use crate::{
-    BlobObject, BlobStore, ErasureRegistry, Root, Settings, StorageError, restore_keep_until,
+    BlobObject, BlobStore, ErasureRegistry, RestoreMarks, Root, Settings, StorageError,
+    restore_keep_until,
 };
 
 /// This scan's lease in the library class, listed at `lorebay_jobs::LeaseKey`.
@@ -25,6 +26,7 @@ pub struct OrphanScan {
     registry: ErasureRegistry,
     root: Root,
     clock: Arc<dyn Clock>,
+    call_time: Duration,
     scan_every: Duration,
     delete_after: Duration,
 }
@@ -43,6 +45,7 @@ impl OrphanScan {
             registry,
             root,
             clock,
+            call_time: settings.storage_timeout,
             scan_every: settings.orphan_scan_every,
             delete_after: settings.orphan_delete_after,
         }
@@ -79,12 +82,18 @@ impl Job for OrphanScan {
 
 impl OrphanScan {
     async fn scan(&self, context: &JobContext) -> Result<(), StorageError> {
-        let keep_until = context
+        let db_keep = context
             .step(restore_keep_until(context.database().connection()))
             .await
             .map_err(database_error)?;
-        let keep_owners =
-            keep_until.is_some_and(|until| self.clock.now() < SystemTime::from(until));
+        let marks = RestoreMarks::new(self.store.clone(), self.root.clone(), self.call_time);
+        let store_keep = context
+            .step(marks.latest_keep_until())
+            .await
+            .map_err(StorageError::Other)?;
+        let now = self.clock.now();
+        let keep_owners = db_keep.is_some_and(|until| now < SystemTime::from(until))
+            || store_keep.is_some_and(|until| now < until);
         let prefix = self.root.prefix();
         let mut cursor = None;
         while !context.is_stopping() {

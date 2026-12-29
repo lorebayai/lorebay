@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_database::{Database, WriteError};
+use lorebay_storage::{ReleaseError, require_open_hold};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveEnum, ColumnTrait, ConnectionTrait, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
@@ -99,40 +100,61 @@ pub async fn count_waiting_sends(connection: &impl ConnectionTrait) -> Result<u6
 /// Closes waiting deliveries unsent (`restored`) and clears unassigned relay items and digest fan-outs.
 pub async fn close_waiting_deliveries(
     db: &Database,
+    hold_id: Uuid,
     now: SystemTime,
     batch: u64,
-) -> Result<u64, WriteError<DbErr>> {
+) -> Result<u64, ReleaseError> {
     let now = DateTime::<Utc>::from(now).fixed_offset();
     let mut closed = 0_u64;
     for lane in [PRIORITY_LANE, STANDARD_LANE] {
         loop {
-            let changed = close_lane_batch(db, lane, now, batch).await?;
+            let changed = close_lane_batch(db, hold_id, lane, now, batch).await?;
             closed = closed.saturating_add(changed);
             if changed == 0 {
                 break;
             }
         }
     }
-    while db
-        .write(async |tx| delete_relay_batch(tx, batch).await)
-        .await?
+    while run_release_batch(db, hold_id, async move |tx| {
+        delete_relay_batch(tx, batch).await
+    })
+    .await?
         > 0
     {}
-    while db
-        .write(async |tx| clear_fanout_batch(tx, batch).await)
-        .await?
+    while run_release_batch(db, hold_id, async move |tx| {
+        clear_fanout_batch(tx, batch).await
+    })
+    .await?
         > 0
     {}
     Ok(closed)
 }
 
+async fn run_release_batch(
+    db: &Database,
+    hold_id: Uuid,
+    mut step: impl AsyncFnMut(&sea_orm::DatabaseTransaction) -> Result<u64, DbErr>,
+) -> Result<u64, ReleaseError> {
+    db.write(async |tx| -> Result<u64, ReleaseError> {
+        require_open_hold(tx, hold_id).await?;
+        Ok(step(tx).await?)
+    })
+    .await
+    .map_err(|error| match error {
+        WriteError::Database(error) => ReleaseError::Database(error),
+        WriteError::Operation(error) => error,
+        WriteError::Timeout(error) => ReleaseError::Database(DbErr::Custom(error.to_string())),
+    })
+}
+
 async fn close_lane_batch(
     db: &Database,
+    hold_id: Uuid,
     lane: i16,
     now: chrono::DateTime<chrono::FixedOffset>,
     batch: u64,
-) -> Result<u64, WriteError<DbErr>> {
-    db.write(async |tx| -> Result<u64, DbErr> {
+) -> Result<u64, ReleaseError> {
+    run_release_batch(db, hold_id, async move |tx| {
         let pending = DeliveryState::Pending.to_value();
         let ids: Vec<Uuid> = Entity::find()
             .select_only()

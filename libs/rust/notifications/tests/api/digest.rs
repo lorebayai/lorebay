@@ -297,6 +297,7 @@ pub(super) fn member_person(account: Uuid, tenant: Uuid) -> Uuid {
 #[tokio::test]
 async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> {
     use lorebay_notifications::close_waiting_deliveries;
+    use lorebay_storage::check_restore;
     use sea_orm::ConnectionTrait;
     with_database(async |db| {
         let released: DateTime<Utc> = "2026-12-04T09:00:00Z".parse()?;
@@ -304,16 +305,21 @@ async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> 
         let clock = Arc::new(TestClock::new(slot));
         let account = Uuid::from_u128(11);
         let directory = seed_pre_release_state(db, &clock, account, slot).await?;
+        let hold_id = check_restore(&db.database, None, Some(Uuid::now_v7()))
+            .await?
+            .context("missing hold")?;
 
-        let closed = close_waiting_deliveries(&db.database, released.into(), 25).await?;
+        let closed = close_waiting_deliveries(&db.database, hold_id, released.into(), 25).await?;
         assert_eq!(closed, 100);
         db.database
-            .connection()
-            .execute(
-                Query::update()
-                    .table(Alias::new("restore_state"))
-                    .value(Alias::new("released_at"), released.fixed_offset()),
-            )
+            .write(async |tx| {
+                tx.execute(
+                    Query::update()
+                        .table(Alias::new("restore_state"))
+                        .value(Alias::new("released_at"), released.fixed_offset()),
+                )
+                .await
+            })
             .await?;
         assert_pre_release_closed(db, account).await?;
 
@@ -355,29 +361,32 @@ async fn seed_pre_release_state(
     let mut directory = Directory::default();
     add_member(&mut directory, account, tenant, person, "UTC");
     seed_directory(db, None, &directory).await?;
-    seed_tenant_people(db, tenant, &[person]).await?;
+    for id in 101..=200 {
+        let tenant = Uuid::from_u128(id);
+        seed_tenant_people(db, tenant, &[member_person(account, tenant)]).await?;
+    }
     seed_schedule(db, clock, account, (8, "UTC"), DEFAULT_DIGEST_TIMER).await?;
     db.database
-        .connection()
-        .execute(&interrupted_intents(
-            account,
-            slot,
-            floor,
-            ":daily:calendar:2026-12-04",
-        ))
-        .await?;
-    db.database
-        .connection()
-        .execute(
-            Query::update()
-                .table(Alias::new("digest_setting"))
-                .value(Alias::new("next_slot_at"), slot.fixed_offset())
-                .value(
-                    Alias::new("fanout"),
-                    json!({"at": slot, "period_key": ":daily:calendar:2026-12-04", "cap_floor": floor}),
-                )
-                .and_where(Expr::col(Alias::new("account_id")).eq(account)),
-        )
+        .write(async |tx| {
+            tx.execute(&interrupted_intents(
+                account,
+                slot,
+                floor,
+                ":daily:calendar:2026-12-04",
+            ))
+            .await?;
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("digest_setting"))
+                    .value(Alias::new("next_slot_at"), slot.fixed_offset())
+                    .value(
+                        Alias::new("fanout"),
+                        json!({"at": slot, "period_key": ":daily:calendar:2026-12-04", "cap_floor": floor}),
+                    )
+                    .and_where(Expr::col(Alias::new("account_id")).eq(account)),
+            )
+            .await
+        })
         .await?;
     seed_relay_item(db, (account, tenant, person), slot).await?;
     Ok(directory)
@@ -390,32 +399,34 @@ async fn seed_relay_item(
 ) -> Result<()> {
     use sea_orm::ConnectionTrait;
     db.database
-        .connection()
-        .execute(
-            Query::insert()
-                .into_table(Alias::new("notification_relay_item"))
-                .columns(
-                    [
-                        "id",
-                        "person_id",
-                        "tenant_id",
-                        "account_id",
-                        "event_id",
-                        "decided_at",
-                        "held",
-                    ]
-                    .map(Alias::new),
-                )
-                .values_panic([
-                    Uuid::now_v7().into(),
-                    person.into(),
-                    tenant.into(),
-                    account.into(),
-                    Uuid::now_v7().into(),
-                    slot.fixed_offset().into(),
-                    false.into(),
-                ]),
-        )
+        .write(async |tx| {
+            tx.execute(
+                Query::insert()
+                    .into_table(Alias::new("notification_relay_item"))
+                    .columns(
+                        [
+                            "id",
+                            "person_id",
+                            "tenant_id",
+                            "account_id",
+                            "event_id",
+                            "decided_at",
+                            "held",
+                        ]
+                        .map(Alias::new),
+                    )
+                    .values_panic([
+                        Uuid::now_v7().into(),
+                        person.into(),
+                        tenant.into(),
+                        account.into(),
+                        Uuid::now_v7().into(),
+                        slot.fixed_offset().into(),
+                        false.into(),
+                    ]),
+            )
+            .await
+        })
         .await?;
     Ok(())
 }

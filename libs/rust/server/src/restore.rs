@@ -1,7 +1,7 @@
 use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use lorebay_auth::{count_live_sign_ins, release_credentials};
@@ -12,11 +12,11 @@ use lorebay_messages::{Value, message};
 use lorebay_notifications::{EmailSettings, close_waiting_deliveries, count_waiting_sends};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_storage::{
-    BlobStore, BlobStoreKind, Config, RestoreMarks, Root, Settings, begin_release, check_restore,
-    current_restore, default_blob_store, delay_queued_bytes, finish_release,
+    BlobStore, BlobStoreKind, Config, ReleasePlan, RestoreMarks, Root, Settings, begin_release,
+    check_restore, current_restore, default_blob_store, delay_queued_bytes, finish_release,
 };
 use lorebay_types::{Clock, Parts};
-use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use tokio::time::sleep;
 use uuid::Uuid;
 
@@ -70,7 +70,7 @@ pub(crate) async fn command(
     action: RestoreAction,
 ) -> Result<String> {
     if let RestoreAction::Release { hold_id } = action {
-        return Box::pin(release(parts, database, hold_id)).await;
+        return Box::pin(release(&config.storage, parts, database, hold_id)).await;
     }
     let hold = current_restore(database).await?;
     match (&action, &hold) {
@@ -120,7 +120,61 @@ pub(crate) async fn command(
     ))
 }
 
-async fn release(parts: &Parts, database: &Database, hold_id: Uuid) -> Result<String> {
+async fn release(
+    storage_config: &Config,
+    parts: &Parts,
+    database: &Database,
+    hold_id: Uuid,
+) -> Result<String> {
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let keep = parts
+        .get::<KeepAfterRestore>()
+        .context("missing KeepAfterRestore")?;
+    let marks = open_marks(storage_config, parts).await?;
+    let (latest, store_keep) = read_store_state(&marks).await?;
+    let plan = begin_release(database, hold_id, latest, (clock.now(), keep.0), store_keep).await?;
+    let (keep_until, observed_seq) = match plan {
+        ReleasePlan::AlreadyReleased { seq, keep_until } => {
+            publish_release(&marks, keep_until, seq).await?;
+            return Ok(hold_id.to_string());
+        }
+        ReleasePlan::Proceed {
+            keep_until,
+            observed_seq,
+        } => (keep_until, observed_seq),
+    };
+    drain_and_finish(
+        parts,
+        database,
+        hold_id,
+        (&marks, keep_until),
+        (observed_seq, store_keep),
+    )
+    .await?;
+    Ok(hold_id.to_string())
+}
+
+async fn read_store_state(
+    marks: &Option<RestoreMarks>,
+) -> Result<(Option<(i64, SystemTime)>, Option<DateTimeWithTimeZone>)> {
+    let Some(marks) = marks else {
+        return Ok((None, None));
+    };
+    let latest = marks.latest().await?;
+    let keep = marks
+        .latest_keep_until()
+        .await?
+        .map(|at| DateTimeUtc::from(at).fixed_offset());
+    Ok((latest, keep))
+}
+
+async fn drain_and_finish(
+    parts: &Parts,
+    database: &Database,
+    hold_id: Uuid,
+    (marks, keep_until): (&Option<RestoreMarks>, DateTimeWithTimeZone),
+    (observed_seq, store_keep): (i64, Option<DateTimeWithTimeZone>),
+) -> Result<()> {
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
     let keep = parts
         .get::<KeepAfterRestore>()
@@ -137,15 +191,38 @@ async fn release(parts: &Parts, database: &Database, hold_id: Uuid) -> Result<St
     let storage = parts
         .get::<Settings>()
         .context("missing storage Settings")?;
-    let Some(keep_until) = begin_release(database, hold_id, clock.now(), keep.0).await? else {
-        return Ok(hold_id.to_string());
-    };
-    release_credentials(database, clock.now(), auth.accounts_batch).await?;
-    close_waiting_deliveries(database, clock.now(), emails.emails_batch).await?;
-    mark_due_request_reminders(database, &core.requests, clock.now()).await?;
-    delay_queued_bytes(database, keep_until, storage.purge_step).await?;
-    finish_release(database, hold_id, clock.now()).await?;
-    Ok(hold_id.to_string())
+    release_credentials(database, hold_id, clock.now(), auth.accounts_batch).await?;
+    close_waiting_deliveries(database, hold_id, clock.now(), emails.emails_batch).await?;
+    mark_due_request_reminders(database, hold_id, &core.requests, clock.now()).await?;
+    let final_now = clock.now();
+    let final_keep = keep_until.max(DateTimeUtc::from(final_now + keep.0).fixed_offset());
+    if let Some(marks) = marks {
+        marks.publish_keep_until(final_keep.into()).await?;
+    }
+    delay_queued_bytes(database, hold_id, final_keep, storage.purge_step).await?;
+    let (next_seq, committed_keep) = finish_release(
+        database,
+        hold_id,
+        (final_now, keep.0),
+        (observed_seq, store_keep),
+    )
+    .await?;
+    let extra_keep = (committed_keep > final_keep).then_some(committed_keep);
+    publish_release(marks, extra_keep, next_seq).await
+}
+
+async fn publish_release(
+    marks: &Option<RestoreMarks>,
+    keep_until: Option<DateTimeWithTimeZone>,
+    seq: i64,
+) -> Result<()> {
+    if let Some(marks) = marks {
+        if let Some(until) = keep_until {
+            marks.publish_keep_until(until.into()).await?;
+        }
+        marks.publish_mark(seq).await?;
+    }
+    Ok(())
 }
 
 async fn open_marks(config: &Config, parts: &Parts) -> Result<Option<RestoreMarks>> {

@@ -6,19 +6,19 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
-use lorebay_storage::{Scope, ScopeKind};
+use lorebay_storage::{ReleaseError, Scope, ScopeKind, require_open_hold, restore_released_at};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::person_request_list::request_wire_kind;
-use super::request_decide::event_parts;
+use super::request_decide::{event_parts, open_request_spaces};
 use super::stored::{stored_time, wire_time};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::space_person_request;
 use crate::repository::request_hold_episodes;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{FactName, LibraryState, RequestSettings, Write};
+use crate::{FactName, LibraryState, RequestSettings, SpaceEntry, Write};
 
 /// Advisory lock key for the periodic request-reminder job.
 pub const REQUEST_REMINDERS_LEASE: LeaseKey = LeaseKey::new(16);
@@ -88,35 +88,60 @@ pub async fn add_request_reminders(
         write.finish_without_record();
         return Ok(next);
     };
-    match super::request_decide::open_request_spaces(write, &row, crate::SpaceEntry::Job, None)
-        .await
-    {
-        Ok(()) => (),
+    if !open_reminder_spaces(write, &row).await? {
+        return Ok(Some(id));
+    }
+    try_emit_reminder(write, row, (now_ms, now)).await?;
+    Ok(Some(id))
+}
+
+async fn open_reminder_spaces(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+) -> anyhow::Result<bool> {
+    match open_request_spaces(write, row, SpaceEntry::Job, None).await {
+        Ok(()) => Ok(true),
         Err(crate::PersonRequestError::Access(
             crate::SpaceAccessError::Archived { .. }
             | crate::SpaceAccessError::Held { .. }
             | crate::SpaceAccessError::NotFound,
         )) => {
             write.finish_without_record();
-            return Ok(Some(id));
+            Ok(false)
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => Err(error.into()),
     }
+}
+
+async fn try_emit_reminder(
+    write: &mut Write<'_>,
+    row: space_person_request::Model,
+    (now_ms, now): (i64, DateTime<Utc>),
+) -> anyhow::Result<()> {
     let eligible = row.status == "pending"
         && row.reminded_at.is_none()
         && row.waits_on.is_some()
         && row.opened_by != row.waits_on;
     let db_now = write.pick_now().await?;
-    let pending = repo.pending_ids_at(&[id], db_now).await?;
+    let repo = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let pending = repo.pending_ids_at(&[row.id], db_now).await?;
     if !eligible
         || pending.is_empty()
         || !is_reminder_due(write, &repo, &row, (now_ms, now)).await?
     {
         write.finish_without_record();
-        return Ok(Some(id));
+        return Ok(());
     }
-    emit_reminder(write, row, now).await?;
-    Ok(Some(id))
+    if due_at_release(write, &repo, &row).await? {
+        let mut active = row.into_active_model();
+        active.reminded_at = Set(Some(now.fixed_offset()));
+        repo.update(active).await?;
+        write.finish_without_record();
+        return Ok(());
+    }
+    emit_reminder(write, row, now).await
 }
 
 async fn run_reminders_tick(tick: &JobContext, after: &mut Option<Uuid>) -> anyhow::Result<()> {
@@ -139,6 +164,7 @@ async fn run_reminders_tick(tick: &JobContext, after: &mut Option<Uuid>) -> anyh
 /// Marks every request reminder already due at `now` as made, emitting no event.
 pub async fn mark_due_request_reminders(
     database: &Database,
+    hold_id: Uuid,
     settings: &RequestSettings,
     now: SystemTime,
 ) -> anyhow::Result<u64> {
@@ -150,8 +176,9 @@ pub async fn mark_due_request_reminders(
     let mut marked = 0_u64;
     loop {
         let step = database
-            .write(async |tx| {
-                mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await
+            .write(async |tx| -> Result<_, ReleaseError> {
+                require_open_hold(tx, hold_id).await?;
+                Ok(mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await?)
             })
             .await?;
         let Some((next, did_mark)) = step else {
@@ -207,6 +234,29 @@ async fn is_reminder_due(
         row,
         write.request_settings(),
         (now_ms, now),
+    )
+    .await
+}
+
+async fn due_at_release(
+    write: &Write<'_>,
+    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    row: &space_person_request::Model,
+) -> Result<bool, DbErr> {
+    let Some(released_at) = restore_released_at(write.transaction()).await? else {
+        return Ok(false);
+    };
+    if row.created_at > released_at {
+        return Ok(false);
+    }
+    let released_utc = released_at.to_utc();
+    let released_ms = released_utc.timestamp_millis();
+    reminder_due_for(
+        write.transaction(),
+        repo,
+        row,
+        write.request_settings(),
+        (released_ms, released_utc),
     )
     .await
 }
