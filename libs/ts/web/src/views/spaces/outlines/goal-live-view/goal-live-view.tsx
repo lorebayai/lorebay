@@ -8,6 +8,9 @@ import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
+import { MenuItem } from "@lorebay/ui/menu";
+import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
   GoalAvailability,
   GoalOutline,
@@ -17,6 +20,7 @@ import {
   LoadingLiveStage,
   UnassignedNotice,
 } from "@lorebay/ui/goal-live-road";
+import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -55,23 +59,26 @@ import {
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
 import { useLiveLinkCopy } from "../task-live-view/panel-frame";
-import { OutlineCardMenu } from "../outline-menu";
+import { ChecksFold } from "../../tasks/task-page/checks-fold";
+import { TaskFold } from "../../tasks/tasks-list/task-fold";
 import { LiveViewActors } from "./actors";
 import { CatchUp } from "./catch-up";
 import { DetailSheet } from "./detail";
 import { FocusedConfirmation } from "./focused-confirmation";
-import { GoalChapterMenu, GoalStepMenu } from "./goal-outline-menus";
 import { NowCard } from "./now-card";
-import { ChapterRecords } from "./chapter-panel";
+import { ChapterRecords, openThing } from "./chapter-panel";
 import { Opened } from "./panels";
 import {
   StandingPeriodGrid,
   type ProjectedStandingGrid,
 } from "./period-grid-view";
 import {
+  allThings,
   findThing,
   linkedTo,
   liveChapter,
+  pastChapters,
+  plannedSteps,
   type Ask,
   type Scene,
   type ScopedChapter,
@@ -1098,11 +1105,6 @@ function LiveSurface({
       null
     );
   }
-  function openSuggest(target: Open, id: string, origin?: HTMLElement) {
-    if (!canOpen(target)) return;
-    open(target, origin);
-    setSuggestTarget(id);
-  }
   function close() {
     setSuggestTarget(undefined);
     returnAfterClose.current = true;
@@ -1206,7 +1208,7 @@ function LiveSurface({
       data-large-text={largeText || undefined}
     >
       <span ref={textProbe} className={local.textProbe} aria-hidden="true" />
-      {(outlined || gridShown) && phone && !handoff && !loading && (
+      {gridShown && phone && !handoff && !loading && (
         <div className={local.phoneRequest}>{bar}</div>
       )}
       {scene.goalHref ? (
@@ -1260,6 +1262,65 @@ function LiveSurface({
           paused={paused}
           setPaused={setPaused}
           loading={loading}
+          outline={{
+            backHref: scene.goalHref,
+            backLabel: scene.goal,
+            alert:
+              scene.tone === "off" && scene.status ? scene.status : undefined,
+            byline: {
+              actor: actors[scene.agent] ?? { name: scene.agent },
+              text: scene.round ? (
+                <>
+                  {scene.tone === "off" && scene.status && (
+                    <>
+                      <strong className={local.statusAlert}>
+                        {scene.status}
+                      </strong>
+                      {" · "}
+                    </>
+                  )}
+                  {t.rich("web.goalOutlines.live.agentWrote", {
+                    agent: scene.agent,
+                    age: scene.round.age,
+                    strong: (chunks) => <strong>{chunks}</strong>,
+                  })}
+                </>
+              ) : scene.tone === "off" && scene.status ? (
+                <>
+                  <strong className={local.statusAlert}>{scene.status}</strong>
+                  {scene.why ? ` · ${scene.why}` : null}
+                </>
+              ) : (
+                `${scene.status} · ${scene.why}`
+              ),
+            },
+            onOpenCanvas: () => {
+              setMode("canvas");
+            },
+            mapLabel: t("web.goalOutlines.live.mapLabel"),
+            extraMenu: view.tasksHref ? (
+              <MenuItem
+                onClick={() => {
+                  if (view.tasksHref) view.navigate(view.tasksHref);
+                }}
+              >
+                {t("web.goalOutlines.menu.openTasks")}
+              </MenuItem>
+            ) : undefined,
+            extraSheet: (
+              <>
+                {view.tasksHref && (
+                  <PhoneSheetAction
+                    onClick={() => {
+                      if (view.tasksHref) view.navigate(view.tasksHref);
+                    }}
+                  >
+                    {t("web.goalOutlines.menu.openTasks")}
+                  </PhoneSheetAction>
+                )}
+              </>
+            ),
+          }}
         />
       ) : (
         <PageHeader
@@ -1389,70 +1450,243 @@ function LiveSurface({
                 data-standing-desktop={(!phone && !!standing) || undefined}
                 data-uncovered={(!phone && !!selected) || undefined}
               >
-                {!phone && (
-                  <div className={local.outlineRequestViewport}>{bar}</div>
-                )}
-                <GoalOutline
-                  atEarlier={earlier}
-                  scene={roadScene}
-                  actor={actors[scene.agent] ?? { name: scene.agent }}
-                  actorByName={(name) => actors[name] ?? { name }}
-                  phone={phone}
-                  open={open}
-                  chapterAction={
-                    phone
-                      ? (chapter) => (
-                          <GoalChapterMenu
-                            chapter={chapter}
-                            view={view}
-                            open={open}
-                          />
-                        )
-                      : undefined
-                  }
-                  stepAction={
-                    phone
-                      ? (step) => (
-                          <GoalStepMenu
-                            step={step}
-                            view={view}
-                            open={open}
-                            onSuggest={openSuggest}
-                          />
-                        )
-                      : undefined
-                  }
-                  renderNow={(chapter) => (
-                    <OutlineCardMenu
-                      menu={
-                        phone ? (
-                          <GoalChapterMenu
-                            chapter={chapter}
-                            view={view}
-                            open={open}
-                          />
+                {(() => {
+                  const current = liveChapter(roadScene);
+                  const past = pastChapters(roadScene).toReversed();
+                  const steps = plannedSteps(roadScene);
+                  const files = allThings(scene).flatMap((thing) =>
+                    (thing.files ?? []).map((file, idx) => ({
+                      key: `${thing.id}:${String(idx)}:${file.name}`,
+                      name: file.name,
+                      thing,
+                    })),
+                  );
+                  const checkStates = scene.checks.map((check) => check.state);
+                  const passedChecks = checkStates.filter(
+                    (state) => state === "passed",
+                  ).length;
+                  const currentFailed = Boolean(
+                    current &&
+                    (current.hasFailure ||
+                      (current.tasksFailed ?? 0) > 0 ||
+                      current.things.some(
+                        (thing) =>
+                          thing.kind === "stopped" ||
+                          (thing.kind === "checked" &&
+                            thing.state === "failed"),
+                      )),
+                  );
+                  const urgentNow = scene.asks.length > 0 || currentFailed;
+                  const earlierPeriods = standing?.earlierPeriods ?? [];
+                  const hasFolds =
+                    scene.checks.length > 0 ||
+                    steps.length > 0 ||
+                    earlierPeriods.length > 0 ||
+                    files.length > 0;
+                  const folds = hasFolds ? (
+                    <>
+                      {scene.checks.length > 0 && (
+                        <ChecksFold
+                          states={checkStates}
+                          summary={t("web.goalOutlines.live.checkedCount", {
+                            checked: passedChecks,
+                            total: scene.checks.length,
+                          })}
+                        >
+                          <ul className={local.foldList}>
+                            {scene.checks.map((check) => (
+                              <li key={check.id}>
+                                <Button
+                                  className={local.checkRow}
+                                  variant="ghost"
+                                  size={phone ? "touch" : "md"}
+                                  onClick={() => {
+                                    open({ kind: "check", id: check.id });
+                                  }}
+                                >
+                                  <span className={local.checkRowContent}>
+                                    <Icon
+                                      icon={
+                                        check.state === "passed"
+                                          ? CircleCheck
+                                          : check.state === "failed"
+                                            ? CircleX
+                                            : CircleDashed
+                                      }
+                                      className={
+                                        check.state === "passed"
+                                          ? local.checkIconPassed
+                                          : check.state === "failed"
+                                            ? local.checkIconFailed
+                                            : local.checkIconOther
+                                      }
+                                    />
+                                    <span>{check.name}</span>
+                                  </span>
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        </ChecksFold>
+                      )}
+                      {steps.length > 0 && (
+                        <TaskFold
+                          label={t("web.goalOutlines.live.planLabel")}
+                          count={steps.length}
+                        >
+                          <ul className={local.foldList}>
+                            {steps.map((step) => (
+                              <li key={step.id}>
+                                <Button
+                                  variant="ghost"
+                                  size={phone ? "touch" : "md"}
+                                  onClick={() => {
+                                    open({ kind: "step", id: step.id });
+                                  }}
+                                >
+                                  {step.title}
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                          <Button
+                            variant="ghost"
+                            size={phone ? "touch" : "md"}
+                            data-testid="live-open-plan"
+                            onClick={() => {
+                              open({ kind: "plan" });
+                            }}
+                          >
+                            {t("web.goalOutlines.plan.title")}
+                          </Button>
+                        </TaskFold>
+                      )}
+                      {earlierPeriods.length > 0 && (
+                        <TaskFold
+                          label={t("web.goalOutlines.live.earlierPeriodsLabel")}
+                          count={earlierPeriods.length}
+                        >
+                          <ul className={local.foldList}>
+                            {earlierPeriods.map((period) => (
+                              <li key={period.id}>
+                                <Button
+                                  variant="ghost"
+                                  size={phone ? "touch" : "md"}
+                                  onClick={() => {
+                                    open({ kind: "chapter", id: period.id });
+                                  }}
+                                >
+                                  {period.name}
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        </TaskFold>
+                      )}
+                      {files.length > 0 && (
+                        <TaskFold
+                          label={t("web.goalOutlines.live.filesLabel")}
+                          count={files.length}
+                        >
+                          <ul className={local.foldList}>
+                            {files.map(({ key, name, thing }) => (
+                              <li key={key}>
+                                <Button
+                                  variant="ghost"
+                                  size={phone ? "touch" : "md"}
+                                  onClick={() => {
+                                    openThing(view, thing, open);
+                                  }}
+                                >
+                                  {name}
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        </TaskFold>
+                      )}
+                    </>
+                  ) : undefined;
+                  return (
+                    <GoalOutline
+                      label={t("web.goalOutlines.live.goalOutlineLabel")}
+                      atEarlier={earlier}
+                      phone={phone}
+                      lead={
+                        !handoff ? (
+                          <div
+                            className={
+                              phone
+                                ? local.phoneRequest
+                                : local.outlineRequestViewport
+                            }
+                          >
+                            {bar}
+                          </div>
                         ) : undefined
                       }
-                    >
-                      <NowCard
-                        view={view}
-                        chapter={chapter}
-                        open={open}
-                        onSuggest={openSuggest}
-                        rowsVisible={short ? 2 : 3}
-                        outline
-                      />
-                    </OutlineCardMenu>
-                  )}
-                  renderChapter={(chapter) => (
-                    <ChapterRecords
-                      chapter={chapter}
-                      view={view}
-                      open={open}
-                      onSuggest={openSuggest}
+                      next={
+                        steps[0]
+                          ? t("web.goalOutlines.live.nextStep", {
+                              step: steps[0].title,
+                            })
+                          : undefined
+                      }
+                      now={
+                        current && !scene.ended
+                          ? {
+                              id: current.id,
+                              title: current.name,
+                              age: current.dates,
+                              failed: currentFailed,
+                              defaultOpen: urgentNow,
+                              body: (
+                                <NowCard
+                                  view={view}
+                                  chapter={current}
+                                  open={open}
+                                  rowsVisible={short ? 2 : 3}
+                                  outline
+                                  bare
+                                />
+                              ),
+                            }
+                          : undefined
+                      }
+                      done={past.map((chapter) => ({
+                        id: chapter.id,
+                        title: chapter.name,
+                        age: chapter.dates,
+                        failed:
+                          chapter.hasFailure ||
+                          (chapter.tasksFailed ?? 0) > 0 ||
+                          chapter.things.some(
+                            (thing) =>
+                              thing.kind === "stopped" ||
+                              (thing.kind === "checked" &&
+                                thing.state === "failed"),
+                          ),
+                        body: (
+                          <ChapterRecords
+                            chapter={chapter}
+                            view={view}
+                            open={open}
+                          />
+                        ),
+                      }))}
+                      folds={folds}
+                      empty={
+                        scene.chapters.length === 0
+                          ? t(
+                              roadScene.unassigned
+                                ? "web.goalOutlines.live.noAgent"
+                                : "web.goalOutlines.live.noChapters",
+                            )
+                          : undefined
+                      }
                     />
-                  )}
-                />
+                  );
+                })()}
               </div>
             ) : (
               <GoalRoadCanvas
@@ -1576,7 +1810,6 @@ function LiveSurface({
                         target={shown}
                         close={close}
                         open={open}
-                        onSuggest={openSuggest}
                         returnFocus={returnFocus}
                         lifecycle={lifecycle}
                       />

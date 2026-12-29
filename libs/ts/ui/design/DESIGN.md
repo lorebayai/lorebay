@@ -1360,8 +1360,11 @@ here.
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a
   Display button opening a bottom sheet.
-- **Goal history list.** One chapter per row, dates and author beside headline,
-  older chapters folded into named months.
+- **Goal history list.** Centered 640px column (widened to 960px from 1000px)
+  with a back link to the goal. One-line closed chapter rows show a check mark
+  (or red X and "Failed" when the chapter had an unreplaced failure), headline
+  and date; author, summary, cover thumbnail and key events sit inside the
+  expanded body. Older chapters fold into named months.
 - **StatFigure.** A teal rule leads into a proportional `number-xl` with
   a label below. A comparison in words sits at the end of the row or moves
   below when space runs out. Paired numbers share a comparison below them
@@ -1549,22 +1552,38 @@ here.
   proposals without decisions. On a phone or in a relay, use a sentence with
   the deadline and added check. For a reworded check, mark inserted and removed
   words and tell the decider which finding clears.
-- **Goal live view.** A solid road runs through the completed chapter
-  stations to Now. The dashed road continues through Next to the pier. A
-  station has a one-line icon in a quiet round, a headline and its dates.
-  Failed checks use the check's own mark. Now gives the chapter headline
-  and working, waiting and failed rows. Short windows show two rows, with
-  waiting and failed first, and a count opens Work. Next names the steps
-  that fit and a count opens Plan. The finish keeps its due date and
-  check marks. The pier is the view's one illustration.
-  A task uses the same road, with a checkpoint at each station and Latest
-  files at the end. Show up to three file covers, dash drafts and group
-  supporting files under their count. Pending proposals belong on the
-  shelf. Done ends the road with two bars, Failed breaks the bars and
-  Canceled strikes them. Earlier checkpoints share a named station when
-  they cannot fit, with one accessible strip tick per checkpoint. Now
-  keeps the last-change time and up to three child strips sit beneath
-  the road. The phone Outline leads with the reader's requests.
+- **Goal live view.** The Outline view is the default for both tasks and
+  goals and uses one shared component: centered 640px column under 1000px, or
+  740px main column with a 64px gap and a sticky 304px side column at 1000px
+  and wider (closed checks, files, plan and earlier-period lines move into the
+  side column with no duplication). Under the title, show the 24px agent square
+  with its 14px corner tool mark and "<agent> wrote <age>" (or "Quiet for
+  <age>"), then "Next: <step>", the active step as an open raised sheet (22px
+  serif headline, "<done> of <total>", 6px bar, newest file with "Open"), and
+  done steps newest first as one-line collapsible rows (green check or red X
+  with "Failed"). Expanding any step reveals its decisions, checks, files and
+  actions inline. On a phone, show a compact back arrow, 22px title and `⋯`
+  menu (holding Files, Map, Open tasks, History and link actions), no per-row
+  `⋯` menus, flat 56px done rows and an 8px progress bar; a quiet run centers
+  a 44px agent square with a 16px corner tool mark, "Quiet for <age>", the last
+  checkpoint quote, and stacked 48px primary CTA ("Copy a prompt for <agent>"
+  for the sponsor, "Ask <sponsor>" for teammates, none for viewers) with "See
+  the steps". Urgent waiting requests sit above the steps.
+  The Canvas map view remains selectable from the view switch (and phone `⋯`
+  menu). A solid road runs through the completed chapter stations to Now. The
+  dashed road continues through Next to the pier. A station has a one-line icon
+  in a quiet round, a headline and its dates. Failed checks use the check's own
+  mark. Now gives the chapter headline and working, waiting and failed rows.
+  Short windows show two rows, with waiting and failed first, and a count
+  opens Work. Next names the steps that fit and a count opens Plan. The finish
+  keeps its due date and check marks. The pier is the view's one illustration.
+  A task uses the same road, with a checkpoint at each station and Latest files
+  at the end. Show up to three file covers, dash drafts and group supporting
+  files under their count. Pending proposals belong on the shelf. Done ends the
+  road with two bars, Failed breaks the bars and Canceled strikes them. Earlier
+  checkpoints share a named station when they cannot fit, with one accessible
+  strip tick per checkpoint. Now keeps the last-change time and up to three
+  child strips sit beneath the road.
 - **Goal road levels.** Overview fits the whole road, alternates its
   captions and folds the oldest stations into a count that opens
   Earlier chapters in Outline. Chapters is the default and gives one
@@ -1602,18 +1621,19 @@ here.
   phones. Update the working clock once a minute and keep the other time
   labels fixed.
 - **ChapterSpine.** Track chapters in reading order and align the across
-  cells with the lanes. Identify the live chapter with Now
-  and a dashed continuation. Show the latest phase first in narrow layouts,
-  with its details and live clock, followed by compact summaries of prior
-  phases. Use a sentence trail in notifications. State the final outcome in
-  words and gather long earlier histories under a disclosure.
+  cells with the lanes. Identify the live chapter with Now and a dashed
+  continuation. In the down variant, show quiet one-line closed rows newest
+  first, marking failed phases with "Failed" in danger color. Use a sentence
+  trail in notifications. State the final outcome in words and gather long
+  earlier histories under a disclosure.
 - **UpdateCard.** On goal pages and in widgets, show the derived goal state
   first. When the reported state differs, attribute it to the agent beside
-  the derived state and keep any explanation below the full quotation. Show
-  the next due date. An overdue update keeps the derived state and names
-  who owed it and when. A goal awaiting its first update shows a dashed slot
-  with the assignee and due date. History puts the next due date above dated
-  reports, newest first, or follows the latest update with earlier reports.
+  the derived state and keep any explanation below the full quotation. Pair
+  agent authors with their tool mark. Show the next due date. An overdue
+  update keeps the derived state and names who owed it and when. A goal
+  awaiting its first update shows a dashed slot with the assignee and due date.
+  History puts the next due date above dated reports, newest first, or follows
+  the latest update with earlier reports.
 - **Navigation.** Current AppShell sidebar and SettingsNav items use a raised
   sheet with `on-surface` text and muted icon. Member views use the "People N /
   Agents N" segmented switch. Inside a space on a phone, show Overview, Goals,

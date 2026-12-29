@@ -152,7 +152,16 @@ function correctedStory(phone = false): Story {
           page.queryByTestId("goal-suggestion-receipt"),
         ).not.toBeInTheDocument(),
       );
-      await userEvent.click(await page.findByTestId("live-pursuit-plan"));
+      const pursuit = page.queryByTestId("live-pursuit-plan");
+      if (pursuit) {
+        await userEvent.click(pursuit);
+      } else {
+        await userEvent.click(
+          await page.findByRole("button", {
+            name: new RegExp(`^${t("web.goalOutlines.live.planLabel")}`, "u"),
+          }),
+        );
+      }
       await userEvent.click(await page.findByTestId("live-open-plan"));
       const plan = await page.findByTestId("goal-plan-records");
       await expect(

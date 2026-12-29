@@ -272,13 +272,19 @@ export function StopPromptDialog({
 export function SponsorQuestionAction({
   label,
   receipt,
+  ellipsis = true,
+  variant = "ghost",
   ...button
-}: ButtonProps & { label: string; receipt?: string }) {
+}: ButtonProps & {
+  label: string;
+  receipt?: string;
+  ellipsis?: boolean;
+}) {
   return (
     <>
       {button.onClick && (
-        <Button variant="ghost" aria-haspopup="dialog" {...button}>
-          {label}…
+        <Button variant={variant} aria-haspopup="dialog" {...button}>
+          {ellipsis ? `${label}…` : label}
         </Button>
       )}
       {receipt && <small role="status">{receipt}</small>}

@@ -115,6 +115,7 @@
   "goalHistory": {
     "keyEvents": "Key events",
     "copyLink": "Copy link",
-    "heading": "History"
+    "heading": "History",
+    "failed": "Failed"
   }
 }

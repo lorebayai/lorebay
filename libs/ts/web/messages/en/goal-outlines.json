@@ -1,13 +1,9 @@
 {
   "menu": {
     "nextTask": "Next task",
-    "openPlan": "Open plan",
     "openTask": "Open task",
     "openTasks": "Open tasks",
-    "openStep": "Open step",
-    "previousTask": "Previous task",
-    "openCheck": "Open check",
-    "context": "<person></person> · <date></date>"
+    "previousTask": "Previous task"
   },
   "history": {
     "noPeriods": "No earlier periods yet.",
@@ -182,7 +178,18 @@
     "openVersion": "Open version {version, number}",
     "versionExpired": "This version is no longer available",
     "openCurrent": "Open current goal",
-    "offlineCached": "You’re offline · showing the last update"
+    "offlineCached": "You’re offline · showing the last update",
+    "agentWrote": "<strong>{agent}</strong> wrote {age}",
+    "allRecords": "All records",
+    "mapLabel": "Map",
+    "checkedCount": "{checked, number} of {total, number} checked",
+    "planLabel": "Plan",
+    "earlierPeriodsLabel": "Earlier periods",
+    "filesLabel": "Files",
+    "goalOutlineLabel": "Goal outline",
+    "nextStep": "Next: {step}",
+    "noAgent": "No agent pursues this goal yet",
+    "noChapters": "No chapters yet"
   },
   "record": {
     "relatedWork": "Related work",
