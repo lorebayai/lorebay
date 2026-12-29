@@ -106,14 +106,12 @@ function resultItems(view: TaskView): ResultItem[] {
   );
 }
 
-function askCount(view: TaskView) {
-  return view.reading?.places.length ?? 0;
-}
-
 /** Brings the next ask after the current scroll position into view; past the last, the first. */
 export function AsksCount({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const count = askCount(view);
+  const nextIndex = useRef(0);
+  const places = view.reading?.places ?? [];
+  const count = places.length;
   if (!count) return null;
   return (
     <button
@@ -124,17 +122,21 @@ export function AsksCount({ view }: { view: TaskView }) {
         const reduced =
           document.documentElement.dataset.motion === "reduce" ||
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const blocks = Array.from(
-          document.querySelectorAll<HTMLElement>("[data-block][data-ask]"),
+        const targetPlace = places[nextIndex.current % places.length];
+        nextIndex.current = (nextIndex.current + 1) % places.length;
+        if (!targetPlace) return;
+        const activeFile =
+          view.previewFile ?? view.resultFile ?? view.reading?.fileId;
+        if (targetPlace.fileId !== activeFile) {
+          view.revealInReader(targetPlace.fileId, targetPlace.blockId);
+          return;
+        }
+        const block = document.querySelector<HTMLElement>(
+          `[data-block="${CSS.escape(targetPlace.blockId)}"]`,
         );
-        const target = (block: HTMLElement) =>
-          block.querySelector<HTMLElement>("[data-block-passage]") ?? block;
-        const next =
-          blocks.find(
-            (block) => target(block).getBoundingClientRect().top > 40,
-          ) ?? blocks[0];
-        if (next) {
-          const place = target(next);
+        if (block) {
+          const place =
+            block.querySelector<HTMLElement>("[data-block-passage]") ?? block;
           place.scrollIntoView({
             block: "start",
             behavior: reduced ? "instant" : "smooth",
@@ -142,8 +144,7 @@ export function AsksCount({ view }: { view: TaskView }) {
           place.focus({ preventScroll: true });
           return;
         }
-        const first = view.reading?.places[0];
-        if (first) view.revealInReader(first.fileId, first.blockId);
+        view.revealInReader(targetPlace.fileId, targetPlace.blockId);
       }}
     >
       {t("web.tasks.taskPage.asksCount", { count })}
@@ -256,6 +257,7 @@ function FilesRow({
             </ChoiceChip>
           ))}
         </ToggleChips>
+        {children}
       </div>
     );
   }
@@ -478,6 +480,7 @@ function ResultDecisionBar({
 export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
   const [phoneExpanded, setPhoneExpanded] = useState(false);
+  const [initialToken] = useState(() => view.readingFileRequest?.token ?? 0);
   const [previewOverflow, setPreviewOverflow] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const delivered = view.scene.kind === "delivered";
@@ -497,7 +500,10 @@ export function ResultPage({ view }: { view: TaskView }) {
     view.canDecideResult &&
     !view.compareOpen &&
     (view.decisionAsk?.kind === "verdict" || unrequested);
-  const clipPhone = view.phone && waitingReview && !phoneExpanded;
+  const revealedByRequest =
+    (view.readingFileRequest?.token ?? 0) > initialToken;
+  const clipPhone =
+    view.phone && waitingReview && !phoneExpanded && !revealedByRequest;
   useLayoutEffect(() => {
     const box = previewRef.current;
     if (!clipPhone || !box) {

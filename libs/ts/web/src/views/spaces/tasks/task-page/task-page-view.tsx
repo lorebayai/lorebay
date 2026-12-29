@@ -403,9 +403,12 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
+  const activeKey = scene.ask?.requestKey;
   const urgentFacts = !view.historyRequest
     ? view.scene.facts.filter(
-        ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+        ({ id, value, figure }) =>
+          (id.startsWith("wait-") || figure === "off") &&
+          (!activeKey || !value.includes(activeKey)),
       )
     : [];
   const claimDock =

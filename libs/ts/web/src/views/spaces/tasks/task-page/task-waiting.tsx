@@ -625,8 +625,11 @@ export function ReviewStrip({
       ? reviewBarAction(view, t)
       : undefined;
   const shownAction = inlineDecision ? undefined : (bar ?? action);
+  const activeKey = view.scene.ask?.requestKey;
   const urgentFacts = view.scene.facts.filter(
-    ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+    ({ id, value, figure }) =>
+      (id.startsWith("wait-") || figure === "off") &&
+      (!activeKey || !value.includes(activeKey)),
   );
   return (
     <section

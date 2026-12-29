@@ -54,7 +54,9 @@ export const Versions: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await view.findByRole("button", { name: /^Versions(?:\s|\u00b7)+\d+$/u }),
+      await view.findByRole("button", {
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+      }),
     );
     await userEvent.click(
       await view.findByRole("button", { name: "Version 2" }),
@@ -89,7 +91,7 @@ export const PhoneVersions: Story = {
     const drawer = await page.findByRole("dialog", { name: "Details" });
     await userEvent.click(
       await within(drawer).findByRole("button", {
-        name: /^Versions(?:\s|\u00b7)+\d+$/u,
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
       }),
     );
     await userEvent.click(
@@ -108,7 +110,9 @@ export const CompareTwoVersions: Story = {
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     await userEvent.click(
-      await view.findByRole("button", { name: /^Versions(?:\s|\u00b7)+\d+$/u }),
+      await view.findByRole("button", {
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+      }),
     );
     await userEvent.click(await view.findByRole("button", { name: "Compare" }));
     await expect(

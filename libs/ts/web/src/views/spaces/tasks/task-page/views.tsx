@@ -1086,33 +1086,10 @@ export function PlannedView({
   const { scene } = view;
   const { blockedBy = [], blocks = [], knowledge = [] } = content;
   const body =
-    content.brief ||
-    blockedBy.length > 0 ||
-    blocks.length > 0 ||
-    knowledge.length > 0;
+    blockedBy.length > 0 || blocks.length > 0 || knowledge.length > 0;
   if (!body) return null;
   return (
     <div className={css.now} data-phone={view.phone || undefined}>
-      {content.brief && (
-        <div
-          className={css.sentence}
-          data-long={content.brief.length > 200 || undefined}
-        >
-          <Mark name={scene.agent} size="lg" />
-          <p>
-            <small>
-              {t.rich("web.tasks.taskPage.agentPlanned", {
-                agent: () => (
-                  <Name name={scene.agent} harness={scene.harness} />
-                ),
-              })}
-            </small>
-            <strong>
-              <q>{content.brief}</q>
-            </strong>
-          </p>
-        </div>
-      )}
       {blockedBy.length > 0 && (
         <ol
           className={css.path}
@@ -1161,7 +1138,7 @@ export function PlannedView({
       )}
       {knowledge.length > 0 && (
         <TaskFold
-          label={t("web.tasks.taskPage.relatedTasks")}
+          label={t("web.tasks.taskPage.knowledgeLabel")}
           count={knowledge.length}
         >
           <ul className={css.references}>

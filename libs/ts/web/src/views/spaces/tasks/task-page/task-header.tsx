@@ -12,10 +12,9 @@ import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
-import { isResultPage, showsReviewDock } from "./review-bar";
+import { showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
 import { TitleTools } from "./title-tools";
-import { VersionSwitcher } from "./version-switcher";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -170,10 +169,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       view.content.delivered?.document ||
       view.content.delivered?.notices?.length,
     );
+  const inlineDecision =
+    view.decisionAsk?.kind === "verdict" &&
+    view.canDecideResult &&
+    !view.compareOpen;
   const showHeadline =
     scene.kind === "delivered" &&
     !view.historyRequest &&
-    (!hasResultBody || (!askQuotesHeadline && !view.content.history?.length));
+    (!hasResultBody || !askQuotesHeadline || inlineDecision);
   const showReturnContext =
     !view.historyRequest &&
     (scene.status === "working" || scene.status === "waiting") &&
@@ -197,11 +200,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         {!phone && <TitleTools view={view} />}
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
-      {phone && !view.onCloseFocus && !isResultPage(view) && (
-        <div className={css.phoneFactsLine}>
-          <VersionSwitcher view={view} />
-        </div>
-      )}
       <TaskStatus
         scopeKey={view.selectedChoice ?? String(view.version)}
         scene={

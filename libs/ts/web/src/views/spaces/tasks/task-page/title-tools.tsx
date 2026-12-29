@@ -13,7 +13,7 @@ import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
 import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
 import { isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
-import { VersionSwitcher, resultChoices } from "./version-switcher";
+import { resultChoices } from "./version-switcher";
 import css from "./frame.module.css";
 
 export function TitleTools({
@@ -38,7 +38,6 @@ export function TitleTools({
   const offer = view.offer;
   const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
   const choices = resultChoices(view, t);
-  const versionHere = choices.length > 1 && !isResultPage(view);
   const compareDocs = view.documents.filter((doc) => !doc.singleVersion);
   const canCompareInMenu =
     isResultPage(view) &&
@@ -53,7 +52,7 @@ export function TitleTools({
   const showTools =
     !view.historyRequest &&
     Boolean(
-      (!phoneHeader && !verdictOnly && (view.resultComments || versionHere)) ||
+      (!phoneHeader && !verdictOnly && Boolean(view.resultComments)) ||
       (phoneHeader && view.resultComments) ||
       link ||
       canCancelTask ||
@@ -90,14 +89,7 @@ export function TitleTools({
       data-result-comments={
         (!phoneHeader && Boolean(view.resultComments)) || undefined
       }
-      data-extra-result-actions={
-        (!phoneHeader && Boolean(view.resultComments && versionHere)) ||
-        undefined
-      }
     >
-      {!phoneHeader && !view.phone && !verdictOnly && versionHere && (
-        <VersionSwitcher view={view} />
-      )}
       {!phoneHeader && view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"

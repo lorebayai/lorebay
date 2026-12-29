@@ -14,7 +14,13 @@ import { resultChoices, VersionSwitcher } from "./version-switcher";
 import { Subtasks, TaskStateDetails } from "./views";
 import css from "./page.module.css";
 
-export function TaskFolds({ view }: { view: TaskView }) {
+export function TaskFolds({
+  view,
+  includeDetails = true,
+}: {
+  view: TaskView;
+  includeDetails?: boolean;
+}) {
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -87,8 +93,8 @@ export function TaskFolds({ view }: { view: TaskView }) {
       )}
       {hasEarlierVersions && (
         <TaskFold
-          label={t("web.tasks.taskPage.versionsTitle")}
-          count={choices.length}
+          label={t("web.tasks.taskPage.earlierVersionsTitle")}
+          count={choices.length - 1}
         >
           <div className={css.foldBody}>
             <VersionSwitcher view={view} />
@@ -160,7 +166,7 @@ export function TaskFolds({ view }: { view: TaskView }) {
           </TaskFold>
         </div>
       )}
-      {!view.phone && (
+      {includeDetails && !view.phone && (
         <div ref={detailsRef}>
           <TaskFold
             label={t("web.tasks.taskPage.detailsTab")}

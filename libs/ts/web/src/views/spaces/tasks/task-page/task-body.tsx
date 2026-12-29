@@ -33,7 +33,7 @@ export function TaskBody({
         <ResultPage view={view} />
         {!view.historyRequest && !view.compareOpen && (
           <>
-            <TaskFolds view={view} />
+            {!view.phone && <TaskFolds view={view} />}
             <SeeDetailsLine view={view} />
           </>
         )}
@@ -55,7 +55,7 @@ export function TaskBody({
     <>
       {body}
       {kind === "canceled" && <ResultComments view={view} />}
-      <TaskFolds view={view} />
+      {!view.phone && <TaskFolds view={view} />}
       <SeeDetailsLine view={view} />
     </>
   );

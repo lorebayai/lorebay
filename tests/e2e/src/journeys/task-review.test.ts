@@ -157,19 +157,21 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   const looksGood = bar.getByRole("button", { name: "Looks good" });
   await expect(looksGood).toHaveCount(0);
   await expect(readRest).toBeVisible();
-  for (let step = 0; step < 12; step += 1) {
+  // Walk to the first end while verifying the second file still keeps acceptance locked.
+  for (let step = 0; step < 6; step += 1) {
     if (await looksGood.isVisible()) break;
     await readRest.click();
+    await expect(
+      reviewerSession.page.getByRole("tab", { name: "appendix.md" }),
+    ).toBeVisible();
   }
   await expect(looksGood).toBeVisible();
   const before = cliRecord<{ review: string | null }>(
     await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );
   expect(before.review).not.toBe("accepted");
-  await expect(async () => {
-    await looksGood.click();
-    await expect(bar).toBeHidden({ timeout: 500 });
-  }).toPass({ timeout: 5000 });
+  await looksGood.click();
+  await expect(bar).toBeHidden({ timeout: 5000 });
   const after = cliRecord<{ review: string | null }>(
     await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );

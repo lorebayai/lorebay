@@ -2,7 +2,7 @@
   display: grid;
 }
 
-.fold > button {
+.fold > button[data-variant="row"] {
   padding-inline: 0;
   font: var(--type-body-md);
 }

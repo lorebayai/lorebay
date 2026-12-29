@@ -1432,7 +1432,8 @@ export function useTask(
 
   function hasResultDocument(id: string) {
     return (
-      scene.kind === "result" && props.documents.some((doc) => doc.id === id)
+      (scene.kind === "result" || scene.kind === "delivered") &&
+      props.documents.some((doc) => doc.id === id)
     );
   }
 

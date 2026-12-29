@@ -128,6 +128,21 @@ export class TaskPage {
   }
 
   async openTested(scope: Page | Locator = this.page): Promise<Locator> {
+    const inline = scope
+      .locator("[data-result-decision-bar]")
+      .getByRole("button", { name: /checked|not run|claimed pass|failed/iu })
+      .first();
+    if (await inline.isVisible()) {
+      if ((await inline.getAttribute("aria-expanded")) !== "true") {
+        await inline.click();
+      }
+      const panelId = await inline.getAttribute("aria-controls");
+      const panel = panelId
+        ? this.page.locator(`[id="${panelId}"]`)
+        : scope.locator("[data-result-decision-bar]");
+      await expect(panel).toBeVisible();
+      return panel;
+    }
     await scope.getByRole("button", { name: /^Tested,/u }).click();
     const popover = this.page.getByRole("dialog", { name: /^Tested\b/u });
     await expect(popover).toBeVisible();
@@ -135,8 +150,17 @@ export class TaskPage {
   }
 
   async closePopover(popover: Locator): Promise<void> {
-    await this.page.keyboard.press("Escape");
-    await expect(popover).toBeHidden();
+    const role = await popover.getAttribute("role");
+    if (role === "dialog") {
+      await this.page.keyboard.press("Escape");
+      await expect(popover).toBeHidden();
+      return;
+    }
+    const id = await popover.getAttribute("id");
+    if (id) {
+      await this.page.locator(`[aria-controls="${id}"]`).click();
+      await expect(popover).toBeHidden();
+    }
   }
 
   async recordCheckPass(
@@ -144,21 +168,21 @@ export class TaskPage {
     expectedMeta: string,
     scope: Page | Locator = this.page,
   ): Promise<void> {
-    const popover = await this.openTested(scope);
-    await popover
+    const container = await this.openTested(scope);
+    await container
       .getByRole("button", { name: new RegExp(checkWhat, "u") })
       .first()
       .click();
-    await popover
+    await container
       .getByRole("button", { name: "Check this", exact: true })
       .click();
-    await popover.getByRole("button", { name: "Pass", exact: true }).click();
+    await container.getByRole("button", { name: "Pass", exact: true }).click();
     await expect(
-      popover.getByText(expectedMeta, { exact: true }),
+      container.getByText(expectedMeta, { exact: true }),
     ).toBeVisible();
-    await this.closePopover(popover);
+    await this.closePopover(container);
     await expect(
-      scope.getByRole("button", { name: /^Tested, 1 of \d+ checked$/u }),
+      scope.getByRole("button", { name: /^(?:Tested,\s+)?1 of \d+ checked$/u }),
     ).toBeVisible();
   }
 
