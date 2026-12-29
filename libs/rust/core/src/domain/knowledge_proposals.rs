@@ -382,7 +382,6 @@ pub async fn list_knowledge_proposals(
 struct ClassifiedRow {
     meta: OpenProposalMeta,
     section: KnowledgeProposalSection,
-    can_approve: bool,
     dest_folder_key: String,
     dest_folder_display: Option<String>,
     dest_path_key: String,
@@ -417,6 +416,8 @@ struct HydrateLookups {
     agents: HashMap<Uuid, String>,
     marks: HashMap<Uuid, AgentVendorMark>,
     viewed: HashMap<Uuid, String>,
+    reader_id: Uuid,
+    role: SpaceRole,
     current_rule_chars: u64,
     held: bool,
 }
@@ -557,13 +558,9 @@ fn classify_rows(
                 *hidden_rules_by_folder.entry(dest_folder_key).or_default() += 1;
             }
             RowVisibility::HiddenRule => {}
-            RowVisibility::Visible {
-                section,
-                can_approve,
-            } => visible.push(ClassifiedRow {
+            RowVisibility::Visible { section } => visible.push(ClassifiedRow {
                 meta,
                 section,
-                can_approve,
                 dest_folder_key,
                 dest_folder_display,
                 dest_path_key,
@@ -589,10 +586,7 @@ struct RoleFlags {
 enum RowVisibility {
     HiddenOtherPeople,
     HiddenRule,
-    Visible {
-        section: KnowledgeProposalSection,
-        can_approve: bool,
-    },
+    Visible { section: KnowledgeProposalSection },
 }
 
 /// Whether `role` acting as `reader_id` meets the role and own-party rules for `child`.
@@ -645,7 +639,6 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
     match role {
         SpaceRole::Contributor if flags.own_party => RowVisibility::Visible {
             section: KnowledgeProposalSection::OwnParty,
-            can_approve: false,
         },
         _ => RowVisibility::Visible {
             section: if flags.waits_on_reader {
@@ -655,7 +648,6 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
             } else {
                 KnowledgeProposalSection::OwnParty
             },
-            can_approve: true,
         },
     }
 }
@@ -769,7 +761,6 @@ fn group_by_batch(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
             .push(ClassifiedRow {
                 meta: row.meta.clone(),
                 section: row.section,
-                can_approve: row.can_approve,
                 dest_folder_key: row.dest_folder_key.clone(),
                 dest_folder_display: row.dest_folder_display.clone(),
                 dest_path_key: row.dest_path_key.clone(),
@@ -820,7 +811,6 @@ fn group_by_folder(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
             .push(ClassifiedRow {
                 meta: row.meta.clone(),
                 section: row.section,
-                can_approve: row.can_approve,
                 dest_folder_key: row.dest_folder_key.clone(),
                 dest_folder_display: row.dest_folder_display.clone(),
                 dest_path_key: row.dest_path_key.clone(),
@@ -870,7 +860,7 @@ async fn hydrate_groups(
     }
     let lookups = load_lookups(
         (transaction, state),
-        (caller, space_id, now),
+        (caller, space_id, role, now),
         (&mut groups, held_edits),
     )
     .await?;
@@ -925,7 +915,7 @@ fn collect_lookup_ids(groups: &[PendingGroup]) -> LookupIds {
 
 async fn load_lookups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
-    (caller, space_id, now): (&Caller, Uuid, DateTime<Utc>),
+    (caller, space_id, role, now): (&Caller, Uuid, SpaceRole, DateTime<Utc>),
     (groups, held_edits): (&mut [PendingGroup], HeldEdits),
 ) -> Result<HydrateLookups, PersonRequestError> {
     let tenant_id = caller.tenant_id.as_str();
@@ -971,6 +961,7 @@ async fn load_lookups(
         .await?
         .is_empty();
     let viewed = load_viewed_hashes(transaction, caller, &ids.proposals).await?;
+    let reader_id = require_stored_id(caller.person_id())?;
     Ok(HydrateLookups {
         held,
         proposals,
@@ -982,6 +973,8 @@ async fn load_lookups(
         agents,
         marks,
         viewed,
+        reader_id,
+        role,
         current_rule_chars,
     })
 }
@@ -1315,7 +1308,12 @@ fn build_review(
         hash.clone(),
         folder,
     );
-    let rights = approval_rights(row, child, entry, rule_change);
+    let rights = approval_rights(
+        row,
+        lookups.role,
+        (lookups.reader_id, child, entry),
+        rule_change,
+    );
     let viewed = review_viewed(lookups, &rights, child.id, &hash);
     let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
@@ -1349,14 +1347,20 @@ fn review_viewed(
             .is_some_and(|stored| stored == hash)
 }
 
-// Approving a reversal that no longer fits or an outdated proposal is refused.
 fn approval_rights(
     row: &ClassifiedRow,
-    child: &proposal::Model,
-    entry: &entry::Model,
+    role: SpaceRole,
+    (reader_id, child, entry): (Uuid, &proposal::Model, &entry::Model),
     rule_change: bool,
 ) -> ApprovalRights {
-    if row.can_approve && !unfit_reversal(row, child, entry) && !open_proposal_outdated(&row.meta) {
+    let reverses = row.meta.reverses_decision;
+    let viewable = if row.meta.status == "approved" && reverses.is_none() {
+        // An effectively reopened approval resets its base when the due hold settles.
+        proposal_allowed(role, reader_id, child, entry, reverses)
+    } else {
+        proposal_viewable(role, reader_id, child, entry, reverses)
+    };
+    if viewable {
         ApprovalRights::Approvable { rule_change }
     } else {
         ApprovalRights::DeclineOnly

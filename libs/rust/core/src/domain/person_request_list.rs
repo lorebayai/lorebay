@@ -3127,24 +3127,23 @@ impl RequestProjection<'_> {
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         let role = self.roles.get(&child.space_id).copied().flatten();
         let can_decide = !caller.is_agent()
-            && if rule_change {
-                matches!(role, Some(SpaceRole::Owner | SpaceRole::Admin))
-            } else {
-                matches!(
-                    role,
-                    Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
-                )
-            };
-        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
-        let blocked_outdated =
-            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
-        let can_approve = can_decide
-            && !blocked_outdated
-            && (role != Some(SpaceRole::Contributor)
-                || reverses.is_some()
-                || child.requested_by.to_string() != caller.person_id);
+            && role.is_some_and(|role| {
+                super::knowledge_proposals::proposal_visible(role, rule_change)
+            });
+        let can_approve = !caller.is_agent()
+            && matches!(
+                (role, stored_id(&caller.person_id)),
+                (Some(role), Some(reader_id))
+                    if super::knowledge_proposals::proposal_viewable(
+                        role,
+                        reader_id,
+                        child,
+                        entry,
+                        reverses,
+                    )
+            );
         let mut decisions = Vec::new();
-        if child.status == "pending" && can_approve {
+        if can_approve {
             decisions.push(proposal_decision(
                 "approve_knowledge",
                 "Approve",
