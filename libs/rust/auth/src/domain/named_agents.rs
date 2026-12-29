@@ -4651,16 +4651,23 @@ async fn confirm_link(
             .filter(|row| row.sponsor_person_id.to_string() == caller.person_id)
             .ok_or(NamedAgentError::NotFound)?
     } else {
+        let sponsor = require_stored_id(&caller.person_id)?;
         if repo
-            .by_name(
-                tenant,
-                require_stored_id(&caller.person_id)?,
-                &name.to_lowercase(),
-            )
+            .by_name(tenant, sponsor, &name.to_lowercase())
             .await?
             .is_some()
         {
             return Err(NamedAgentError::NameTaken);
+        }
+        let refusal = check_new_agent_name(
+            write.transaction(),
+            (tenant, sponsor),
+            name,
+            &connection.vendor_name,
+        )
+        .await?;
+        if let Some(detail) = refusal {
+            return Err(NamedAgentError::InvalidName(detail));
         }
         create_named_agent(write.transaction(), caller, &connection, name, now).await?
     };
