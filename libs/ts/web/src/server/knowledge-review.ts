@@ -747,6 +747,7 @@ export async function readKnowledgeReviewData({
         if (decision) decisions[item.id] = decision;
         return {
           id: item.id,
+          takenBackBy: item.taken_back_by,
           entryId: item.target.id,
           kind: item.action === "create" ? "new" : "edit",
           title: erasedProposalName(t, item.erased),
