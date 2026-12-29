@@ -1496,7 +1496,9 @@ async fn dispatch<S: WebApiState>(
             .build();
         return Ok(
             Box::pin(with_request_limits(&limits, request, async |request| {
+                // The request deadline wraps this future, so keep the dispatch state off its stack.
                 dispatch_entry(state, caller, path, key, request)
+                    .boxed()
                     .await
                     .unwrap_or_else(IntoResponse::into_response)
             }))
