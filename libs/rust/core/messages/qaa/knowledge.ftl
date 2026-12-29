@@ -20,3 +20,12 @@ knowledge-erase-only-version = [qaa] This is the entry's only remaining version,
 knowledge-erase-removal-version = [qaa] v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
 knowledge-erase-rules-fallback = [qaa] v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
 knowledge-erase-version = [qaa] Version: v{ $version }
+
+core-feed-knowledge-moved = [qaa] Moved { $title }
+core-feed-knowledge-moved-removed = [qaa] Moved a removed Knowledge entry
+
+knowledge-move-effect =
+    { $count ->
+        [one] [qaa] 1 entry links here; its links redirect to the new path.
+       *[other] [qaa] { $count } entries link here; their links redirect to the new path.
+    }

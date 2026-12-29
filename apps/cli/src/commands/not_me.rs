@@ -284,7 +284,7 @@ async fn by_id(space: Space, record: &Value) -> Result<Space> {
 fn noun(request: &Value) -> &'static str {
     match request["resolution"]["decision"].as_str() {
         Some("accept_task") => "acceptance",
-        Some("answer_request") => "answer",
+        Some("answer_request" | "answer_goal") => "answer",
         Some("approve_request" | "approve_knowledge") => "approval",
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",

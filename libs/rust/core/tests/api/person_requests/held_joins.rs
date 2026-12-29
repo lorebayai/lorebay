@@ -6,15 +6,16 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
     ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole, TaskState,
-    TenantError, TenantKind, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
+    KindOperation, LeaveRecipients, LibraryState, NewSpace, PageOptions, PersonRequest,
+    PersonRequestError, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
+    RemovalConfirmation, RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk,
+    SpaceChanges, SpaceRole, SpaceVisibility, TaskState, TenantError, TenantKind,
+    WaitingRequestFilters, Write, add_space_member, admit_named_agent, agent_join_code,
     approve_host_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
     change_space, create_space, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, delete_tenant, list_waiting_requests, read_agent_admissions,
-    read_agent_session_start_spaces, read_person_request_by_id, read_space, withdraw_host_request,
-    withdraw_person_request,
+    decline_request_in_namespace, delete_tenant, leave_space, list_waiting_requests,
+    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
+    withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
@@ -1209,5 +1210,153 @@ async fn assert_held_withdrawal_hidden(
         matches!(withdrawal, Err(PersonRequestError::NotFound)),
         "{withdrawal:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawn_org_approval_omits_private_space_name() {
+    with_sqlite(async |f, _| assert_org_approval_hides_private_space(f).await.unwrap()).await;
+    with_postgres(async |f| assert_org_approval_hides_private_space(f).await.unwrap()).await;
+}
+
+async fn assert_org_approval_hides_private_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let rig = bob_holds(fixture).await?;
+    let state = &rig.state;
+    let owner = &fixture.person;
+    let dana = person(fixture, "dana").await?;
+    let cedar = create_space_as_owner(
+        state,
+        owner,
+        NewSpace::new("Project Cedar".into(), None)?.with_visibility(SpaceVisibility::Private),
+    )
+    .await?;
+    add_space_member(state, owner, &cedar.slug, "dana", SpaceRole::Contributor).await?;
+    let agent_id = Uuid::now_v7().to_string();
+    let (_, pending) = join_held_agent(state, &dana, &cedar.id, (&agent_id, "Echo", true)).await?;
+    let request_id = pending.request.context("a pending join")?;
+
+    leave_space(
+        state,
+        &dana,
+        &cedar.slug,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+
+    let for_bob = list_waiting_requests(
+        state,
+        &rig.host,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let row = for_bob
+        .resolved
+        .unwrap_or_default()
+        .into_iter()
+        .find(|item| item.request.id == request_id)
+        .context("withdrawn approval should stay under Resolved for bob")?;
+    assert_eq!(row.request.status, PersonRequestStatus::Withdrawn);
+    assert!(row.decided_by.is_none());
+    let reason = row
+        .request
+        .reason
+        .context("withdrawn approval should carry a reason")?;
+    assert!(
+        !reason.contains("Project Cedar"),
+        "reason should not name the private space: {reason}"
+    );
+    if let Some(values) = row.request.reason_values.as_ref() {
+        let serialized = values.to_string();
+        assert!(
+            !serialized.contains("Project Cedar"),
+            "reason_values should not name the private space: {serialized}"
+        );
+        assert!(values.get("place").is_none());
+        assert!(values.get("space").is_none());
+    }
+    assert_former_lead_loses_withdrawn_space_approval(fixture, &rig, &dana).await
+}
+
+async fn assert_former_lead_loses_withdrawn_space_approval(
+    fixture: &Fixture,
+    rig: &Rig,
+    dana: &Caller,
+) -> anyhow::Result<()> {
+    let state = &rig.state;
+    let owner = &fixture.person;
+    let harbor = create_space_as_owner(
+        state,
+        owner,
+        NewSpace::new("Old Harbor".into(), None)?
+            .with_visibility(SpaceVisibility::Private)
+            .agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    add_space_member(state, owner, &harbor.slug, "bob", SpaceRole::Admin).await?;
+    add_space_member(state, owner, &harbor.slug, "dana", SpaceRole::Contributor).await?;
+    *rig.policy.hold.lock().unwrap() = None;
+    let first_id = Uuid::now_v7().to_string();
+    let (_, first) = join_held_agent(state, dana, &harbor.id, (&first_id, "Skiff", true)).await?;
+    assert_eq!(first.waiting_on, vec![owner.person_id.clone()]);
+    let agent_id = Uuid::now_v7().to_string();
+    let (agent, pending) =
+        join_held_agent(state, dana, &harbor.id, (&agent_id, "Harbor", true)).await?;
+    assert_eq!(pending.waiting_on, vec![rig.host.person_id.clone()]);
+    let request_id = pending.request.context("a pending space join")?;
+    assert!(
+        read_person_request_by_id(state, &rig.host, &request_id)
+            .await
+            .is_ok()
+    );
+    state
+        .run_retrying_write(async |w| {
+            withdraw_person_request(w, &agent, PersonRequestTarget::Id(&request_id), None).await
+        })
+        .await?;
+    assert_hidden_after_leave_and_rename(state, owner, &rig.host, (&harbor.slug, &request_id)).await
+}
+
+async fn assert_hidden_after_leave_and_rename(
+    state: &LibraryState,
+    owner: &Caller,
+    host: &Caller,
+    (slug, request_id): (&str, &str),
+) -> anyhow::Result<()> {
+    leave_space(
+        state,
+        host,
+        slug,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let renamed = SpaceChanges::new(Some("Renamed Cedar".into()), None, None, None, None)?;
+    state
+        .run_write(async |w| change_space(w, owner, slug, renamed).await)
+        .await?;
+    let after_leave = list_waiting_requests(
+        state,
+        host,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(after_leave.resolved.unwrap_or_default().iter().all(|item| {
+        item.request.id != request_id
+            && item
+                .request
+                .space
+                .as_ref()
+                .is_none_or(|space| space.name != "Renamed Cedar")
+    }));
+    assert!(matches!(
+        read_person_request_by_id(state, host, request_id).await,
+        Err(PersonRequestError::NotFound)
+    ));
     Ok(())
 }

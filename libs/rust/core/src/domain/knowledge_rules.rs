@@ -112,13 +112,14 @@ pub async fn list_knowledge_rules(
                     encode_keyset(&binding, SortKey::Text(row.position.clone()), row.id)
                 });
                 let (count, characters) = repository.rules_usage(&space).await?;
+                let rules_limit = state.settings().core.texts.rules as u64;
                 Ok(KnowledgeRulesPage {
-                    usage: usage(count, characters),
+                    usage: usage(count, characters, rules_limit),
                     notice: RULES_NOTICE.to_owned(),
                     page: Page {
                         items: rows
                             .into_iter()
-                            .map(|row| listed_rule(row, state.settings()))
+                            .map(|row| listed_rule(row, state.settings(), rules_limit))
                             .collect::<Result<_, _>>()?,
                         next_cursor,
                     },
@@ -172,7 +173,8 @@ pub async fn rule_knowledge(
         .build()
         .rules_usage(&space)
         .await?;
-    let before = usage(count, used);
+    let rules_limit = write.state().settings().core.texts.rules as u64;
+    let before = usage(count, used, rules_limit);
     let entry = if entry.rule == rule {
         write.finish_without_record();
         entry
@@ -184,7 +186,7 @@ pub async fn rule_knowledge(
         .build()
         .rules_usage(&space)
         .await?;
-    let after = usage(count, used);
+    let after = usage(count, used, rules_limit);
     let version = latest(write.transaction(), &entry).await?;
     let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     Ok(KnowledgeWriteOutcome::Direct(change(entry, before, after)))
@@ -233,7 +235,8 @@ pub async fn read_knowledge_rule_change(
                 let version = latest(handle.transaction(), &entry).await?;
                 let (count, used) = repository.rules_usage(&space.space.id.to_string()).await?;
                 let entry = named_entry((state, caller), handle, entry, version).await?;
-                let current = usage(count, used);
+                let rules_limit = state.settings().core.texts.rules as u64;
+                let current = usage(count, used, rules_limit);
                 Ok(change(entry, current.clone(), current))
             },
         )
@@ -255,6 +258,7 @@ pub(super) async fn check_proposal_rules_limit(
     entry: &space_knowledge::Model,
     new_rule: Option<bool>,
     new_content: Option<&str>,
+    rules_limit: u64,
 ) -> Result<(), KnowledgeError> {
     let target_rule = new_rule.unwrap_or(entry.rule);
     if !target_rule {
@@ -274,7 +278,7 @@ pub(super) async fn check_proposal_rules_limit(
             &stored
         }
     };
-    check_rules_limit(transaction, entry, true, content).await
+    check_rules_limit(transaction, entry, true, content, rules_limit).await
 }
 
 pub(super) async fn check_rules_limit(
@@ -282,6 +286,7 @@ pub(super) async fn check_rules_limit(
     entry: &space_knowledge::Model,
     target_rule: bool,
     content: &str,
+    rules_limit: u64,
 ) -> Result<(), KnowledgeError> {
     if !target_rule {
         return Ok(());
@@ -306,16 +311,16 @@ pub(super) async fn check_rules_limit(
     admit(
         used,
         u64::try_from(content.chars().count()).map_err(anyhow::Error::from)?,
+        rules_limit,
     )
 }
 
-const RULES_LIMIT: u64 = 10_000;
-const RULES_PERCENT_CHARACTERS: u64 = RULES_LIMIT / 100;
 const RULES_NOTICE: &str = "Agents read these first. Lorebay can't force an agent to follow them.";
 
 fn listed_rule(
     row: KnowledgeRuleRow,
     settings: &crate::LibrarySettings,
+    rules_limit: u64,
 ) -> Result<KnowledgeRuleListItem, KnowledgeError> {
     let characters = u64::try_from(row.characters).map_err(anyhow::Error::from)?;
     Ok(KnowledgeRuleListItem {
@@ -332,7 +337,7 @@ fn listed_rule(
             row.derived_display_name.as_deref(),
         ),
         path: row.path,
-        share: characters.div_ceil(RULES_PERCENT_CHARACTERS),
+        share: (characters * 100).div_ceil(rules_limit),
     })
 }
 
@@ -348,10 +353,12 @@ async fn save_mark(
     let body = current
         .content
         .ok_or_else(|| anyhow::anyhow!("A Rule needs an effective body"))?;
+    let rules_limit = write.state().settings().core.texts.rules as u64;
     if rule {
         admit(
             used,
             u64::try_from(body.chars().count()).map_err(anyhow::Error::from)?,
+            rules_limit,
         )?;
     }
     let previous = entry.rule;
@@ -460,19 +467,19 @@ pub(super) async fn pass_pending_rule_parents(
     Ok(())
 }
 
-fn admit(used: u64, characters: u64) -> Result<(), KnowledgeError> {
-    let remaining = RULES_LIMIT.saturating_sub(used);
+fn admit(used: u64, characters: u64, rules_limit: u64) -> Result<(), KnowledgeError> {
+    let remaining = rules_limit.saturating_sub(used);
     if characters > remaining {
         return Err(KnowledgeError::RulesLimitReached {
-            needed: characters.div_ceil(RULES_PERCENT_CHARACTERS),
-            left: remaining / RULES_PERCENT_CHARACTERS,
+            needed: (characters * 100).div_ceil(rules_limit),
+            left: remaining * 100 / rules_limit,
         });
     }
     Ok(())
 }
 
-pub(super) fn usage(count: u64, characters: u64) -> RulesUsage {
-    let share = characters.div_ceil(RULES_PERCENT_CHARACTERS);
+pub(super) fn usage(count: u64, characters: u64, rules_limit: u64) -> RulesUsage {
+    let share = (characters * 100).div_ceil(rules_limit);
     RulesUsage {
         count,
         share,

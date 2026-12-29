@@ -118,8 +118,13 @@ function updateKind(kind: string | undefined) {
   return listInbox.input.shape.kind.safeParse(kind).data;
 }
 
-function requestTime(row: InboxRequest) {
-  return row.resolution?.resolved_at ?? row.asked_at;
+function requestTime(row: InboxRequest & { shown_at?: string }) {
+  return (
+    row.shown_at ??
+    row.resolution?.resolved_at ??
+    (row.state === "withdrawn" ? row.decided_at : undefined) ??
+    row.asked_at
+  );
 }
 
 function compareInstants(a: string, b: string): number {
@@ -389,7 +394,7 @@ export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
   includeTitle = true,
-) {
+): Promise<InboxRequest> {
   const { id: request, space } = subject;
   const inbox = includeTitle ? true : undefined;
   const row = space

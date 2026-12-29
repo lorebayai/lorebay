@@ -25,7 +25,7 @@ pub(super) enum OAuthError {
     #[error("{}", CallerError::AccountStopped)]
     AccountStopped,
     #[error("device sign-in request failed")]
-    Device(&'static str, &'static str),
+    Device(&'static str, Cow<'static, str>),
     #[error("device request rate limit exceeded")]
     DeviceRateLimited(u64),
     #[error("internal server error")]
@@ -76,22 +76,32 @@ impl From<DeviceError> for OAuthError {
             DeviceError::Tenant(error) | DeviceError::Login(LoginError::Tenant(error)) => {
                 error.into()
             }
-            DeviceError::AccessDenied => {
-                Self::Device("access_denied", "The person declined this request.")
-            }
-            DeviceError::AuthorizationPending => {
-                Self::Device("authorization_pending", "The person has not decided yet.")
-            }
-            DeviceError::ExpiredToken => {
-                Self::Device("expired_token", "The device sign-in request has expired.")
-            }
+            DeviceError::AccessDenied => Self::Device(
+                "access_denied",
+                Cow::Borrowed("The person declined this request."),
+            ),
+            DeviceError::AuthorizationPending => Self::Device(
+                "authorization_pending",
+                Cow::Borrowed("The person has not decided yet."),
+            ),
+            DeviceError::DeviceNameTooLong(over) => Self::Device(
+                "invalid_request",
+                Cow::Owned(format!(
+                    "The device_name has {} characters; the limit is {}.",
+                    over.actual, over.limit
+                )),
+            ),
+            DeviceError::ExpiredToken => Self::Device(
+                "expired_token",
+                Cow::Borrowed("The device sign-in request has expired."),
+            ),
             DeviceError::InvalidClient => Self::Device(
                 "unauthorized_client",
-                "Only the built-in CLI client may use device sign-in.",
+                Cow::Borrowed("Only the built-in CLI client may use device sign-in."),
             ),
             DeviceError::InvalidDeviceName => Self::Device(
                 "invalid_request",
-                "The device_name must be at most 100 characters without control characters.",
+                Cow::Borrowed("The device_name must not contain control characters."),
             ),
             DeviceError::InvalidGrant => Self::InvalidGrant,
             DeviceError::InvalidTarget => Self::InvalidTarget,
@@ -101,7 +111,7 @@ impl From<DeviceError> for OAuthError {
             },
             DeviceError::SlowDown => Self::Device(
                 "slow_down",
-                "Increase the polling interval by five seconds.",
+                Cow::Borrowed("Increase the polling interval by five seconds."),
             ),
             error => Self::internal(&error, "device sign-in operation failed"),
         }
@@ -167,6 +177,13 @@ impl OAuthError {
     }
 
     fn details(&self) -> (StatusCode, &'static str, Cow<'_, str>) {
+        if let Self::Device(code, description) = self {
+            return (
+                StatusCode::BAD_REQUEST,
+                code,
+                Cow::Borrowed(description.as_ref()),
+            );
+        }
         let (status, code, description) = self.static_details();
         let description = match self {
             Self::RateLimited(seconds) | Self::RefusedRateLimited(seconds) => {
@@ -191,7 +208,7 @@ impl OAuthError {
             // `details` words it from Core's catalog, as every stopped refusal is.
             Self::AccountStopped => (StatusCode::BAD_REQUEST, "access_denied", ""),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
-            Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
+            Self::Device(..) => (StatusCode::BAD_REQUEST, "", ""),
             Self::InvalidDeviceRequest(status) => (
                 status,
                 "invalid_request",

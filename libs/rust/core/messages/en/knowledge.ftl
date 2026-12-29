@@ -74,7 +74,8 @@ core-validation-failed-personal-context-nul-byte = Remove the null character.
 core-validation-failed-personal-context-owner-selector = Choose a space. Personal context always belongs to you.
 core-validation-failed-personal-context-revision-required = Read your Personal context first.
 core-validation-failed-personal-context-share-path = Choose a valid folder and page name outside existing pages.
-core-validation-failed-personal-context-summary-range = Give a one-line summary of 1 to 120 characters.
+core-validation-failed-personal-context-summary-range = Give a one-line summary of 1 to { $limit } characters.
+core-validation-failed-personal-context-summary-too-long = The summary is { $actual } characters; the limit is { $limit }.
 core-validation-failed-personal-context-too-many-chars = Personal context is { $actual } characters. The limit is { $limit }.
 knowledge-agent-only = Only a personal agent can suggest a private change. Save your text directly.
     .title = Not allowed
@@ -144,3 +145,12 @@ knowledge-erase-only-version = This is the entry's only remaining version, so th
 knowledge-erase-removal-version = v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
 knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
 knowledge-erase-version = Version: v{ $version }
+
+core-feed-knowledge-moved = Moved { $title }
+core-feed-knowledge-moved-removed = Moved a removed Knowledge entry
+
+knowledge-move-effect =
+    { $count ->
+        [one] 1 entry links here; its links redirect to the new path.
+       *[other] { $count } entries link here; their links redirect to the new path.
+    }

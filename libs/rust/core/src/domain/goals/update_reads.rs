@@ -433,6 +433,9 @@ async fn capture_reason(
         .iter()
         .find(|r| Some(r.health().as_str()) == row.health.as_deref())
     {
+        if matches!(rule, health::HealthRule::Blocked) {
+            return capture_block_reason(write, row).await;
+        }
         if matches!(rule, health::HealthRule::OverBudget) {
             return budget_reason(write, row, terms).await;
         }
@@ -465,6 +468,32 @@ async fn capture_reason(
         .english());
     }
     Ok(message!(messages, "goal-health-no-agent").english())
+}
+
+async fn capture_block_reason(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+) -> Result<String, GoalError> {
+    let now = super::health::now(write)?;
+    let waits = super::requests::waiting(
+        write.transaction(),
+        &row.tenant_id.to_string(),
+        from_ref(row),
+        now,
+    )
+    .await?;
+    let block = waits
+        .get(&row.id)
+        .and_then(|waits| waits.iter().find(|wait| wait.kind == "blocked_goal"))
+        .ok_or(GoalError::NotFound)?;
+    Ok(message!(
+        messages,
+        "goal-block-waiting",
+        person = MessageValue::Text(block.waits_on.name.clone()),
+        needs = MessageValue::Text(block.needs.clone().unwrap_or_default()),
+        days = MessageValue::Count((now - block.since.0).num_days().max(0))
+    )
+    .english())
 }
 
 async fn budget_reason(
