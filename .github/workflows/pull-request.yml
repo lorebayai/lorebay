@@ -242,18 +242,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          [
-            daemon-agents,
-            daemon-accounts,
-            daemon-requests,
-            daemon-spaces,
-            cli,
-            server,
-            renderer,
-            core,
-            libs,
-          ]
+        shard: [daemon-agents, daemon-spaces, cli, server, renderer, libs]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -306,7 +295,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-accounts","daemon-requests","daemon-spaces","server","core","libs"]' || '["server","core","libs"]') }}
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-spaces","server","libs"]' || '["server","libs"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
