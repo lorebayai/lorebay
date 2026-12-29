@@ -1790,6 +1790,7 @@ async fn assert_s1_mid_state(
             .await?
             .context("missing removed person")?;
         assert!(person.removed_at.is_some());
+        assert!(person.left, "deleted account must record as left");
     }
     assert!(
         tenants_by_id(&tx, from_ref(&setup.alice_p.to_string()))

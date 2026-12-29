@@ -317,7 +317,7 @@ const latestResultSchema = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
-    sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
+    sponsor: fileAdderSchema.optional(),
   }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

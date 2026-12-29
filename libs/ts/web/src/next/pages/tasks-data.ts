@@ -3,6 +3,7 @@ import type { z } from "zod";
 
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
+import { personLabel } from "@lorebay/ui/person-label";
 import {
   listTasks,
   taskGroupNames,
@@ -205,11 +206,15 @@ export function taskRow(
     title: summary.title,
     spaceId,
     group,
-    agent: name ? agentName(t, name, sponsor, reader) : summary.person,
+    agent: name
+      ? agentName(t, name, taskOwnerSponsor(summary, sponsor), reader)
+      : personLabel(t, { name: summary.person, former: summary.person_former }),
     agentId: name ? (id ?? undefined) : undefined,
     personId: name ? undefined : summary.person_id,
     agentInfo: name ? { harness, bareName: name } : undefined,
     sponsor: summary.person,
+    sponsorId: summary.person_id,
+    sponsorFormer: summary.person_former || undefined,
     parentId: summary.parent?.task_id,
     goal: summary.goal?.id,
     goalId: summary.goal?.id,

@@ -48,24 +48,29 @@ Stories in Storybook
 
 ```text
 ┌──────────┬───────────────────────────────────────────────────────────────────────────────────────┐
-│ Acme ▾   │ Settings › Profile                                                                    │
 │          ├────────────────────┬──────────────────────────────────────────────────────────────────┤
-│ Home     │ Settings           │                                                                  │
-│ Search   │ Profile          ◀ │ Profile                                                          │
-│ Inbox 3  │ Sign-in & security │ Photo       (M)  [ Change ]                                      │
-│ Feed     │ Notifications      │ Name        Maya Chen                             [ Edit ]       │
-│ Spaces • │ Appearance         │ Username    lorebay.example.com/maya              [ Edit ]       │
-│ Agents   │ ‹settingsNavItems› │ Email       maya@acme.example                     [ Edit ]       │
-│          │                    │ Time zone   [ Europe/Berlin ▾ ]  for due times and emails        │
-│          │ DEVELOPER          │ ──────────────────────────────────────────────────────────────── │
-│          │ Tokens             │ (Edit on Name, Username or Email opens the 460px question sheet) │
-│          │ Webhooks           │                                                                  │
-│          │ API reference ›    │ Export my spaces ›                                               │
-│          │                    │ DELETE ACCOUNT                                                   │
-│          │                    │ the server's refusal, in its words                               │
-│ (M) Maya │                    │ [ Delete my account… ]                                           │
+│ Acme ▾   │ Settings           │                                                                  │
+│ Home     │ Profile          ◀ │                         Profile                                  │
+│ Search   │ Sign-in & security │   ┌──────────────────────────────────────────────────────────┐   │
+│ Inbox 3  │ Notifications      │   │ Photo       (M)                                  Change  │   │
+│ Feed     │ Appearance         │   │ Name        Maya Chen                              Edit  │   │
+│ Spaces • │ ‹settingsNavItems› │   │ Username    lorebay.example.com/maya               Edit  │   │
+│ Agents   │                    │   │ Email       maya@acme.example                      Edit  │   │
+│          │ DEVELOPER          │   │ Time zone   Europe/Berlin                          Edit  │   │
+│          │ Tokens             │   └──────────────────────────────────────────────────────────┘   │
+│          │ Webhooks           │   (Edit on Name, Username or Email opens the 460px sheet)        │
+│          │ API reference ›    │   ┌──────────────────────────────────────────────────────────┐   │
+│ (M) Maya │ Plugin commands ›  │   │ My data     Your personal spaces                 Export  │   │
+│          │                    │   │ Account                                          Delete  │   │
+│          │                    │   └──────────────────────────────────────────────────────────┘   │
 └──────────┴────────────────────┴──────────────────────────────────────────────────────────────────┘
 ```
+
+On a phone, Profile shows the centered avatar (and `Change photo` only when
+photo saving is offered), Card 1 with whole-row tappable Name, Username and
+Email rows (56 px, value under label, trailing chevron), and a `⋯` menu for
+Time zone, Export and Delete. No desktop breadcrumb is shown above the 640 px
+centered column.
 
 ‹settingsNavItems› = the slot for the entries the server adds. (M) = you.
 

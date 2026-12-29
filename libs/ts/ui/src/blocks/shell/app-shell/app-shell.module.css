@@ -180,12 +180,8 @@
   min-width: 0;
 }
 
-.workspace:has([data-page-column="task"], [data-page-column="task-result"]) {
-  /* Scoped so fixed descendants on other routes keep the viewport as their containing block. */
-  container: page-frame / inline-size;
-}
-
 .workspace {
+  container: page-frame / inline-size;
   display: flex;
   grid-column: 3;
   grid-row: 1;

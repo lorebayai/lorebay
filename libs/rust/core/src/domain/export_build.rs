@@ -77,7 +77,6 @@ use crate::{
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
-const INDEX_BATCH: usize = 200;
 
 /// Builds export ZIPs and schedules expired bytes for deletion.
 pub struct BuildExportsJob;
@@ -451,6 +450,7 @@ async fn index_step(
     step: IndexStep<'_>,
 ) -> Result<bool> {
     write.begin_server_operation()?;
+    let index_batch = write.state().settings().core.export_index_batch as u64;
     let tx = write.transaction();
     let row = attempt
         .lock(tx, Some(attempt.location.as_str()))
@@ -462,7 +462,7 @@ async fn index_step(
             repo.insert_contents(row.tenant_id, row.id, scopes).await?;
             false
         }
-        IndexStep::Clear => repo.delete_contents_batch(&row, INDEX_BATCH as u64).await?,
+        IndexStep::Clear => repo.delete_contents_batch(&row, index_batch).await?,
     };
     record(write, &row);
     Ok(more)
@@ -1234,7 +1234,7 @@ impl ExportWriter<'_> {
     }
 
     async fn index(&self, context: &JobContext, scopes: &[ExportContent]) -> Result<()> {
-        for chunk in scopes.chunks(INDEX_BATCH) {
+        for chunk in scopes.chunks(self.state.settings().core.export_index_batch) {
             context
                 .step(self.state.run_write(async |write| {
                     index_step(write, self.attempt, IndexStep::Add(chunk)).await

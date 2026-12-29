@@ -19,6 +19,8 @@
 }
 
 .newAccountNotice {
+  font: var(--type-body-md);
+  text-align: center;
   overflow-wrap: anywhere;
 }
 
@@ -76,7 +78,7 @@
 
 .languageFooter {
   padding-block-start: var(--space-md);
-  text-align: start;
+  text-align: center;
 }
 
 .languageFooter:first-child {

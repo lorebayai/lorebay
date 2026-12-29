@@ -1005,10 +1005,12 @@ here.
   motion reveal it immediately.
 - **QR code.** Keep the scannable symbol dark on light in both themes with
   a clear quiet zone. In two-step sign-in, show the selectable key in groups
-  of four and copy it as one string. Put the key beside the QR in the
-  numbered desktop setup. On a phone, lead with the authenticator link and
-  manual key, and let the user reveal the QR for another device. Where the
-  setup is a page of its own, center the QR, link and key under its title.
+  of four and copy it as one string. In the desktop setup dialog, center the
+  QR and fold the manual key behind a closed “Can’t scan it?” disclosure; keep
+  the key open in the key-only fallback. On a phone, lead with the
+  authenticator link and manual key, and let the user reveal the QR for
+  another device. Where the setup is a page of its own, center the QR, link
+  and key under its title.
 - **Verification codes.** Give a six-digit app code six cells in two groups
   of three, with one native field for typing, pasting and autofill. Check the
   complete code and keep the digits available for correction on a wrong
@@ -1095,7 +1097,7 @@ here.
   In narrow containers stack the cards and place the icon beside the text.
   The 16px radio uses an `outline-strong` edge when unchecked, and a
   `primary` ring around an `on-primary` center when checked.
-- **Switches.** Use a 28 × 16 pill with a 12px thumb, `primary` when on
+- **Switches.** Use a 28 × 16 pill with a 12px thumb (40 × 24 with a 20px thumb on phones up to 640 px), `primary` when on
   and `outline-strong` when off. Settings rows put the label and optional
   description before the switch. On a phone or with a coarse pointer, tap
   anywhere in the row to change it. A managed setting shows its current
@@ -1690,13 +1692,16 @@ here.
   workspace with prose ≤680px). Put title, state and what waits first, then
   closed sections with counts ("Activity 24") and "Details" for keys, exact
   times and provenance.
-- **Settings layout.** One centered 640px column. On phones, grouped rows open
-  pages above the bottom tabs.
+- **Settings layout.** One centered 640px column (widening to 880px from
+  1000px of page width via container query; 1280px viewports keep 640px). On
+  phones, a single `← <Title>` head line opens pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need, at least 44px high on touch.
-- **Phone settings index.** One grouped sheet opening personal sections from
-  Me, each row navigating to its page with a back arrow.
+- **Phone settings index.** One inline tab page opened from Me, sitting
+  directly above the bottom tabs with Me selected (no dialog, no handle, no
+  back arrow, no org/search header). Each row opens its page with a single
+  `← <Title>` header.
 - **Settings rows.** 52px high on desktop: 160px label, value beside it,
   "Edit" at the end. "Edit" opens the 460px question sheet with that one
   field; switches and menus change in the row at once. On phones (56px high),
@@ -1714,9 +1719,14 @@ here.
   260px wide. The identity leads, Profile and Settings precede the three-way
   Theme control, and Sign out is separated at the foot. Up and Down visit
   Theme once and Left and Right apply a choice while the menu stays open.
-  The phone's Me tab uses grouped 56px rows with summaries. Appearance
-  opens a bottom sheet with Light, Dark and Match my device. Choosing one
-  applies it and closes the sheet.
+  The phone's Me tab renders as an inline page above the bottom tabs with Me
+  selected: face, name and `⋯` (Appearance, available Tokens, Help and Sign
+  out), followed by grouped 56px iconless unmarked rows (My agents with its
+  waiting count when non-zero, Profile, Sign-in & security, Notifications,
+  All settings where additional rows exist, and permitted org rows such as
+  Members). Tapping another tab navigates directly while Back returns to the
+  previous page. Appearance opens a bottom sheet with Light, Dark and Match my
+  device. Choosing one applies it and closes the sheet.
 - **Tooltips.** A short label on `inverse-surface` with `shadow-float`.
   First hover waits `duration-tooltip-delay`, then the tip fades and grows
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
@@ -2798,7 +2808,7 @@ components:
   scroll-area-narrow-tile: {width: 150px}
   scroll-area-wide-tile: {width: 192px}
   scroll-area-paddle-press: {size: 0.94}
-  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 400px}
+  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 412px}
   table-header: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface-muted}", typography: "{typography.label-sm}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-row: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.body-md}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-caption: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.headline-sm}", padding: "{spacing.sm}"}
@@ -3144,7 +3154,8 @@ components:
   step-up-gate-story-header: {height: 56px}
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
-  focused-page: {width: 460px, height: "{spacing.dialog-max}"}
+  focused-page: {width: 412px, height: "{spacing.dialog-max}"}
+  focused-page-seal: {width: 184px}
   focused-page-bare: {width: 412px}
   focused-page-bare-seal: {height: 184px}
   focused-page-bare-title: {size: 30px}
@@ -3282,7 +3293,8 @@ components:
   settings-nav-icon: {size: 18px}
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
-  settings-layout-page: {width: 800px}
+  settings-layout-page: {width: 640px}
+  settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
   page-column-task: {width: 640px}
   page-column-task-result: {width: 680px}
@@ -3300,9 +3312,10 @@ components:
   task-phone-badge-xl: {size: 26px, rounded: 9px}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
-  settings-phone-row: {height: 50px}
-  settings-row-label-min: {width: 150px}
-  settings-row-label-max: {width: 220px}
+  settings-phone-row: {height: 56px}
+  settings-row: {height: 52px}
+  settings-row-label-min: {width: 160px}
+  settings-row-label-max: {width: 160px}
   settings-row-leading: {size: 18px}
   settings-row-icon: {size: 14px}
   danger-zone-count: {width: 56px, typography: "500 0.9375rem/1.1 var(--font-ibm-plex-mono)"}

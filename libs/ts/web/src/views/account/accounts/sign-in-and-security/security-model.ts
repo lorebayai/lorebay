@@ -16,6 +16,8 @@ export type BrowserSession = {
   id: string;
   name: string;
   lastSignIn: string;
+  /** Short day label shown in closed session rows; exact `lastSignIn` opens on request. */
+  lastSignInShort?: string;
   current?: boolean;
   mobile?: boolean;
   live?: boolean;
@@ -31,6 +33,8 @@ export type AuthenticatorSetup = {
   key: string;
   qrPayload?: string;
   codeRule?: string;
+  /** Uses the six-cell code input only when the account store enforces six digits. */
+  codeFormat?: "six-digits";
   authenticatorHref?: string;
   qrOpen?: boolean;
   verification?: CodeFeedback;

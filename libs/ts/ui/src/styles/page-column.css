@@ -24,6 +24,12 @@
   --page-column: var(--settings-layout-page-width);
 }
 
+@container page-frame (width >= 1000px) {
+  :where([data-page-column="settings"]) {
+    --page-column: var(--settings-layout-page-wide-width);
+  }
+}
+
 :where(
   [data-page-column="link"],
   [data-page-frame]:has(

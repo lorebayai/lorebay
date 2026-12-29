@@ -47,6 +47,7 @@ export type TokensViewProps = AccountPageProps & {
   dialog?: TokenDialog;
   search?: { query: string; onChange: (query: string) => void };
   feedback?: string;
+  hideToolbarAction?: boolean;
   reference: { href?: string; actorExample: string };
   onSelect: (id?: string) => void;
   onOpen: (dialog: "create" | "reference" | "end") => void;
@@ -118,20 +119,7 @@ function RecordRow({
     <AccessRecordRow
       kind={item.kind}
       name={item.name}
-      description={
-        isToken
-          ? item.reason
-            ? t("web.account.tokens.rowDescriptionReason", {
-                reach: isolate(reach),
-                access: item.scope,
-                reason: isolate(item.reason),
-              })
-            : t("web.account.tokens.rowDescription", {
-                reach: isolate(reach),
-                access: item.scope,
-              })
-          : reach
-      }
+      description={isToken ? (item.reason ? isolate(item.reason) : "") : reach}
       status={status.label}
       tone={status.tone}
       expanded={opened}
@@ -214,6 +202,7 @@ function TokensBody({
   search,
   offline,
   feedback,
+  hideToolbarAction,
   reference,
   onSelect,
   onOpen,
@@ -315,7 +304,7 @@ function TokensBody({
         >
           {t("web.account.tokens.reference.link")} <Icon icon={ChevronRight} />
         </Link>
-        {!offline && tokens.length > 0 && (
+        {!offline && !hideToolbarAction && tokens.length > 0 && (
           <Button
             size="page-action"
             variant={visibleDialog ? "secondary" : "primary"}
@@ -336,10 +325,7 @@ function TokensBody({
         data-open={Boolean(selected) || undefined}
       >
         <div className={styles.groups}>
-          <SettingsTray
-            heading={t("web.account.tokens.personalTokens")}
-            trayClassName={compact ? styles.flatTray : undefined}
-          >
+          <SettingsTray>
             {search && tokens.length > 0 && (
               <div className={styles.search}>
                 <SearchField
