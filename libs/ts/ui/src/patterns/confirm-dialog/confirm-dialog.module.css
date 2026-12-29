@@ -717,6 +717,24 @@
   .phoneDetailTrigger:hover {
     color: var(--color-on-surface);
   }
+
+  .backButton:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"]))
+    :is(.phoneDetailTrigger, .backButton) {
+    transition:
+      color var(--duration-fast) var(--easing-out),
+      transform var(--duration-button-press) var(--easing-out);
+  }
+
+  :global(:root:not([data-motion="reduce"]))
+    :is(.phoneDetailTrigger, .backButton):active {
+    transform: scale(var(--scale-button-press));
+  }
 }
 
 .phoneDetailChevron,
