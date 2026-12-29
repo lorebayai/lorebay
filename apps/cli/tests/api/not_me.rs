@@ -1,7 +1,8 @@
 use std::fs::File;
 use std::io::Write;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use reqwest::Method;
+use reqwest::{Client, Method};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr};
@@ -9,8 +10,8 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
-    create_task, knowledge_context, result_page, show_entry, show_person_request, space_path, team,
-    terminal, terminal_answer,
+    create_task, knowledge_context, read_task, result_page, show_entry, show_person_request,
+    space_path, team, terminal, terminal_answer,
 };
 
 /// A space where Harbor asks and Juno records its person's words.
@@ -125,9 +126,42 @@ impl<'a> Team<'a> {
     async fn voided(&self, key: &str, id: &str) -> bool {
         let page = result_page(self.server, &self.space, key).await;
         let items = page["items"].as_array().unwrap().iter();
-        items
+        let verdict = items
             .flat_map(|item| item["verdicts"].as_array().into_iter().flatten())
-            .any(|v| v["id"] == id && v["voided_by"].is_object())
+            .find(|v| v["id"] == id)
+            .unwrap();
+        verdict["voided_by"].is_object()
+    }
+
+    async fn preview(&self, key: &str, id: &str) -> Vec<String> {
+        let url = format!(
+            "{}/api{}/tasks/{key}/not-me",
+            self.server.url,
+            space_path(&self.space)
+        );
+        let token = self.server.credentials()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let body: Value = Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(url)
+            .header("Lorebay-Client-Address", "127.0.0.1")
+            .header(
+                "Lorebay-Device",
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+            )
+            .bearer_auth(token)
+            .json(&json!({"decision": id}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        serde_json::from_value(body["preview"].clone()).unwrap()
     }
 
     /// What the CLI prints after taking back the decision that left `key` waiting again.
@@ -232,17 +266,24 @@ fn task_args<'a>(
     args
 }
 
+fn assert_stderr_lines(stderr: &[u8], expected: &[String], tail: &[&str]) {
+    let text = String::from_utf8_lossy(stderr);
+    let mut want: Vec<&str> = expected.iter().map(String::as_str).collect();
+    want.extend_from_slice(tail);
+    assert_eq!(text.lines().collect::<Vec<_>>(), want, "{text}");
+}
+
 #[tokio::test]
 async fn task_not_me_previews_first_and_voids_on_yes() {
     let (server, space) = knowledge_context().await;
     let t = Team::new(&server, space).await;
     let (_, key, vid) = t.delivered_verdict("Delivered", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
     let args = task_args(&key, Some(&t.space), &vid, &[]);
     let no = terminal_answer(&server, &args, b"n\n").await;
     assert_eq!(no.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&no.stderr);
     let ask = format!("Take back verdict {vid} on {key}? [y/N]");
-    assert!(err.lines().position(|l| l == ask) > Some(0), "{err}");
+    assert_stderr_lines(&no.stderr, &expected, &[&ask, CANCEL_LINE]);
     assert!(!t.voided(&key, &vid).await);
     let yes = terminal_answer(&server, &args, b"y\n").await;
     assert_success(&yes);
@@ -264,7 +305,7 @@ async fn task_show_prints_verdict_id_task_not_me_takes_back() {
     assert_success(&shown);
     let out = String::from_utf8_lossy(&shown.stdout);
     let parsed = out.lines().find(|l| l.contains(&vid)).expect(&out);
-    let parsed = parsed.trim().split_whitespace().next().unwrap();
+    let parsed = parsed.split_whitespace().next().unwrap();
     assert_eq!(parsed, vid);
     let run = server
         .run(&task_args(&tid, None, parsed, &["--yes", "--json"]))
@@ -283,15 +324,54 @@ async fn task_not_me_changes_nothing_without_terminal() {
     let (server, space) = knowledge_context().await;
     let t = Team::new(&server, space).await;
     let (_, key, vid) = t.delivered_verdict("No tty", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
     let out = server
         .run(&task_args(&key, Some(&t.space), &vid, &[]))
         .await;
     assert_eq!(out.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&out.stderr);
-    let cancel = "This needs confirming. Run it again with --yes.";
-    assert!(err.lines().position(|l| l == cancel) > Some(0), "{err}");
+    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
     assert!(!t.voided(&key, &vid).await);
 }
+
+#[tokio::test]
+async fn task_not_me_nonterminal_retry_keeps_saved_write() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (tid, key, vid) = t.delivered_verdict("Retry", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
+    let args = task_args(&key, Some(&t.space), &vid, &[]);
+    let ns_id = server.namespace_id(None, "team").await;
+    let space_id = read_task(&server, &t.space, &key).await["space"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let hex: Vec<String> = args
+        .iter()
+        .map(|a| a.bytes().map(|b| format!("{b:02x}")).collect())
+        .collect();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let pending = json!([{
+        "command": hex, "input_digest": null, "created_at": now,
+        "key": "01950000-0000-7000-8000-000000000001",
+        "write_target": {
+            "id": vid, "label": key, "preview": expected, "kind": "task_verdict",
+            "path": format!("namespaces/{ns_id}/spaces/{space_id}/tasks/{tid}/not-me")
+        }
+    }]);
+    let mut creds = server.credentials();
+    creds["pending"] = pending.clone();
+    server.save_credentials(&creds);
+    let out = server.run(&args).await;
+    assert_eq!(out.status.code(), Some(2));
+    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
+    assert!(!t.voided(&key, &vid).await);
+    assert_eq!(server.credentials()["pending"], pending);
+}
+
+const CANCEL_LINE: &str = "This needs confirming. Run it again with --yes.";
 
 #[tokio::test]
 async fn task_not_me_takes_back_nothing_when_preview_changed() {

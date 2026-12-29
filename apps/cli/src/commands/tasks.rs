@@ -406,25 +406,21 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
 }
 
 async fn read_with_take_back(space: &Space, task: &str) -> Result<Outcome> {
-    let http = Http::new()?;
-    let path = format!("{}?include_results=true", space.path(&[TASKS, task])?);
-    let body = http
-        .authorized(&space.session, Method::GET, &path, None)
-        .await?;
+    let listing = results_listing(space, task, String::new())?;
+    let body = read_page(
+        &space.session,
+        &Page::builder().after(None).build(),
+        &listing,
+    )
+    .await?;
     let mut lines = Vec::new();
     push_take_back_lines(&body["results"]["items"], &mut lines);
     let mut next = results_cursor(&body);
     if next.is_some() {
         let task_id = required_text(&body, "task_id")?;
         let space_id = required_text(&body["space"], "id")?;
-        let by_id = space_by_ids(&http, space, space_id).await?;
-        let listing = Listing::builder()
-            .path(by_id.path(&[TASKS, task_id])?)
-            .command(String::new())
-            .query(vec![("include_results", "true".to_owned())])
-            .columns(Vec::new())
-            .fields(Vec::new())
-            .build();
+        let by_id = space_by_ids(&Http::new()?, space, space_id).await?;
+        let listing = results_listing(&by_id, task_id, String::new())?;
         while let Some(cursor) = next {
             let page = read_page(
                 &by_id.session,
@@ -437,6 +433,16 @@ async fn read_with_take_back(space: &Space, task: &str) -> Result<Outcome> {
         }
     }
     Ok(task_output(body, take_back_field(lines)))
+}
+
+fn results_listing(space: &Space, task: &str, command: String) -> Result<Listing> {
+    Ok(Listing::builder()
+        .path(space.path(&[TASKS, task])?)
+        .command(command)
+        .query(vec![(INCLUDE_RESULTS, "true".to_owned())])
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build())
 }
 
 fn results_cursor(body: &Value) -> Option<String> {
@@ -455,7 +461,7 @@ fn push_take_back_lines(versions: &Value, lines: &mut Vec<String>) {
 fn push_version_take_back_lines(version: &Value, lines: &mut Vec<String>) {
     for verdict in version["verdicts"].as_array().into_iter().flatten() {
         let not_me = &verdict["not_me"];
-        if not_me["state"] == "available" && not_me["operation"] == "not_me_task" {
+        if not_me["state"] == "available" && not_me["operation"] == NOT_ME_TASK {
             let Some(decision) = not_me["decision"].as_str() else {
                 continue;
             };
@@ -478,6 +484,8 @@ fn take_back_field(lines: Vec<String>) -> Option<Field> {
 }
 
 const HISTORY: &str = "history";
+const INCLUDE_RESULTS: &str = "include_results";
+const NOT_ME_TASK: &str = "not_me_task";
 const OWN: &str = "own";
 const TASKS: &str = "tasks";
 
@@ -662,17 +670,12 @@ async fn history(space: &Space, task: &str, page: Page) -> Result<Outcome> {
 }
 
 async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcome> {
-    let listing = Listing::builder()
-        .path(space.path(&[TASKS, task])?)
-        .command(format!(
-            "task show {} --space {} --results",
-            output::shell_word(task),
-            space.argument()
-        ))
-        .query(vec![("include_results", "true".to_owned())])
-        .columns(Vec::new())
-        .fields(Vec::new())
-        .build();
+    let command = format!(
+        "task show {} --space {} --results",
+        output::shell_word(task),
+        space.argument()
+    );
+    let listing = results_listing(space, task, command)?;
     let body = read_page(&space.session, &page, &listing).await?;
     let items = body["results"]["items"]
         .as_array()

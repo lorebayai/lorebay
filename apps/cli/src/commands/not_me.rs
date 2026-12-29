@@ -1,3 +1,5 @@
+use std::io::{self, IsTerminal};
+
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -7,7 +9,8 @@ use crate::addressing::{Space, resolve_sign_in};
 use crate::agent_shell;
 use crate::args::OutputMode;
 use crate::constants::{
-    CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP, VALIDATION_FAILED,
+    CLI_CANCELLED, CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP,
+    VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -87,7 +90,7 @@ pub(super) async fn task(
     let (space, current) = if named.space.is_none() && records::is_task_id(&named.item) {
         let session = resolve_sign_in(&named.store, TASK_GROUP)?;
         if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
-            return deliver(&session, bound).await;
+            return retry_task(&session, bound, (yes, mode)).await;
         }
         let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
         let current = Http::new()?
@@ -100,7 +103,7 @@ pub(super) async fn task(
         let (space, item) = Space::task(&named.store, named.space.as_deref(), &named.item).await?;
         let session = space.session.clone();
         if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
-            return deliver(&session, bound).await;
+            return retry_task(&session, bound, (yes, mode)).await;
         }
         let path = space.path(&[TASKS, &item])?;
         let current = Http::new()?
@@ -118,6 +121,7 @@ pub(super) async fn task(
         .id(decision)
         .kind(WriteTargetKind::TaskVerdict)
         .path(Some(path))
+        .label(Some(key.to_owned()))
         .build();
     let choice = Choice::builder()
         .target(target)
@@ -125,6 +129,24 @@ pub(super) async fn task(
         .confirmation(Confirmation::Preview)
         .build();
     agreed(&session, choice, (yes, mode)).await
+}
+
+async fn retry_task(
+    session: &Session,
+    bound: WriteTarget,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    if let Some(preview) = &bound.preview {
+        let label = bound.label.as_deref().unwrap_or("the task");
+        let named = format!("verdict {} on {label}", bound.id);
+        confirm_list(json!(preview), (mode, yes), "", ("Take back", &named))?;
+    } else if !yes && !io::stdin().is_terminal() {
+        return Err(Failure::local(
+            CLI_CANCELLED,
+            "This needs confirming. Run it again with --yes.",
+        ));
+    }
+    deliver(session, bound).await
 }
 
 async fn named_knowledge(
