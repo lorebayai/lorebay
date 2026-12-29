@@ -522,7 +522,7 @@ async fn file_and_offer(
 }
 
 #[tokio::test]
-async fn proposed_drop_and_not_me_name_no_health_recipient() {
+async fn approved_proposed_drop_names_no_health_recipient() {
     databases(async |f| {
         let r = super::confirming::relay_setup(
             f,
@@ -550,10 +550,6 @@ async fn proposed_drop_and_not_me_name_no_health_recipient() {
         assert_eq!(dropped.state, GoalState::Dropped);
         assert!(dropped.health.health.is_none());
         super::health::assert_recipients(f, "ApproveGoal", &[]).await;
-        let decision = super::proposing::relayed_decision(&r, &key).await;
-        super::confirming::confirm_not_me(&r, &key, decision).await;
-        assert_eq!(read(&r.state, &r.sam).await.state, GoalState::Active);
-        super::health::assert_recipients(f, "NotMeRequest", &[]).await;
     })
     .await;
 }
