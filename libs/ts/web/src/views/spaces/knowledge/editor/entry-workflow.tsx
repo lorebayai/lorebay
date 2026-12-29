@@ -73,7 +73,6 @@ import {
   type EntryParts,
 } from "./entry-draft";
 import { EntryEditor } from "./entry-editor";
-import { editedByText } from "../../../../shell/knowledge-credit";
 import css from "./entry-workflow.module.css";
 
 export interface EntryVersion {
@@ -89,7 +88,6 @@ export interface EntryVersion {
   writer?: { name: string; forWhom?: string };
   /** How an approval was given; unset when unknown. */
   channel?: ProvenanceChannel;
-  editor?: string;
   ownParty?: string;
   relayedBy?: string;
   reply?: string;
@@ -155,17 +153,13 @@ function versionRowWords(t: Translate, version: EntryVersion) {
   return versionWords(t, version);
 }
 
-function approvedWords(
-  t: Translate,
-  { channel, writer, editor }: EntryVersion,
-) {
-  const approved = t("web.library.history.approved", {
+function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
+  return t("web.library.history.approved", {
     ...channelArguments(channel),
     written: writer ? (writer.forWhom ? "for" : "self") : "none",
     writer: writer ? isolate(writer.name) : "",
     forWhom: writer?.forWhom ? isolate(writer.forWhom) : "",
   });
-  return editor ? `${approved} · ${editedByText(t, editor)}` : approved;
 }
 
 function EntryFold({
@@ -564,13 +558,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   blocked?: string;
   today: string;
   removedSecrets?: number;
-  conflict?: {
-    latest: EntryParts;
-    who?: string;
-    date: string;
-    heading?: string;
-  };
-  allowUnchanged?: boolean;
+  conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -607,7 +595,6 @@ export function EntryEditorPage({
   today,
   removedSecrets,
   conflict,
-  allowUnchanged,
   onResolveConflict,
   onUndoUseLatest,
   mergedBy,
@@ -656,7 +643,6 @@ export function EntryEditorPage({
       skipDuplicateCheck={skipDuplicateCheck}
       removedSecrets={removedSecrets}
       conflict={conflict}
-      allowUnchanged={allowUnchanged}
       onResolveConflict={onResolveConflict}
       onUndoUseLatest={onUndoUseLatest}
       mergedBy={mergedBy}
@@ -721,8 +707,6 @@ export type EntryEditorActionsProps = {
   contributor: boolean;
   restriction?: string;
   conflict?: boolean;
-  submitLabel?: string;
-  allowUnchanged?: boolean;
   removed?: boolean;
   onClose: (dirty: boolean) => void;
 };
@@ -774,8 +758,6 @@ export function EntryEditorActions({
   contributor,
   restriction,
   conflict,
-  submitLabel,
-  allowUnchanged,
   removed,
   onClose,
 }: EntryEditorActionsProps) {
@@ -801,17 +783,13 @@ export function EntryEditorActions({
       form={formId}
       data-confirm="publish"
       disabled={
-        (!dirty && !allowUnchanged) ||
-        Boolean(restriction) ||
-        Boolean(conflict) ||
-        Boolean(removed)
+        !dirty || Boolean(restriction) || Boolean(conflict) || Boolean(removed)
       }
       focusableWhenDisabled
     >
-      {submitLabel ??
-        (contributor
-          ? t("web.library.history.askForApproval")
-          : t("web.library.history.publish"))}
+      {contributor
+        ? t("web.library.history.askForApproval")
+        : t("web.library.history.publish")}
     </Button>
   );
   if (phone) {

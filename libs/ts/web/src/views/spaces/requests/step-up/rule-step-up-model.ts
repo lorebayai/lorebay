@@ -31,7 +31,6 @@ export type RuleStepUpOpenChange = {
   canApprove: boolean;
   canDecline: boolean;
   edited?: boolean;
-  editHref?: string;
   proposal: KnowledgeReview & { complete: boolean; previousBody?: string };
 };
 
@@ -53,7 +52,6 @@ export type RuleStepUpDecidedChange = {
   title: string;
   status: Exclude<RequestKnowledgeProposal["status"], "pending">;
   decidedBy: string | null;
-  edited?: boolean;
   decidedAt: string | null;
   time: string;
   channel?: string;

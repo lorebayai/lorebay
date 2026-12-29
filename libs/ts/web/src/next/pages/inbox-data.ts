@@ -674,18 +674,10 @@ export async function readInboxReview(
       standing,
       row,
       viewerPersonId,
-      await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId, {
-        includeHeldEdits: true,
-      }),
+      await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
     );
     return navigation
-      ? withKnowledgeEntryLinks(
-          namespace,
-          standing,
-          navigation,
-          review,
-          "inbox",
-        )
+      ? withKnowledgeEntryLinks(namespace, standing, navigation, review)
       : review;
   }
   if (!target) return;

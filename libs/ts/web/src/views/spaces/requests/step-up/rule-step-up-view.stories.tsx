@@ -325,7 +325,6 @@ const heldEditModel = {
       ? {
           ...change,
           edited: true,
-          editHref: `${sharedFrame.spaces.find(({ id }) => id === sampleRuleStepUp.oneChange.spaceId)?.href ?? ""}/knowledge?view=review&edit=${change.id}&record=${sampleRuleStepUp.oneChange.requestId}`,
           proposal: {
             ...change.proposal,
             before: {
@@ -360,9 +359,6 @@ export const HeldEdit: Story = {
         "This is your edit of the proposal. Approving puts your text in force.",
       ),
     ).toBeInTheDocument();
-    await expect(
-      canvas.getByRole("link", { name: "Change my edits" }),
-    ).toBeVisible();
   },
 };
 

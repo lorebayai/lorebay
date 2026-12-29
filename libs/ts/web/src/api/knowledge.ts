@@ -407,7 +407,15 @@ const knowledgeDecisionResult = z.looseObject({
   detail: z.string().optional(),
   destination: z.string().nullish(),
   removed: z.array(z.string()).optional(),
-  applied: z.object({ entry_id: z.string() }).nullish(),
+  applied: z
+    .object({
+      entry_id: z.string(),
+      version_id: z.string(),
+      version: z.number().int().positive(),
+      edited: z.boolean(),
+      edited_by: named.optional(),
+    })
+    .optional(),
 });
 export const approveKnowledge = {
   method: "POST",

@@ -376,7 +376,6 @@ export async function readRuleStepUp(
     space,
     linkNavigation,
     rawBatch,
-    "request",
   );
   const openById = new Map(
     batch?.kind === "knowledge"
@@ -445,8 +444,7 @@ export async function readRuleStepUp(
         canApprove,
         canDecline,
         edited: item.edited === true,
-        editHref: canApprove && item.edited ? review.editHref : undefined,
-        proposal: { ...review, editHref: undefined },
+        proposal: review,
       };
     }
 
@@ -459,7 +457,6 @@ export async function readRuleStepUp(
       id: item.id,
       title: requestAsTitle(item),
       status: item.status,
-      edited: item.edited,
       decidedBy:
         item.status === "stale" || item.status === "withdrawn"
           ? null

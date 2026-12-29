@@ -2,7 +2,6 @@ import { host } from "@host";
 import type { DecisionReview } from "../../api/decision-review";
 import { listKnowledgeProposals, readKnowledge } from "../../api/knowledge";
 import { inboxKnowledgeProposals } from "../../api/requests";
-import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { collectPages, readKnowledgeTree } from "../../server/knowledge";
@@ -88,26 +87,6 @@ export async function readKnowledgeBatch(
             ? ("agent" as const)
             : undefined;
       const approves = offers("approve_knowledge", proposal.id);
-      const canEdit =
-        approves &&
-        complete &&
-        proposal.state === "open" &&
-        !proposal.out_of_date &&
-        proposal.change.entry !== null &&
-        Boolean(proposal.change.hash) &&
-        Boolean(
-          space.role &&
-          space.role !== "viewer" &&
-          !space.held &&
-          space.state !== "archived",
-        ) &&
-        (proposal.written_for === null ||
-          (
-            await call(readKnowledge, {
-              ...scope,
-              entry: proposal.entry.id,
-            })
-          ).kind === "content");
       // Core refuses approving a reversal that no longer fits and never calls it out of date.
       const unfit =
         by.kind === "lorebay" &&
@@ -124,7 +103,6 @@ export async function readKnowledgeBatch(
         }),
         ...(unfit ? { unfit } : {}),
         complete,
-        canEdit,
         ...(previousBody !== undefined ? { previousBody } : {}),
       };
     }),
@@ -221,34 +199,8 @@ export async function withKnowledgeEntryLinks(
   space: { id: string; slug: string },
   navigation: RouteNavigation,
   review: DecisionReview | undefined,
-  from?: "inbox" | "request",
 ): Promise<DecisionReview | undefined> {
-  if (review?.kind !== "knowledge") return review;
-  const entries = hasEntryLinks(review)
-    ? await readKnowledgeEntryLinks(namespace, space, navigation)
-    : undefined;
-  const href =
-    from &&
-    navigation.permissions?.has("write_content") &&
-    routeIsVisible(navigation, "knowledge")
-      ? basedRouteHref(host.bases.web, "knowledge", {
-          namespace: namespace.slug,
-          space: space.slug,
-        })
-      : undefined;
-  return {
-    ...review,
-    ...(entries ? { entries } : {}),
-    proposals: review.proposals.map((proposal) => ({
-      ...proposal,
-      editHref:
-        href &&
-        proposal.canEdit &&
-        (!proposal.rule_change ||
-          (isReleased("step_up", navigation.released) &&
-            isReleased("short_links", navigation.released)))
-          ? `${href}?${new URLSearchParams({ view: "review", edit: proposal.id, record: proposal.request.id, from: from ?? "request" })}`
-          : undefined,
-    })),
-  };
+  if (review?.kind !== "knowledge" || !hasEntryLinks(review)) return review;
+  const entries = await readKnowledgeEntryLinks(namespace, space, navigation);
+  return entries ? { ...review, entries } : review;
 }

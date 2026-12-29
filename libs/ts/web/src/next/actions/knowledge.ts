@@ -88,13 +88,7 @@ const moveSchema = z.strictObject({
 });
 const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
-const approveSchema = z
-  .strictObject({
-    ...proposalTarget,
-    reader: reader.optional(),
-    edit: approveKnowledge.input.shape.edit,
-  })
-  .refine((input) => !input.edit || Boolean(input.reader));
+const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
 const notMeKnowledgeSchema = z
@@ -166,17 +160,15 @@ export type KnowledgeActionAnswer =
       errorKey?: WebMessageKey;
       conflict?: KnowledgeConflict;
     };
-export type KnowledgeProposalOutcome = { removed?: string[] } & (
-  | { kind: "done"; entryId?: string; path?: string }
+export type KnowledgeProposalOutcome =
+  | { kind: "done" }
   | {
       kind: "waiting";
       waitingOn: string;
       requestId: string;
       detail: string;
-      destination?: string | null;
       messageKey?: WebMessageKey;
-    }
-);
+    };
 
 function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   if ("requests" in written) {
@@ -567,28 +559,17 @@ export async function approveProposalAction(
     },
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       const answer = await call(approveKnowledge, body, { idempotencyKey });
-      const entryId = answer.applied?.entry_id;
-      const entry =
-        entryId && input.reader
-          ? await call(readKnowledge, {
-              namespace: body.namespace,
-              space: body.space,
-              entry: entryId,
-            }).catch(() => undefined)
-          : undefined;
       return answer.outcome === "waiting"
         ? {
             kind: "waiting",
             waitingOn: answer.waiting_on ?? "",
             requestId: answer.request_id ?? "",
-            destination: answer.destination,
-            removed: answer.removed,
             detail: answer.detail ?? "Waiting on another approval.",
             ...(answer.detail
               ? {}
               : { messageKey: "web.knowledge.refusal.waiting" as const }),
           }
-        : { kind: "done", entryId, path: entry?.path, removed: answer.removed };
+        : { kind: "done" };
     },
   );
 }

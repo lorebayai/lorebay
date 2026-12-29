@@ -272,8 +272,6 @@ export type DecisionReview =
       kind: "knowledge";
       proposals: (KnowledgeReview & {
         complete: boolean;
-        canEdit?: boolean;
-        editHref?: string;
         previousBody?: string;
         decidedBy?: string;
         takenBackBy?: string;

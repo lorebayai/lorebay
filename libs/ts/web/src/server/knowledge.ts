@@ -19,7 +19,6 @@ import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
-import { editedByText } from "../shell/knowledge-credit";
 import {
   channelArguments,
   type ProvenanceChannel,
@@ -335,12 +334,7 @@ function entryCredit(
           name: approved_by.name,
           former: approved_by.former,
           date,
-          note: [
-            approvalNote(t, provenance),
-            provenance.edited_by && editedByText(t, provenance.edited_by.name),
-          ]
-            .filter(Boolean)
-            .join(" · "),
+          note: approvalNote(t, provenance),
         }
       : undefined,
     putBack: put_back
@@ -496,7 +490,6 @@ function mapHistoryVersion(
         }
       : undefined,
     channel: provenanceChannel(item.provenance),
-    editor: item.provenance.edited_by?.name,
     kind: isDeletion
       ? "removed"
       : isRestored

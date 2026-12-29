@@ -1,5 +1,4 @@
 import type { Translate } from "@lorebay/ui/messages";
-import { editedByText } from "../../../shell/knowledge-credit";
 import {
   inboxKnowledgeProposals,
   type InboxRequest,
@@ -55,17 +54,6 @@ export function proposalDifference(
   const item = words.proposals.find(({ id }) => id === proposalId);
   return item && "difference" in item && Array.isArray(item.difference)
     ? item.difference
-    : undefined;
-}
-
-export function editedKnowledgeReceipt(
-  t: Translate,
-  proposals: readonly unknown[],
-) {
-  const parsed = inboxKnowledgeProposals.safeParse(proposals);
-  const proposal = parsed.data?.length === 1 ? parsed.data[0] : undefined;
-  return proposal?.status === "approved" && proposal.edited
-    ? editedByText(t, proposal.decided_by ?? undefined)
     : undefined;
 }
 
@@ -147,12 +135,7 @@ export function knowledgeBatchOutcome(
             : "",
         }),
         actor: proposal.decided_by,
-        reason:
-          proposal.edited &&
-          proposal.status === "approved" &&
-          proposal.decided_by
-            ? editedByText(t, proposal.decided_by)
-            : proposal.reject_reason,
+        reason: proposal.reject_reason,
         ...(difference ? { difference } : {}),
       };
     }),
