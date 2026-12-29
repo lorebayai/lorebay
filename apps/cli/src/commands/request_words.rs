@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::output::{self, Field};
 
-use super::goals::attributed_text;
+use super::goals::{self, attributed_text};
 use super::tasks::multiline_indent;
 use super::{display_value, person_name};
 
@@ -26,21 +26,66 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
         vec![result_field(request, words)]
     } else if words["checks"].is_array() {
         check_fields(words)
-    } else if let Some(goal) = words["proposals"]
+    } else if let Some(proposal) = words["proposals"]
         .as_array()
         .and_then(|p| p.first())
-        .and_then(|p| p.get("goal"))
-        .filter(|goal| goal.is_object())
+        .filter(|p| p["target"]["kind"] == "goal")
     {
-        vec![Field::Multiline(
-            "Proposed goal",
-            format!("\n{}", super::goals::goal_lines(goal).join("\n")),
-        )]
+        let fields = goal_proposal_fields(proposal);
+        if fields.is_empty() {
+            return Vec::new();
+        }
+        fields
     } else {
         return Vec::new();
     };
     fields.insert(0, asker_field(request));
     fields
+}
+
+fn goal_proposal_fields(proposal: &Value) -> Vec<Field> {
+    if proposal["base_version"].is_number() || proposal["rationale"].is_string() {
+        return goal_change_fields(proposal);
+    }
+    if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
+        return vec![Field::Multiline(
+            "Proposed goal",
+            format!("\n{}", goals::goal_lines(goal).join("\n")),
+        )];
+    }
+    Vec::new()
+}
+
+fn goal_change_fields(proposal: &Value) -> Vec<Field> {
+    let key = display_value(&proposal["target"]["key"]);
+    let goal = match proposal["base_version"].as_i64() {
+        Some(version) => format!("{key} (terms v{version})"),
+        None => key,
+    };
+    let mut fields = vec![Field::SingleLine("Goal", goal)];
+    if let Some(rationale) = proposal["rationale"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+    {
+        fields.push(Field::Multiline("Rationale", multiline_indent(rationale)));
+    }
+    if let Some(change) = indented_lines(&proposal["difference"]) {
+        fields.push(Field::Multiline("Change", change));
+    }
+    if let Some(effects) = indented_lines(&proposal["effects"]) {
+        fields.push(Field::Multiline("Effects", effects));
+    }
+    fields
+}
+
+fn indented_lines(value: &Value) -> Option<String> {
+    let lines = value
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|line| format!("\n  {}", line.replace('\n', "\n    ")))
+        .collect::<String>();
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// What a proposal changes in its entry, as the server words it.

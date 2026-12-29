@@ -1257,11 +1257,101 @@ async fn goal_change_proposal_waits_for_request_approval() {
     let goal = body(&proposed);
     assert_eq!(goal["terms"]["version"], 1);
     let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let shown = show_request_text(&server, &space, key).await;
+    for expected in [
+        "Asked by: Harbor",
+        "Goal: G-1 (terms v1)",
+        "Rationale: Keep the release focused",
+        "Outcome: Launch the partner program → Ship a smaller release",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+    assert!(!shown.contains("Proposed goal"), "{shown}");
     let approved = server
         .run(&["request", "approve", key, "--space", &space, "--json"])
         .await;
     assert_success(&approved);
     assert_eq!(body(&approved)["terms"]["version"], 2);
+}
+
+async fn show_request_text(server: &Server, space: &str, key: &str) -> String {
+    let shown = server
+        .run(&["request", "show", key, "--space", space])
+        .await;
+    assert_success(&shown);
+    String::from_utf8_lossy(&shown.stdout).into_owned()
+}
+
+#[tokio::test]
+async fn request_show_displays_goal_drop_and_stale_reason() {
+    let (server, space, key) = propose_goal_drop_with_plan().await;
+    let text = show_request_text(&server, &space, &key).await;
+    for expected in [
+        "Asked by: Harbor",
+        "Drop G-1: Partner paused",
+        "Effects:",
+        "Takes Harbor off G-1",
+        "1 planned task",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    let due = [
+        "goal",
+        "change",
+        "G-1",
+        "--space",
+        &space,
+        "--due",
+        "2099-12-01",
+    ];
+    assert_success(&server.run(&due).await);
+    let text = show_request_text(&server, &space, &key).await;
+    assert!(text.contains("Status: stale: G-1 is at terms v2"), "{text}");
+    assert!(!text.contains("Entry was removed"), "{text}");
+    assert!(!text.contains("Waits on: Unassigned"), "{text}");
+}
+
+async fn propose_goal_drop_with_plan() -> (Server, String, String) {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Proposal display").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let (tokens, id) = (
+        server.agent("Harbor").await,
+        find_agent_id(&server, "Harbor").await,
+    );
+    let env = agent_shell(&server, Some(&tokens), (Some(&id), Some(&space)), "drop").await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let file = server.directory.path().join("plan-drop.json");
+    let plan = json!({"base":0,"items":[{"title":"Prep","brief":"Prep.","verifies":["C-1"]}]});
+    assert!(fs::write(&file, plan.to_string()).is_ok());
+    let path = file.to_string_lossy();
+    let plan = [
+        "goal",
+        "plan",
+        "G-1",
+        "--reason",
+        "Plan",
+        "--body-file",
+        &path,
+    ];
+    assert_success(&run_shell(&server, &env, &plan).await);
+    let drop = [
+        "goal",
+        "propose",
+        "G-1",
+        "--drop",
+        "Partner paused",
+        "--rationale",
+        "No longer needed",
+        "--json",
+    ];
+    let dropped = run_shell(&server, &env, &drop).await;
+    assert_success(&dropped);
+    let key = body(&dropped)["waiting"][0]["request"]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (server, space, key)
 }
 
 #[tokio::test]
