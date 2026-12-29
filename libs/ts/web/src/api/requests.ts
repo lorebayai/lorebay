@@ -643,6 +643,7 @@ export const inboxKnowledgeProposals = z.array(
     proposed_title: true,
     decided_by: true,
     decided_at: true,
+    edited: true,
     reject_reason: true,
   }),
 );
