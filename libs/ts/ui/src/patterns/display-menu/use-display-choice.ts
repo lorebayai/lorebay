@@ -36,7 +36,25 @@ function storageKey(listKind: string, person: string) {
   return `lorebay.display.${encodeURIComponent(listKind)}:${encodeURIComponent(person)}`;
 }
 
+let storageBound = false;
+
+function bindStorageListener() {
+  if (storageBound || typeof window === "undefined") return;
+  storageBound = true;
+  window.addEventListener("storage", (event) => {
+    if (event.key === null) {
+      memoryOverrides.clear();
+      parsedCache.clear();
+      return;
+    }
+    memoryOverrides.delete(event.key);
+    parsedCache.delete(event.key);
+    changes.dispatchEvent(new Event(event.key));
+  });
+}
+
 function readRaw(key: string): string | null {
+  bindStorageListener();
   if (memoryOverrides.has(key)) return memoryOverrides.get(key) ?? null;
   if (typeof window === "undefined") return null;
   try {
@@ -47,6 +65,7 @@ function readRaw(key: string): string | null {
 }
 
 function writeRaw(key: string, value: string | null) {
+  bindStorageListener();
   try {
     if (value === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
@@ -189,19 +208,10 @@ export function useDisplayChoice({
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!hasPerson) return () => {};
-      const onStorage = (event: StorageEvent) => {
-        if (event.key === null || event.key === key) {
-          if (event.key === null) memoryOverrides.clear();
-          else memoryOverrides.delete(key);
-          parsedCache.delete(key);
-          listener();
-        }
-      };
+      bindStorageListener();
       changes.addEventListener(key, listener);
-      window.addEventListener("storage", onStorage);
       return () => {
         changes.removeEventListener(key, listener);
-        window.removeEventListener("storage", onStorage);
       };
     },
     [hasPerson, key],

@@ -122,6 +122,7 @@ Waiting on you  1
 (EO) Elena Ortiz You                          Owner >
 (AN) Alex Novak                         Contributor >
 (MC) Miles Carter                             Owner >
+(PN) Priya Nair                               Admin >
 
 [              + Add people / Add an agent          ]
 ```

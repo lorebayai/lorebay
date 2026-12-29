@@ -39,6 +39,7 @@
 }
 
 .row[data-phone] .button {
+  gap: var(--space-xs);
   min-block-size: var(--space-member-row-phone-height);
   padding-inline: 0;
 }
@@ -80,7 +81,7 @@
   flex: 1 1 0;
   align-items: center;
   gap: var(--space-xs);
-  min-inline-size: min(35%, 6rem);
+  min-inline-size: min(35%, 5rem);
 }
 
 .name {
