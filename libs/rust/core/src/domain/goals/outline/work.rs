@@ -1,4 +1,3 @@
-use crate::messages;
 use chrono::{DateTime, FixedOffset};
 use lorebay_messages::{Value, message};
 use std::collections::{BTreeSet, HashMap};
@@ -27,7 +26,8 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult, TaskVerdict,
+    CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult,
+    TaskVerdict, messages,
 };
 
 pub(super) async fn records(
@@ -488,11 +488,14 @@ fn outcome_at_close(
 
 fn redact_header_requests(header: Option<&mut GoalOutlineHeader>, readable: &BTreeSet<Uuid>) {
     if let Some(h) = header {
-        h.goal.work.questions.retain(|r| readable.contains(&r.id));
+        h.goal
+            .work
+            .questions
+            .retain(|r| r.full().is_some_and(|r| readable.contains(&r.id)));
         h.goal
             .goal
             .waiting
-            .retain(|w| readable.contains(&w.request.id));
+            .retain(|w| w.full().is_some_and(|w| readable.contains(&w.request.id)));
     }
 }
 
