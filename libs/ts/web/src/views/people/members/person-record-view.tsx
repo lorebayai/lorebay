@@ -110,6 +110,7 @@ type RoleReview = {
   impact: RoleChangeImpact;
   confirm: () => Promise<WriteResult>;
   sent?: boolean;
+  outcome?: MemberOutcome;
   previewChanged?: boolean;
 };
 type RemovalReview = {
@@ -436,6 +437,7 @@ function Record({
   const outcome = active?.kind === "outcome" ? active : undefined;
   const locked =
     outcome?.outcome.kind === "unknown" ||
+    (active?.kind === "role" && active.outcome?.kind === "unknown") ||
     (active?.kind === "removal" && active.outcome?.kind === "unknown");
   const roleChecking =
     active?.kind === "loading" && active.intent.kind === "role";
@@ -471,7 +473,7 @@ function Record({
     if (current.kind === "saving") {
       setOperation(current);
     } else {
-      replace(current, { ...current, sent: true });
+      replace(current, { ...current, sent: true, outcome: undefined });
     }
     const result = await answer(run);
     if (result.preview) {
@@ -480,18 +482,28 @@ function Record({
         replace(current, {
           ...current,
           sent: false,
+          outcome: undefined,
           previewChanged: true,
           change: next,
           impact: roleImpact(member, next),
         });
       }
     } else if (result.outcome) {
-      replace(current, {
-        kind: "outcome",
-        intent,
-        outcome: result.outcome,
-        sent: true,
-      });
+      if (current.kind === "role") {
+        replace(current, {
+          ...current,
+          sent: false,
+          previewChanged: undefined,
+          outcome: result.outcome,
+        });
+      } else {
+        replace(current, {
+          kind: "outcome",
+          intent,
+          outcome: result.outcome,
+          sent: true,
+        });
+      }
     } else {
       setRoleReceipt({
         from: intent.from,
@@ -797,10 +809,48 @@ function Record({
     ? roleChangeDirections(roleReview.change)
     : undefined;
   const showRoleReturns = Boolean(roleDirections?.raised);
-  const showRolePasses =
-    roleDirections !== undefined &&
-    roleReview !== undefined &&
-    (roleDirections.lowered || roleReview.change.hostLines.length > 0);
+  const showRolePasses = Boolean(
+    roleDirections?.lowered && roleReview && roleReview.change.preview.length > 0,
+  );
+  const roleHostLines =
+    roleReview && roleReview.change.hostLines.length > 0 ? (
+      <p className={styles.effectLines}>
+        {peopleText(t, roleReview.change.hostLines.join("\n"))}
+      </p>
+    ) : undefined;
+  let rolePassGoals = 0;
+  let rolePassRequests = 0;
+  let rolePassSpaces = 0;
+  if (roleReview && roleDirections?.lowered) {
+    for (const effect of roleReview.change.preview) {
+      if (effect.kind === "space") {
+        rolePassGoals += effect.goals.length;
+        rolePassRequests += effect.requests;
+        if (effect.goals.length > 0 || effect.requests > 0) rolePassSpaces += 1;
+      } else {
+        rolePassGoals += effect.goals;
+        rolePassRequests += effect.requests;
+        if (effect.goals > 0 || effect.requests > 0) {
+          rolePassSpaces += effect.spaces;
+        }
+      }
+    }
+  }
+  const rolePassFacts =
+    rolePassGoals > 0 || rolePassRequests > 0
+      ? ([
+          [
+            t("web.people.roleChange.passSummary", {
+              goals: rolePassGoals,
+              requests: rolePassRequests,
+            }),
+            t("web.people.roleChange.passToOwners", {
+              spaces: Math.max(1, rolePassSpaces),
+            }),
+            "role-handoffs",
+          ],
+        ] as const)
+      : undefined;
   const roleNowContent =
     roleReview && roleDirections
       ? roleReview.change.access?.length
@@ -966,7 +1016,7 @@ function Record({
       {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open
-          presentation={phone ? "full" : "dialog"}
+          presentation={phone ? "sheet" : "dialog"}
           person={person}
           impact={{
             ...roleReview.impact,
@@ -976,34 +1026,51 @@ function Record({
             })),
           }}
           nowContent={roleNowContent}
+          passFacts={rolePassFacts}
+          consequences={roleHostLines}
           showStops={Boolean(roleDirections?.stopsAgents)}
           showPasses={showRolePasses}
           passesContent={
             showRolePasses ? (
-              <RoleChangeEffects
-                change={roleReview.change}
-                part={showRoleReturns ? "host" : "all"}
-              />
-            ) : undefined
-          }
-          returnsContent={
-            showRoleReturns ? (
               <RoleChangeEffects change={roleReview.change} part="spaces" />
             ) : undefined
           }
+          returnsContent={
+            showRoleReturns && roleReview.change.preview.length > 0 ? (
+              <RoleChangeEffects change={roleReview.change} part="spaces" />
+            ) : undefined
+          }
+          confirmDisabled={roleReview.outcome?.kind === "unknown"}
+          confirmLoading={Boolean(roleReview.sent)}
+          dismissible={!roleReview.sent}
           currentLabel={roleValue}
           option={selectedRole}
           finalFocus={() => picker.current ?? title.current}
           onOpenChange={(open, details) => {
-            if (open || details.reason === "action") return;
-            replace(roleReview, undefined);
+            if (open || details.reason === "action" || roleReview.sent) return;
+            replace(
+              roleReview,
+              roleReview.outcome?.kind === "unknown"
+                ? {
+                    kind: "outcome",
+                    intent: roleReview.intent,
+                    outcome: roleReview.outcome,
+                    sent: true,
+                  }
+                : undefined,
+            );
           }}
           onConfirm={() => changeRole(roleReview, roleReview.confirm)}
         >
-          {roleReview.previewChanged && (
-            <Notice tone="warning">
-              {t("web.people.roleChange.previewChanged")}
-            </Notice>
+          {(roleReview.previewChanged || roleReview.outcome) && (
+            <div className={styles.removalAnswer}>
+              {roleReview.previewChanged && (
+                <Notice tone="warning">
+                  {t("web.people.roleChange.previewChanged")}
+                </Notice>
+              )}
+              <OutcomeLine outcome={memberOutcome(t, roleReview.outcome)} />
+            </div>
           )}
         </RoleImpactDialog>
       )}

@@ -8,6 +8,8 @@
     "privateSpaces": "{spaces, plural, one {# private space} other {# private spaces}}",
     "nothing": "Nothing",
     "restoredAccess": "{self, select, yes {Your higher roles in spaces apply again.} other {{name}’s higher roles in spaces apply again.}}",
+    "passSummary": "{goals, plural, =0 {{requests, plural, one {# request} other {# requests}}} other {{requests, plural, =0 {{goals, plural, one {# goal} other {# goals}}} other {{goals, plural, one {# goal} other {# goals}}, {requests, plural, one {# request} other {# requests}}}}}}",
+    "passToOwners": "{spaces, plural, one {Goes to its space’s Owner} other {Go to their spaces’ Owners}}",
     "previewChanged": "What this change does is different now. Check the list above and confirm to continue.",
     "resumeAccountChanged": "Your signed-in account changed, so the role change wasn’t made.",
     "resumeNamespaceChanged": "This organization changed, so the role change wasn’t made.",
