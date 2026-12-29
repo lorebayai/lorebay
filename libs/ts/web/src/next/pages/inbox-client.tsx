@@ -1433,7 +1433,8 @@ export function InboxClient({
         if (
           response.code === "session.fresh_sign_in_required" &&
           intent.kind === "decision" &&
-          intent.operation === "approve_request"
+          intent.operation === "approve_request" &&
+          resumedKey.current !== key
         ) {
           const entry: InboxApprovalResume = {
             action: "approveInboxRequest",
