@@ -437,12 +437,7 @@ async fn lock_candidates(
     let versions = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut observed = Vec::new();
-    for id in ids {
-        if let Some(row) = versions.by_id(*id, false).await? {
-            observed.push(row);
-        }
-    }
+    let observed = versions.by_ids(ids).await?;
     for task in observed
         .iter()
         .filter_map(|row| row.task_id)
@@ -453,23 +448,24 @@ async fn lock_candidates(
     let repo = AgentFileRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut files = BTreeMap::new();
-    let mut locked_ids: Vec<_> = ids.to_vec();
-    for id in observed
+    let file_ids: Vec<_> = observed
         .iter()
         .map(|row| row.file_id)
         .collect::<BTreeSet<_>>()
-    {
-        if let Some(file) = repo.lock_by_id(id).await? {
-            // Refreshing current state may update the kept version, so take its lock with the batch.
-            if let Some((current, _)) = versions.latest_live_version(id).await? {
-                locked_ids.push(current);
-            }
-            files.insert(id, file);
-        }
-    }
+        .into_iter()
+        .collect();
+    let files = repo.lock_by_ids_asc(&file_ids).await?;
+    let mut locked_ids: Vec<_> = ids.to_vec();
+    // Refreshing current state may update the kept version, so take its lock with the batch.
+    locked_ids.extend(
+        versions
+            .latest_live_for_files(&files)
+            .await?
+            .into_values()
+            .map(|row| row.id),
+    );
     versions.lock_ids(locked_ids).await?;
-    Ok(files)
+    Ok(files.into_iter().map(|file| (file.id, file)).collect())
 }
 
 async fn end_run(

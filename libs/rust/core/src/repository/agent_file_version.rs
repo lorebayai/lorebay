@@ -80,6 +80,19 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::Id.is_in(ids.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub(crate) async fn text_index_page(
         &self,
         after: Option<Uuid>,
@@ -278,6 +291,13 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.latest_matching(files, Entity::find()).await
     }
 
+    pub async fn latest_live_for_files(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        self.live_matching(files, Entity::find()).await
+    }
+
     pub(crate) async fn latest_without_renditions(
         &self,
         files: &[file::Model],
@@ -304,6 +324,16 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .into_values()
             .map(|row| (row.file_id, row))
             .collect();
+        current.extend(self.live_matching(files, query).await?);
+        Ok(current)
+    }
+
+    async fn live_matching(
+        &self,
+        files: &[file::Model],
+        query: Select<Entity>,
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let mut current = HashMap::new();
         for chunk in files.chunks(super::RESULT_BATCH) {
             let newest = live_versions()
                 .filter(Column::FileId.is_in(chunk.iter().map(|file| file.id)))
@@ -638,39 +668,33 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let mut row = row.into_active_model();
         row.deleted_by = sea_orm::Set(deleted_by);
         row.delete_reason = sea_orm::Set(delete_reason);
-        row.erased_at = sea_orm::Set(Some(at));
-        row.tombstone_code = sea_orm::Set(Some(tombstone_code));
-        row.removed_by = sea_orm::Set(removed_by);
-        row.attach_call = sea_orm::Set(None);
-        row.agent_id = sea_orm::Set(None);
-        row.person_id = sea_orm::Set(None);
-        row.person_sign_in_id = sea_orm::Set(None);
-        row.summary = sea_orm::Set(None);
-        row.role = sea_orm::Set(None);
-        row.text = sea_orm::Set(None);
-        row.storage_key = sea_orm::Set(None);
-        row.size = sea_orm::Set(None);
-        row.content_hash = sea_orm::Set(None);
-        row.state = sea_orm::Set(None);
-        row.scanned = sea_orm::Set(None);
-        row.text_storage_key = sea_orm::Set(None);
-        row.text_indexed_at = sea_orm::Set(None);
-        row.text_visibility_verified = sea_orm::Set(None);
-        row.text_size = sea_orm::Set(None);
-        row.text_lines = sea_orm::Set(None);
-        row.hidden_runs = sea_orm::Set(None);
-        row.declared_size = sea_orm::Set(None);
-        row.received = sea_orm::Set(None);
-        row.multipart = sea_orm::Set(None);
-        row.expires_at = sea_orm::Set(None);
-        row.created_at = sea_orm::Set(None);
-        row.completed_at = sea_orm::Set(None);
-        row.refused_at = sea_orm::Set(None);
-        row.end_code = sea_orm::Set(None);
-        row.end_values = sea_orm::Set(None);
-        row.restored_from = sea_orm::Set(None);
-        row.restored_agent_id = sea_orm::Set(None);
-        self.update(row).await?;
+        self.update(erased_values(row, at, tombstone_code, removed_by))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn scrub_deleted(
+        &self,
+        ids: &[Uuid],
+        (at, tombstone_code): (DateTime<FixedOffset>, &str),
+        deleted_by: Uuid,
+        reason: &str,
+    ) -> Result<(), DbErr> {
+        let ids = unique_uuids(ids);
+        FileTextRepository(self.connection).delete(&ids).await?;
+        let row = ActiveModel {
+            deleted_by: sea_orm::Set(Some(deleted_by)),
+            delete_reason: sea_orm::Set(Some(reason.to_owned())),
+            ..Default::default()
+        };
+        let row = erased_values(row, at, tombstone_code.into(), None);
+        for ids in ids.chunks(RESULT_BATCH) {
+            Entity::update_many()
+                .set(row.clone())
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -817,6 +841,47 @@ pub(crate) fn live_versions() -> Select<Entity> {
     Entity::find()
         .filter(Column::ErasedAt.is_null())
         .filter(Column::CompletedAt.is_not_null())
+}
+
+fn erased_values(
+    mut row: ActiveModel,
+    at: DateTime<FixedOffset>,
+    tombstone_code: String,
+    removed_by: Option<Uuid>,
+) -> ActiveModel {
+    row.erased_at = sea_orm::Set(Some(at));
+    row.tombstone_code = sea_orm::Set(Some(tombstone_code));
+    row.removed_by = sea_orm::Set(removed_by);
+    row.attach_call = sea_orm::Set(None);
+    row.agent_id = sea_orm::Set(None);
+    row.person_id = sea_orm::Set(None);
+    row.person_sign_in_id = sea_orm::Set(None);
+    row.summary = sea_orm::Set(None);
+    row.role = sea_orm::Set(None);
+    row.text = sea_orm::Set(None);
+    row.storage_key = sea_orm::Set(None);
+    row.size = sea_orm::Set(None);
+    row.content_hash = sea_orm::Set(None);
+    row.state = sea_orm::Set(None);
+    row.scanned = sea_orm::Set(None);
+    row.text_storage_key = sea_orm::Set(None);
+    row.text_indexed_at = sea_orm::Set(None);
+    row.text_visibility_verified = sea_orm::Set(None);
+    row.text_size = sea_orm::Set(None);
+    row.text_lines = sea_orm::Set(None);
+    row.hidden_runs = sea_orm::Set(None);
+    row.declared_size = sea_orm::Set(None);
+    row.received = sea_orm::Set(None);
+    row.multipart = sea_orm::Set(None);
+    row.expires_at = sea_orm::Set(None);
+    row.created_at = sea_orm::Set(None);
+    row.completed_at = sea_orm::Set(None);
+    row.refused_at = sea_orm::Set(None);
+    row.end_code = sea_orm::Set(None);
+    row.end_values = sea_orm::Set(None);
+    row.restored_from = sea_orm::Set(None);
+    row.restored_agent_id = sea_orm::Set(None);
+    row
 }
 
 fn live_drafts() -> Condition {

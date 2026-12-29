@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_current_version};
+use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_current_versions};
 use super::agent_files::{agent_file_refs, deleted_file_names};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::FILE_GONE_DELETED;
@@ -19,7 +19,9 @@ use super::space_layout::require_lead;
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::TaskAction;
 use super::task_input::validate_one_line;
-use crate::entity::{space_agent_file as file, space_agent_file_version as version};
+use crate::entity::{
+    space_agent_file as file, space_agent_file_version as version, space_task as task,
+};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository, PinRepository,
     TaskRepository, TaskResultDeliverableRepository,
@@ -159,24 +161,46 @@ pub(super) async fn delete_versions_locked(
         now.into(),
     )
     .await?;
-    for (file, row) in rows {
-        let mut row = row.clone();
-        row.deleted_by = Some(require_stored_id(caller.person_id())?);
-        row.delete_reason = Some(reason.to_owned());
-        AgentFileVersionRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .scrub_erased(row.clone(), now, FILE_GONE_DELETED.into())
-            .await?;
-        record_deletion_event(write, caller, file, &row).await?;
-    }
-    for file in rows
+    let task_ids: Vec<_> = rows
         .iter()
-        .map(|(file, _)| file.id)
+        .filter_map(|(file, _)| file.task_id)
         .collect::<BTreeSet<_>>()
-    {
-        refresh_current_version(write.transaction(), file).await?;
+        .into_iter()
+        .collect();
+    let tasks: BTreeMap<_, _> = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    AgentFileVersionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .scrub_deleted(
+            &versions.iter().map(|row| row.id).collect::<Vec<_>>(),
+            (now, FILE_GONE_DELETED),
+            require_stored_id(caller.person_id())?,
+            reason,
+        )
+        .await?;
+    for (file, row) in rows {
+        let task = file
+            .task_id
+            .and_then(|id| tasks.get(&id))
+            .ok_or(AgentFileError::NotFound)?;
+        record_deletion_event(write, caller, (file, row), task);
     }
+    let parents: BTreeMap<_, _> = rows
+        .iter()
+        .map(|(file, _)| (file.id, file.clone()))
+        .collect();
+    refresh_current_versions(
+        write.transaction(),
+        &parents.into_values().collect::<Vec<_>>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -274,22 +298,15 @@ async fn record_version_erasures(
     Ok(())
 }
 
-async fn record_deletion_event(
+fn record_deletion_event(
     write: &mut Write<'_>,
     caller: &Caller,
-    file: &file::Model,
-    row: &version::Model,
-) -> Result<(), AgentFileError> {
-    let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
-    let task = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&task_id.to_string())
-        .await?
-        .ok_or(AgentFileError::NotFound)?;
+    (file, row): (&file::Model, &version::Model),
+    task: &task::Model,
+) {
     let mut refs = agent_file_refs(file);
     refs.version = row.version_number;
-    let names = deleted_file_names(file, &task);
+    let names = deleted_file_names(file, task);
     let before = write.record_count();
     write.record_with_names(
         WriteOperation::DeleteFile,
@@ -301,5 +318,4 @@ async fn record_deletion_event(
         before,
         &BTreeMap::from([("version_id".into(), json!(row.id))]),
     );
-    Ok(())
 }
