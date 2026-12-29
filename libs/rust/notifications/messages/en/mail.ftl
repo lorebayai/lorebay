@@ -635,3 +635,5 @@ notifications-relay-entry-answer =
     }.
 
 notifications-relay-entry-space = This decision was recorded in { $space }.
+
+notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.

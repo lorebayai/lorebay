@@ -306,7 +306,7 @@ fn returned_offer(
             && (to == Some(row.requested_by) || to == owner))
 }
 
-pub(super) async fn pass_goal_achievement(
+pub(super) async fn pass_goal_owner_requests(
     write: &mut Write<'_>,
     goal: &space_goal::Model,
     to: Uuid,
@@ -323,7 +323,7 @@ pub(super) async fn pass_goal_achievement(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for row in rows
         .into_iter()
-        .filter(|row| row.kind == "achievement" && row.waits_on != Some(to))
+        .filter(|row| matches!(row.kind.as_str(), "achievement" | "goal_change") && row.waits_on != Some(to))
     {
         let assignment = assignment_model(
             row.tenant_id,

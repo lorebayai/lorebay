@@ -18,7 +18,7 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::request_decide::{HoldAction, settle_or_take_back, withdraw_offer_rows};
 use crate::domain::request_relays::{RelayAct, RelayContext, RelayTarget, relay_context};
-use crate::domain::request_routing::pass_goal_achievement;
+use crate::domain::request_routing::pass_goal_owner_requests;
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
@@ -421,7 +421,7 @@ pub(super) async fn transfer_owner(
         .build()
         .pass_owner(&[goal.id], (to, goal.owner_person_id), cause, now)
         .await?;
-    pass_goal_achievement(write, goal, to).await?;
+    pass_goal_owner_requests(write, goal, to).await?;
     write.record_kind_metadata(
         write
             .current_operation()

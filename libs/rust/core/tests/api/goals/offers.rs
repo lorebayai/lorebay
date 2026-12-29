@@ -341,3 +341,20 @@ async fn accepting_waits_for_change_to_viewer_and_refuses_it() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn accepting_offer_passes_pending_change_to_new_owner() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let change = serde_json::from_value(json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"})).unwrap();
+        let proposed = f.state.run_write(async |w| lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await).await.unwrap();
+        let request = &proposed.waiting[0].expect_full().request.key;
+        offer(&f.state, &f.person, &sam, None).await.unwrap();
+        accept(&f.state, &sam, None).await.unwrap();
+        let read = read_person_request(&f.state, &sam, SPACE, request).await.unwrap();
+        assert_eq!(read.waits_on.unwrap().id.to_string(), sam.person_id());
+        assert!(!read.decisions.is_empty());
+    }).await;
+}

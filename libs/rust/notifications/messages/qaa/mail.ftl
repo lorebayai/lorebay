@@ -67,3 +67,5 @@ notifications-relay-entry-decision = [qaa]
         [true] { " " }(taken back)
        *[false] { "" }
     }.
+
+notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.

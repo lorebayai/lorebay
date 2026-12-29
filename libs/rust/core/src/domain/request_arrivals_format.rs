@@ -973,6 +973,7 @@ pub(super) fn passing_words(
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
     let reason = match cause {
         "role_changed" => "their space role changed",
+        "goal_accepted" => "they no longer own the goal",
         "member_removed" => "they were removed from the space",
         "member_left" => "they left the space",
         "person_removed" => "they were removed from the org",
