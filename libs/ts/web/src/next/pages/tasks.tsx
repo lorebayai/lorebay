@@ -8,7 +8,7 @@ import {
   listTaskOutcomes,
   listTasks,
   readTask,
-  type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -58,7 +58,7 @@ async function readUnopened(
   const listed = new Map(items.map((task) => [task.task_id, task]));
   // Only the server can apply a filter to a task the list didn't give.
   const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
-  const unopened: TaskSummary[] = [];
+  const unopened: WebTaskSummary[] = [];
   let cursor: string | undefined;
   // New for you also lists tasks of other groups, so one page may not hold a full page of Done ones.
   do {
@@ -73,8 +73,9 @@ async function readUnopened(
     const tasks = await Promise.all(
       (finished?.items ?? []).map(async ({ record_id }) => {
         if (!record_id) return undefined;
-        const task: TaskSummary | undefined =
-          listed.get(record_id) ??
+        const listedTask = listed.get(record_id);
+        const task =
+          listedTask ??
           (filtered
             ? undefined
             : await call(readTask, {
@@ -82,9 +83,9 @@ async function readUnopened(
                 space: spaceId,
                 task: record_id,
               }).catch(skip));
-        return task?.group === "done" || task?.group === null
-          ? task
-          : undefined;
+        if (task?.group === "done") return { ...task, group: "done" as const };
+        if (task?.group === null) return { ...task, group: null };
+        return undefined;
       }),
     );
     unopened.push(...tasks.filter((task) => task !== undefined));
