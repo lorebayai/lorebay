@@ -30,9 +30,9 @@ Stories in Storybook
 ## Make someone a Viewer
 
 A lead chooses Viewer in the person's record, then confirms in the question
-sheet ("Make ‹name› a Viewer?", Cancel and Make Viewer). Access and assignments
-change on confirmation. Demoting an agent directly opens the local sheet with
-a warning that active work may end, because preview counts are unavailable.
+sheet ("Make ‹name› a Viewer?", Cancel and Make Viewer). Choosing Viewer for a
+person or an agent previews the real work counts with `confirm: false` before
+confirmation; access and assignments change on confirmation.
 
 Stories in Storybook
 

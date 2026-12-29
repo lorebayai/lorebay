@@ -8,3 +8,14 @@
 .recipientTrigger {
   max-inline-size: 100%;
 }
+
+.serverLines {
+  display: grid;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--confirm-dialog-summary-typography);
+}
+
+.serverLines p {
+  margin: 0;
+}

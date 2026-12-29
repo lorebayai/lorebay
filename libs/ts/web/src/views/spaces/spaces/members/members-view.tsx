@@ -8,6 +8,7 @@ import { useWebSettings } from "../../../../shell/web-settings";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Button } from "@lorebay/ui/button";
+import { usePhonePreference } from "@lorebay/ui/popover";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -164,6 +165,7 @@ export interface MembersViewProps {
     change: MemberChange,
     recipients: Readonly<Record<string, string>>,
   ) => void;
+  onRefreshPreview?: (recipients: Readonly<Record<string, string>>) => void;
   onDecideJoin: (id: string, approve: boolean) => void;
   onAnswer: (id: string, ...decision: Parameters<Decide>) => ReturnType<Decide>;
   onCopyPrompt?: (text: string) => void;
@@ -259,6 +261,7 @@ function RoleControl({
   phone,
   note,
   onChange,
+  onRefreshPreview,
 }: {
   role: SpaceRole;
   choices: readonly RoleChoice[];
@@ -268,6 +271,7 @@ function RoleControl({
   onChange: (role: SpaceRole) => void;
 }) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const label = t("web.spaceManage.members.roleFor", {
     name: `\u2068${name}\u2069`,
   });
@@ -315,6 +319,7 @@ function MembersAddButton({
   onAdd: () => void;
 }) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   return (
     <Button
       size={phone ? "page-action" : "lg"}
@@ -339,6 +344,7 @@ export function MembersAddDock({ onAdd }: { onAdd: () => void }) {
 
 export function MembersView(props: MembersViewProps) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { navigation, namespace, spaceId, spaceSlug, state, phone } = props;
@@ -445,12 +451,14 @@ function Roster({
   onRole,
   onAdd,
   onChange,
+  onRefreshPreview,
   onDecideJoin,
   onAnswer,
   onCopyPrompt,
   onRetry,
 }: MembersViewProps) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const origin = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
@@ -1572,7 +1580,7 @@ function Roster({
       )}
       <ConfirmDialogPresence
         presentation={({ data }) =>
-          phone && !data.refusal ? "full" : "dialog"
+          questionPhone && !data.refusal ? "sheet" : "dialog"
         }
         selection={
           (!personal || changingAgent) &&
@@ -1614,6 +1622,7 @@ function Roster({
             onConfirm={(recipients) => {
               confirm(dialog, recipients);
             }}
+            onRefreshPreview={onRefreshPreview}
           />
         )}
       </ConfirmDialogPresence>

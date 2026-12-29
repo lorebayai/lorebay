@@ -614,19 +614,23 @@ export function memberRemoval(
     ];
     const effects = [
       {
-        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal loses its agent" : "goals lose their agent"}`,
+        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal it worked on" : "goals it worked on"}`,
+        outcome: "Free for others",
         records: pursuits.map(({ key, name }) => work(key, name)),
       },
       {
-        label: `${String(canceled.length)} ${canceled.length === 1 ? "task will be canceled" : "tasks will be canceled"}`,
+        label: `${String(canceled.length)} ${canceled.length === 1 ? "open task" : "open tasks"}`,
+        outcome: "Canceled",
         records: canceled.map(({ key, title }) => work(key, title)),
       },
       {
-        label: `${String(returned.length)} ${returned.length === 1 ? "planned task will be free for others to take" : "planned tasks will be free for others to take"}`,
+        label: `${String(returned.length)} ${returned.length === 1 ? "planned task" : "planned tasks"}`,
+        outcome: "Free for others",
         records: returned.map(({ key, title }) => work(key, title)),
       },
       {
-        label: `${String(withdrawn.length)} ${withdrawn.length === 1 ? "request will be withdrawn" : "requests will be withdrawn"}`,
+        label: `${String(withdrawn.length)} ${withdrawn.length === 1 ? "request" : "requests"}`,
+        outcome: "Withdrawn",
         records: withdrawn,
       },
     ].filter(({ records }) => records.length > 0);

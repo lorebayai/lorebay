@@ -153,7 +153,7 @@ export function SpaceMembersClient({
   const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
-  const leaveDefaultsRef = useRef<Readonly<Record<string, string>>>({});
+  const leavePreviewSeqRef = useRef(0);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -172,6 +172,7 @@ export function SpaceMembersClient({
   );
 
   function clearConfirmationState() {
+    leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
     setConfirmPending(false);
     setConfirmError(undefined);
@@ -194,9 +195,54 @@ export function SpaceMembersClient({
     changeQuery(queryPatchFromAddress(next, shownQuery));
   }
 
+  async function refreshLeavePreview(
+    person: RosterPerson,
+    recipients: Readonly<Record<string, string>>,
+  ) {
+    const seq = ++leavePreviewSeqRef.current;
+    const goals: Record<string, string> = {};
+    let requests: string | undefined;
+    for (const [key, value] of Object.entries(recipients)) {
+      if (key.startsWith("goal:") && value) {
+        goals[key.slice("goal:".length)] = value;
+      } else if (key === "requests" && value) {
+        requests = value;
+      }
+    }
+    try {
+      const answer = await leaveSpaceAction({
+        namespace: namespace.id,
+        space: space.id,
+        idempotencyKey: newIdempotencyKey(),
+        ...(Object.keys(goals).length > 0 ? { goals } : {}),
+        ...(requests ? { requests } : {}),
+      });
+      if (seq !== leavePreviewSeqRef.current) return;
+      if (answer.ok && answer.value.kind === "preview") {
+        setRemoval(
+          buildLeaveData(
+            t,
+            answer.value,
+            person,
+            rows,
+            {
+              label: (count) =>
+                t("web.spaceManage.leave.requestsPassingOn", { count }),
+              fallback: t("web.spaceManage.leave.requestsFallback"),
+            },
+            requests,
+          ),
+        );
+      }
+    } catch {
+      // Keep the last confirmed preview if refresh fails.
+    }
+  }
+
   async function openLeaveDialog(person: RosterPerson) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
+    leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
     setConfirmPending(false);
     setConfirmError(undefined);
@@ -238,12 +284,6 @@ export function SpaceMembersClient({
           t("web.spaceManage.leave.requestsPassingOn", { count }),
         fallback: t("web.spaceManage.leave.requestsFallback"),
       });
-      leaveDefaultsRef.current = Object.fromEntries(
-        (data.requestGroups ?? []).map((group) => [
-          group.id,
-          group.defaultId ?? "",
-        ]),
-      );
       setRemoval(data);
       setDialog({ kind: "leave", id: person.id });
     } catch (error) {
@@ -330,24 +370,6 @@ export function SpaceMembersClient({
     person: RosterPerson,
     member: { member: string; sponsor?: string },
   ) {
-    if (member.sponsor) {
-      // The server writes agent role changes immediately even without confirm.
-      confirmKeyRef.current = undefined;
-      setConfirmPending(false);
-      setConfirmError(undefined);
-      setReceipt(undefined);
-      setRefusal(undefined);
-      const agent = rows
-        .flatMap((entry) => entry.agents)
-        .find((entry) => entry.id === member.member);
-      setRemoval({
-        agents: agent ? [{ agent, effects: [] }] : [],
-        goals: [],
-        previewUnavailable: true,
-      });
-      setDialog({ kind: "viewer", id: person.id });
-      return;
-    }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     confirmKeyRef.current = undefined;
@@ -605,11 +627,7 @@ export function SpaceMembersClient({
       for (const [key, value] of Object.entries(recipients)) {
         if (key.startsWith("goal:") && value) {
           goals[key.slice("goal:".length)] = value;
-        } else if (
-          key === "requests" &&
-          value &&
-          value !== leaveDefaultsRef.current.requests
-        ) {
+        } else if (key === "requests" && value) {
           requests = value;
         }
       }
@@ -889,6 +907,10 @@ export function SpaceMembersClient({
       }}
       onChange={(change, recipients) => {
         void handleConfirmChange(change, recipients);
+      }}
+      onRefreshPreview={(recipients) => {
+        const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+        if (self) void refreshLeavePreview(self, recipients);
       }}
       onDecideJoin={noop}
       onAnswer={noop}
