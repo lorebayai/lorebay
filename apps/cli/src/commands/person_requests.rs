@@ -1013,7 +1013,10 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
-        "waits_on" => display_value(&request["waits_on"]["name"]),
+        "waits_on" => person_name(
+            &request["waits_on"]["name"],
+            request["waits_on"]["former"] == true,
+        ),
         // Core records an agent's revision under its sponsor too.
         "revised_by" if request["reviser_agent_name"].is_string() => {
             display_value(&request["reviser_agent_name"])
@@ -1175,21 +1178,33 @@ fn proposal_rationale(proposal: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn hand_off_person(person: &Value) -> String {
+    if person.is_null() {
+        "Unassigned".to_owned()
+    } else {
+        person_name(&person["name"], person["former"] == true)
+    }
+}
+
 fn assignment_fields(request: &Value) -> Vec<Field> {
-    request["assignments"]
+    let items = request["hand_offs"]
         .as_array()
+        .filter(|list| !list.is_empty())
+        .or_else(|| request["assignments"].as_array());
+    items
         .into_iter()
         .flatten()
-        .map(|assignment| {
-            let from = assignment["from"]["name"].as_str().unwrap_or("Unassigned");
-            let to = assignment["to"]["name"].as_str().unwrap_or("Unassigned");
+        .map(|entry| {
+            let from = hand_off_person(&entry["from"]);
+            let to = hand_off_person(&entry["to"]);
+            let reason = if entry["reason"].is_string() {
+                display_value(&entry["reason"])
+            } else {
+                display_value(&entry["cause"])
+            };
             Field::SingleLine(
                 "Assignment",
-                format!(
-                    "{from} -> {to}: {} at {}",
-                    display_value(&assignment["cause"]),
-                    display_time(&assignment["at"])
-                ),
+                format!("{from} -> {to}: {reason} at {}", display_time(&entry["at"])),
             )
         })
         .collect()

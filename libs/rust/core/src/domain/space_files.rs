@@ -20,7 +20,7 @@ use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::names_and_former;
+use super::people::{names_and_former, people_with_former};
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
@@ -493,7 +493,7 @@ async fn load_check_attachment(
         Option<&space_agent_file_version::Model>,
         Uuid,
     ),
-) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
+) -> Result<(FileAttachment, HashMap<String, (String, bool)>), AgentFileError> {
     let goal = GoalRepository::builder()
         .connection(tx)
         .build()
@@ -523,10 +523,8 @@ async fn load_check_attachment(
         .and_then(|v| v.completed_at)
         .or_else(|| finding.as_ref().map(|f| f.created_at))
         .ok_or(AgentFileError::NotFound)?;
-    let (people, former) =
-        names_and_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
-    let mut attached_by = file_adder(Some(attacher_id), &people)?;
-    attached_by.former = former.contains(&attached_by.id);
+    let people = people_with_former(tx, &caller.tenant_id, &[attacher_id.to_string()]).await?;
+    let attached_by = file_adder(Some(attacher_id), &people)?;
     let attachment = FileAttachment {
         kind: AttachmentKind::Check,
         goal: AttachmentGoal {
@@ -609,12 +607,21 @@ pub(super) async fn file_history(
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
-    let (people, former) = names_and_former(tx, &tenant, &people).await?;
-    let mark = agent_mark(shown_mark, &people, &former)?;
+    let people_map = people_with_former(tx, &tenant, &people).await?;
+    let former: HashSet<String> = people_map
+        .iter()
+        .filter(|(_, (_, left))| *left)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let names_only: HashMap<String, String> = people_map
+        .iter()
+        .map(|(id, (name, _))| (id.clone(), name.clone()))
+        .collect();
+    let mark = agent_mark(shown_mark, &names_only, &former)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| {
-            let mut version = FileVersion::from_row(row, tombstone, names, &people, &marks)?;
+            let mut version = FileVersion::from_row(row, tombstone, names, &people_map, &marks)?;
             version.mark_former(&former);
             Ok(version)
         })
@@ -688,7 +695,7 @@ impl FileVersion {
         row: &FileVersionHistoryRow,
         tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
         names: &HashMap<Uuid, String>,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         marks: &HashMap<Uuid, AgentVendorMark>,
     ) -> Result<Self, AgentFileError> {
         let missing = || DbErr::Type("Incomplete file version".into());
@@ -697,7 +704,7 @@ impl FileVersion {
             let by = row
                 .deleted_by
                 .or(row.removed_by)
-                .and_then(|id| people.get(&id.to_string()).map(String::as_str));
+                .and_then(|id| people.get(&id.to_string()).map(|(name, _)| name.as_str()));
             let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by);
             if let Some(reason) = &row.delete_reason {
                 tombstone_values.insert("reason".into(), Value::String(reason.clone()));
@@ -749,7 +756,7 @@ pub(super) fn file_summary(
     file: space_agent_file::Model,
     stored: Option<&space_agent_file_version::Model>,
     task_number: i64,
-    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    (names, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
     settings: &crate::LibrarySettings,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     let task_key = format_key(KeyKind::Task, task_number);
@@ -960,7 +967,7 @@ fn task_file_group(
     task: &space_task::Model,
     files: &[space_agent_file::Model],
     (versions, turned_down): (&FileVisibility, &TurnedDown),
-    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    (names, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
     (identity, settings): (&SpaceIdentity, &crate::LibrarySettings),
 ) -> Result<TaskFileGroup, AgentFileError> {
     let files = files

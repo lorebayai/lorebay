@@ -171,7 +171,7 @@ impl OutlineRead<'_> {
         (records, header): (&mut ChapterRecords<'_>, &mut TaskOutlineHeader),
         (file, version): (&file::Model, &version::Model),
         (covered, turned_down): (&CoveredMap, &TurnedDown),
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
     ) -> Result<(), TaskError> {
         let Some(at) = version.completed_at.map(wire_time) else {
             return Ok(());

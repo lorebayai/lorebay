@@ -63,6 +63,12 @@ pub(super) struct ExportedComment {
 }
 
 impl ExportedComment {
+    pub(super) fn people(&self) -> impl Iterator<Item = &PersonRef> {
+        [Some(&self.author), self.removed_by.as_ref()]
+            .into_iter()
+            .flatten()
+    }
+
     pub(super) fn contents(&self) -> impl Iterator<Item = ExportContent> {
         let record = ExportContent::builder()
             .scope_kind(ScopeKind::Record)
@@ -163,7 +169,7 @@ async fn read_kind<'a>(
         )
         .await?
         .into_iter()
-        .map(|person| (person.id, person.name))
+        .map(|person| (person.id, (person.name, person.removed_at.is_some())))
         .collect();
     Ok(group_comments(targets, rows, &starters, &people, &removals))
 }
@@ -201,7 +207,7 @@ fn group_comments(
     targets: Vec<&ExportCommentTarget>,
     rows: Vec<space_comment::Model>,
     starters: &HashMap<Uuid, i64>,
-    people: &HashMap<Uuid, String>,
+    people: &HashMap<Uuid, (String, bool)>,
     removals: &HashMap<Scope, Uuid>,
 ) -> Vec<ExportedRecordComments> {
     let mut by_record = HashMap::<_, Vec<_>>::new();
@@ -338,7 +344,7 @@ fn export_comment(
     row: space_comment::Model,
     record: &ExportCommentRecord,
     starters: &HashMap<Uuid, i64>,
-    people: &HashMap<Uuid, String>,
+    people: &HashMap<Uuid, (String, bool)>,
     included_tombstone_id: Option<Uuid>,
 ) -> ExportedComment {
     let live = row.state == "live";
@@ -366,13 +372,17 @@ fn export_comment(
     }
 }
 
-fn export_person(id: Uuid, people: &HashMap<Uuid, String>) -> PersonRef {
-    PersonRef {
-        id,
-        name: people
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| "a former member".to_owned()),
-        former: false,
+fn export_person(id: Uuid, people: &HashMap<Uuid, (String, bool)>) -> PersonRef {
+    match people.get(&id) {
+        Some((name, former)) => PersonRef {
+            id,
+            name: name.clone(),
+            former: *former,
+        },
+        None => PersonRef {
+            id,
+            name: "a former member".to_owned(),
+            former: true,
+        },
     }
 }

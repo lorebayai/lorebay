@@ -41,6 +41,7 @@ use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
+use super::agent_names::former_person_name;
 use super::export_comments::{ExportCommentTarget, read_record_comments};
 use super::export_revocation::revoke;
 use super::export_storage::{lapse_exports, location};
@@ -48,7 +49,7 @@ use super::export_tasks::{ExportTask, read_tasks};
 use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::knowledge_hash::resolved_proposal_title;
-use super::people::people_names;
+use super::people::people_with_former;
 use super::person_request_list::{
     RequestAgentNames, approval_values, duplicate_entries, effective_requests,
     format_decline_reason, knowledge_decision_outcome, request_agents,
@@ -949,6 +950,35 @@ enum Contents {
     Tasks,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ExportPerson {
+    pub id: Uuid,
+    pub name: String,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
+}
+
+pub(super) fn build_export_people(
+    ids: impl IntoIterator<Item = Uuid>,
+    people: &HashMap<String, (String, bool)>,
+) -> Vec<ExportPerson> {
+    let mut map = BTreeMap::<Uuid, ExportPerson>::new();
+    for id in ids {
+        if let Some((name, former)) = people.get(&id.to_string()) {
+            map.entry(id).or_insert_with(|| {
+                ExportPerson::builder()
+                    .id(id)
+                    .name(name.clone())
+                    .former(*former)
+                    .build()
+            });
+        }
+    }
+    map.into_values().collect()
+}
+
 struct TextEntry {
     scopes: Vec<ExportContent>,
     parts: Vec<String>,
@@ -956,6 +986,7 @@ struct TextEntry {
     data: Vec<u8>,
     markdown: Option<String>,
     comment_target: Option<ExportCommentTarget>,
+    people: Vec<ExportPerson>,
 }
 
 struct ExportFile {
@@ -985,6 +1016,7 @@ async fn populate(
         progress,
         paths: Paths::default(),
         space_files: SpaceFiles::default(),
+        people: BTreeMap::new(),
     };
     writer.paths.used.insert("manifest.json".to_owned());
     let requests = if row.space_id.is_none() {
@@ -1011,6 +1043,7 @@ async fn populate(
         "namespace": source.namespace,
         "started_at": ApiTime(row.started_at.with_timezone(&Utc)),
         "spaces": spaces,
+        "people": writer.people.into_values().collect::<Vec<_>>(),
     });
     if let Some(requests) = requests {
         manifest["requests"] = json!(requests);
@@ -1052,6 +1085,7 @@ struct ExportWriter<'a> {
     progress: Progress,
     paths: Paths,
     space_files: SpaceFiles,
+    people: BTreeMap<Uuid, ExportPerson>,
 }
 
 impl ExportWriter<'_> {
@@ -1125,6 +1159,19 @@ impl ExportWriter<'_> {
                 .flat_map(|record| &record.comments)
                 .flat_map(|comment| comment.contents())
                 .collect::<Vec<_>>();
+            for person in comments
+                .iter()
+                .flat_map(|record| &record.comments)
+                .flat_map(|comment| comment.people())
+            {
+                self.people.entry(person.id).or_insert_with(|| {
+                    ExportPerson::builder()
+                        .id(person.id)
+                        .name(person.name.clone())
+                        .former(person.former)
+                        .build()
+                });
+            }
             self.index(archive.context, &contents).await?;
             for record in comments {
                 let folder = self.paths.folders(root, ["comments"]);
@@ -1206,6 +1253,11 @@ impl ExportWriter<'_> {
     ) -> Result<Option<ManifestItem>> {
         match entry {
             Entry::Text(mut entry) => {
+                for person in &entry.people {
+                    self.people
+                        .entry(person.id)
+                        .or_insert_with(|| person.clone());
+                }
                 let target = entry.comment_target.take();
                 let item = write_text(archive, &mut self.paths, root, *entry).await?;
                 if let Some(target) = target {
@@ -1554,6 +1606,7 @@ fn knowledge_entry(
         data: content.as_bytes().to_vec(),
         markdown: None,
         comment_target,
+        people: Vec::new(),
     }))
 }
 
@@ -1727,6 +1780,28 @@ fn strip_task_reason_codes(task: &mut serde_json::Value) {
     }
 }
 
+fn attach_task_person_refs(
+    task: &mut Value,
+    planner_person: Option<&ExportPerson>,
+    state_changed_person: Option<&ExportPerson>,
+) {
+    let Some(obj) = task.as_object_mut() else {
+        return;
+    };
+    if let Some(person) = planner_person {
+        obj.insert("planner_id".into(), json!(person.id));
+        if person.former {
+            obj.insert("planner_former".into(), json!(true));
+        }
+    }
+    if let Some(person) = state_changed_person {
+        obj.insert("state_changed_by_id".into(), json!(person.id));
+        if person.former {
+            obj.insert("state_changed_by_former".into(), json!(true));
+        }
+    }
+}
+
 fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
     let markdown = task_markdown(&entry, space_files)?;
     let ExportTask {
@@ -1736,6 +1811,9 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         link_token,
         result_ids,
         task,
+        planner_person,
+        state_changed_person,
+        people,
         checkpoints,
         results,
         ..
@@ -1744,9 +1822,15 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         "task": task,
         "checkpoints": checkpoints,
         "results": results,
+        "people": people,
     });
     strip_short_links(&mut exported);
     strip_task_reason_codes(&mut exported["task"]);
+    attach_task_person_refs(
+        &mut exported["task"],
+        planner_person.as_ref(),
+        state_changed_person.as_ref(),
+    );
     let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let mut item = manifest_item(id, task.key, task.title);
@@ -1775,6 +1859,7 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         data,
         markdown: Some(markdown),
         comment_target,
+        people,
     })))
 }
 
@@ -1867,8 +1952,19 @@ fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String>
     Ok(md)
 }
 
+fn shown_export_person(person: &ExportPerson) -> String {
+    former_person_name(&person.name, person.former)
+}
+
 fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
     let task = &entry.task;
+    let owner = former_person_name(&task.person, task.person_former);
+    let planner_name = entry
+        .planner_person
+        .as_ref()
+        .map(shown_export_person)
+        .or_else(|| task.planner.clone())
+        .unwrap_or_else(|| owner.clone());
     if task.state == TaskState::Planned {
         let line = match &task.planner_agent_name {
             Some(agent) => msg!(
@@ -1876,14 +1972,11 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
                 agent = agent,
                 person = entry
                     .planner_agent_sponsor
-                    .as_deref()
-                    .or(task.planner.as_deref())
-                    .unwrap_or(&task.person)
+                    .as_ref()
+                    .map(shown_export_person)
+                    .unwrap_or(planner_name)
             ),
-            None => msg!(
-                "export-task-person",
-                person = task.planner.as_deref().unwrap_or(&task.person)
-            ),
+            None => msg!("export-task-person", person = planner_name),
         };
         writeln!(md, "{line}")?;
         if task.holder.is_none()
@@ -1893,7 +1986,7 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
                 Some(person) => msg!(
                     "export-task-previous-agent-for",
                     agent = agent,
-                    person = person
+                    person = shown_export_person(person)
                 ),
                 None => msg!("export-task-previous-agent", agent = agent),
             };
@@ -1905,9 +1998,13 @@ fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
         Some(agent) => msg!(
             "export-task-agent",
             agent = agent,
-            person = entry.agent_sponsor.as_deref().unwrap_or(&task.person)
+            person = entry
+                .agent_sponsor
+                .as_ref()
+                .map(shown_export_person)
+                .unwrap_or(owner)
         ),
-        None => msg!("export-task-person", person = &task.person),
+        None => msg!("export-task-person", person = owner),
     };
     writeln!(md, "{line}")?;
     Ok(())
@@ -1929,11 +2026,14 @@ fn write_task_header(md: &mut String, entry: &ExportTask) -> Result<()> {
         )?;
     }
     if let Some(ended) = task.ended_at {
-        let line = match task
-            .state_changed_agent_name
-            .as_deref()
-            .or(task.state_changed_by.as_deref())
-        {
+        let by = task.state_changed_agent_name.clone().or_else(|| {
+            entry
+                .state_changed_person
+                .as_ref()
+                .map(shown_export_person)
+                .or_else(|| task.state_changed_by.clone())
+        });
+        let line = match by {
             Some(by) => msg!("export-task-ended-by", at = format_ms(ended), by = by),
             None => msg!("export-task-ended", at = format_ms(ended)),
         };
@@ -2036,7 +2136,7 @@ fn write_task_result(
         "export-task-result-heading",
         version = result.version.to_string(),
         agent = &result.agent_name,
-        person = &result.person,
+        person = former_person_name(&result.person, result.person_former),
         at = format_ms(result.created_at)
     );
     writeln!(
@@ -2064,7 +2164,8 @@ fn write_task_result(
         writeln!(md, "- Next: {next}")?;
     }
     for verdict in &result.verdicts {
-        writeln!(md, "- {}: {}", verdict.by.name, verdict.words)?;
+        let by = former_person_name(&verdict.by.name, verdict.by.former);
+        writeln!(md, "- {by}: {}", verdict.words)?;
         writeln!(
             md,
             "  {}",
@@ -2082,7 +2183,7 @@ fn write_task_result(
 }
 
 struct RequestNames {
-    people: HashMap<String, String>,
+    people: HashMap<String, (String, bool)>,
     agents: RequestAgentNames,
 }
 
@@ -2100,20 +2201,29 @@ impl RequestNames {
             .chain(proposals.values().flatten().filter_map(|p| p.decided_by))
             .map(|id| id.to_string())
             .collect::<Vec<_>>();
-        let people = people_names(handle.transaction(), &tenant, &ids).await?;
+        let people = people_with_former(handle.transaction(), &tenant, &ids).await?;
         let agents = request_agents(handle, &tenant, None, (rows, &HashMap::new())).await?;
         Ok(Self { people, agents })
     }
 
-    fn person(&self, id: Uuid) -> Option<&str> {
-        self.people.get(&id.to_string()).map(String::as_str)
+    fn person(&self, id: Uuid) -> Option<String> {
+        self.people
+            .get(&id.to_string())
+            .map(|(name, former)| former_person_name(name, *former))
     }
 
-    fn requester(&self, row: &request::Model) -> Option<&str> {
+    fn requester(&self, row: &request::Model) -> Option<String> {
         match row.requester_agent_id {
-            Some(id) => self.agents.get(row.space_id, id).map(String::as_str),
+            Some(id) => self.agents.get(row.space_id, id).map(String::from),
             None => self.person(row.requested_by),
         }
+    }
+
+    fn former_sponsor(&self, id: Uuid) -> Option<String> {
+        self.people
+            .get(&id.to_string())
+            .filter(|(_, former)| *former)
+            .map(|(name, _)| former_person_name(name, true))
     }
 }
 
@@ -2149,7 +2259,12 @@ fn request_entry(
         .map(String::as_str);
     let values = values.as_deref();
     let markdown = request_markdown(&row, (&title, task_key), values, (proposals, names))?;
+    let person_ids = once(row.requested_by)
+        .chain(row.decided_by)
+        .chain(proposals.iter().filter_map(|p| p.decided_by));
+    let people = build_export_people(person_ids, &names.people);
     let mut data = request_data(&row, (&key, &title), values, task_key, catalogs);
+    data["people"] = json!(people);
     let decisions: Vec<_> = proposals
         .iter()
         .filter(|p| p.decision_id.is_some())
@@ -2187,6 +2302,7 @@ fn request_entry(
         data: serde_json::to_vec_pretty(&data)?,
         markdown: Some(markdown),
         comment_target: None,
+        people,
     })))
 }
 
@@ -2198,7 +2314,17 @@ fn request_markdown(
 ) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(name) = names.requester(row) {
-        writeln!(markdown, "Requested by {name} at {}.\n", row.created_at)?;
+        if row.requester_agent_id.is_some()
+            && let Some(sponsor) = names.former_sponsor(row.requested_by)
+        {
+            writeln!(
+                markdown,
+                "Requested by {name} (for {sponsor}) at {}.\n",
+                row.created_at
+            )?;
+        } else {
+            writeln!(markdown, "Requested by {name} at {}.\n", row.created_at)?;
+        }
     }
     if let Some(task_key) = task_key {
         if row.kind == "result" {
@@ -2233,7 +2359,7 @@ fn request_markdown(
     if let Some(at) = row.decided_at {
         let decider = row
             .decided_by
-            .map_or(Some("the server"), |id| names.person(id));
+            .map_or_else(|| Some("the server".to_owned()), |id| names.person(id));
         match decider {
             Some(name) => writeln!(markdown, "Decided by {name} at {at}.")?,
             None => writeln!(markdown, "Decided at {at}.")?,

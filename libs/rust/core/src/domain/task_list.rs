@@ -369,8 +369,11 @@ pub(super) async fn summaries(
             )?;
             task.person_former = former.contains(&task.person_id);
             if let Some(request) = waiting_holding.remove(&id) {
-                task.waiting_request =
-                    Some(waiting_request_record(request, &names, state.settings())?);
+                task.waiting_request = Some(waiting_request_record(
+                    request,
+                    (&names, &former),
+                    state.settings(),
+                )?);
             }
             let result_row = latest_results.get(&id);
             let latest_verdict = result_row.and_then(|row| latest_verdicts.get(&row.id));
@@ -382,7 +385,7 @@ pub(super) async fn summaries(
                 used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &names)?,
                 settings: state.settings(),
             };
-            apply_task_review(&mut task, context, &names, true)?;
+            apply_task_review(&mut task, context, (&names, &former), true)?;
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })

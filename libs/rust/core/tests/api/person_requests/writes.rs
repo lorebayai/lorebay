@@ -1317,6 +1317,17 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
     assert_eq!(handed.details.assignments.len(), 3);
+    assert_eq!(handed.details.hand_offs.len(), 3);
+    let last_move = handed.details.hand_offs.last().unwrap();
+    assert_eq!(last_move.from.as_ref().unwrap().id, carol.person_id);
+    assert!(last_move.from.as_ref().unwrap().former);
+    assert_eq!(last_move.to.as_ref().unwrap().id, dave.person_id);
+    assert_eq!(last_move.reason, "they were removed from the org");
+    assert_eq!(
+        last_move.reason_code.as_deref(),
+        Some("request_passed.person_removed")
+    );
+    assert_eq!(last_move.reason_values, Some(serde_json::json!({})));
     let events = committed_request_events(fixture, "member.added", 4).await?;
     let added: Vec<_> = events
         .iter()

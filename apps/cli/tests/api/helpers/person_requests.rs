@@ -162,8 +162,13 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
         })
         .map(|(label, field)| (label, field, request))
         .collect::<Vec<_>>();
-    for assignment in request["assignments"].as_array().unwrap() {
-        fields.push(("Assignment", "assignment", assignment));
+    let history = request["hand_offs"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .or_else(|| request["assignments"].as_array())
+        .unwrap();
+    for entry in history {
+        fields.push(("Assignment", "assignment", entry));
     }
     for child in request["proposals"].as_array().unwrap() {
         assert!(
@@ -427,13 +432,30 @@ fn expected_field(record: &Value, field: &str) -> String {
         ("revised_by", _) if record["reviser_agent_name"].is_string() => {
             record["reviser_agent_name"].as_str().unwrap().to_owned()
         }
-        ("assignment", _) => format!(
-            "{} -> {}: {} at {}",
-            record["from"]["name"].as_str().unwrap_or("Unassigned"),
-            record["to"]["name"].as_str().unwrap_or("Unassigned"),
-            record["cause"].as_str().unwrap(),
-            human_time(&record["at"])
-        ),
+        ("assignment", _) => {
+            let format_person = |person: &Value| {
+                if person.is_null() {
+                    "Unassigned".to_owned()
+                } else {
+                    let name = person["name"].as_str().unwrap();
+                    if person["former"] == true {
+                        format!("{name} · former member")
+                    } else {
+                        name.to_owned()
+                    }
+                }
+            };
+            let reason = record["reason"]
+                .as_str()
+                .or_else(|| record["cause"].as_str())
+                .unwrap();
+            format!(
+                "{} -> {}: {reason} at {}",
+                format_person(&record["from"]),
+                format_person(&record["to"]),
+                human_time(&record["at"])
+            )
+        }
         ("rationale", Value::String(value)) => format!(
             "\"{value}\" — {}",
             record["requester_agent_name"].as_str().unwrap()

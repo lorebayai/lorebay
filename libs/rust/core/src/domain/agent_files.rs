@@ -18,7 +18,7 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
-use super::people::people_names;
+use super::people::people_with_former;
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::require_stored_id;
@@ -235,7 +235,7 @@ impl AgentFile {
         model: agent_file::Model,
         stored: Option<&version::Model>,
         agents: &HashMap<Uuid, String>,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
@@ -254,7 +254,7 @@ impl AgentFile {
     fn link_from_row(
         model: agent_file::Model,
         agent_name: String,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let address = model
@@ -264,7 +264,7 @@ impl AgentFile {
             .recorded_for_person_id
             .ok_or_else(|| DbErr::Type("Missing link sponsor".into()))?
             .to_string();
-        let sponsor_name = people
+        let (sponsor_name, sponsor_former) = people
             .get(&sponsor_id)
             .cloned()
             .ok_or_else(|| DbErr::Type("Missing link sponsor name".into()))?;
@@ -283,6 +283,7 @@ impl AgentFile {
             .audience(audience)
             .recorded_for_person_id(sponsor_id)
             .recorded_for_name(sponsor_name)
+            .recorded_for_former(sponsor_former)
             .build();
         Ok(Self::builder()
             .id(model.id.to_string())
@@ -313,7 +314,7 @@ impl AgentFile {
     fn stored_from_row(
         model: agent_file::Model,
         stored: &version::Model,
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, (String, bool)>),
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
@@ -794,7 +795,7 @@ pub(super) async fn file_person_names<'a>(
     tenant: &str,
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
     let ids: Vec<String> = rows
         .iter()
         .filter_map(|row| row.recorded_for_person_id)
@@ -816,21 +817,25 @@ pub(super) async fn file_person_names<'a>(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    people_names(connection, tenant, &ids).await
+    people_with_former(connection, tenant, &ids).await
 }
 
 pub(super) fn file_adder(
     person: Option<Uuid>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<FileAdder, DbErr> {
     let id = person
         .ok_or_else(|| DbErr::Type("Missing file author".into()))?
         .to_string();
-    let name = people
+    let (name, former) = people
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing file author name".into()))?;
-    Ok(FileAdder::builder().id(id).name(name).build())
+    Ok(FileAdder::builder()
+        .id(id)
+        .name(name)
+        .former(former)
+        .build())
 }
 
 pub(crate) fn file_display_name(model: &agent_file::Model) -> String {

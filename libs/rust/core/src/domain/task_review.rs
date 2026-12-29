@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_messages::{Value, message};
@@ -431,7 +431,7 @@ pub(super) fn used_by_name(
 pub(super) fn apply_task_review(
     task: &mut Task,
     context: TaskReviewContext<'_>,
-    names: &HashMap<String, String>,
+    people: (&HashMap<String, String>, &HashSet<String>),
     grouped: bool,
 ) -> Result<(), DbErr> {
     if task.state != super::TaskState::Done {
@@ -479,7 +479,7 @@ pub(super) fn apply_task_review(
         }
         TaskReviewState::Unreviewed => {
             let open_result = context.open_result.clone();
-            apply_unreviewed_review(task, open_result, &context, names, grouped)?;
+            apply_unreviewed_review(task, open_result, &context, people, grouped)?;
         }
     }
     Ok(())
@@ -489,7 +489,7 @@ fn apply_unreviewed_review(
     task: &mut Task,
     open_result: Option<space_person_request::Model>,
     context: &TaskReviewContext<'_>,
-    names: &HashMap<String, String>,
+    people: (&HashMap<String, String>, &HashSet<String>),
     grouped: bool,
 ) -> Result<(), DbErr> {
     let no_reviewer_yet = context.result_row.is_some_and(|row| row.no_reviewer_yet);
@@ -508,7 +508,7 @@ fn apply_unreviewed_review(
         ));
         task.review_reason = None;
         task.review_request = Some(super::tasks::waiting_request_record(
-            request, names, settings,
+            request, people, settings,
         )?);
     } else if no_reviewer_yet {
         task.review_words = Some(delivered_review_words(&task.person, used_by));

@@ -10,11 +10,13 @@ use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
+use super::agent_names::{
+    agent_name, agent_names, agent_names_for_reader, former_person_name, qualifies_for_caller,
+};
 use super::decision_channel::DecisionChannel;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
-use super::people::people_names;
+use super::people::{names_and_former, people_names};
 use super::person_request_list::build_request_relay;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts};
@@ -172,6 +174,9 @@ pub struct DeclineTaskInput {
 pub struct TaskVerdictPerson {
     pub id: String,
     pub name: String,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -1455,7 +1460,7 @@ pub(super) async fn build_verdicts_by_result(
         &relays,
     )
     .await?;
-    let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
+    let people = verdict_people_names(transaction, tenant, rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;
     let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
     for row in rows {
@@ -1464,10 +1469,12 @@ pub(super) async fn build_verdicts_by_result(
             .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
         let relay = relays
             .get(&row.id)
-            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
+            .map(|relay| {
+                build_verdict_relay(relay, meta, (&people.0, &people.1), (&agents, &bare_agents))
+            })
             .transpose()?;
         let result_id = row.task_result_id;
-        let mut built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
+        let mut built = verdict_from_row(row, meta.version, (&people.0, &people.1), &tasks, relay)?;
         built.not_me = not_me.remove(&row.id);
         by_result.entry(result_id).or_default().push(built);
     }
@@ -1557,7 +1564,7 @@ async fn verdict_people_names(
     tenant: &str,
     rows: &[space_task_verdict::Model],
     relays: &HashMap<Uuid, space_request_relay::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
+) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
     let mut person_ids: Vec<_> = rows
         .iter()
         .map(|row| row.decided_by)
@@ -1571,13 +1578,13 @@ async fn verdict_people_names(
         .collect();
     person_ids.sort_unstable();
     person_ids.dedup();
-    people_names(transaction, tenant, &person_ids).await
+    names_and_former(transaction, tenant, &person_ids).await
 }
 
 fn build_verdict_relay<'a>(
     relay: &'a space_request_relay::Model,
     meta: &VerdictResultMeta,
-    names: &HashMap<String, String>,
+    (names, former): (&HashMap<String, String>, &HashSet<String>),
     (agents, bare_agents): (&HashMap<Uuid, String>, &HashMap<Uuid, String>),
 ) -> Result<VerdictRelayContext<'a>, DbErr> {
     let name = agent_name(agents, relay.agent_id)?;
@@ -1593,9 +1600,9 @@ fn build_verdict_relay<'a>(
         relay,
         name,
         PersonRequestPerson {
+            former: former.contains(&sponsor_id),
             id: sponsor_id,
             name: sponsor_name,
-            former: false,
         },
         None,
         attribution,
@@ -1608,7 +1615,7 @@ fn build_verdict_relay<'a>(
 }
 
 fn verdict_person(
-    names: &HashMap<String, String>,
+    (names, former): (&HashMap<String, String>, &HashSet<String>),
     id: Uuid,
     label: &str,
 ) -> Result<TaskVerdictPerson, DbErr> {
@@ -1617,18 +1624,23 @@ fn verdict_person(
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type(format!("Missing {label} person name")))?;
-    Ok(TaskVerdictPerson { id, name })
+    let is_former = former.contains(&id);
+    Ok(TaskVerdictPerson {
+        id,
+        name,
+        former: is_former,
+    })
 }
 
 pub(super) fn verdict_from_row(
     row: &space_task_verdict::Model,
     version: i64,
-    names: &HashMap<String, String>,
+    people: (&HashMap<String, String>, &HashSet<String>),
     tasks: &HashMap<Uuid, ParentTask>,
     relay: Option<VerdictRelayContext<'_>>,
 ) -> Result<TaskVerdict, DbErr> {
     let verdict = TaskReviewState::try_from(row.verdict.as_str())?;
-    let by = verdict_person(names, row.decided_by, "verdict decider")?;
+    let by = verdict_person(people, row.decided_by, "verdict decider")?;
     let tag = row
         .return_tag
         .as_deref()
@@ -1648,12 +1660,13 @@ pub(super) fn verdict_from_row(
     let voided_by = relay
         .as_ref()
         .and_then(|relay| relay.row.voided_by)
-        .map(|id| verdict_person(names, id, "voided_by"))
+        .map(|id| verdict_person(people, id, "voided_by"))
         .transpose()?;
+    let shown_by = former_person_name(&by.name, by.former);
     let mut words = format_verdict_words(
         verdict,
         version,
-        &by.name,
+        &shown_by,
         row.own_party,
         (decline_reason, decline_of.as_ref()),
     );
@@ -1733,6 +1746,7 @@ fn append_take_back(words: &mut String, voided_by: Option<&TaskVerdictPerson>) {
         if !words.is_empty() {
             words.push_str(" · ");
         }
-        words.push_str(&format!("taken back by {} (Not me)", voided.name));
+        let name = former_person_name(&voided.name, voided.former);
+        words.push_str(&format!("taken back by {name} (Not me)"));
     }
 }

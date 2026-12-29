@@ -36,6 +36,7 @@ use super::people::names_and_former;
 use super::person_requests::{
     is_approved_archive, is_asking_agent, is_party, withhold_change_words,
 };
+use super::request_arrivals_format::passed_reason_message;
 use super::request_decide::{
     decision_outcome, live_database_now, option_label, own_words, relay_outcome,
 };
@@ -417,6 +418,10 @@ pub struct RequestHandOff {
     pub to: Option<PersonRequestPerson>,
     pub by: Option<PersonRequestPerson>,
     pub reason: String,
+    #[builder(default = None)]
+    pub reason_code: Option<String>,
+    #[builder(default = None)]
+    pub reason_values: Option<Value>,
     pub at: i64,
     pub not_me: Option<Value>,
 }
@@ -1745,7 +1750,7 @@ impl RequestProjection<'_> {
             requester_agent_name: row
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
-            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
+            waits_on: row.waits_on.map(|id| self.marked_person(id)).transpose()?,
             target: self.target(row, &proposals),
             proposals,
             assignments: history,
@@ -2370,7 +2375,7 @@ impl RequestProjection<'_> {
             return Ok(Some(verdict_from_row(
                 verdict,
                 row.target_version,
-                self.names,
+                (self.names, self.former),
                 self.decline_tasks,
                 relay,
             )?));
@@ -2725,11 +2730,11 @@ impl RequestProjection<'_> {
                 Ok(RequestAssignment {
                     from: assignment
                         .from_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     to: assignment
                         .to_person_id
-                        .map(|id| person(self.names, id))
+                        .map(|id| self.marked_person(id))
                         .transpose()?,
                     cause: assignment.cause.clone(),
                     at: wire_time(assignment.created_at),
@@ -3252,14 +3257,27 @@ fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
 fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
     history
         .iter()
-        .map(|assignment| RequestHandOff {
-            kind: RequestHandOffKind::PassedOn,
-            from: assignment.from.clone(),
-            to: assignment.to.clone(),
-            by: None,
-            reason: assignment.cause.clone(),
-            at: assignment.at,
-            not_me: None,
+        .map(|assignment| {
+            let (reason, reason_code, reason_values) =
+                match passed_reason_message(&assignment.cause) {
+                    Some((code, msg)) => (
+                        msg.english(),
+                        Some(code.to_owned()),
+                        Some(Value::Object(msg.values().unwrap_or_default())),
+                    ),
+                    None => (assignment.cause.clone(), None, None),
+                };
+            RequestHandOff {
+                kind: RequestHandOffKind::PassedOn,
+                from: assignment.from.clone(),
+                to: assignment.to.clone(),
+                by: None,
+                reason,
+                reason_code,
+                reason_values,
+                at: assignment.at,
+                not_me: None,
+            }
         })
         .collect()
 }
