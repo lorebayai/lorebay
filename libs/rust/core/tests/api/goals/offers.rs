@@ -118,16 +118,8 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             (&f.person, &viewer, "goal.offer_not_allowed"),
             (&f.person, &f.person, "goal.offer_not_allowed"),
         ] {
-            assert_eq!(
-                offer(&f.state, caller, to, None)
-                    .await
-                    .unwrap_err()
-                    .problem()
-                    .unwrap()
-                    .code
-                    .code,
-                code
-            );
+            let refusal = offer(&f.state, caller, to, None).await.unwrap_err();
+            assert_eq!(refusal.problem().unwrap().code.code, code);
         }
         offer(&f.state, &lead, &sam, None).await.unwrap();
         let read = read_person_request(&f.state, &sam, SPACE, "R-1")
@@ -140,14 +132,9 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
                 .unwrap()
                 .contains("stays the owner")
         );
+        let refusal = offer(&f.state, &f.person, &sam, None).await.unwrap_err();
         assert_eq!(
-            offer(&f.state, &f.person, &sam, None)
-                .await
-                .unwrap_err()
-                .problem()
-                .unwrap()
-                .code
-                .code,
+            refusal.problem().unwrap().code.code,
             "goal.offer_not_allowed"
         );
         let decline = GoalDecline {
