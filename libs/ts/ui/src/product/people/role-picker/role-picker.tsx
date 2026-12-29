@@ -562,7 +562,7 @@ export function RoleImpactDialog({
   }
   if (showPasses) {
     const passBody = passesContent ?? impact.passes;
-    if (passBody !== undefined && passBody !== null && passBody !== "") {
+    if (passBody !== "") {
       details.push({
         id: "passes",
         heading: t("ui.people.rolePicker.passes"),
