@@ -227,16 +227,15 @@ pub async fn ask_request(
     write.begin_operation(caller, operation, target).await??;
     carry_kind(write, caller, &input).await?;
     let (mut row, task) = match input.space.as_deref() {
-        Some(space) => {
-            opening(
-                write,
-                caller,
-                space,
-                (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
-                kind.form().as_str(),
-            )
-            .await?
-        }
+        Some(space) => opening(
+            write,
+            caller,
+            space,
+            (AskRecipient::Named(Some(&input.to)), input.task_id.as_ref()),
+            kind.form().as_str(),
+        )
+        .await
+        .map(|(row, task, _)| (row, task))?,
         None => {
             opening_in_tenant(
                 write,
@@ -315,7 +314,7 @@ pub async fn ask_goal_sponsor(
     (agent, words): (&str, String),
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.person()?;
-    let mut asked = write_question(
+    write_question(
         write,
         caller,
         space,
@@ -325,30 +324,7 @@ pub async fn ask_goal_sponsor(
             Some(AskRecipient::GoalSponsor { goal, agent }),
         ),
     )
-    .await?;
-    let target = asked
-        .request
-        .details
-        .target
-        .as_ref()
-        .ok_or(PersonRequestError::NotFound)?;
-    let goal = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(&target.id)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    asked.address = Some(
-        space_goal_destination(
-            write.transaction(),
-            &write.state().settings().web_base,
-            &caller.tenant_id,
-            goal.space_id,
-            goal.number,
-        )
-        .await?,
-    );
-    Ok(asked)
+    .await
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -500,7 +476,7 @@ pub async fn ask_approval(
             CallTarget::Space(space),
         )
         .await??;
-    let (mut row, task) = opening(
+    let (mut row, task, _) = opening(
         write,
         caller,
         space,
@@ -1634,7 +1610,14 @@ async fn opening(
     space: &str,
     (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
     kind: &str,
-) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
+) -> Result<
+    (
+        space_person_request::Model,
+        Option<space_task::Model>,
+        Option<space_goal::Model>,
+    ),
+    PersonRequestError,
+> {
     let (authorized, recipient, goal, mut task) =
         open_ask(write, caller, space, (to, task)).await?;
     let space_id = authorized.space.id.to_string();
@@ -1650,12 +1633,12 @@ async fn opening(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     if task.is_none()
-        && let Some(goal) = goal
+        && let Some(goal) = goal.as_ref()
     {
         row.goal_id = Some(goal.id);
         row.target_version = goal.terms_version;
     }
-    Ok((row, task))
+    Ok((row, task, goal))
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;
@@ -1983,7 +1966,7 @@ async fn write_question(
     } else {
         (AskRecipient::Named(input.to.as_deref()), "question")
     };
-    let (mut row, task) = opening(
+    let (mut row, task, goal) = opening(
         write,
         caller,
         space,
@@ -1995,7 +1978,20 @@ async fn write_question(
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(write, caller, row, operation, cleaner).await
+    let mut asked = persist_ask(write, caller, row, operation, cleaner).await?;
+    if let Some(goal) = goal.filter(|_| task.is_none()) {
+        asked.address = Some(
+            space_goal_destination(
+                write.transaction(),
+                &write.state().settings().web_base,
+                &caller.tenant_id,
+                goal.space_id,
+                goal.number,
+            )
+            .await?,
+        );
+    }
+    Ok(asked)
 }
 
 fn prepare_question(
