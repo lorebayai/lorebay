@@ -3656,10 +3656,16 @@ async fn finish_departure(
         }
         withdraw_departing_host_joins(write, tenant, rows, input, actor).await?;
     }
-    if input.cause != "space_archived" {
-        let goals = rows.goal_ids(write.transaction()).await?;
-        super::goals::refresh_goals(write, &goals).await?;
-    }
+    let goals = if input.cause == "space_archived" {
+        rows.requests
+            .iter()
+            .filter(|row| row.kind == "blocked_goal")
+            .filter_map(|row| row.goal_id)
+            .collect()
+    } else {
+        rows.goal_ids(write.transaction()).await?
+    };
+    super::goals::refresh_goals(write, &goals).await?;
     Ok(())
 }
 
