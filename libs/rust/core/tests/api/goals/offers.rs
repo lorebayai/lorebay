@@ -72,7 +72,9 @@ async fn accepting_offer_moves_owner_and_open_achievement() {
         assert_eq!(accepted.owner.id.to_string(), t.ana.person_id());
         assert_eq!(accepted.next_update_due, offered.next_update_due);
         let resolved = read_person_request(&t.state, &t.ana, SPACE, &ownership.request.key).await.unwrap();
-        assert_eq!(serde_json::to_value(resolved).unwrap()["resolution"]["outcome"], "Accepted");
+        let resolved = serde_json::to_value(resolved).unwrap();
+        assert_eq!(resolved["resolution"]["outcome"], "Accepted");
+        assert!(resolved["words"]["ask"].as_str().unwrap().contains(&format!("{} stays the owner", offered.owner.name)));
         assert!(
             accepted
                 .waiting
