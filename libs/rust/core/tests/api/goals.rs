@@ -8,6 +8,7 @@ mod departure;
 mod digest;
 mod findings;
 mod health;
+mod history;
 mod plans;
 mod proposed_changes;
 mod proposing;
