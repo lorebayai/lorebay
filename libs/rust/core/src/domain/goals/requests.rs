@@ -240,17 +240,18 @@ pub(super) async fn waiting(
 pub(super) async fn add_blocks(
     (tx, state, caller): (&DatabaseTransaction, &crate::LibraryState, &Caller),
     row: &space_goal::Model,
-    (waits, health): (&mut Vec<GoalWaiting>, &mut GoalHealth),
+    (waits, health): (&mut Vec<crate::RequestRead<GoalWaiting>>, &mut GoalHealth),
 ) -> Result<(), GoalError> {
     let open = waiting(tx, &caller.tenant_id, from_ref(row), state.read_time())
         .await?
         .remove(&row.id)
         .unwrap_or_default();
+    *health = word_blocks(health.clone(), &open, state.read_time());
     waits.extend(
         open.into_iter()
-            .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership")),
+            .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership"))
+            .map(crate::RequestRead::Full),
     );
-    *health = word_blocks(health.clone(), waits, state.read_time());
     Ok(())
 }
 

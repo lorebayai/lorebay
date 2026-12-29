@@ -352,21 +352,21 @@ fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
 }
 
 fn offer_goal(texts: &TextSettings) -> (ToolName, Tool) {
-tool(
-            ToolName::OfferGoal,
-            "Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. Only its owner or a space Owner or Admin may offer it. Ownership stays until accepted.",
-            json!({"goal_id":{"type":"string"},"to":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
-            &["goal_id", "to"],
-            false,
-        )
+    tool(
+        ToolName::OfferGoal,
+        "Offer a goal to a non-Viewer person by to, relaying your person's own words in quote. Only its owner or a space Owner or Admin may offer it. Ownership stays until accepted.",
+        json!({"goal_id":{"type":"string"},"to":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id", "to"],
+        false,
+    )
 }
 
 fn accept_goal(texts: &TextSettings) -> (ToolName, Tool) {
-tool(
-            ToolName::AcceptGoal,
-            "Relay your person's acceptance of an ownership offer with quote. Only the person the offer waits on may accept. Returns the goal with its new owner.",
-            json!({"goal_id":{"type":"string"},"request":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
-            &["goal_id"],
-            false,
-        )
+    tool(
+        ToolName::AcceptGoal,
+        "Relay your person's acceptance of an ownership offer with quote. Only the person the offer waits on may accept. Returns the goal with its new owner.",
+        json!({"goal_id":{"type":"string"},"request":{"type":"string"},"quote":{"type":"string","maxLength":texts.note}}),
+        &["goal_id"],
+        false,
+    )
 }

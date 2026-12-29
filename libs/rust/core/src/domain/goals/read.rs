@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::slice::from_ref;
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
@@ -860,9 +861,7 @@ pub(in crate::domain) async fn summaries_with_updates(
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
     rows.into_iter()
         .map(|row| {
-            let terms = terms
-                .get(&row.id)
-                .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
+            let terms = terms.get(&row.id).context("Missing current goal terms")?;
             let pursuer = pursuers.remove(&row.id);
             let spend = spends
                 .remove(&row.id)
@@ -888,15 +887,12 @@ pub(in crate::domain) async fn summaries_with_updates(
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: super::requests::word_blocks(
-                    summary_health(
-                        updates,
-                        (&row, terms, pursuer.as_ref()),
-                        (instead, &spend.figures, state.read_time()),
-                    )?,
+                health: summary_health(
+                    updates,
+                    (&row, terms, pursuer.as_ref()),
+                    (instead, &spend.figures, state.read_time()),
                     &waits.remove(&row.id).unwrap_or_default(),
-                    state.read_time(),
-                ),
+                )?,
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
                 pursuer,
@@ -1101,6 +1097,7 @@ fn summary_health(
         &[GoalSpendFigure],
         chrono::DateTime<chrono::Utc>,
     ),
+    waiting: &[GoalWaiting],
 ) -> Result<GoalHealth, GoalError> {
     let base = words::health(
         row,
@@ -1109,7 +1106,8 @@ fn summary_health(
         instead.clone(),
         figures,
     )?;
-    updates.health(row, pursuer, (base, instead), now)
+    let health = updates.health(row, pursuer, (base, instead), now)?;
+    Ok(super::requests::word_blocks(health, waiting, now))
 }
 
 fn summary_checks_passed(

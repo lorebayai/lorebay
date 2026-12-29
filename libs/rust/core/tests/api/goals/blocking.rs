@@ -3,6 +3,8 @@ use lorebay_core::{
     not_me_request, read_person_request,
 };
 
+use crate::request_reads::RequestReadExt;
+
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, pursue, read};
 use super::*;
@@ -31,7 +33,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
             .await
             .unwrap();
         assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
-        let request = &blocked.waiting[0];
+        let request = &blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
         let answer = GoalAnswer {
@@ -128,7 +130,7 @@ async fn not_me_reopens_block_and_refreshes_goal_health() {
             })
             .await
             .unwrap();
-        let key = &blocked.waiting[0].request.key;
+        let key = &blocked.waiting[0].expect_full().request.key;
         let answered = r
             .state
             .run_write(async |w| {
@@ -164,7 +166,7 @@ async fn not_me_reopens_block_and_refreshes_goal_health() {
             .unwrap();
         let reopened = read(&r.state, &r.sam, "G-1").await;
         assert_eq!(reopened.health.health, Some(GoalHealthValue::BlockedGoal));
-        assert_eq!(reopened.waiting[0].request.key, *key);
+        assert_eq!(reopened.waiting[0].expect_full().request.key, *key);
     })
     .await;
 }

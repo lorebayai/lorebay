@@ -10,6 +10,7 @@ use super::findings::{pass, pass_fail, record, start, team};
 use super::pursuit::at;
 use super::*;
 use crate::helpers::{Gates, Pause, Records, change_space_member_role, next_pid};
+use crate::request_reads::RequestReadExt;
 
 async fn offer(
     state: &LibraryState,
@@ -51,6 +52,7 @@ async fn accepting_offer_moves_owner_and_open_achievement() {
         let ownership = offered
             .waiting
             .iter()
+            .map(RequestReadExt::expect_full)
             .find(|r| r.kind == "ownership")
             .unwrap();
         let view = read_person_request(&t.state, &t.ana, SPACE, &ownership.request.key)
@@ -69,11 +71,17 @@ async fn accepting_offer_moves_owner_and_open_achievement() {
         let accepted = accept(&t.state, &t.ana, None).await.unwrap();
         assert_eq!(accepted.owner.id.to_string(), t.ana.person_id());
         assert_eq!(accepted.next_update_due, offered.next_update_due);
-        assert!(accepted.waiting.iter().all(|r| r.kind != "ownership"));
         assert!(
             accepted
                 .waiting
                 .iter()
+                .all(|r| r.expect_full().kind != "ownership")
+        );
+        assert!(
+            accepted
+                .waiting
+                .iter()
+                .map(RequestReadExt::expect_full)
                 .any(|r| r.kind == "achievement" && r.waits_on.id.to_string() == t.ana.person_id())
         );
         let history = super::history::history(&t.state, &f.person, Some(1)).await;
@@ -168,6 +176,7 @@ async fn not_me_acceptance_returns_to_longest_owner_when_previous_owner_left() {
         assert!(
             goal.waiting
                 .iter()
+                .map(RequestReadExt::expect_full)
                 .any(|row| row.kind == "ownership"
                     && row.waits_on.id.to_string() == r.sam.person_id())
         );
@@ -212,7 +221,7 @@ async fn not_me_offer_withdraws_open_offer_and_keeps_accepted_offer() {
             if accepted {
                 accept(&r.state, &f.person, None).await.unwrap();
             }
-            confirm_not_me(&r, &offered.waiting[0].request.key, decision).await;
+            confirm_not_me(&r, &offered.waiting[0].expect_full().request.key, decision).await;
             let read = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
                 .await
                 .unwrap()

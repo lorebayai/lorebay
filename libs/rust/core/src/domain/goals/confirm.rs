@@ -339,7 +339,11 @@ pub(crate) async fn authorize_decision_repeat(
     Ok(())
 }
 
-fn require_achievement_surface(state: &LibraryState, caller: &Caller, operation: WriteOperation) -> Result<(), CallerError> {
+fn require_achievement_surface(
+    state: &LibraryState,
+    caller: &Caller,
+    operation: WriteOperation,
+) -> Result<(), CallerError> {
     if matches!(
         operation,
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal

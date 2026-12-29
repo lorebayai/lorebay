@@ -61,9 +61,7 @@ pub(super) async fn run(
             version,
             reason,
             quote,
-        } => {
-            decline_named(store, &target, (version, reason, quote)).await
-        }
+        } => decline_named(store, &target, (version, reason, quote)).await,
         GoalCommand::History {
             target,
             chapter,
@@ -82,32 +80,36 @@ pub(super) async fn run(
     }
 }
 
-async fn decline_named(store: &Store, target: &GoalReference, (version, reason, quote): (Option<i64>, String, Option<String>)) -> Result<Outcome> {
-            let (space, goal) = goal_named(store, target).await?;
-            let read = Http::new()?
-                .authorized(
-                    &space.session,
-                    Method::GET,
-                    &space.path(&[GOALS, &goal])?,
-                    None,
-                )
-                .await?;
-            if read["waiting"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership"))
-            {
-                let mut input = json!({"reason":reason,"quote":quote});
-                if let Some(version) = version {
-                    input["version"] = json!(version);
-                }
-                return block_action((&space, &goal), "decline", input).await;
-            }
-            decide_proposal(
-                (&space, &goal),
-                None,
-                ("decline", version, Some(reason.as_str()), quote.as_deref()),
-            )
-            .await
+async fn decline_named(
+    store: &Store,
+    target: &GoalReference,
+    (version, reason, quote): (Option<i64>, String, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let read = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, &goal])?,
+            None,
+        )
+        .await?;
+    if read["waiting"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership"))
+    {
+        let mut input = json!({"reason":reason,"quote":quote});
+        if let Some(version) = version {
+            input["version"] = json!(version);
+        }
+        return block_action((&space, &goal), "decline", input).await;
+    }
+    decide_proposal(
+        (&space, &goal),
+        None,
+        ("decline", version, Some(reason.as_str()), quote.as_deref()),
+    )
+    .await
 }
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {

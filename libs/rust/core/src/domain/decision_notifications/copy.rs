@@ -139,5 +139,4 @@ fn goal_decision_filter(operation: WriteOperation, id: Uuid) -> Expr {
             DeclineGoal => "decline_goal",
             _ => "answer_goal",
         }))
-
 }
