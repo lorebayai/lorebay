@@ -33,7 +33,6 @@ export interface MembersQuery {
   roles?: SpaceRole[];
   show?: "people" | "agents";
   former?: boolean;
-  work?: boolean;
   sort?: "name" | "role";
   page: number;
 }
@@ -102,12 +101,12 @@ function parseFlag(raw: Search[string]): boolean | undefined {
 }
 
 export function membersQuery(search: Search): MembersQuery {
+  const show = oneOf(search.show, ["people", "agents"]);
   return {
     q: words(search.q),
     roles: parseRoles(search.role),
-    show: oneOf(search.show, ["people", "agents"]),
+    show: show === "agents" ? "agents" : undefined,
     former: parseFlag(search.former),
-    work: parseFlag(search.work),
     sort: oneOf(search.sort, ["name", "role"]),
     page: pageNumber(search.page),
   };
@@ -118,7 +117,6 @@ export function membersSearch({
   roles: selectedRoles,
   show,
   former,
-  work,
   sort,
   page,
 }: MembersQuery): URLSearchParams {
@@ -129,7 +127,6 @@ export function membersSearch({
   }
   if (show === "agents") params.set("show", show);
   if (former !== undefined) params.set("former", former ? "1" : "0");
-  if (work !== undefined) params.set("work", work ? "1" : "0");
   if (sort !== undefined) params.set("sort", sort);
   if (page > 1) params.set("page", String(page));
   return params;
@@ -150,7 +147,6 @@ export function membersAddress(
     show: query.show ?? "people",
     sort: query.sort,
     former: query.former,
-    work: query.work,
     page: Math.max(0, query.page - 1),
     record: local.record,
   };
@@ -164,22 +160,21 @@ export function queryPatchFromAddress(
   const nextRoles = canonicalRoles(next.filters.role);
   const nextShow: MembersQuery["show"] =
     next.show === "agents" ? "agents" : undefined;
+  const currentShow: MembersQuery["show"] =
+    current.show === "agents" ? "agents" : undefined;
   const nextFormer = next.former;
-  const nextWork = next.work;
   const nextSort = next.sort;
   const filterChanged =
     nextQ !== current.q ||
     !sameRoles(nextRoles, current.roles) ||
-    nextShow !== current.show ||
+    nextShow !== currentShow ||
     nextFormer !== current.former ||
-    nextWork !== current.work ||
     nextSort !== current.sort;
   return {
     q: nextQ,
     roles: nextRoles,
     show: nextShow,
     former: nextFormer,
-    work: nextWork,
     sort: nextSort,
     page: filterChanged ? 1 : Math.max(1, next.page + 1),
   };
@@ -318,6 +313,7 @@ export function waitingItems(
   const { reader, inboxHref, clock, locale, timeZone, t } = options;
   if (!reader || !requests?.length) return [];
   const seen = new Set<string>();
+  const agentIndexByAsker = new Map<string, number>();
   const items: { askedMs: number; item: WaitingMemberItem }[] = [];
   for (const request of requests) {
     if (seen.has(request.id) || !waitsOnReader(request, reader)) continue;
@@ -329,12 +325,13 @@ export function waitingItems(
     const askerId = asker?.id ?? request.requester_agent_id ?? request.id;
     const name = asker?.name || request.id;
     const since = waitSince(request.asked_at, clock, locale, timeZone);
-    const askedMs = Date.parse(request.asked_at);
-    items.push({
-      askedMs: Number.isFinite(askedMs) ? askedMs : clock,
+    const parsedMs = Date.parse(request.asked_at);
+    const askedMs = Number.isFinite(parsedMs) ? parsedMs : clock;
+    const entry = {
+      askedMs,
       item: {
         id: request.id,
-        askerKind: isAgent ? "agent" : "person",
+        askerKind: isAgent ? ("agent" as const) : ("person" as const),
         askerId,
         name,
         harness:
@@ -345,7 +342,19 @@ export function waitingItems(
         word: spaceAgentStatusLabel(t, "waiting_on_you"),
         ...(since ? { since } : {}),
       },
-    });
+    };
+    if (isAgent) {
+      const existing = agentIndexByAsker.get(askerId);
+      if (existing !== undefined) {
+        const current = items[existing];
+        if (current && askedMs < current.askedMs) {
+          items[existing] = entry;
+        }
+        continue;
+      }
+      agentIndexByAsker.set(askerId, items.length);
+    }
+    items.push(entry);
   }
   items.sort((a, b) => a.askedMs - b.askedMs);
   return items.map(({ item }) => item);
@@ -408,8 +417,8 @@ function agentSpaceState(
   const pendingJoin = agentRequests.find(
     (request) => request.agent_join?.state === "pending",
   );
-  if (pendingJoin) {
-    const who = pendingJoin.waits_on?.name;
+  if (entry.state === "pending" || pendingJoin) {
+    const who = pendingJoin?.waits_on?.name;
     return {
       kind: "waiting_on_join",
       who,
@@ -419,23 +428,42 @@ function agentSpaceState(
       tone: "quiet",
     };
   }
-  const otherWait = agentRequests.find((request) => request.waits_on !== null);
-  if (otherWait) {
-    const who = otherWait.waits_on?.name;
-    return {
-      kind: "waiting_on_other",
-      who,
-      label: spaceAgentStatusLabel(t, "waiting_on", who),
-      tone: "quiet",
-    };
-  }
   if (!listed || !spaceId) return undefined;
   // Task-backed states must belong to this space; unscoped agent-wide claims are omitted.
+  if (
+    listed.status === "waiting_on_you" &&
+    listed.current_task?.space.id === spaceId
+  ) {
+    return {
+      kind: "waiting_on_you",
+      label: spaceAgentStatusLabel(t, "waiting_on_you"),
+      tone: "attention",
+    };
+  }
   if (listed.status === "failed" && listed.status_task?.space.id === spaceId) {
     return {
       kind: "failed",
       label: spaceAgentStatusLabel(t, "failed"),
       tone: "off",
+    };
+  }
+  if (listed.status === "quiet" && listed.current_task?.space.id === spaceId) {
+    return {
+      kind: "quiet",
+      label: spaceAgentStatusLabel(t, "quiet"),
+      tone: "risk",
+    };
+  }
+  if (
+    listed.status === "waiting_on" &&
+    listed.current_task?.space.id === spaceId
+  ) {
+    const who = listed.waiting_on_name;
+    return {
+      kind: "waiting_on_other",
+      who,
+      label: spaceAgentStatusLabel(t, "waiting_on", who),
+      tone: "quiet",
     };
   }
   if (listed.status === "blocked" && listed.status_task?.space.id === spaceId) {
@@ -494,6 +522,7 @@ function projectAgent(
   extras?: {
     spaceState?: SpaceAgentState;
     workTitle?: string;
+    task?: RosterAgent["task"];
     href?: string;
   },
 ): RosterAgent {
@@ -521,10 +550,12 @@ function projectAgent(
     name: entry.agent.name,
     harness: entry.agent.vendor?.name,
     role,
+    ...(entry.state === "pending" ? { pending: true } : {}),
     status,
     ...(tone ? { tone } : {}),
     ...(extras?.spaceState ? { spaceState: extras.spaceState } : {}),
     ...(extras?.workTitle ? { workTitle: extras.workTitle } : {}),
+    ...(extras?.task ? { task: extras.task } : {}),
     ...(extras?.href ? { href: extras.href } : {}),
     reason: "",
     // An agent holds Contributor or Viewer, never above its sponsor.
@@ -598,11 +629,30 @@ export function rosterRows(
       timeZone,
       t,
     });
-    const workTitle =
+    const currentTask =
       listed?.current_task &&
       spaceId &&
       listed.current_task.space.id === spaceId
-        ? taskTitlesById?.get(listed.current_task.task_id)
+        ? listed.current_task
+        : undefined;
+    const workTitle = currentTask
+      ? taskTitlesById?.get(currentTask.task_id)
+      : undefined;
+    const taskHref =
+      currentTask && namespaceSlug && webBase
+        ? basedRouteHref(webBase, "task", {
+            namespace: namespaceSlug,
+            space: currentTask.space.slug,
+            key: currentTask.key,
+          })
+        : undefined;
+    const task =
+      currentTask && workTitle
+        ? {
+            id: currentTask.task_id,
+            title: workTitle,
+            ...(taskHref ? { href: taskHref } : {}),
+          }
         : undefined;
     const mayOpenPage =
       canOpenAgentPage &&
@@ -610,6 +660,7 @@ export function rosterRows(
     return {
       spaceState,
       workTitle,
+      task,
       href: agentHrefFor(webBase, namespaceSlug, entry.agent.id, mayOpenPage),
     };
   };
@@ -645,6 +696,7 @@ export function rosterRows(
         name: item.person.name,
         role: viewRole(sponsorRole),
         joined: formats(locale, timeZone).date(item.former.joined_at, clock),
+        ...(item.through_reach ? { throughReach: true } : {}),
         left: formats(locale, timeZone).date(item.former.left_at, clock),
         leftAt: item.former.left_at,
         leftMonth: leftMonthLabel(item.former.left_at, locale, timeZone, clock),
@@ -676,6 +728,7 @@ export function rosterRows(
       role: viewRole(sponsorRole),
       ...(reason ? { capReason: reason } : {}),
       joined: formats(locale, timeZone).date(item.joined_at, clock),
+      ...(item.through_reach ? { throughReach: true } : {}),
       agents: item.agents.map((agent) => ({
         ...projectAgent(
           locale,

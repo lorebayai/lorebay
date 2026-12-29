@@ -513,6 +513,20 @@ export const WaitingOnYou: Story = {
 export const WorkOn: Story = {
   name: "Work on",
   args: { state: "work-on" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Display" }));
+    const work = await page.findByRole("menuitemcheckbox", { name: "Work" });
+    if (work.getAttribute("aria-checked") !== "true") {
+      await userEvent.click(work);
+    }
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        page.queryByRole("menu", { name: "Display" }),
+      ).not.toBeInTheDocument(),
+    );
+  },
 };
 
 export const OverTwentyRows: Story = {
@@ -531,9 +545,11 @@ export const DisplayOpen: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: "Display" }));
-    await expect(
-      await page.findByRole("menu", { name: "Display" }),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("menu", { name: "Display" }),
+      ).toBeVisible();
+    });
   },
 };
 
@@ -554,9 +570,11 @@ export const DisplaySheetPhone: Story = {
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Display" }),
     );
-    await expect(
-      await page.findByRole("heading", { name: "Display" }),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("heading", { name: "Display" }),
+      ).toBeVisible();
+    });
   },
 };
 

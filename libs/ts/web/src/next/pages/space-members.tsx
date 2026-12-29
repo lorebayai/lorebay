@@ -22,6 +22,7 @@ import { routeIsVisible, viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
+import { runBounded } from "./agents-enrichment";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import type { Search } from "./query-values";
@@ -44,8 +45,6 @@ import {
 export const generateMetadata = pageTitleMetadata("space_members");
 
 type Params = { namespace: string; space: string };
-
-const parallelTaskReads = 6;
 
 async function readPendingRequests(
   { namespace, space }: Awaited<ReturnType<typeof readSpacePage>>,
@@ -147,28 +146,18 @@ async function readTaskTitlesById(
   const list = [...ids];
   if (!list.length) return new Map();
   const titles = new Map<string, string>();
-  let index = 0;
-  async function worker() {
-    while (index < list.length) {
-      const taskId = list[index++];
-      if (!taskId) continue;
-      try {
-        const detail = await call(readTaskById, {
-          namespace: namespaceId,
-          task: taskId,
-        });
-        const title = detail.title.trim();
-        if (title) titles.set(taskId, title);
-      } catch (error) {
-        endSessionOnRefusal(error, address);
-      }
+  await runBounded(list, async (taskId) => {
+    try {
+      const detail = await call(readTaskById, {
+        namespace: namespaceId,
+        task: taskId,
+      });
+      const title = detail.title.trim();
+      if (title) titles.set(taskId, title);
+    } catch (error) {
+      endSessionOnRefusal(error, address);
     }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(parallelTaskReads, list.length) }, () =>
-      worker(),
-    ),
-  );
+  });
   return titles;
 }
 

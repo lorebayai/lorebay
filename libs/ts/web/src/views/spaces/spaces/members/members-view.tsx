@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import type { Translate } from "@lorebay/ui/messages";
 import {
   SegmentedControl,
@@ -43,7 +44,6 @@ import {
   Dock,
   Dot,
   Face,
-  Group,
   Header,
   ListToolbar,
   Modal,
@@ -115,7 +115,6 @@ export interface MembersAddress {
   show?: "people" | "agents";
   sort?: "name" | "role";
   former?: boolean;
-  work?: boolean;
   page: number;
   record?: string;
 }
@@ -358,6 +357,14 @@ function RoleControl({
   );
 }
 
+function toolScreenReaderNote(
+  name: string,
+  harness?: string,
+): string | undefined {
+  if (!harness || harnessNamedBy(name, harness)) return undefined;
+  return resolveHarness(harness).name;
+}
+
 function MembersPrimaryButton({
   phone,
   label,
@@ -369,7 +376,7 @@ function MembersPrimaryButton({
 }) {
   return (
     <Button
-      size={phone ? "page-action" : "sm"}
+      size={phone ? "page-action" : "md"}
       leadingIcon={Plus}
       variant="primary"
       onClick={onClick}
@@ -530,6 +537,8 @@ function Roster({
   const moreRef = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLElement>(null);
   const [displaySheetOpen, setDisplaySheetOpen] = useState(false);
+  const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
+  const restoreFormerFocusRef = useRef(false);
 
   const [storedChoice, setStoredChoice, resetStoredChoice] = useDisplayChoice({
     listKind: "space-members",
@@ -542,8 +551,7 @@ function Roster({
     address.sort ?? (storedChoice.sort === "role" ? "role" : "name");
   const effectiveFormer =
     !personal && (address.former ?? Boolean(storedChoice.facts.former));
-  const effectiveWork =
-    !phone && (address.work ?? Boolean(storedChoice.facts.work));
+  const effectiveWork = !phone && Boolean(storedChoice.facts.work);
   const displayChanged =
     effectiveSort !== "name" ||
     (!personal && effectiveFormer) ||
@@ -552,7 +560,7 @@ function Roster({
   const activeTab: "people" | "agents" =
     address.show === "agents" ? "agents" : "people";
 
-  const prompt = phone && joinPrompt ? joinPrompt : undefined;
+  const prompt = joinPrompt;
   const promptScope =
     prompt &&
     [namespace, spaceId, spaceSlug, leaveId, state, prompt].join("\n");
@@ -644,6 +652,10 @@ function Roster({
       ),
     [currentPeople],
   );
+  const currentActiveAgentCount = useMemo(
+    () => currentAgentsList.filter(({ agent }) => !agent.pending).length,
+    [currentAgentsList],
+  );
   const allAgentsPool = useMemo<FlatAgent[]>(() => {
     if (!effectiveFormer) return currentAgentsList;
     return rows.flatMap((sponsor) => {
@@ -701,6 +713,30 @@ function Roster({
     tabPoolSize > searchAfter ||
     address.query.length > 0 ||
     roleFilter.length > 0;
+  const prevShowToolbarRef = useRef(showToolbar);
+
+  useLayoutEffect(() => {
+    const moved = prevShowToolbarRef.current !== showToolbar;
+    prevShowToolbarRef.current = showToolbar;
+    if (
+      !moved ||
+      phone ||
+      !displayPopoverOpen ||
+      !restoreFormerFocusRef.current
+    )
+      return;
+    restoreFormerFocusRef.current = false;
+    const formerLabel = t("web.spaceManage.members.showFormer");
+    const items = document.body.querySelectorAll<HTMLElement>(
+      '[role="menuitemcheckbox"]',
+    );
+    for (const item of items) {
+      if (item.textContent.trim() === formerLabel) {
+        item.focus();
+        break;
+      }
+    }
+  }, [displayPopoverOpen, phone, showToolbar, t]);
 
   const page = Math.min(
     Math.max(0, address.page),
@@ -770,7 +806,7 @@ function Roster({
       onChange: (id: string) => {
         const nextSort: "name" | "role" = id === "role" ? "role" : "name";
         setStoredChoice({ sort: nextSort });
-        onAddress({ ...address, sort: nextSort, page: 0 });
+        onAddress({ ...address, sort: undefined, page: 0 });
       },
     };
   }
@@ -799,10 +835,11 @@ function Roster({
   function handleDisplayFactChange(id: string, shown: boolean) {
     if (id === "work") {
       setStoredChoice({ facts: { work: shown } });
-      onAddress({ ...address, work: shown, page: 0 });
+      if (address.page !== 0) onAddress({ ...address, page: 0 });
     } else if (id === "former") {
+      if (!phone && displayPopoverOpen) restoreFormerFocusRef.current = true;
       setStoredChoice({ facts: { former: shown } });
-      onAddress({ ...address, former: shown, page: 0 });
+      onAddress({ ...address, former: undefined, page: 0 });
     }
   }
 
@@ -812,7 +849,6 @@ function Roster({
       ...address,
       sort: undefined,
       former: undefined,
-      work: undefined,
       page: 0,
     });
   }
@@ -820,8 +856,8 @@ function Roster({
   const displayControl = (
     <DisplayMenu
       presentation={phone ? "sheet" : "popover"}
-      open={phone ? displaySheetOpen : undefined}
-      onOpenChange={phone ? setDisplaySheetOpen : undefined}
+      open={phone ? displaySheetOpen : displayPopoverOpen}
+      onOpenChange={phone ? setDisplaySheetOpen : setDisplayPopoverOpen}
       finalFocus={phone ? () => moreRef.current : undefined}
       sorts={displaySortOptions()}
       facts={displayFacts.length ? displayFacts : undefined}
@@ -1020,6 +1056,7 @@ function Roster({
     selectedAgent?.href &&
     allowedRouteHref(webBase, navigation, selectedAgent.href, "agent");
 
+  const showCopyPrompt = Boolean(prompt || canAddAgent);
   const hasDesktopMore = !personal;
   const showMoreMenu = phone || hasDesktopMore;
   const menu = showMoreMenu && (
@@ -1054,10 +1091,11 @@ function Roster({
             {t("web.spaceManage.members.whatRolesCanDo")}
           </MenuItem>
         )}
-        {prompt && (
+        {showCopyPrompt && (
           <MenuItem
             onSelect={() => {
-              copyPrompt(prompt);
+              if (prompt) copyPrompt(prompt);
+              else onAddAgent?.();
             }}
           >
             {t("web.spaceManage.members.copyJoinPrompt")}
@@ -1082,10 +1120,13 @@ function Roster({
     </Menu>
   );
 
+  const hasFilters = address.query.length > 0 || roleFilter.length > 0;
+  const emptyAgentsTab =
+    activeTab === "agents" && !hasFilters && allAgentsPool.length === 0;
   const primaryButton =
     activeTab === "agents"
       ? canAddAgent &&
-        (phone || !dialog) && (
+        (phone || (!dialog && !emptyAgentsTab)) && (
           <MembersPrimaryButton
             phone={phone}
             label={t("web.spaceManage.members.addAgent")}
@@ -1122,7 +1163,6 @@ function Roster({
   );
   const refusalInRecord = phone && Boolean(selectedPerson || selectedAgent);
 
-  const hasFilters = address.query.length > 0 || roleFilter.length > 0;
   const pagePeople = filteredPeople.slice(
     page * pageSize,
     (page + 1) * pageSize,
@@ -1133,20 +1173,21 @@ function Roster({
   );
 
   const waitingGroup = (waitingIncomplete || waitingList.length > 0) && (
-    <Group
-      title={t("web.spaceManage.members.waitingOnYou")}
-      count={waitingList.length || undefined}
-      detail={
-        waitingIncomplete && (
-          <Notice role="alert" tone="warning" className={css.waitingNotice}>
-            <span>{t("web.spaceManage.members.waitingLoadError")}</span>
-            <Button variant="ghost" size="sm" onClick={onRetry}>
-              {t("web.spaceManage.members.tryAgain")}
-            </Button>
-          </Notice>
-        )
-      }
-    >
+    <section className={css.waitingSection}>
+      <h2 className={css.waitingHeading}>
+        {t("web.spaceManage.members.waitingOnYou")}
+        {waitingList.length > 0 && (
+          <span className={css.waitingCount}>{waitingList.length}</span>
+        )}
+      </h2>
+      {waitingIncomplete && (
+        <Notice role="alert" tone="warning" className={css.waitingNotice}>
+          <span>{t("web.spaceManage.members.waitingLoadError")}</span>
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            {t("web.spaceManage.members.tryAgain")}
+          </Button>
+        </Notice>
+      )}
       {waitingList.length > 0 && (
         <SpaceMemberRowGroup phone={phone}>
           {waitingList.map((item) => (
@@ -1167,8 +1208,11 @@ function Roster({
                 )
               }
               name={item.name}
-              end={item.word}
-              tone="attention"
+              screenReaderNote={
+                item.askerKind === "agent"
+                  ? toolScreenReaderNote(item.name, item.harness)
+                  : undefined
+              }
               since={item.since}
               onOpen={() => {
                 const ok = allowedRouteHref(
@@ -1185,7 +1229,7 @@ function Roster({
           ))}
         </SpaceMemberRowGroup>
       )}
-    </Group>
+    </section>
   );
 
   const list = (
@@ -1268,8 +1312,16 @@ function Roster({
                   />
                 }
                 name={agent.name}
+                screenReaderNote={toolScreenReaderNote(
+                  agent.name,
+                  agent.harness,
+                )}
                 former={Boolean(agent.left)}
-                work={effectiveWork ? agent.workTitle : undefined}
+                work={
+                  effectiveWork
+                    ? (agent.task?.title ?? agent.workTitle)
+                    : undefined
+                }
                 end={
                   agent.left
                     ? formatLeftMonth(
@@ -1312,7 +1364,7 @@ function Roster({
           title={t("web.spaceManage.members.noAgentsTitle")}
           line={t("web.spaceManage.members.noAgentsLine")}
           action={
-            canAddAgent
+            !phone && canAddAgent
               ? {
                   label: t("web.spaceManage.members.addAgent"),
                   onClick: () => {
@@ -1486,7 +1538,7 @@ function Roster({
             </SegmentedControlItem>
             <SegmentedControlItem value="agents">
               {t("web.spaceManage.members.agentsCount", {
-                count: currentAgentsList.length,
+                count: currentActiveAgentCount,
               })}
             </SegmentedControlItem>
           </SegmentedControl>

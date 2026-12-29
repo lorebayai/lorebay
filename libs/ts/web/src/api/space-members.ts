@@ -41,6 +41,7 @@ export const spaceMemberGroup = z.object({
   }),
   role: spaceRole,
   space_role_cap: z.object({ role: spaceRole, set_by: z.string() }).nullish(),
+  through_reach: z.boolean().optional(),
   joined_at: timestamp,
   former: formerSpan.optional(),
   agents: z.array(spaceMemberAgent),

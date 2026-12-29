@@ -195,7 +195,13 @@ export function harnessFor(item: ListedAgent): string {
 export function spaceAgentStatusLabel(
   t: Translate,
   status:
-    "waiting_on_you" | "waiting_on" | "failed" | "blocked" | "working" | "idle",
+    | "waiting_on_you"
+    | "waiting_on"
+    | "failed"
+    | "quiet"
+    | "blocked"
+    | "working"
+    | "idle",
   who?: string,
 ): string {
   switch (status) {
@@ -209,6 +215,8 @@ export function spaceAgentStatusLabel(
         : t("web.agents.myAgents.waiting");
     case "failed":
       return t("web.agents.myAgents.statusFailed");
+    case "quiet":
+      return t("web.agents.myAgents.statusQuiet");
     case "blocked":
       return t("web.agents.myAgents.statusBlockedByTask");
     case "working":

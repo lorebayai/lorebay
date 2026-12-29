@@ -364,7 +364,6 @@ function MembersScenario({
             ? "agents"
             : "people",
         former: state === "former" ? true : undefined,
-        work: state === "work-on" ? true : undefined,
         sort: state === "display-changed" ? "role" : undefined,
         page: 0,
         record:

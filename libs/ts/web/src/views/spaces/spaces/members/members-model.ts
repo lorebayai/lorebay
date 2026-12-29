@@ -34,6 +34,7 @@ export type SpaceAgentState = {
     | "waiting_on_join"
     | "waiting_on_other"
     | "failed"
+    | "quiet"
     | "blocked"
     | "working"
     | "idle";
@@ -62,6 +63,7 @@ export interface RosterAgent {
   harness?: string;
   tint?: 1 | 2 | 3;
   role: SpaceRole;
+  pending?: boolean;
   status: string;
   tone?: Tone;
   spaceState?: SpaceAgentState;

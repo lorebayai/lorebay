@@ -56,6 +56,28 @@
   margin-inline-start: auto;
 }
 
+.waitingSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.waitingHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  font: var(--type-headline-sm);
+  color: var(--color-on-surface);
+}
+
+.waitingCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  font-variant-numeric: tabular-nums;
+}
+
 .waitingNotice {
   display: flex;
   flex-wrap: wrap;
@@ -65,8 +87,8 @@
 }
 
 /* Keep the 400px member panel overlaid on desktop so the 880px list never squeezes. */
-.overlayLayout :global([data-open]) {
-  grid-template-columns: minmax(0, 1fr);
+.overlayLayout {
+  --record-split: minmax(0, 1fr);
 }
 
 .page:not([data-space-phone]) .overlayLayout aside {
