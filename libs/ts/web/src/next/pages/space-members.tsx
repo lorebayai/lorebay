@@ -2,8 +2,13 @@ import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
+import { listAgents, type ListedAgent } from "../../api/agents";
 import type { Person } from "../../api/people";
-import { listSpaceRequests } from "../../api/space-members";
+import {
+  listSpaceRequests,
+  type SpaceRequestSummary,
+} from "../../api/space-members";
+import { readTaskById } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -13,7 +18,7 @@ import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readAllPeople, walkMembers } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
-import { viewStateKey } from "../../shell/route-navigation";
+import { routeIsVisible, viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -28,6 +33,7 @@ import {
   membersQuery,
   rosterRows,
   viewRole,
+  waitingItems,
 } from "./space-members-data";
 import {
   readSpacePage,
@@ -39,13 +45,17 @@ export const generateMetadata = pageTitleMetadata("space_members");
 
 type Params = { namespace: string; space: string };
 
-/** By waiting agent: the request in which the reader gives it their OK. */
-async function readOkRequests(
+const parallelTaskReads = 6;
+
+async function readPendingRequests(
   { namespace, space }: Awaited<ReturnType<typeof readSpacePage>>,
-  reader: string,
   address: string,
-): Promise<ReadonlyMap<string, string>> {
-  const found = new Map<string, string>();
+): Promise<{
+  requests: SpaceRequestSummary[];
+  incomplete: boolean;
+}> {
+  const requests: SpaceRequestSummary[] = [];
+  const seen = new Set<string>();
   try {
     let cursor: string | undefined;
     do {
@@ -57,14 +67,60 @@ async function readOkRequests(
         cursor,
       });
       for (const item of page.items) {
-        const { requester_agent_id: agent, agent_join: join } = item;
-        if (
-          agent &&
-          join?.state === "pending" &&
-          join.waiting_on.includes(reader)
-        ) {
-          found.set(agent, inboxAddress(namespace.id, item.id).href);
-        }
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        requests.push(item);
+      }
+      const next = page.next_cursor ?? undefined;
+      if (next === cursor) break;
+      cursor = next;
+    } while (cursor);
+    return { requests, incomplete: false };
+  } catch (error) {
+    endSessionOnRefusal(error, address);
+    return { requests, incomplete: true };
+  }
+}
+
+function joinOkHrefs(
+  requests: readonly SpaceRequestSummary[],
+  namespaceId: string,
+  reader: string,
+): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  for (const item of requests) {
+    const { requester_agent_id: agent, agent_join: join } = item;
+    if (
+      agent &&
+      join?.state === "pending" &&
+      join.waiting_on.includes(reader) &&
+      !found.has(agent)
+    ) {
+      found.set(agent, inboxAddress(namespaceId, item.id).href);
+    }
+  }
+  return found;
+}
+
+async function readSpaceAgents(
+  namespaceId: string,
+  spaceId: string,
+  all: boolean,
+  address: string,
+): Promise<ReadonlyMap<string, ListedAgent>> {
+  const byId = new Map<string, ListedAgent>();
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await call(listAgents, {
+        namespace: namespaceId,
+        space: [spaceId],
+        limit: 100,
+        ...(all ? { all: true } : {}),
+        cursor,
+      });
+      for (const item of page.items) {
+        byId.set(item.id, item);
       }
       const next = page.next_cursor ?? undefined;
       if (next === cursor) break;
@@ -72,8 +128,48 @@ async function readOkRequests(
     } while (cursor);
   } catch (error) {
     endSessionOnRefusal(error, address);
+    return new Map();
   }
-  return found;
+  return byId;
+}
+
+async function readTaskTitlesById(
+  namespaceId: string,
+  spaceId: string,
+  agents: ReadonlyMap<string, ListedAgent>,
+  address: string,
+): Promise<ReadonlyMap<string, string>> {
+  const ids = new Set<string>();
+  for (const agent of agents.values()) {
+    const task = agent.current_task;
+    if (task && task.space.id === spaceId) ids.add(task.task_id);
+  }
+  const list = [...ids];
+  if (!list.length) return new Map();
+  const titles = new Map<string, string>();
+  let index = 0;
+  async function worker() {
+    while (index < list.length) {
+      const taskId = list[index++];
+      if (!taskId) continue;
+      try {
+        const detail = await call(readTaskById, {
+          namespace: namespaceId,
+          task: taskId,
+        });
+        const title = detail.title.trim();
+        if (title) titles.set(taskId, title);
+      } catch (error) {
+        endSessionOnRefusal(error, address);
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(parallelTaskReads, list.length) }, () =>
+      worker(),
+    ),
+  );
+  return titles;
 }
 
 async function readSpaceMembers(
@@ -93,40 +189,54 @@ async function readSpaceMembers(
         personal,
         adders: page.space.settings?.adders,
       });
-  const spaceScope = {
-    namespace: page.namespace.slug,
-    space: page.space.slug,
-  };
+  const canManageAgents = page.namespace.permissions.has("manage_agents");
 
-  const [current, former, timeZone, discovery, people] = await Promise.all([
-    walkMembers(spaceScope.namespace, spaceScope.space, false),
-    walkMembers(spaceScope.namespace, spaceScope.space, true),
-    readFrameTimeZone(),
-    readDiscovery(),
-    availableRoles !== undefined
-      ? readAllPeople(spaceScope.namespace, page.space.id).catch(
-          (error: unknown) => {
-            endSessionOnRefusal(error, address);
-            return [] as Person[];
-          },
-        )
-      : Promise.resolve([] as Person[]),
-  ]);
+  const [current, former, timeZone, discovery, people, agentStates] =
+    await Promise.all([
+      walkMembers(page.namespace.id, page.space.id, false),
+      walkMembers(page.namespace.id, page.space.id, true),
+      readFrameTimeZone(),
+      readDiscovery(),
+      availableRoles !== undefined
+        ? readAllPeople(page.namespace.id, page.space.id).catch(
+            (error: unknown) => {
+              endSessionOnRefusal(error, address);
+              return [] as Person[];
+            },
+          )
+        : Promise.resolve([] as Person[]),
+      readSpaceAgents(
+        page.namespace.id,
+        page.space.id,
+        canManageAgents,
+        address,
+      ),
+    ]);
 
   const reader = page.namespace.person_id;
-  const okHrefs =
-    reader &&
-    isReleased("inbox", new Set(discovery.surfaces)) &&
-    current.some(({ agents }) =>
-      agents.some(({ state }) => state === "pending"),
-    )
-      ? await readOkRequests(page, reader, address)
-      : undefined;
+  const inboxReleased = isReleased("inbox", new Set(discovery.surfaces));
+  const [pendingResult, taskTitlesById] = await Promise.all([
+    reader && inboxReleased
+      ? readPendingRequests(page, address)
+      : Promise.resolve({
+          requests: [] as SpaceRequestSummary[],
+          incomplete: false,
+        }),
+    readTaskTitlesById(page.namespace.id, page.space.id, agentStates, address),
+  ]);
 
   return {
     kind: "ready",
     ...page,
-    okHrefs,
+    waitingRequests: pendingResult.requests,
+    waitingIncomplete: pendingResult.incomplete,
+    agentStates,
+    taskTitlesById,
+    canManageAgents,
+    okHrefs:
+      reader && inboxReleased
+        ? joinOkHrefs(pendingResult.requests, page.namespace.id, reader)
+        : undefined,
     current,
     former,
     timeZone,
@@ -180,9 +290,15 @@ async function SpaceMembersPage({
     availableRoles,
     clock,
     okHrefs,
+    waitingRequests,
+    waitingIncomplete,
+    agentStates,
+    taskTitlesById,
+    canManageAgents,
   } = result.value;
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
+  const canOpenAgentPage = routeIsVisible(navigation, "agent");
   const rows = rosterRows(current, former, {
     locale,
     reader: namespace.person_id,
@@ -190,7 +306,23 @@ async function SpaceMembersPage({
     organization: namespace.name,
     timeZone,
     clock,
+    spaceId: space.id,
+    namespaceSlug: namespace.slug,
+    webBase: host.bases.web,
+    canManageAgents,
+    canOpenAgentPage,
+    waitingRequests,
+    agentStates,
+    taskTitlesById,
     okHrefs,
+    t,
+  });
+  const waiting = waitingItems(waitingRequests, {
+    reader: namespace.person_id,
+    inboxHref: (id) => inboxAddress(namespace.id, id).href,
+    clock,
+    locale,
+    timeZone,
     t,
   });
   const ctx = slotContext(
@@ -217,12 +349,6 @@ async function SpaceMembersPage({
           name: space.name,
           closed: result.value.closed,
           holdSentence: space.hold?.sentence,
-          visibility:
-            space.visibility === "private"
-              ? "Private"
-              : space.visibility === "open"
-                ? "Open"
-                : undefined,
           role: space.role,
         }}
         reader={namespace.person_id}
@@ -230,6 +356,8 @@ async function SpaceMembersPage({
         webBase={host.bases.web}
         connectCheck={getConfig().connect}
         rows={rows}
+        waiting={waiting}
+        waitingIncomplete={waitingIncomplete}
         query={query}
         add={
           availableRoles
@@ -259,6 +387,6 @@ async function SpaceMembersPage({
 }
 
 export default withAreas(
-  ["agents", "web.connectAi", "requests", "spaceManage", "spaces"],
+  ["agents", "web.connectAi", "requests", "spaceManage", "spaces", "ui.people"],
   SpaceMembersPage,
 );

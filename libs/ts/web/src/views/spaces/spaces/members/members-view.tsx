@@ -1,8 +1,19 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import {
+  SpaceMemberRow,
+  SpaceMemberRowGroup,
+} from "@lorebay/ui/space-member-row";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 import { useWebSettings } from "../../../../shell/web-settings";
 
@@ -12,7 +23,13 @@ import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Select,
@@ -27,13 +44,12 @@ import {
   Dock,
   Dot,
   Face,
+  Group,
   Header,
   ListToolbar,
   Modal,
   RecordLayout,
   RecordPane,
-  Row,
-  RowGroup,
   SpacePageLoading,
 } from "@lorebay/ui/space-list";
 import { WaitingCard, type DecisionReceipt } from "@lorebay/ui/waiting-card";
@@ -48,6 +64,7 @@ import { Ellipsis, Plus } from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -75,6 +92,7 @@ import {
   type RosterAgent,
   type RosterPerson,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "./members-model";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
@@ -95,11 +113,14 @@ import css from "./members-view.module.css";
 export interface MembersAddress {
   query: string;
   filters: FilterSelections;
-  sort: string;
+  show?: "people" | "agents";
+  sort?: "name" | "role";
+  former?: boolean;
+  work?: boolean;
   page: number;
-  agentOffsets?: Readonly<Record<string, number>>;
   record?: string;
 }
+
 export interface MembersViewProps {
   phone: boolean;
   navigation: RouteNavigation;
@@ -111,8 +132,8 @@ export interface MembersViewProps {
   shortcuts?: boolean;
   space: string;
   organization: string;
-  visibility?: "Open" | "Private";
   personal?: { holderId: string };
+  readerId?: string;
   state?:
     | "ready"
     | "loading"
@@ -132,6 +153,8 @@ export interface MembersViewProps {
   spaceArchived?: boolean;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
+  waiting?: readonly WaitingMemberItem[];
+  waitingIncomplete?: boolean;
   address: MembersAddress;
   dialog?: MemberDialog;
   removal?: RemovalData;
@@ -143,6 +166,7 @@ export interface MembersViewProps {
     | "initialId"
     | "searchLabel"
   >;
+  onAddAgent?: () => void;
   leaveId?: string;
   joinPrompt?: string;
   receipt?: ReactNode;
@@ -223,13 +247,6 @@ const roleActionKeys = [
   },
 ] as const;
 
-const roleCountKeys = {
-  Owner: "web.spaceManage.members.ownerCount",
-  Admin: "web.spaceManage.members.adminCount",
-  Contributor: "web.spaceManage.members.contributorCount",
-  Viewer: "web.spaceManage.members.viewerCount",
-} as const satisfies Record<SpaceRole, string>;
-
 const statusKeys: Readonly<
   Record<
     string,
@@ -245,11 +262,48 @@ const statusKeys: Readonly<
   "Waiting for an OK": "web.spaceManage.members.statusWaitingForOk",
 };
 
+const displayDefaults = {
+  sort: "name",
+  facts: { work: false, former: false },
+} as const;
+
+const allowedSorts = ["name", "role"] as const;
+
 function agentStatusLabel(t: Translate, status: string) {
   const key = Object.hasOwn(statusKeys, status)
     ? statusKeys[status]
     : undefined;
   return key ? t(key) : status;
+}
+
+function formatLeftMonth(
+  t: Translate,
+  format: ReturnType<typeof useFormats>,
+  leftMonth: string | undefined,
+  leftAt: string | undefined,
+  fallback: string | undefined,
+): string {
+  if (leftMonth) {
+    return t("web.spaceManage.members.leftInMonth", { month: leftMonth });
+  }
+  if (!leftAt) {
+    return fallback
+      ? t("web.spaceManage.members.leftInMonth", { month: fallback })
+      : t("web.spaceManage.members.former");
+  }
+  const date = new Date(leftAt);
+  if (Number.isNaN(date.getTime())) {
+    return fallback
+      ? t("web.spaceManage.members.leftInMonth", { month: fallback })
+      : t("web.spaceManage.members.former");
+  }
+  const sameYear =
+    format.isoDay(date).slice(0, 4) === format.isoDay(new Date()).slice(0, 4);
+  const month = format.dateTime(date, {
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  return t("web.spaceManage.members.leftInMonth", { month });
 }
 
 function RoleControl({
@@ -307,31 +361,43 @@ function RoleControl({
   );
 }
 
-function MembersAddButton({
+function MembersPrimaryButton({
   phone,
-  onAdd,
+  label,
+  onClick,
 }: {
   phone: boolean;
-  onAdd: () => void;
+  label: string;
+  onClick: () => void;
 }) {
-  const t = useTranslations();
   return (
     <Button
-      size={phone ? "page-action" : "lg"}
+      size={phone ? "page-action" : "sm"}
       leadingIcon={Plus}
       variant="primary"
-      onClick={onAdd}
+      onClick={onClick}
     >
-      {t("web.spaceManage.members.addPeople")}
+      {label}
     </Button>
   );
 }
 
-export function MembersAddDock({ onAdd }: { onAdd: () => void }) {
+export function MembersAddDock({
+  label,
+  onAdd,
+}: {
+  label?: string;
+  onAdd: () => void;
+}) {
+  const t = useTranslations();
   return (
     <div className={css.workspaceDock}>
       <Dock>
-        <MembersAddButton phone onAdd={onAdd} />
+        <MembersPrimaryButton
+          phone
+          label={label ?? t("web.spaceManage.members.addPeople")}
+          onClick={onAdd}
+        />
       </Dock>
     </div>
   );
@@ -406,6 +472,11 @@ export function MembersView(props: MembersViewProps) {
   );
 }
 
+type FlatAgent = {
+  agent: RosterAgent;
+  sponsor: RosterPerson;
+};
+
 function Roster({
   phone,
   navigation,
@@ -416,7 +487,6 @@ function Roster({
   shortcuts = false,
   space,
   organization,
-  visibility,
   state = "ready",
   unavailableReason,
   spaceHeld,
@@ -428,10 +498,13 @@ function Roster({
   recordUnavailableReason,
   workspaceDock,
   rows: suppliedRows,
+  waiting: waitingList = [],
+  waitingIncomplete = false,
   address,
   dialog,
   removal,
   add,
+  onAddAgent,
   leaveId,
   joinPrompt,
   receipt,
@@ -440,6 +513,7 @@ function Roster({
   confirmError,
   answer,
   personal,
+  readerId,
   onAddress,
   onDialog,
   onRole,
@@ -451,8 +525,36 @@ function Roster({
   onRetry,
 }: MembersViewProps) {
   const t = useTranslations();
+  const format = useFormats();
+  const webSettings = useWebSettings();
+  const pageSize = webSettings.lists.rows;
+  const searchAfter = webSettings.lists.searchAfter;
   const origin = useRef<HTMLElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLElement>(null);
+  const [displaySheetOpen, setDisplaySheetOpen] = useState(false);
+
+  const [storedChoice, setStoredChoice, resetStoredChoice] = useDisplayChoice({
+    listKind: "space-members",
+    person: readerId,
+    defaults: displayDefaults,
+    allowedSorts,
+  });
+
+  const effectiveSort: "name" | "role" =
+    address.sort ?? (storedChoice.sort === "role" ? "role" : "name");
+  const effectiveFormer =
+    !personal && (address.former ?? Boolean(storedChoice.facts.former));
+  const effectiveWork =
+    !phone && (address.work ?? Boolean(storedChoice.facts.work));
+  const displayChanged =
+    effectiveSort !== "name" ||
+    (!personal && effectiveFormer) ||
+    (!phone && effectiveWork);
+
+  const activeTab: "people" | "agents" =
+    address.show === "agents" ? "agents" : "people";
+
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
   const promptScope =
     prompt &&
@@ -486,6 +588,7 @@ function Roster({
       },
     );
   }
+
   const taskHref = (
     href?: string,
     expected: RouteId | readonly RouteId[] = ["task", "goal", "request"],
@@ -507,33 +610,127 @@ function Roster({
     !held && !spaceArchived && navigation.permissions?.has("write_content"),
   );
   const canAdd = Boolean(add && canWrite);
+  const canAddAgent = Boolean(
+    !personal && !held && !spaceArchived && onAddAgent,
+  );
   const addKey = viewStateKey(add?.initialId, add?.initialName);
   const [addDraft, setAddDraft] = useState<{ key: string; name: string }>();
   if (addDraft && dialog?.kind !== "add") setAddDraft(undefined);
   const keptAdd = !canAdd && Boolean(addDraft?.name);
   const size = phone ? "touch" : "lg";
-  const rows = personal
-    ? suppliedRows
-        .filter(({ id, left }) => id === personal.holderId && !left)
-        .map((person) => ({
-          ...person,
-          agents: person.agents.filter(({ join }) => !join),
-        }))
-    : suppliedRows;
-  const { access, ...personalFilters } = address.filters;
-  const filters = personal && access ? personalFilters : address.filters;
-  const current = rows.filter(({ left }) => !left);
-  const currentAgents = current.flatMap(({ agents }) =>
-    agents.filter(({ join, left }) => !join && !left),
+
+  const rows = useMemo(
+    () =>
+      personal
+        ? suppliedRows
+            .filter(({ id, left }) => id === personal.holderId && !left)
+            .map((person) => ({
+              ...person,
+              agents: person.agents.filter(({ join }) => !join),
+            }))
+        : suppliedRows,
+    [personal, suppliedRows],
   );
-  const roleCounts = roles.flatMap((role) => {
-    const total = current.filter((person) => person.role === role).length;
-    return total ? [t(roleCountKeys[role], { count: total })] : [];
-  });
-  const sortOptions = [
-    { value: "role", label: t("web.spaceManage.members.sortByRole") },
-    { value: "name", label: t("web.spaceManage.members.sortByName") },
+
+  const currentPeople = useMemo(() => rows.filter(({ left }) => !left), [rows]);
+  const allPeoplePool = useMemo(
+    () => (effectiveFormer ? rows : currentPeople),
+    [currentPeople, effectiveFormer, rows],
+  );
+
+  const currentAgentsList = useMemo<FlatAgent[]>(
+    () =>
+      currentPeople.flatMap((sponsor) =>
+        sponsor.agents
+          .filter(({ left }) => !left)
+          .map((agent) => ({ agent, sponsor })),
+      ),
+    [currentPeople],
+  );
+  const allAgentsPool = useMemo<FlatAgent[]>(() => {
+    if (!effectiveFormer) return currentAgentsList;
+    return rows.flatMap((sponsor) => {
+      const agents = sponsor.left
+        ? sponsor.agents
+        : [...sponsor.agents, ...(sponsor.formerAgents ?? [])];
+      return agents.map((agent) => ({ agent, sponsor }));
+    });
+  }, [currentAgentsList, effectiveFormer, rows]);
+
+  const roleFilter = address.filters.role ?? [];
+  const matchesRole = (role: SpaceRole) =>
+    !roleFilter.length || roleFilter.includes(role);
+  const isMatch = (name: string) => matchesFoldedText(name, address.query);
+
+  const readerFirst = (a: RosterPerson, b: RosterPerson) => {
+    if (!readerId) return 0;
+    if (a.id === readerId && b.id !== readerId) return -1;
+    if (b.id === readerId && a.id !== readerId) return 1;
+    return 0;
+  };
+
+  const filteredPeople = allPeoplePool
+    .filter((person) => matchesRole(person.role) && isMatch(person.name))
+    .sort(
+      (a, b) =>
+        readerFirst(a, b) ||
+        (effectiveSort === "role"
+          ? roles.indexOf(a.role) - roles.indexOf(b.role)
+          : 0) ||
+        format.compare(a.name, b.name) ||
+        format.compare(a.id, b.id),
+    );
+
+  const filteredAgents = allAgentsPool
+    .filter(
+      ({ agent, sponsor }) =>
+        matchesRole(agent.role) &&
+        (isMatch(agent.name) || isMatch(sponsor.name)),
+    )
+    .sort(
+      (a, b) =>
+        (effectiveSort === "role"
+          ? roles.indexOf(a.agent.role) - roles.indexOf(b.agent.role)
+          : 0) ||
+        format.compare(a.agent.name, b.agent.name) ||
+        format.compare(a.agent.id, b.agent.id),
+    );
+
+  const activeTotal =
+    activeTab === "people" ? filteredPeople.length : filteredAgents.length;
+  const tabPoolSize =
+    activeTab === "people" ? allPeoplePool.length : allAgentsPool.length;
+  const showToolbar =
+    tabPoolSize > searchAfter ||
+    address.query.length > 0 ||
+    roleFilter.length > 0;
+
+  const page = Math.min(
+    Math.max(0, address.page),
+    Math.max(0, Math.ceil(activeTotal / pageSize) - 1),
+  );
+
+  const roleFilterFields = [
+    {
+      id: "role",
+      label: t("web.spaceManage.members.filterRole"),
+      options: roles.map((role) => ({
+        value: role,
+        label: spaceRoleName(t, role.toLowerCase()),
+        count:
+          activeTab === "people"
+            ? allPeoplePool.filter(
+                (person) => person.role === role && isMatch(person.name),
+              ).length
+            : allAgentsPool.filter(
+                ({ agent, sponsor }) =>
+                  agent.role === role &&
+                  (isMatch(agent.name) || isMatch(sponsor.name)),
+              ).length,
+      })),
+    },
   ];
+
   const allAgentsOf = (person: RosterPerson) =>
     person.formerAgents
       ? [...person.agents, ...person.formerAgents]
@@ -554,101 +751,7 @@ function Roster({
     : dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
-  const format = useFormats();
-  const isMatch = (name: string) => matchesFoldedText(name, address.query);
-  const pageSize = useWebSettings().lists.rows;
 
-  function matching(values: FilterSelections) {
-    const former = !personal && values.access?.at(-1) === "Former";
-    const audience = values.audience?.at(-1) ?? "All";
-    const selectedRoles = values.role ?? [];
-    const matchesRole = (role: SpaceRole) =>
-      !selectedRoles.length || selectedRoles.includes(role);
-    return rows.flatMap((person) => {
-      const personFormer = Boolean(person.left);
-      if (!former && personFormer) return [];
-      const groupAgents = former
-        ? personFormer
-          ? person.agents
-          : (person.formerAgents ?? [])
-        : person.agents;
-      if (former && !personFormer && !groupAgents.length) return [];
-      const includePerson =
-        (!former || personFormer) &&
-        audience !== "Agents" &&
-        matchesRole(person.role) &&
-        isMatch(person.name);
-      const agents =
-        audience !== "People"
-          ? groupAgents.filter(
-              (agent) =>
-                matchesRole(agent.role) &&
-                (isMatch(agent.name) || isMatch(person.name)),
-            )
-          : [];
-      if (former && !personFormer && !agents.length) return [];
-      return includePerson || agents.length
-        ? [
-            {
-              person,
-              includePerson: includePerson || audience === "All",
-              agents,
-            },
-          ]
-        : [];
-    });
-  }
-  const filtered = matching(filters).sort(
-    ({ person: a }, { person: b }) =>
-      (address.sort === "role"
-        ? roles.indexOf(a.role) - roles.indexOf(b.role)
-        : 0) || format.compare(a.name, b.name),
-  );
-  const page = Math.min(
-    Math.max(0, address.page),
-    Math.max(0, Math.ceil(filtered.length / pageSize) - 1),
-  );
-  const field = (
-    id: string,
-    label: string,
-    values: readonly { value: string; label: string }[],
-  ) => ({
-    id,
-    label,
-    options: values.map(({ value, label: optionLabel }) => ({
-      value,
-      label: optionLabel,
-      count: matching({ [id]: [value] }).length,
-    })),
-  });
-  const filterFields = [
-    field(
-      "role",
-      t("web.spaceManage.members.filterRole"),
-      roles.map((role) => ({
-        value: role,
-        label: spaceRoleName(t, role.toLowerCase()),
-      })),
-    ),
-    field("audience", t("web.spaceManage.members.filterShow"), [
-      { value: "People", label: t("web.spaceManage.members.filterPeople") },
-      { value: "Agents", label: t("web.spaceManage.members.filterAgents") },
-    ]),
-    ...(personal
-      ? []
-      : [
-          field("access", t("web.spaceManage.members.filterMembership"), [
-            {
-              value: "Current",
-              label: t("web.spaceManage.members.filterCurrent"),
-            },
-            {
-              value: "Former",
-              label: t("web.spaceManage.members.filterFormer"),
-            },
-          ]),
-        ]),
-  ];
   function open(id: string) {
     origin.current =
       document.activeElement instanceof HTMLElement
@@ -659,6 +762,79 @@ function Roster({
   function close() {
     onAddress({ ...address, record: undefined });
   }
+
+  function displaySortOptions() {
+    return {
+      options: [
+        { id: "name", label: t("web.spaceManage.members.sortByName") },
+        { id: "role", label: t("web.spaceManage.members.sortByRole") },
+      ],
+      value: effectiveSort,
+      onChange: (id: string) => {
+        const nextSort: "name" | "role" = id === "role" ? "role" : "name";
+        setStoredChoice({ sort: nextSort });
+        onAddress({ ...address, sort: nextSort, page: 0 });
+      },
+    };
+  }
+
+  const displayFacts = [
+    ...(!phone && activeTab === "agents"
+      ? [
+          {
+            id: "work",
+            label: t("web.spaceManage.members.showWork"),
+            shown: effectiveWork,
+          },
+        ]
+      : []),
+    ...(!personal
+      ? [
+          {
+            id: "former",
+            label: t("web.spaceManage.members.showFormer"),
+            shown: effectiveFormer,
+          },
+        ]
+      : []),
+  ];
+
+  function handleDisplayFactChange(id: string, shown: boolean) {
+    if (id === "work") {
+      setStoredChoice({ facts: { work: shown } });
+      onAddress({ ...address, work: shown, page: 0 });
+    } else if (id === "former") {
+      setStoredChoice({ facts: { former: shown } });
+      onAddress({ ...address, former: shown, page: 0 });
+    }
+  }
+
+  function handleDisplayReset() {
+    resetStoredChoice();
+    onAddress({
+      ...address,
+      sort: undefined,
+      former: undefined,
+      work: undefined,
+      page: 0,
+    });
+  }
+
+  const displayControl = (
+    <DisplayMenu
+      presentation={phone ? "sheet" : "popover"}
+      open={phone ? displaySheetOpen : undefined}
+      onOpenChange={phone ? setDisplaySheetOpen : undefined}
+      finalFocus={phone ? () => moreRef.current : undefined}
+      sorts={displaySortOptions()}
+      facts={displayFacts.length ? displayFacts : undefined}
+      onFactChange={handleDisplayFactChange}
+      changed={displayChanged}
+      onReset={handleDisplayReset}
+      triggerLabel={t("web.spaceManage.members.display")}
+    />
+  );
+
   function roleFact(record: RosterPerson | RosterAgent): Fact {
     return {
       label: t("web.spaceManage.members.filterRole"),
@@ -686,6 +862,7 @@ function Roster({
       detail: "capReason" in record ? record.capReason : undefined,
     };
   }
+
   const ownedGoals =
     selectedPerson?.tasks?.filter(({ id }) => id.startsWith("G-")) ?? [];
   const personWork = ownedGoals.length
@@ -784,6 +961,7 @@ function Roster({
           : []),
       ]
     : [];
+
   const agentTaskHref = taskHref(selectedAgent?.task?.href, "task");
   const agentFacts: Fact[] =
     selectedAgent && sponsor
@@ -840,9 +1018,16 @@ function Roster({
         ]
       : [];
 
-  const menu = (!personal || prompt) && (
+  const agentPageHref =
+    selectedAgent?.href &&
+    allowedRouteHref(webBase, navigation, selectedAgent.href, "agent");
+
+  const hasDesktopMore = !personal;
+  const showMoreMenu = phone || hasDesktopMore;
+  const menu = showMoreMenu && (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
+        ref={moreRef}
         render={
           <IconButton
             className={css.more}
@@ -852,6 +1037,16 @@ function Roster({
         }
       />
       <MenuContent aria-label={t("web.spaceManage.members.membershipActions")}>
+        {phone && (
+          <MenuItem
+            onSelect={() => {
+              setDisplaySheetOpen(true);
+            }}
+          >
+            {t("web.spaceManage.members.display")}
+          </MenuItem>
+        )}
+        {phone && !personal && <MenuSeparator />}
         {!personal && (
           <MenuItem
             onSelect={() => {
@@ -888,14 +1083,32 @@ function Roster({
       </MenuContent>
     </Menu>
   );
-  const addButton = !personal && add && (phone || !dialog) && canWrite && (
-    <MembersAddButton
-      phone={phone}
-      onAdd={() => {
-        onDialog({ kind: "add" });
-      }}
-    />
-  );
+
+  const primaryButton =
+    activeTab === "agents"
+      ? canAddAgent &&
+        (phone || !dialog) && (
+          <MembersPrimaryButton
+            phone={phone}
+            label={t("web.spaceManage.members.addAgent")}
+            onClick={() => {
+              onAddAgent?.();
+            }}
+          />
+        )
+      : !personal &&
+        add &&
+        (phone || !dialog) &&
+        canWrite && (
+          <MembersPrimaryButton
+            phone={phone}
+            label={t("web.spaceManage.members.addPeople")}
+            onClick={() => {
+              onDialog({ kind: "add" });
+            }}
+          />
+        );
+
   const personalLine = personal && (
     <p className={css.personalLine}>
       {t("web.spaceManage.members.justYouHere")}
@@ -903,196 +1116,216 @@ function Roster({
       {personalSpaceLineEnd}
     </p>
   );
-  const rowSet = filtered.slice(page * pageSize, (page + 1) * pageSize);
+
   const refusalNotice = refusal && (
     <Notice role="alert" tone="warning" className={css.notice}>
       {refusal}
     </Notice>
   );
-  // The phone's record sheet covers the page, so the sheet says it.
   const refusalInRecord = phone && Boolean(selectedPerson || selectedAgent);
+
+  const hasFilters = address.query.length > 0 || roleFilter.length > 0;
+  const pagePeople = filteredPeople.slice(
+    page * pageSize,
+    (page + 1) * pageSize,
+  );
+  const pageAgents = filteredAgents.slice(
+    page * pageSize,
+    (page + 1) * pageSize,
+  );
+
+  const waitingGroup = (waitingIncomplete || waitingList.length > 0) && (
+    <Group
+      title={t("web.spaceManage.members.waitingOnYou")}
+      count={waitingList.length || undefined}
+      detail={
+        waitingIncomplete && (
+          <Notice role="alert" tone="warning" className={css.waitingNotice}>
+            <span>{t("web.spaceManage.members.waitingLoadError")}</span>
+            <Button variant="ghost" size="sm" onClick={onRetry}>
+              {t("web.spaceManage.members.tryAgain")}
+            </Button>
+          </Notice>
+        )
+      }
+    >
+      {waitingList.length > 0 && (
+        <SpaceMemberRowGroup phone={phone}>
+          {waitingList.map((item) => (
+            <SpaceMemberRow
+              key={item.id}
+              phone={phone}
+              mark={
+                item.askerKind === "agent" ? (
+                  <Agent
+                    name={item.name}
+                    harness={item.harness}
+                    tint={item.tint}
+                  />
+                ) : (
+                  <Face name={item.name} />
+                )
+              }
+              name={item.name}
+              end={item.word}
+              tone="attention"
+              since={item.since}
+              onOpen={() => {
+                const ok = allowedRouteHref(
+                  webBase,
+                  navigation,
+                  item.href,
+                  "inbox",
+                );
+                if (!ok) return;
+                if (navigation.onNavigate) navigation.onNavigate(ok);
+                else window.location.assign(ok);
+              }}
+            />
+          ))}
+        </SpaceMemberRowGroup>
+      )}
+    </Group>
+  );
+
   const list = (
     <div className={css.roster}>
-      {rowSet.length ? (
-        <RowGroup>
-          {rowSet.map(({ person, includePerson, agents }) => {
-            const offset = Math.min(
-              address.agentOffsets?.[person.id] ?? 0,
-              Math.max(
-                0,
-                Math.floor((agents.length - 1) / pageSize) * pageSize,
-              ),
-            );
-            const shown = agents.slice(offset, offset + pageSize);
-            const next = offset + pageSize < agents.length;
-            function changeAgents(nextOffset: number) {
-              onAddress({
-                ...address,
-                agentOffsets: {
-                  ...address.agentOffsets,
-                  [person.id]: nextOffset,
-                },
-              });
-            }
-            return (
-              <div
-                className={css.personGroup}
+      {activeTab === "people" ? (
+        pagePeople.length > 0 ? (
+          <SpaceMemberRowGroup phone={phone}>
+            {pagePeople.map((person) => (
+              <SpaceMemberRow
                 key={person.left ? `${person.id}:${person.left}` : person.id}
-              >
-                {includePerson && (
-                  <Row
-                    title={person.name}
-                    data-member={person.username}
-                    leading={<Face name={person.name} />}
-                    reason={person.workSummary}
-                    role={
-                      <span className={css.staticStatus}>
-                        {person.left
-                          ? t("web.spaceManage.members.former")
-                          : spaceRoleName(t, person.role.toLowerCase())}
-                        {person.capReason && !person.left && (
-                          <span>
-                            {" · "}
-                            {person.role === "Viewer"
-                              ? t.rich(
-                                  "web.spaceManage.members.readOnlyInOrg",
-                                  {
-                                    org: organization,
-                                    bdi: (chunks) => <bdi>{chunks}</bdi>,
-                                  },
-                                )
-                              : person.capReason}
-                          </span>
-                        )}
-                        {person.throughReach && (
-                          <span>
-                            {" · "}
-                            {t("web.spaceManage.members.joinedThroughReach")}
-                          </span>
-                        )}
-                      </span>
-                    }
-                    selected={person.id === address.record}
-                    keepEnd={!phone}
-                    onOpen={() => {
-                      open(person.id);
-                    }}
-                    wrapReason
+                data-member={person.id}
+                phone={phone}
+                mark={<Face name={person.name} />}
+                name={person.name}
+                you={readerId !== undefined && person.id === readerId}
+                former={Boolean(person.left)}
+                end={
+                  person.left
+                    ? formatLeftMonth(
+                        t,
+                        format,
+                        person.leftMonth,
+                        person.leftAt,
+                        person.left,
+                      )
+                    : spaceRoleName(t, person.role.toLowerCase())
+                }
+                selected={person.id === address.record}
+                onOpen={() => {
+                  open(person.id);
+                }}
+              />
+            ))}
+          </SpaceMemberRowGroup>
+        ) : !rows.length ? (
+          <PageListState
+            title={t("web.spaceManage.members.emptyTitle")}
+            line={t("web.spaceManage.members.emptyLine")}
+            action={
+              !personal && add && canWrite
+                ? {
+                    label: t("web.spaceManage.members.addPeople"),
+                    onClick: () => {
+                      onDialog({ kind: "add" });
+                    },
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <NoListMatches
+            message={t("web.spaceManage.members.noMatch")}
+            clearLabel={t("web.spaceManage.members.clear")}
+            onClear={() => {
+              onAddress({ ...address, query: "", filters: {}, page: 0 });
+              section.current?.querySelector("input")?.focus();
+            }}
+          />
+        )
+      ) : pageAgents.length > 0 ? (
+        <SpaceMemberRowGroup phone={phone}>
+          {pageAgents.map(({ agent }) => {
+            const visibleState =
+              agent.spaceState &&
+              (!agent.spaceState.requiresWork || effectiveWork)
+                ? agent.spaceState
+                : undefined;
+            return (
+              <SpaceMemberRow
+                key={agent.left ? `${agent.id}:${agent.left}` : agent.id}
+                phone={phone}
+                mark={
+                  <Agent
+                    name={agent.name}
+                    harness={agent.harness}
+                    tint={agent.tint}
                   />
-                )}
-                {!!shown.length && (
-                  <div className={css.agentRows}>
-                    {shown.map((agent) => (
-                      <Row
-                        key={
-                          agent.left ? `${agent.id}:${agent.left}` : agent.id
-                        }
-                        title={agent.name}
-                        reason={agent.reason}
-                        role={
-                          <span className={css.agentStatus}>
-                            {agent.status !== "Reads only" && (
-                              <Dot
-                                word={agentStatusLabel(t, agent.status)}
-                                tone={agent.tone}
-                              />
-                            )}
-                            <span className={css.roleDetail}>
-                              {agent.status !== "Reads only" && (
-                                <span className={css.agentSeparator}> · </span>
-                              )}
-                              {spaceRoleName(t, agent.role.toLowerCase())}
-                            </span>
-                          </span>
-                        }
-                        leading={<Agent {...agent} />}
-                        selected={agent.id === address.record}
-                        keepEnd={!phone}
-                        onOpen={() => {
-                          const ok = allowedRouteHref(
-                            webBase,
-                            navigation,
-                            agent.okHref,
-                            "inbox",
-                          );
-                          if (!ok) open(agent.id);
-                          else if (navigation.onNavigate)
-                            navigation.onNavigate(ok);
-                          else window.location.assign(ok);
-                        }}
-                        wrapReason
-                      />
-                    ))}
-                  </div>
-                )}
-                {(offset > 0 || next) && (
-                  <div
-                    className={css.agentPager}
-                    role="group"
-                    aria-label={t("web.spaceManage.members.agentsFor", {
-                      name: `\u2068${person.name}\u2069`,
-                    })}
-                  >
-                    <span>
-                      {t("web.spaceManage.members.agentRange", {
-                        start: format.number(offset + 1),
-                        end: format.number(offset + shown.length),
-                        total: agents.length,
-                      })}
-                    </span>
-                    {offset > 0 && (
-                      <Button
-                        variant="ghost"
-                        size={size}
-                        onClick={() => {
-                          changeAgents(offset - pageSize);
-                        }}
-                      >
-                        {t("web.spaceManage.members.previousAgents")}
-                      </Button>
-                    )}
-                    {next && (
-                      <Button
-                        variant="ghost"
-                        size={size}
-                        onClick={() => {
-                          changeAgents(offset + pageSize);
-                        }}
-                      >
-                        {t("web.spaceManage.members.nextAgents")}
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
+                }
+                name={agent.name}
+                former={Boolean(agent.left)}
+                work={effectiveWork ? agent.workTitle : undefined}
+                end={
+                  agent.left
+                    ? formatLeftMonth(
+                        t,
+                        format,
+                        agent.leftMonth,
+                        agent.leftAt,
+                        agent.left,
+                      )
+                    : visibleState?.label
+                }
+                tone={agent.left ? undefined : visibleState?.tone}
+                since={agent.left ? undefined : visibleState?.since}
+                selected={agent.id === address.record}
+                onOpen={() => {
+                  const ok = allowedRouteHref(
+                    webBase,
+                    navigation,
+                    agent.okHref,
+                    "inbox",
+                  );
+                  if (!ok) open(agent.id);
+                  else if (navigation.onNavigate) navigation.onNavigate(ok);
+                  else window.location.assign(ok);
+                }}
+              />
             );
           })}
-        </RowGroup>
-      ) : !rows.length ? (
-        <PageListState
-          title={t("web.spaceManage.members.emptyTitle")}
-          line={t("web.spaceManage.members.emptyLine")}
-          action={
-            !personal && add && canWrite
-              ? {
-                  label: t("web.spaceManage.members.addPeople"),
-                  onClick: () => {
-                    onDialog({ kind: "add" });
-                  },
-                }
-              : undefined
-          }
-        />
-      ) : (
+        </SpaceMemberRowGroup>
+      ) : hasFilters ? (
         <NoListMatches
           message={t("web.spaceManage.members.noMatch")}
+          clearLabel={t("web.spaceManage.members.clear")}
           onClear={() => {
             onAddress({ ...address, query: "", filters: {}, page: 0 });
             section.current?.querySelector("input")?.focus();
           }}
         />
+      ) : (
+        <EmptyState
+          title={t("web.spaceManage.members.noAgentsTitle")}
+          description={t("web.spaceManage.members.noAgentsLine")}
+          action={
+            canAddAgent ? (
+              <Button
+                variant="primary"
+                size={phone ? "touch" : "sm"}
+                leadingIcon={Plus}
+                onClick={() => {
+                  onAddAgent?.();
+                }}
+              >
+                {t("web.spaceManage.members.addAgent")}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
-      {filtered.length > pageSize && (
+      {activeTotal > pageSize && (
         <nav
           className={css.rosterFoot}
           aria-label={t("web.spaceManage.members.membersPages")}
@@ -1108,7 +1341,7 @@ function Roster({
           </Button>
           <Button
             size={size}
-            disabled={(page + 1) * pageSize >= filtered.length}
+            disabled={(page + 1) * pageSize >= activeTotal}
             onClick={() => {
               onAddress({ ...address, page: page + 1 });
             }}
@@ -1120,6 +1353,7 @@ function Roster({
       {spaceMembersEnd}
     </div>
   );
+
   const candidate = selectedAgent?.waiting;
   const waiting = candidate?.target.spaceId === spaceId ? candidate : undefined;
   const join = selectedAgent?.join;
@@ -1204,419 +1438,449 @@ function Roster({
       className={css.page}
       data-space-phone={phone || undefined}
     >
-      {unavailableReason && !offline && (
-        <p className={css.readOnlyLine} role="status">
-          {unavailableReason}
-        </p>
-      )}
-      <Header
-        title={t("web.spaceManage.members.title")}
-        detailFullWidth={phone}
-        detail={
-          <span className={css.headerFacts}>
-            <span>
-              {keepTogether(
-                t("web.spaceManage.members.personCount", {
-                  count: current.length,
-                }) +
-                  " · " +
-                  t("web.spaceManage.members.agentCount", {
-                    count: currentAgents.length,
-                  }),
-              )}
-            </span>
-            {!personal && visibility && (
-              <span>
-                {visibility === "Private"
-                  ? t("web.spaceManage.members.visibilityPrivate")
-                  : t("web.spaceManage.members.visibilityOpen")}
-              </span>
-            )}
-            <span>{format.list(roleCounts.map(keepTogether), "comma")}</span>
-          </span>
-        }
-        actions={
-          <>
-            {!phone && (personalLine ?? addButton)}
-            {menu}
-          </>
-        }
-      />
-      {spaceBanner}
-      {copyState.scope === promptScope && copyState.fallback && (
-        <ManualCopy
-          key={manualAttempt}
-          value={copyState.fallback}
-          label={t("web.spaceManage.members.manualPromptLabel")}
+      <div className={css.column}>
+        {unavailableReason && !offline && (
+          <p className={css.readOnlyLine} role="status">
+            {unavailableReason}
+          </p>
+        )}
+        <Header
+          title={t("web.spaceManage.members.title")}
+          actions={
+            <>
+              {!phone && !showToolbar && displayControl}
+              {!phone && (personalLine ?? primaryButton)}
+              {menu}
+            </>
+          }
         />
-      )}
-      {offline ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
-      {receipt && (
-        <Notice role="status" tone="success" className={css.notice}>
-          {receipt}
-        </Notice>
-      )}
-      {!refusalInRecord && refusalNotice}
-      {rows.length > 0 && (
-        <ListToolbar
-          phone={phone}
-          label={t("web.spaceManage.members.searchMembers")}
-          query={address.query}
-          onQueryChange={(query) => {
-            onAddress({ ...address, query, page: 0 });
-          }}
-          fields={filterFields}
-          filters={filters}
-          onApply={({ filters, sort }) => {
-            onAddress({
-              ...address,
-              page: 0,
-              filters,
-              sort: sort ?? address.sort,
-            });
-          }}
-          onFiltersChange={(filters) => {
-            onAddress({ ...address, filters, page: 0 });
-          }}
-          sort={address.sort}
-          onSortChange={(sort) => {
-            onAddress({ ...address, sort, page: 0 });
-          }}
-          sortOptions={sortOptions}
-          getResultCount={(values) => matching(values).length}
-        />
-      )}
-      <RecordLayout list={list}>
-        {(selectedPerson || selectedAgent) && (
-          <RecordPane
-            key={address.record}
-            phone={phone}
-            reflowTitle
-            compact={!selectedPerson}
-            title={
-              selectedPerson ? (
-                <span className={css.identity}>
-                  <Face name={selectedPerson.name} />
-                  <span>{selectedPerson.name}</span>
-                </span>
-              ) : (
-                selectedAgent && <Agent {...selectedAgent} label />
-              )
-            }
-            onClose={close}
-            returnFocus={origin}
-            actions={
-              !personal &&
-              (spaceHeld ? canRemove : canWrite) &&
-              selectedPerson?.mayRemove && (
-                <Menu presentation={phone ? "sheet" : "popover"}>
-                  <MenuTrigger
-                    render={
-                      <IconButton
-                        className={css.more}
-                        icon={Ellipsis}
-                        label={t("web.spaceManage.members.actionsFor", {
-                          name: `\u2068${selectedPerson.name}\u2069`,
-                        })}
-                      />
-                    }
-                  />
-                  <MenuContent
-                    aria-label={t("web.spaceManage.members.actionsFor", {
-                      name: `\u2068${selectedPerson.name}\u2069`,
-                    })}
-                  >
-                    <MenuItem
-                      onSelect={() => {
-                        onDialog({ kind: "remove", id: selectedPerson.id });
-                      }}
-                    >
-                      <span>
-                        {t.rich("web.spaceManage.members.removeFromSpace", {
-                          space,
-                          bdi: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                      </span>
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              )
-            }
+        {phone && displayControl}
+        {spaceBanner}
+        {copyState.scope === promptScope && copyState.fallback && (
+          <ManualCopy
+            key={manualAttempt}
+            value={copyState.fallback}
+            label={t("web.spaceManage.members.manualPromptLabel")}
+          />
+        )}
+        {offline ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
+        {receipt && (
+          <Notice role="status" tone="success" className={css.notice}>
+            {receipt}
+          </Notice>
+        )}
+        {!refusalInRecord && refusalNotice}
+        {waitingGroup}
+        <div className={css.tabsRow}>
+          <SegmentedControl
+            aria-label={t("web.spaceManage.members.membersTabs")}
+            value={activeTab}
+            onValueChange={(value) => {
+              if (value !== "people" && value !== "agents") return;
+              onAddress({ ...address, show: value, page: 0 });
+            }}
           >
-            <div className={css.recordContent} data-phone={phone || undefined}>
-              {selectedAgent && !waiting && !join && (
-                <Dot
-                  word={agentStatusLabel(t, selectedAgent.status)}
-                  tone={selectedAgent.tone}
-                />
-              )}
-              {selectedAgent && join && (
-                <WaitingCard
-                  action={{
-                    id: join.id,
-                    heading: t("web.spaceManage.members.waitingOnYou"),
-                    lead: (
+            <SegmentedControlIndicator />
+            <SegmentedControlItem value="people">
+              {t("web.spaceManage.members.peopleCount", {
+                count: currentPeople.length,
+              })}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="agents">
+              {t("web.spaceManage.members.agentsCount", {
+                count: currentAgentsList.length,
+              })}
+            </SegmentedControlItem>
+          </SegmentedControl>
+        </div>
+        {showToolbar && (
+          <ListToolbar
+            phone={phone}
+            immediatePhone
+            label={t("web.spaceManage.members.searchMembers")}
+            query={address.query}
+            onQueryChange={(query) => {
+              onAddress({ ...address, query, page: 0 });
+            }}
+            fields={roleFilterFields}
+            filters={address.filters}
+            onFiltersChange={(filters) => {
+              onAddress({ ...address, filters, page: 0 });
+            }}
+            sortControl={!phone ? displayControl : undefined}
+          />
+        )}
+        <div className={css.overlayLayout}>
+          <RecordLayout list={list}>
+            {(selectedPerson || selectedAgent) && (
+              <RecordPane
+                key={address.record}
+                phone={phone}
+                reflowTitle
+                compact={!selectedPerson}
+                title={
+                  selectedPerson ? (
+                    <span className={css.identity}>
+                      <Face name={selectedPerson.name} />
+                      <span>{selectedPerson.name}</span>
+                    </span>
+                  ) : (
+                    selectedAgent && (
                       <Agent
                         {...selectedAgent}
                         label
-                        suffix={t("web.spaceManage.members.waitingForOkSuffix")}
-                      />
-                    ),
-                    title: join.title,
-                    short: join.title,
-                    openLabel: t("web.spaceManage.members.review"),
-                    detail: join.description,
-                    actions:
-                      selectedAgent.mayAnswer && canWrite ? (
-                        <div
-                          className={css.waitingActions}
-                          data-phone={phone || undefined}
-                        >
-                          <Button
-                            size={size}
-                            variant="primary"
-                            onClick={() => {
-                              onDecideJoin(join.id, true);
-                            }}
-                          >
-                            {t("web.spaceManage.members.approve")}
-                          </Button>
-                          <Button
-                            size={size}
-                            onClick={() => {
-                              onDecideJoin(join.id, false);
-                            }}
-                          >
-                            {t("web.spaceManage.members.decline")}
-                          </Button>
-                        </div>
-                      ) : (
-                        held && <p>{held}</p>
-                      ),
-                  }}
-                />
-              )}
-              {selectedAgent && waiting && (
-                <WaitingCard
-                  key={answerKey}
-                  action={
-                    receiptForAnswer
-                      ? undefined
-                      : {
-                          id: waiting.id,
-                          heading: selectedAgent.waitingFor
-                            ? t("web.spaceManage.members.waitingOnWho", {
-                                who: `\u2068${selectedAgent.waitingFor}\u2069`,
-                              })
-                            : t("web.spaceManage.members.waitingOnYou"),
-                          lead: (
-                            <Agent
-                              {...selectedAgent}
-                              label
-                              suffix={
-                                showAgeInByline
-                                  ? keepTogether(
-                                      t(
-                                        "web.spaceManage.members.asksAgeSuffix",
-                                        {
-                                          age: waiting.age,
-                                        },
-                                      ),
-                                    )
-                                  : t("web.spaceManage.members.asksSuffix")
-                              }
-                            />
-                          ),
-                          title: keepTogether(waiting.question),
-                          short: t("web.spaceManage.members.answerQuestion"),
-                          openLabel: t("web.spaceManage.members.answer"),
-                          detail: !showAgeInByline && (
-                            <>
-                              {keepTogether(
-                                t("web.spaceManage.members.askedAgo", {
-                                  age: waiting.age,
-                                }),
-                              )}
-                              {waitingRestriction && (
-                                <p>{waitingRestriction}</p>
-                              )}
-                            </>
-                          ),
-                          actions: currentAnswer?.held ? (
-                            <div className={css.heldAnswer}>
-                              <p role="status">
-                                {t("web.spaceManage.members.answerHeld", {
-                                  held: currentAnswer.held,
-                                })}
-                              </p>
-                              {mayAnswer && currentAnswer.undo && (
-                                <Button
-                                  variant="ghost"
-                                  size={size}
-                                  onClick={currentAnswer.undo}
-                                >
-                                  {t("web.spaceManage.members.undo")}
-                                </Button>
-                              )}
-                            </div>
-                          ) : mayAnswer &&
-                            waiting.kind === "Question" &&
-                            !needsStepUp(waiting) ? (
-                            <InlineDecision
-                              request={waiting}
-                              phone={phone}
-                              shortcuts={shortcuts}
-                              navigation={navigation}
-                              askerTint={selectedAgent.tint}
-                              onDecision={(...decision) =>
-                                onAnswer(waiting.id, ...decision)
-                              }
-                            />
-                          ) : requestLink ? (
+                        labelContent={
+                          agentPageHref ? (
                             <Link
-                              href={requestLink}
+                              variant="ink"
+                              href={agentPageHref}
                               onClick={(event) => {
                                 followRouteLink(
                                   event,
-                                  requestLink,
+                                  agentPageHref,
                                   navigation.onNavigate,
                                 );
                               }}
                             >
-                              {decisionHref
-                                ? t(
-                                    "web.spaceManage.members.continueToApproval",
-                                  )
-                                : t("web.spaceManage.members.openRequest")}
+                              {selectedAgent.name}
                             </Link>
-                          ) : undefined,
+                          ) : (
+                            selectedAgent.name
+                          )
                         }
-                  }
-                  receipt={receiptForAnswer}
-                />
-              )}
-              {refusalInRecord && refusalNotice}
-              <FactList
-                variant="detail"
-                valueStyle="plain"
-                facts={selectedPerson ? personFacts : agentFacts}
-              />
-            </div>
-          </RecordPane>
+                      />
+                    )
+                  )
+                }
+                onClose={close}
+                returnFocus={origin}
+                actions={
+                  !personal &&
+                  (spaceHeld ? canRemove : canWrite) &&
+                  selectedPerson?.mayRemove && (
+                    <Menu presentation={phone ? "sheet" : "popover"}>
+                      <MenuTrigger
+                        render={
+                          <IconButton
+                            className={css.more}
+                            icon={Ellipsis}
+                            label={t("web.spaceManage.members.actionsFor", {
+                              name: `\u2068${selectedPerson.name}\u2069`,
+                            })}
+                          />
+                        }
+                      />
+                      <MenuContent
+                        aria-label={t("web.spaceManage.members.actionsFor", {
+                          name: `\u2068${selectedPerson.name}\u2069`,
+                        })}
+                      >
+                        <MenuItem
+                          onSelect={() => {
+                            onDialog({ kind: "remove", id: selectedPerson.id });
+                          }}
+                        >
+                          <span>
+                            {t.rich("web.spaceManage.members.removeFromSpace", {
+                              space,
+                              bdi: (chunks) => <bdi>{chunks}</bdi>,
+                            })}
+                          </span>
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  )
+                }
+              >
+                <div
+                  className={css.recordContent}
+                  data-phone={phone || undefined}
+                >
+                  {selectedAgent && !waiting && !join && (
+                    <Dot
+                      word={agentStatusLabel(t, selectedAgent.status)}
+                      tone={selectedAgent.tone}
+                    />
+                  )}
+                  {selectedAgent && join && (
+                    <WaitingCard
+                      action={{
+                        id: join.id,
+                        heading: t("web.spaceManage.members.waitingOnYou"),
+                        lead: (
+                          <Agent
+                            {...selectedAgent}
+                            label
+                            suffix={t(
+                              "web.spaceManage.members.waitingForOkSuffix",
+                            )}
+                          />
+                        ),
+                        title: join.title,
+                        short: join.title,
+                        openLabel: t("web.spaceManage.members.review"),
+                        detail: join.description,
+                        actions:
+                          selectedAgent.mayAnswer && canWrite ? (
+                            <div
+                              className={css.waitingActions}
+                              data-phone={phone || undefined}
+                            >
+                              <Button
+                                size={size}
+                                variant="primary"
+                                onClick={() => {
+                                  onDecideJoin(join.id, true);
+                                }}
+                              >
+                                {t("web.spaceManage.members.approve")}
+                              </Button>
+                              <Button
+                                size={size}
+                                onClick={() => {
+                                  onDecideJoin(join.id, false);
+                                }}
+                              >
+                                {t("web.spaceManage.members.decline")}
+                              </Button>
+                            </div>
+                          ) : (
+                            held && <p>{held}</p>
+                          ),
+                      }}
+                    />
+                  )}
+                  {selectedAgent && waiting && (
+                    <WaitingCard
+                      key={answerKey}
+                      action={
+                        receiptForAnswer
+                          ? undefined
+                          : {
+                              id: waiting.id,
+                              heading: selectedAgent.waitingFor
+                                ? t("web.spaceManage.members.waitingOnWho", {
+                                    who: `\u2068${selectedAgent.waitingFor}\u2069`,
+                                  })
+                                : t("web.spaceManage.members.waitingOnYou"),
+                              lead: (
+                                <Agent
+                                  {...selectedAgent}
+                                  label
+                                  suffix={
+                                    showAgeInByline
+                                      ? keepTogether(
+                                          t(
+                                            "web.spaceManage.members.asksAgeSuffix",
+                                            {
+                                              age: waiting.age,
+                                            },
+                                          ),
+                                        )
+                                      : t("web.spaceManage.members.asksSuffix")
+                                  }
+                                />
+                              ),
+                              title: keepTogether(waiting.question),
+                              short: t(
+                                "web.spaceManage.members.answerQuestion",
+                              ),
+                              openLabel: t("web.spaceManage.members.answer"),
+                              detail: !showAgeInByline && (
+                                <>
+                                  {keepTogether(
+                                    t("web.spaceManage.members.askedAgo", {
+                                      age: waiting.age,
+                                    }),
+                                  )}
+                                  {waitingRestriction && (
+                                    <p>{waitingRestriction}</p>
+                                  )}
+                                </>
+                              ),
+                              actions: currentAnswer?.held ? (
+                                <div className={css.heldAnswer}>
+                                  <p role="status">
+                                    {t("web.spaceManage.members.answerHeld", {
+                                      held: currentAnswer.held,
+                                    })}
+                                  </p>
+                                  {mayAnswer && currentAnswer.undo && (
+                                    <Button
+                                      variant="ghost"
+                                      size={size}
+                                      onClick={currentAnswer.undo}
+                                    >
+                                      {t("web.spaceManage.members.undo")}
+                                    </Button>
+                                  )}
+                                </div>
+                              ) : mayAnswer &&
+                                waiting.kind === "Question" &&
+                                !needsStepUp(waiting) ? (
+                                <InlineDecision
+                                  request={waiting}
+                                  phone={phone}
+                                  shortcuts={shortcuts}
+                                  navigation={navigation}
+                                  askerTint={selectedAgent.tint}
+                                  onDecision={(...decision) =>
+                                    onAnswer(waiting.id, ...decision)
+                                  }
+                                />
+                              ) : requestLink ? (
+                                <Link
+                                  href={requestLink}
+                                  onClick={(event) => {
+                                    followRouteLink(
+                                      event,
+                                      requestLink,
+                                      navigation.onNavigate,
+                                    );
+                                  }}
+                                >
+                                  {decisionHref
+                                    ? t(
+                                        "web.spaceManage.members.continueToApproval",
+                                      )
+                                    : t("web.spaceManage.members.openRequest")}
+                                </Link>
+                              ) : undefined,
+                            }
+                      }
+                      receipt={receiptForAnswer}
+                    />
+                  )}
+                  {refusalInRecord && refusalNotice}
+                  <FactList
+                    variant="detail"
+                    valueStyle="plain"
+                    facts={selectedPerson ? personFacts : agentFacts}
+                  />
+                </div>
+              </RecordPane>
+            )}
+          </RecordLayout>
+        </div>
+        {phone &&
+          !workspaceDock &&
+          !!rows.length &&
+          !selectedPerson &&
+          !selectedAgent &&
+          primaryButton && <Dock>{primaryButton}</Dock>}
+        {phone && !selectedPerson && !selectedAgent && personalLine && (
+          <Dock>{personalLine}</Dock>
         )}
-      </RecordLayout>
-      {phone &&
-        !workspaceDock &&
-        !!rows.length &&
-        !selectedPerson &&
-        !selectedAgent &&
-        addButton && <Dock>{addButton}</Dock>}
-      {phone && !selectedPerson && !selectedAgent && personalLine && (
-        <Dock>{personalLine}</Dock>
-      )}
-      {!personal && dialog?.kind === "roles" && (
-        <Modal
-          title={t("web.spaceManage.members.whatRolesCanDo")}
-          phone={phone}
-          scrollBody
-          onClose={() => {
-            onDialog();
-          }}
-        >
-          <table className={css.roleTable}>
-            <thead>
-              <tr>
-                <th scope="col">{t("web.spaceManage.members.roleTableMay")}</th>
-                <th scope="col">
-                  {t("web.spaceManage.members.roleTableRoles")}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {roleActionKeys.map(({ id, action, allowed }) => (
-                <tr key={id}>
-                  <th scope="row">{t(action)}</th>
-                  <td>{t(allowed)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Modal>
-      )}
-      {!personal && dialog?.kind === "add" && (keptAdd || canAdd) && (
-        <AddPeople
-          key={keptAdd ? addDraft?.key : addKey}
-          {...(add ?? {})}
-          candidates={canAdd ? (add?.candidates ?? []) : []}
-          availableRoles={canAdd ? (add?.availableRoles ?? []) : []}
-          name={
-            keptAdd || addDraft?.key === addKey
-              ? (addDraft?.name ?? "")
-              : (add?.initialName ?? "")
-          }
-          onNameChange={(name) => {
-            setAddDraft({ key: addKey, name });
-          }}
-          readOnly={!canAdd}
-          current={current}
-          phone={phone}
-          space={space}
-          spaceId={spaceId}
-          addPeopleOutside={canAdd ? addPeopleOutside : undefined}
-          org={organization}
-          onClose={() => {
-            onDialog();
-          }}
-          onAdd={onAdd}
-        />
-      )}
-      <ConfirmDialogPresence
-        presentation={({ data }) =>
-          phone && !data.refusal ? "full" : "dialog"
-        }
-        selection={
-          (!personal || changingAgent) &&
-          dialog &&
-          "id" in dialog &&
-          changingPerson &&
-          removal &&
-          (permittedChange || Boolean(removal.refusal)) &&
-          (!held ||
-            dialog.kind === "leave" ||
-            (Boolean(spaceHeld) && !offline && dialog.kind === "remove"))
-            ? {
-                dialog,
-                person: changingPerson,
-                data:
-                  held &&
-                  !(Boolean(spaceHeld) && !offline && dialog.kind === "remove")
-                    ? { ...removal, refusal: held }
-                    : removal,
-                confirm: onChange,
-              }
-            : undefined
-        }
-      >
-        {({ dialog, person, data, confirm }, presence) => (
-          <RemoveSomeoneView
-            key={`${dialog.kind}:${dialog.id}`}
+        {!personal && dialog?.kind === "roles" && (
+          <Modal
+            title={t("web.spaceManage.members.whatRolesCanDo")}
             phone={phone}
-            space={space}
-            change={dialog}
-            person={person}
-            data={data}
-            presence={presence}
-            confirmPending={confirmPending}
-            confirmError={confirmError}
+            scrollBody
             onClose={() => {
               onDialog();
             }}
-            onConfirm={(recipients) => {
-              confirm(dialog, recipients);
+          >
+            <table className={css.roleTable}>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    {t("web.spaceManage.members.roleTableMay")}
+                  </th>
+                  <th scope="col">
+                    {t("web.spaceManage.members.roleTableRoles")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {roleActionKeys.map(({ id, action, allowed }) => (
+                  <tr key={id}>
+                    <th scope="row">{t(action)}</th>
+                    <td>{t(allowed)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Modal>
+        )}
+        {!personal && dialog?.kind === "add" && (keptAdd || canAdd) && (
+          <AddPeople
+            key={keptAdd ? addDraft?.key : addKey}
+            {...(add ?? {})}
+            candidates={canAdd ? (add?.candidates ?? []) : []}
+            availableRoles={canAdd ? (add?.availableRoles ?? []) : []}
+            name={
+              keptAdd || addDraft?.key === addKey
+                ? (addDraft?.name ?? "")
+                : (add?.initialName ?? "")
+            }
+            onNameChange={(name) => {
+              setAddDraft({ key: addKey, name });
             }}
+            readOnly={!canAdd}
+            current={currentPeople}
+            phone={phone}
+            space={space}
+            spaceId={spaceId}
+            addPeopleOutside={canAdd ? addPeopleOutside : undefined}
+            org={organization}
+            onClose={() => {
+              onDialog();
+            }}
+            onAdd={onAdd}
           />
         )}
-      </ConfirmDialogPresence>
+        <ConfirmDialogPresence
+          presentation={({ data }) =>
+            phone && !data.refusal ? "full" : "dialog"
+          }
+          selection={
+            (!personal || changingAgent) &&
+            dialog &&
+            "id" in dialog &&
+            changingPerson &&
+            removal &&
+            (permittedChange || Boolean(removal.refusal)) &&
+            (!held ||
+              dialog.kind === "leave" ||
+              (Boolean(spaceHeld) && !offline && dialog.kind === "remove"))
+              ? {
+                  dialog,
+                  person: changingPerson,
+                  data:
+                    held &&
+                    !(
+                      Boolean(spaceHeld) &&
+                      !offline &&
+                      dialog.kind === "remove"
+                    )
+                      ? { ...removal, refusal: held }
+                      : removal,
+                  confirm: onChange,
+                }
+              : undefined
+          }
+        >
+          {({ dialog, person, data, confirm }, presence) => (
+            <RemoveSomeoneView
+              key={`${dialog.kind}:${dialog.id}`}
+              phone={phone}
+              space={space}
+              change={dialog}
+              person={person}
+              data={data}
+              presence={presence}
+              confirmPending={confirmPending}
+              confirmError={confirmError}
+              onClose={() => {
+                onDialog();
+              }}
+              onConfirm={(recipients) => {
+                confirm(dialog, recipients);
+              }}
+            />
+          )}
+        </ConfirmDialogPresence>
+      </div>
     </section>
   );
 }

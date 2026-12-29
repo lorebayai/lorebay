@@ -28,6 +28,34 @@ export interface RoleChoice {
   role: SpaceRole;
   disabled?: boolean;
 }
+export type SpaceAgentState = {
+  kind:
+    | "waiting_on_you"
+    | "waiting_on_join"
+    | "waiting_on_other"
+    | "failed"
+    | "blocked"
+    | "working"
+    | "idle";
+  who?: string;
+  label: string;
+  tone: Tone;
+  since?: string;
+  requiresWork?: boolean;
+};
+
+export interface WaitingMemberItem {
+  id: string;
+  askerKind: "agent" | "person";
+  askerId: string;
+  name: string;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+  href: string;
+  word: string;
+  since?: string;
+}
+
 export interface RosterAgent {
   id: string;
   name: string;
@@ -36,9 +64,14 @@ export interface RosterAgent {
   role: SpaceRole;
   status: string;
   tone?: Tone;
+  spaceState?: SpaceAgentState;
+  workTitle?: string;
+  href?: string;
   reason: string;
   joined?: string;
   left?: string;
+  leftAt?: string;
+  leftMonth?: string;
   task?: MemberTask;
   waiting?: Request;
   waitingFor?: string;
@@ -55,6 +88,8 @@ export interface RosterPerson {
   role: SpaceRole;
   joined: string;
   left?: string;
+  leftAt?: string;
+  leftMonth?: string;
   tasks?: readonly MemberTask[];
   passedRequests?: readonly MemberTask[];
   workSummary?: string;
