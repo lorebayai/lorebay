@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../primitives/select";
-import { Switch } from "../../primitives/switch";
+import { Switch, SwitchThumb } from "../../primitives/switch";
 import { cx } from "../../styles/cx";
 import {
   PhoneSheet,
@@ -198,7 +198,9 @@ export function DisplayMenu({
                 onCheckedChange={(checked) => {
                   item.onChange(checked);
                 }}
-              />
+              >
+                <SwitchThumb />
+              </Switch>
             </label>
           ))}
           {unreadOnly && (
@@ -211,7 +213,9 @@ export function DisplayMenu({
                 onCheckedChange={(checked) => {
                   unreadOnly.onChange(checked);
                 }}
-              />
+              >
+                <SwitchThumb />
+              </Switch>
             </label>
           )}
         </div>

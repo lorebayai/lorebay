@@ -344,7 +344,7 @@ export function AnswerOptions({
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
-      !/^[1-9]$/.test(event.key) ||
+      !/^[1-4]$/.test(event.key) ||
       !(event.target instanceof HTMLElement) ||
       event.target.isContentEditable ||
       event.target.closest(
@@ -353,12 +353,16 @@ export function AnswerOptions({
     ) {
       return;
     }
+    const index = Number(event.key) - 1;
     const button = root.current?.querySelectorAll<HTMLButtonElement>(
       "[data-answer-option]",
-    )[Number(event.key) - 1];
-    if (!button) return;
+    )[index];
+    if (!button || button.disabled) return;
+    const optionId = button.dataset.answerOption;
+    const option = choices.find((item) => item.id === optionId);
+    if (!option) return;
     event.preventDefault();
-    button.focus();
+    openOption(option, true);
   });
 
   useEffect(() => {
@@ -458,7 +462,8 @@ export function AnswerOptions({
   }, [state, alreadyAnswered]);
 
   function renderOption(option: AnswerOption, index: number) {
-    const key = shortcuts && index < 9 ? String(index + 1) : undefined;
+    const key =
+      shortcuts && index < maxVisibleOptions ? String(index + 1) : undefined;
     const isOwn = Boolean(option.own);
     const stacked = variant === "stacked";
     const primary = stacked ? option === recommended : index === 0;
@@ -731,8 +736,20 @@ export function AnswerOptions({
             variant="ghost"
             size="md"
             className={styles.showMore}
-            onClick={() => {
+            onClick={(event) => {
+              const keyboard = event.detail === 0;
               setExpanded(true);
+              if (keyboard) {
+                requestAnimationFrame(() => {
+                  const buttons =
+                    root.current?.querySelectorAll<HTMLButtonElement>(
+                      "[data-answer-option]",
+                    );
+                  Array.from(buttons ?? [])
+                    .at(maxVisibleOptions)
+                    ?.focus();
+                });
+              }
             }}
           >
             {t("ui.requests.answerOptions.showMoreAnswers", {

@@ -134,12 +134,17 @@ export function QueueRow({
               </strong>
             )}
           </span>
-          {!phone && (
-            <span className={css.indexAttribution}>
-              <span>{detail}</span>
+          {(!phone || detailError || outcomeCue || (showSpace && space)) && (
+            <span
+              className={css.indexAttribution}
+              data-error={detailError || undefined}
+              role={detailError ? "alert" : undefined}
+            >
+              {detailError && <Icon icon={CircleAlert} />}
+              {(!phone || detailError || outcomeCue) && <span>{detail}</span>}
               {showSpace && space && (
                 <span className={css.quietSuffix}>
-                  {" · "}
+                  {(!phone || detailError || outcomeCue) && " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
@@ -147,7 +152,7 @@ export function QueueRow({
           )}
         </span>
         <span className={css.compactEnd}>
-          {showKind && !phone && (
+          {showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
           )}
           {showWait && when && (

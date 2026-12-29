@@ -219,9 +219,24 @@
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
   min-block-size: 56px;
-  padding: 11px 14px;
+  padding: 8px 12px;
   border-radius: var(--radius-lg);
   font: var(--type-body-md);
+}
+
+.indexAttribution[data-error] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-danger);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.indexAttribution[data-error] > svg {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
 }
 
 .indexEntry[data-variant="compact"][data-unread] .indexItem {

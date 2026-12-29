@@ -200,14 +200,14 @@
 }
 
 @media (height < 30rem) {
-  .paneCard,
-  .phonePaneBody .paneCard {
+  .paneCard:not(:has([data-request-held], [data-closed-card])),
+  .phonePaneBody .paneCard:not(:has([data-request-held], [data-closed-card])) {
     display: block;
     overflow: auto;
     overscroll-behavior: contain;
   }
 
-  .paneCard .paneBody {
+  .paneCard:not(:has([data-request-held], [data-closed-card])) .paneBody {
     overflow: visible;
   }
 }
