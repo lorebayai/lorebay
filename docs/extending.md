@@ -15,7 +15,7 @@ Each `ServerBuilder` port keeps its crate's default until replaced:
 | Builder method | Default | Purpose |
 | --- | --- | --- |
 | `.account_store(...)` | `default_account_store()` (`DatabaseAccounts`) | Account credentials, sign-in checks, password/email flows, second step and identity deletion |
-| `.users_file_accounts(...)` | None (required with `users_file` unless custom `account_store`) | Persisted mapping from users-file usernames to account IDs |
+| `.users_file_accounts(...)` | None (required with `users_file`, and for `server_admins` on database accounts in a bootstrapped org) | Persisted mapping from usernames to account IDs; startup rejects a custom `account_store` combined with `users_file` |
 | `.caller_policy(...)` | `AllowAll` | Per-call permissions and policy refusals |
 | `.entitlements(...)` | `default_entitlements(...)` | Quotas, audit gate, feature previews and `limits_shown` |
 | `.sign_up_policy(...)` | `default_sign_up_policy(&config.identity)` | Decides who may create a new account |
@@ -35,10 +35,12 @@ Register host extensions on `ServerBuilder` before `.run()`, `.serve(...)` or
 `.build()`:
 
 - **Routes and OpenAPI:** `.routes(Vec<HostRoute>)` and `.openapi(document)`.
-  Each `HostRoute` picks `Listener::Public` or `Listener::Internal`, an
-  optional `surface` or `method_surfaces`, and optional `internal_only`.
-  Namespaced routes mount under `/v1/namespaces/{namespace}/<prefix>` off
-  reserved Core areas.
+  Each `HostRoute` picks `Listener::Public` or `Listener::Internal` and
+  optional `surface` or `method_surfaces`. Namespaced routes mount under
+  `/v1/namespaces/{namespace}/<prefix>` off reserved Core areas, and unsigned
+  Public `/v1/` routes also mount on Internal. For Internal-only routes, wrap
+  the router with `internal_only`, which requires `Listener::Internal`,
+  problem rendering (`apply_problems`) and no route or method surfaces.
 - **MCP:** `.mcp_server_name(name)` (default `Lorebay`) and
   `.mcp_tools(Vec<McpTool>)` (prefixed names, no duplicates).
 - **Requests and Home widgets:** `.request_kinds(Vec<Arc<dyn HostRequestKind>>)`

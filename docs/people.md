@@ -97,7 +97,6 @@ Onboard a person into an org directly as an org admin:
 ```bash
 lorebay person add 'Lee Park' --username lee
 ```
-
 `POST /v1/namespaces/{namespace}/people` accepts either a direct add (`name`,
 optionally `id` or `username`, no `setup_link`) or acceptance of an existing
 link (`setup_link` and `revision`, optional `code` and `spaces`); it rejects
@@ -109,7 +108,6 @@ default to `sign_in.setup_link` (`72h`, capped at
 within `sign_in.advanced.links.confirm` (`24h`) while the link lives.
 
 **Resetting an existing person's sign-in (destructive):**
-
 ```bash
 lorebay server setup-link <person-id>
 ```
@@ -123,12 +121,12 @@ command to invite someone.
 ## Bot check
 
 `bot_check.provider` accepts `none` (default), `turnstile` or `hcaptcha`, each
-requiring `bot_check.site_key` and `bot_check.secret_key` (invalid settings
-disable checks). Among built-in flows, tokens (at most `4096` bytes) are
-checked on **password sign-in**, **sign-up** and **recovery-link requests**;
-confirmation resends, email-confirmation exchanges and recovery-code exchanges
-do not verify a token. Upstream calls use `sign_in.advanced.provider.timeout`
-(`5s`) and cap replies at `sign_in.advanced.provider.reply` (`16KiB`).
+requiring `site_key` and `secret_key` (invalid settings disable checks). Among
+built-in flows, tokens (<=`4096` bytes) are checked on **password sign-in**,
+**sign-up** and **recovery-link requests**; confirmation resends,
+email-confirmation exchanges and recovery-code exchanges do not verify a token.
+Upstream calls use `sign_in.advanced.provider.timeout` (`5s`) and cap replies
+at `sign_in.advanced.provider.reply` (`16KiB`).
 
 ## Roles and outside OIDC issuers
 
