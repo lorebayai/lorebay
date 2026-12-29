@@ -413,7 +413,10 @@ export function AccountProviders({
   if (choices.length === 0) return null;
   return (
     <>
-      <OAuthButtons>
+      <OAuthButtons
+        visibleLimit={2}
+        foldLabel={t("web.account.entry.otherWaysToSignIn")}
+      >
         {choices.map((provider) => {
           const props = {
             type: form ? ("submit" as const) : ("button" as const),

@@ -106,11 +106,13 @@ export function UsernameView({
               }}
             />
           )}
-          <FieldDescription>
-            {!suggestion
-              ? t("web.account.username.emptyPrompt", { rule })
-              : rule}
-          </FieldDescription>
+          {(!suggestion || refusal) && (
+            <FieldDescription>
+              {!suggestion
+                ? t("web.account.username.emptyPrompt", { rule })
+                : rule}
+            </FieldDescription>
+          )}
         </Field>
       </AccountForm>
     </AccountFocused>

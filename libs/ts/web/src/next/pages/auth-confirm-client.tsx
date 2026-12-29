@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { Seal } from "@lorebay/ui/seal";
 import { useTranslations } from "#translator";
 import type { ReactNode } from "react";
 
@@ -32,6 +33,8 @@ export function InvalidAuthLink({
   useStripCode();
   return (
     <AccountFocused
+      align="center"
+      trust={<Seal pose="not-found" size="moment" />}
       title={t("web.account.emailLink.invalidTitle")}
       titleSize="section"
       description={

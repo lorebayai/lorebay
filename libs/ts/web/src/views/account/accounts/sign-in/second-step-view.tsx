@@ -3,6 +3,7 @@
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
+import { OtpInput } from "@lorebay/ui/otp-input";
 import { BackupCodesPanel } from "@lorebay/ui/secret-once-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { useTranslations } from "#translator";
@@ -31,6 +32,8 @@ type Verification =
 export type SecondStepViewProps = {
   verification: Verification;
   codeRules?: { authenticator: string; backup: string };
+  /** Uses the six-cell code input only when the account store is known to require six digits. */
+  authenticatorFormat?: "six-digits";
   entry?: AccountEntry;
   initialMethod?: Method;
   initialCode?: string;
@@ -91,6 +94,7 @@ export function SecondStepView(props: SecondStepViewProps) {
     return (
       <AccountFocused
         appearance="outcome"
+        align="center"
         title={t("web.account.secondStep.title")}
         titleSize="section"
         actionLayout="stack"
@@ -133,6 +137,7 @@ export function SaveBackupCodesView({
   return (
     <AccountFocused
       appearance="outcome"
+      pinPhoneActions
       title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
       actionLayout="stack"
@@ -217,6 +222,7 @@ export function SetUpAgainView({
 function SecondStepForm({
   verification,
   codeRules,
+  authenticatorFormat,
   entry,
   initialMethod = "authenticator",
   initialCode = "",
@@ -238,7 +244,9 @@ function SecondStepForm({
     initialMethod === "backup" ? initialCode : "",
   );
   const pending = useRef<Promise<void>>(undefined);
+  const autoSubmitted = useRef<string | undefined>(undefined);
   const usingBackup = method === "backup";
+  const useSixDigits = !usingBackup && authenticatorFormat === "six-digits";
   const setCode = usingBackup ? setBackup : setAuthenticator;
   const early = useEarlyCode(setCode);
   const checking = verification.kind === "checking";
@@ -280,7 +288,7 @@ function SecondStepForm({
           type="submit"
           variant="primary"
           form={formId}
-          disabled={checking || (!controls && !canSubmit)}
+          disabled={checking || (!controls && !useSixDigits && !canSubmit)}
           loading={checking}
         >
           {t("web.account.secondStep.continue")}
@@ -334,24 +342,50 @@ function SecondStepForm({
             if (canSubmit) submit(value);
           }}
         >
-          <AccountTextField
-            key={method}
-            label={t(
-              usingBackup
-                ? "web.account.secondStep.backupLabel"
-                : "web.account.secondStep.authenticatorLabel",
-            )}
-            name="code"
-            autoFocus
-            autoComplete="one-time-code"
-            value={value}
-            readOnly={checking}
-            error={error}
-            onChange={(next) => {
-              setCode(next);
-              onEdit();
-            }}
-          />
+          {useSixDigits ? (
+            <OtpInput
+              key="otp"
+              name="code"
+              autoFocus
+              autoComplete="one-time-code"
+              aria-label={t("web.account.secondStep.authenticatorLabel")}
+              value={value}
+              readOnly={checking}
+              status={checking ? "verifying" : wrong ? "wrong" : "idle"}
+              message={error}
+              onValueChange={(next) => {
+                setCode(next);
+                onEdit();
+                if (next.length < 6) {
+                  autoSubmitted.current = undefined;
+                  return;
+                }
+                if (autoSubmitted.current === next || checking) return;
+                autoSubmitted.current = next;
+                const form = document.getElementById(formId);
+                if (form instanceof HTMLFormElement) form.requestSubmit();
+              }}
+            />
+          ) : (
+            <AccountTextField
+              key={method}
+              label={t(
+                usingBackup
+                  ? "web.account.secondStep.backupLabel"
+                  : "web.account.secondStep.authenticatorLabel",
+              )}
+              name="code"
+              autoFocus
+              autoComplete="one-time-code"
+              value={value}
+              readOnly={checking}
+              error={error}
+              onChange={(next) => {
+                setCode(next);
+                onEdit();
+              }}
+            />
+          )}
         </AccountForm>
       </div>
     </AccountFocused>
