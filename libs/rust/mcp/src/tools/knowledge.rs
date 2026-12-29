@@ -297,7 +297,11 @@ pub(super) async fn person_request(
             .collect::<Vec<_>>();
         (!lines.is_empty()).then(|| lines.join("\n"))
     });
-    let say = match erased.or(worded) {
+    let combined = match (worded, erased) {
+        (Some(words), Some(erased)) => Some(format!("{words}\n{erased}")),
+        (words, erased) => words.or(erased),
+    };
+    let say = match combined {
         Some(say) => Some(say),
         None => question_words(state, caller, &request).await?,
     };
