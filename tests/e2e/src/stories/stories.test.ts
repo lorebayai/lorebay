@@ -88,6 +88,41 @@ async function checkStory(
     const root = document.scrollingElement ?? document.documentElement;
     return root.scrollWidth - root.clientWidth;
   });
+  const layoutReport = await page.evaluate(() => {
+    const excluded = ".sb-wrapper, #storybook-docs, #storybook-highlights-root";
+    const width = document.documentElement.clientWidth || window.innerWidth;
+    let words = 0;
+    let left = width;
+    let right = 0;
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+    );
+    while (walker.nextNode()) {
+      const parent = walker.currentNode.parentElement;
+      if (!parent || parent.closest(excluded)) continue;
+      const style = getComputedStyle(parent);
+      if (style.visibility === "hidden" || style.display === "none") continue;
+      const text = walker.currentNode.textContent?.trim() ?? "";
+      if (!text) continue;
+      words += text.split(/\s+/).length;
+      const rect = parent.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      left = Math.min(left, rect.left);
+      right = Math.max(right, rect.right);
+    }
+    const leftGap = Math.max(0, left);
+    const rightGap = Math.max(0, width - right);
+    const balanceGap =
+      right > left && width > 0
+        ? Math.round((Math.abs(leftGap - rightGap) / width) * 100)
+        : 0;
+    return { words, balanceGap };
+  });
+  test.info().annotations.push({
+    type: "design-report",
+    description: `words=${String(layoutReport.words)} balanceGapPct=${String(layoutReport.balanceGap)} overflowPx=${String(overflow)}`,
+  });
   const violations = await scanStill(page);
 
   expect.soft(errors, "console and page errors").toEqual([]);
