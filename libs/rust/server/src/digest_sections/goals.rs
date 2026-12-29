@@ -68,8 +68,8 @@ impl ServerDigestSections {
         let goals = space
             .goals
             .into_iter()
-            .map(|goal| self.goal_row(ask, &address, goal))
-            .collect::<Result<_>>()?;
+            .map(|goal| self.goal_row(ask, goal))
+            .collect();
         Ok(DigestSpace {
             name: space.name,
             goals,
@@ -78,22 +78,17 @@ impl ServerDigestSections {
         })
     }
 
-    fn goal_row(
-        &self,
-        ask: &DigestAsk,
-        address: &str,
-        goal: GoalDigestRow,
-    ) -> Result<RenderedText> {
+    fn goal_row(&self, ask: &DigestAsk, goal: GoalDigestRow) -> RenderedText {
         let title = message!(
             messages,
             "server-digest-row-keyed-title",
             key = Value::Text(goal.key.clone()),
             title = Value::Text(goal.title.clone())
         );
-        let link = Url::parse(&format!("{address}/goals/{}", goal.key))?;
-        let mut text = linked(title, Some(link));
+        // The goal page is not built, so these rows have no action.
+        let mut text = linked(title, None);
         text.lines = self.goal_lines(ask, &goal);
-        Ok(text)
+        text
     }
 
     fn goal_lines(&self, ask: &DigestAsk, goal: &GoalDigestRow) -> Vec<Message> {
