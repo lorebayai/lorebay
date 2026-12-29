@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -10,18 +10,19 @@ use super::super::chapters::Chapter;
 use super::super::check_state::NOT_CHECKED;
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
+use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::stored_id;
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
     space_goal_update, space_person_request,
 };
-use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
     GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalUpdateRepository,
     PersonRequestRepository,
 };
+use crate::{PersonRequestStatus, ServerWordsInput, StoredReason, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -139,6 +140,7 @@ impl Records {
         chapter: &Chapter,
         goal: &space_goal::Model,
         names: &Names,
+        presentation: (&Catalogs, Option<&ServerWordsInput>),
     ) -> Vec<GoalChapterEvent> {
         let mut events = Vec::new();
         for row in self
@@ -164,13 +166,24 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
-        self.block_events(chapter, names, &mut events);
+        self.block_events(chapter, names, presentation.0, &mut events);
         if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
             finish_event(period, goal, names, &mut events);
         }
         events.sort_by(|a, b| (&a.at.0, &a.id, &a.kind).cmp(&(&b.at.0, &b.id, &b.kind)));
         for event in &mut events {
             event.chapter = chapter.number;
+            if let Some(words) = presentation.1
+                && matches!(event.kind.as_str(), "blocked" | "unblocked")
+            {
+                let status = if event.kind == "blocked" {
+                    PersonRequestStatus::Pending
+                } else {
+                    PersonRequestStatus::Resolved
+                };
+                event.words = waiting_notice_parts((&event.id.to_string(), None), words, status).0;
+                event.by.clear();
+            }
         }
         events
     }
@@ -340,7 +353,13 @@ impl Records {
         }
     }
 
-    fn block_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+    fn block_events(
+        &self,
+        chapter: &Chapter,
+        names: &Names,
+        catalogs: &Catalogs,
+        events: &mut Vec<GoalChapterEvent>,
+    ) {
         for row in &self.requests {
             if row.kind == "ownership" {
                 ownership_events(row, chapter, names, events);
@@ -383,10 +402,12 @@ impl Records {
                 )
                 .english()
             } else {
+                let reason = StoredReason::request(row).map(|r| r.message(catalogs).english());
                 message!(
                     messages,
                     "goal-history-block-withdrawn",
-                    reason = text(row.reason.as_deref().unwrap_or_default())
+                    present = text(if reason.is_some() { "yes" } else { "no" }),
+                    reason = text(reason.as_deref().unwrap_or_default())
                 )
                 .english()
             };

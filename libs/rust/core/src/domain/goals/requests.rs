@@ -15,10 +15,14 @@ use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::people::people_with_former;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_not_me::apply_due_void;
+use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
 use crate::repository::{GoalRepository, PersonRequestRepository};
-use crate::{Caller, PersonRequestError, StoredReason, Write, messages};
+use crate::{
+    Caller, PersonRequestError, PersonRequestStatus, RequestRead, ServerWordsInput, StoredReason,
+    Write, messages,
+};
 
 pub(super) async fn find_waiting(
     write: &mut Write<'_>,
@@ -160,7 +164,7 @@ pub(super) async fn close_for_ended_goal(
             "request_withdrawn.goal_ended",
             message!(
                 messages,
-                "goal-block-ended",
+                "request-withdrawn-goal-ended",
                 goal = MessageValue::Text(super::change::goal_key(goal)),
                 state = MessageValue::Text(goal.state.clone())
             ),
@@ -240,17 +244,27 @@ pub(super) async fn waiting(
 pub(super) async fn add_blocks(
     (tx, state, caller): (&DatabaseTransaction, &crate::LibraryState, &Caller),
     row: &space_goal::Model,
-    (waits, health): (&mut Vec<crate::RequestRead<GoalWaiting>>, &mut GoalHealth),
+    (waits, health, words, slug): (
+        &mut Vec<RequestRead<GoalWaiting>>,
+        &mut GoalHealth,
+        Option<&ServerWordsInput>,
+        &str,
+    ),
 ) -> Result<(), GoalError> {
     let open = waiting(tx, &caller.tenant_id, from_ref(row), state.read_time())
         .await?
         .remove(&row.id)
         .unwrap_or_default();
-    *health = word_blocks(health.clone(), &open, state.read_time());
+    *health = word_blocks(
+        health.clone(),
+        &open,
+        state.read_time(),
+        (words, Some(slug)),
+    );
     waits.extend(
         open.into_iter()
             .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership"))
-            .map(crate::RequestRead::Full),
+            .map(RequestRead::Full),
     );
     Ok(())
 }
@@ -259,11 +273,27 @@ pub(super) fn word_blocks(
     mut health: GoalHealth,
     waiting: &[GoalWaiting],
     now: DateTime<Utc>,
+    presentation: (Option<&ServerWordsInput>, Option<&str>),
 ) -> GoalHealth {
+    if presentation.0.is_some() {
+        for period in &mut health.history {
+            if period.health == Some(GoalHealthValue::BlockedGoal) {
+                period.reason.clear();
+            }
+        }
+    }
     let words = waiting
         .iter()
         .filter(|row| row.kind == "blocked_goal")
         .map(|row| {
+            if let Some(words) = presentation.0 {
+                return waiting_notice_parts(
+                    (&row.request.id.to_string(), presentation.1),
+                    words,
+                    PersonRequestStatus::Pending,
+                )
+                .0;
+            }
             message!(
                 messages,
                 "goal-block-waiting",

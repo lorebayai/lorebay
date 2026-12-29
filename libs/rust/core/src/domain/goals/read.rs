@@ -19,6 +19,7 @@ use super::check_state::{Board, PASSED};
 use super::confirmation;
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
+use super::requests::{waiting as block_waits, word_blocks};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
@@ -408,7 +409,8 @@ async fn render_with_words(
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
-    super::requests::add_blocks(context, &row, (&mut waiting, &mut health)).await?;
+    let blocks = (&mut waiting, &mut health, words, space.slug.as_str());
+    super::requests::add_blocks(context, &row, blocks).await?;
     if let Some(proposed) = &proposed {
         health.reason = proposed.reason();
     }
@@ -849,8 +851,7 @@ pub(in crate::domain) async fn summaries_with_updates(
     let checks = GoalTermCheckRepository::builder().connection(tx).build();
     let checks = checks.for_versions(&pairs).await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
-    let mut waits =
-        super::requests::waiting(tx, &caller.tenant_id, &rows, state.read_time()).await?;
+    let mut waits = block_waits(tx, &caller.tenant_id, &rows, state.read_time()).await?;
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let words = request_words((state, tx), caller).await?;
@@ -878,6 +879,10 @@ pub(in crate::domain) async fn summaries_with_updates(
                 .get(&row.id)
                 .map(|proposed| proposal_reason(proposed, presentation))
                 .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
+            let current = (&row, terms, pursuer.as_ref());
+            let now = state.read_time();
+            let health = summary_health(updates, current, (instead, &spend.figures, now))?;
+            let waiting = waits.remove(&row.id).unwrap_or_default();
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -887,12 +892,7 @@ pub(in crate::domain) async fn summaries_with_updates(
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: summary_health(
-                    updates,
-                    (&row, terms, pursuer.as_ref()),
-                    (instead, &spend.figures, state.read_time()),
-                    &waits.remove(&row.id).unwrap_or_default(),
-                )?,
+                health: word_blocks(health, &waiting, now, presentation),
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
                 pursuer,
@@ -1097,7 +1097,6 @@ fn summary_health(
         &[GoalSpendFigure],
         chrono::DateTime<chrono::Utc>,
     ),
-    waiting: &[GoalWaiting],
 ) -> Result<GoalHealth, GoalError> {
     let base = words::health(
         row,
@@ -1106,8 +1105,7 @@ fn summary_health(
         instead.clone(),
         figures,
     )?;
-    let health = updates.health(row, pursuer, (base, instead), now)?;
-    Ok(super::requests::word_blocks(health, waiting, now))
+    updates.health(row, pursuer, (base, instead), now)
 }
 
 fn summary_checks_passed(
@@ -1184,7 +1182,7 @@ fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {
     short_link_address(&state.settings().web_base, LinkKind::Goal, &goal.link_token)
 }
 
-async fn request_words(
+pub(super) async fn request_words(
     (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
 ) -> Result<Option<ServerWordsInput>, GoalError> {
