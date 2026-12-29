@@ -216,7 +216,7 @@ async fn lock_own_relay(
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_by_id(verdict.id)
+        .locked_by_id(verdict.tenant_id, verdict.id)
         .await?;
     if relay.is_none() && verdict.decided_by == actor {
         let operation = match verdict.verdict.as_str() {
@@ -224,7 +224,10 @@ async fn lock_own_relay(
             "changes_requested" => "return_task",
             _ => "decline_task",
         };
-        return Err(own_decision(decision_noun("result", Some(operation))));
+        return Err(own_decision(decision_noun(
+            ("result", None),
+            Some(operation),
+        )));
     }
     let relay = relay
         .filter(|row| row.person_id == actor && row.voided_at.is_none())
@@ -257,7 +260,7 @@ async fn confirm_take_back(
     )
     .await?;
     let preview = preview_lines(write, caller, plan).await?;
-    let noun = decision_noun("result", Some(&plan.relay.operation));
+    let noun = decision_noun(("result", None), Some(&plan.relay.operation));
     confirm_void_preview(write, (input.confirm, input.preview), noun, preview, None)?;
     relay_words(
         write,

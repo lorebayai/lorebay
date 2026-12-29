@@ -354,9 +354,11 @@ pub(super) fn has_knowledge_conflict(
         && rows.iter().any(|row| {
             row.kind == "knowledge"
                 && events.iter().any(|event| {
-                    event.kind == KNOWLEDGE_TAKEN_BACK.name
+                    (event.kind == KNOWLEDGE_TAKEN_BACK.name
+                        && event.metadata.get("mark_id").is_none())
                         || extra.is_some_and(|e| event.kind == e)
-                        || request_id(event) != Some(row.id)
+                        || (event.kind != KNOWLEDGE_TAKEN_BACK.name
+                            && request_id(event) != Some(row.id))
                 })
         })
 }

@@ -150,7 +150,9 @@ request-decision-noun = { $operation ->
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes
+    [dismiss_goal] dismissal
     [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
@@ -272,6 +274,8 @@ work-end-no-change = No change was made. { $holds ->
     [in-org] { $name } is already in { $place }.
     [member] { $name } is already a member of { $place }.
     [not-member] { $name } is no longer a member of { $place }.
+    [person-removed] The person is already removed.
+    [person-change] The person already has that name and role.
     [out] The agent is already out of this space.
     [role] { $name } already has the { $role } role in { $place }.
     [settings] { $name } already has these settings.
@@ -289,6 +293,9 @@ request-already-withdrawn-reason-period = Nothing was recorded. { $request } was
 work-end-task-ended = { $task } ended
 
 core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
+
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
 request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
 request-relayed-answer-quote = Relayed words “{ $quote }”

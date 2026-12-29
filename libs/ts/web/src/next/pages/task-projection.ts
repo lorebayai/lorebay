@@ -14,6 +14,7 @@ import type {
 import {
   fileNameKind,
   fileWarning,
+  previewsAsImage,
   type FileRecord,
 } from "../../views/spaces/tasks/task-page/files-model";
 import type { HistoryChapter } from "../../views/spaces/tasks/task-page/history/history";
@@ -444,7 +445,9 @@ export function taskFile(
     title: file.file_name,
     filename: file.file_name,
     href: fileHref?.(file.id, file.version),
-    thumbnail: kind === "image" ? fileThumbnail?.(file) : undefined,
+    thumbnail: previewsAsImage(file.file_name)
+      ? fileThumbnail?.(file)
+      : undefined,
     kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
@@ -599,9 +602,20 @@ function resultText(
       { tombstone: string }
     > => !("tombstone" in item),
   );
-  if (deliverables.length > 0) {
+  const fileSections = [
+    [
+      t("web.tasks.taskPage.sectionDeliverables"),
+      deliverables.filter((item) => item.role !== "supporting"),
+    ],
+    [
+      t("web.tasks.taskPage.fileGroup", { group: "support" }),
+      deliverables.filter((item) => item.role === "supporting"),
+    ],
+  ] as const;
+  for (const [heading, files] of fileSections) {
+    if (files.length === 0) continue;
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionDeliverables")}\n\n${deliverables.map((item) => formatDeliverable(t, item)).join("\n")}`,
+      `## ${heading}\n\n${files.map((item) => formatDeliverable(t, item)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -1630,7 +1644,7 @@ export function deliverableFiles(
           ? undefined
           : options.fileHref?.(item.id, item.version),
       thumbnail:
-        kind === "image" && item.version !== undefined
+        previewsAsImage(item.title) && item.version !== undefined
           ? options.fileThumbnail?.({
               id: item.id,
               key: item.key,

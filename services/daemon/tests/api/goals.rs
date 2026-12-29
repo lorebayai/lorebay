@@ -735,3 +735,121 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     assert!(ev_file["removed"].as_str().unwrap().contains("removed by"));
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_history_reads_chapters_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"],"headline":"Drafting launch email"}),
+    )
+    .await;
+    let response = request(
+        &server,
+        &agent,
+        Method::GET,
+        &format!("{GOALS}/G-1/history"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let web: Value = response.json().await.unwrap();
+    let mcp = call(
+        &server,
+        &agent,
+        "get_goal_history",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(web, mcp);
+    assert_eq!(web["items"][0]["number"], 1);
+    assert_eq!(web["items"][0]["name"], "Drafting launch email");
+    assert!(
+        web["items"][0]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "round")
+    );
+    let hidden = call_error(
+        &server,
+        &agent,
+        "get_goal_history",
+        json!({"goal_id":Uuid::now_v7(), "chapter":[], "limit":false, "cursor":7}),
+    )
+    .await;
+    assert_eq!(hidden["code"], "not_found.generic");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_change_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let mut terms = input();
+    terms["budget"] = json!({"amount":400,"unit":"USD"});
+    terms["constraints"] = json!("Keep the launch small");
+    terms["checks"][0]["evidence_needed"] = json!("Attach a report");
+    request(&server, &person, Method::POST, GOALS, terms)
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let proposed = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/changes"),
+        json!({"version":1,"title":"Small launch","rationale":"Keep the release focused"}),
+    )
+    .await;
+    let status = proposed.status();
+    let words = proposed.text().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{words}");
+    let proposed: Value = serde_json::from_str(&words).unwrap();
+    assert_eq!(proposed["terms"]["version"], 1);
+    let web = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(web, mcp);
+    let key = web["waiting"][0]["request"]["key"].as_str().unwrap();
+    let approved = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"request":key,"version":1}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let saved: Value = approved.json().await.unwrap();
+    assert_eq!(saved["terms"]["version"], 2);
+    let pending = call(&server, &agent, "propose_goal_change", json!({"goal_id":goal["id"],"version":2,"title":"Partner launch","rationale":"Remove optional limits","budget":null,"constraints":null,"checks":[{"check":"C-1","evidence_needed":null}]})).await;
+    assert_eq!(pending["outcome"], "done", "{pending}");
+    let approved = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"request":pending["waiting"][0]["request"]["key"],"version":1}),
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let saved: Value = approved.json().await.unwrap();
+    assert!(saved["terms"]["budget"].is_null());
+    assert!(saved["terms"]["constraints"].is_null());
+    assert!(saved["terms"]["checks"][0]["evidence_needed"].is_null());
+    server.stop().await;
+}

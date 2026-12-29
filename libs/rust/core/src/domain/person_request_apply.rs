@@ -488,7 +488,7 @@ async fn finish_decision(
                 (parent.id, parent.from_task_id),
                 Some(decision),
                 stored_id(caller.person_id()),
-                decision_at,
+                (decision_at, None),
             ),
         );
     }
@@ -1751,7 +1751,7 @@ async fn finish_applied_side_effects(
             write,
             caller,
             WriteOperation::ApprovePersonRequest,
-            entry,
+            (entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((model.id, parent.id)),
         )
         .await?;

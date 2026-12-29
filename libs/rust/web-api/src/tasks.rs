@@ -56,7 +56,7 @@ use lorebay_types::Secret;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{Error as DeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Number, Value, json};
+use serde_json::{Number, Value};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -66,7 +66,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
-use crate::pagination::{api_items, api_page, page_options};
+use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
@@ -1431,6 +1431,7 @@ pub(crate) struct TaskResultVersionResponse {
     version: i64,
     result: TaskResultResponse,
     person: String,
+    person_id: String,
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1812,6 +1813,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
         Ok(Self::builder()
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
+            .person_id(result.person_id)
             .key(result.key)
             .short_link(result.short_link)
             .title(result.title)
@@ -2701,6 +2703,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .version(version.version)
             .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
+            .person_id(version.person_id)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .agent_vendor(agent_vendor)
@@ -4509,20 +4512,6 @@ impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
     }
 }
 
-fn page_argument(query: &[(String, String)], name: &str) -> Option<PageArgument> {
-    let sent: Vec<_> = query
-        .iter()
-        .filter(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-        .collect();
-    match sent.as_slice() {
-        [] => None,
-        [value] => Some(PageArgument::Text((*value).to_owned())),
-        // Core refuses a list as this argument, once the caller may read the task.
-        values => Some(PageArgument::Json(json!(values))),
-    }
-}
-
 fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
     let response = CheckpointResponse::try_from(checkpoint.clone())
         .map_err(|_| anyhow::anyhow!("Checkpoint time is out of range"))?;
@@ -4802,6 +4791,7 @@ pub(crate) struct ReviewTaskResponse {
     outcome: WriteOutcome,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    person_id: String,
     key: String,
     #[schema(required = true)]
     short_link: Option<String>,

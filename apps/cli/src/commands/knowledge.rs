@@ -16,8 +16,8 @@ use crate::writes::WriteKey;
 use super::not_me;
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_time, display_value, knowledge_proposals,
-    knowledge_rules, list_page,
+    Listing, content, display_field, display_time, display_value, knowledge_health,
+    knowledge_proposals, knowledge_rules, list_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -41,14 +41,62 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
                 knowledge_proposals::named(store, space.as_deref(), &proposal).await?;
             decide_proposal(&space, &id, "dismiss", json!({})).await
         }
+        Command::Erase {
+            space,
+            entry,
+            name,
+            yes,
+        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        Command::Health { .. }
+        | Command::NotMe { .. }
+        | Command::ReviewDate { .. }
+        | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
+        command => run_entry_command(command, store).await,
+    }
+}
+
+async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
+        Command::Health {
+            space,
+            flag,
+            folder,
+            limit,
+            cursor,
+            page,
+        } => {
+            knowledge_health::health(
+                store,
+                space.as_deref(),
+                (flag, folder),
+                (limit, cursor, page),
+            )
+            .await
+        }
         Command::NotMe {
             space,
             entry,
             version,
+            mark,
             yes,
-        } => not_me::knowledge(store, (space, entry), version, (yes, mode)).await,
-        command => run_entry_command(command, store).await,
+        } => not_me::knowledge(store, (space, entry), (version, mark), (yes, mode)).await,
+        Command::ReviewDate {
+            space,
+            entry,
+            on,
+            clear,
+        } => {
+            let date = if clear { None } else { on };
+            knowledge_health::review_date(store, space.as_deref(), &entry, date).await
+        }
+        Command::UpToDate {
+            space,
+            entry,
+            version,
+            quote,
+        } => knowledge_health::up_to_date(store, space.as_deref(), &entry, (version, quote)).await,
+        _ => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
     }
 }
 
@@ -101,9 +149,15 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         } => show(store, space.as_deref(), &entry, version).await,
         Command::Approve { .. }
         | Command::Decline { .. }
+        | Command::Erase { .. }
         | Command::Dismiss { .. }
+        | Command::Health { .. }
         | Command::NotMe { .. }
-        | Command::Proposals(_) => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
+        | Command::Proposals(_)
+        | Command::ReviewDate { .. }
+        | Command::UpToDate { .. } => {
+            Err(Failure::local(CLI_USAGE, "Unexpected knowledge command."))
+        }
     }
 }
 

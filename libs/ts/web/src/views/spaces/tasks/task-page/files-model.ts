@@ -213,6 +213,11 @@ export function fileNameKind(name: string): FileKind {
     : "document";
 }
 
+// The download route sends only these as images; any other image would show broken.
+export function previewsAsImage(name: string): boolean {
+  return /\.(gif|jpe?g|png|webp)$/i.test(name);
+}
+
 const kindNames = {
   document: "web.tasks.fileKind.document",
   email: "web.tasks.fileKind.email",

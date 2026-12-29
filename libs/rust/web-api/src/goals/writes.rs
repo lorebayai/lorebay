@@ -216,6 +216,7 @@ enum GoalAction {
     Gates(GoalGateChanges),
     Join,
     NotYet(GoalNotYetAnswer),
+    ProposeChange(lorebay_core::ProposedGoalChange),
     Release(ReleaseRequest),
     Reopen,
 }
@@ -245,6 +246,7 @@ impl GoalAction {
             Self::NotYet(_) => WriteOperation::NotYetGoal,
             Self::Release(_) => WriteOperation::ReleaseGoal,
             Self::Reopen => WriteOperation::ReopenGoal,
+            Self::ProposeChange(_) => WriteOperation::ProposeGoalChange,
         }
     }
     const fn route(&self) -> (&'static str, &'static str) {
@@ -273,6 +275,10 @@ impl GoalAction {
             Self::NotYet(_) => ("POST", NOT_YET_ROUTE),
             Self::Release(_) => ("POST", RELEASE_ROUTE),
             Self::Reopen => ("POST", REOPEN_ROUTE),
+            Self::ProposeChange(_) => (
+                "POST",
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
+            ),
         }
     }
 }
@@ -715,20 +721,15 @@ async fn write_goal<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, operation, target).await?;
     }
     let apply = async |write: &mut Write<'_>| {
-        let applied = apply_action(write, &caller, (&space, &goal), action).await?;
-        let (status, result_ids) = match &applied {
-            Applied::Done(goal) => (StatusCode::OK, vec![goal.id]),
-            Applied::Waiting(_) => (StatusCode::ACCEPTED, Vec::new()),
-        };
-        let outcome = RecordedOutcome::builder()
-            .status(status.as_u16())
-            .result_ids(result_ids)
-            .build();
-        Ok::<_, GoalWriteExit>((applied, outcome))
+        apply_goal_action(write, &caller, (&space, &goal), action).await
     };
     let written = match write_once(state.library(), call, apply.clone()).await {
+        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
+        Err(GoalWriteExit::Waiting(wait)) => {
+            record_cli_opener(state, &caller, &wait).await?;
+            return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
+        }
         Ok(value) => value,
-        Err(GoalWriteExit::Waiting(wait)) => return Ok(waiting_response(wait)),
         Err(error) => return Err(record_relay_opener(state, &caller, error).await),
     };
     let applied = match written {
@@ -742,7 +743,9 @@ async fn write_goal<S: WebApiState>(
                 target,
             };
             match write_once(state.library(), again, apply).await {
-                Err(GoalWriteExit::Waiting(wait)) => return Ok(waiting_response(wait)),
+                Err(GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait)) => {
+                    return Ok(waiting_response(*wait));
+                }
                 Err(error) => return Err(record_relay_opener(state, &caller, error).await),
                 Ok(Written::First(applied)) => applied,
                 Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
@@ -750,8 +753,41 @@ async fn write_goal<S: WebApiState>(
         }
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
-    record_cli_opener(state, &caller, &applied).await?;
+    if let Applied::Waiting(wait) = &applied {
+        record_cli_opener(state, &caller, wait).await?;
+    }
     applied_response(state, &caller, operation, applied).await
+}
+
+async fn apply_goal_action(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: (&str, &str),
+    action: GoalAction,
+) -> Result<(Applied, RecordedOutcome), GoalWriteExit> {
+    let operation = action.operation();
+    let applied = apply_action(write, caller, target, action).await?;
+    if operation == WriteOperation::ApproveGoal
+        && let Applied::Waiting(wait) = applied
+    {
+        return Err(GoalWriteExit::Waiting(Box::new(wait)));
+    }
+    let (status, result_ids) = match &applied {
+        Applied::Done(goal) => (
+            if operation == WriteOperation::ProposeGoalChange {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            vec![goal.id],
+        ),
+        Applied::Waiting(_) => (StatusCode::ACCEPTED, Vec::new()),
+    };
+    let outcome = RecordedOutcome::builder()
+        .status(status.as_u16())
+        .result_ids(result_ids)
+        .build();
+    Ok((applied, outcome))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -790,7 +826,12 @@ async fn applied_response<S: WebApiState>(
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
     ) {
-        return Ok(Json(WriteResult::done(*goal)).into_response());
+        let status = if operation == WriteOperation::ProposeGoalChange {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        };
+        return Ok((status, Json(WriteResult::done(*goal))).into_response());
     }
     let say =
         lorebay_core::relay_copy_say(state.library(), caller, operation, &goal.id.to_string())
@@ -801,10 +842,9 @@ async fn applied_response<S: WebApiState>(
 async fn record_cli_opener<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    applied: &Applied,
+    wait: &StepUpWait,
 ) -> Result<(), ApiProblem> {
     if caller.channel == Some(lorebay_core::ActorChannel::Cli)
-        && let Applied::Waiting(wait) = applied
         && wait.destination.is_some()
         && let Some(request_id) = &wait.request_id
     {
@@ -827,7 +867,9 @@ async fn record_relay_opener<S: WebApiState>(
     let error = match error {
         GoalWriteExit::Goal(error) => error,
         GoalWriteExit::Transport(error) => return error,
-        GoalWriteExit::Waiting(wait) => return GoalError::NeedsClick(Box::new(wait)).into(),
+        GoalWriteExit::NeedsClick(wait) | GoalWriteExit::Waiting(wait) => {
+            return GoalError::NeedsClick(wait).into();
+        }
     };
     if let GoalError::StepUpRelay {
         request_id,
@@ -875,7 +917,12 @@ async fn apply_action(
     };
     let changed = match action {
         GoalAction::Approve(input) => {
-            lorebay_core::approve_goal(write, caller, pursuit, input).await
+            return Ok(
+                match lorebay_core::approve_goal(write, caller, pursuit, input).await? {
+                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
+                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
+                },
+            );
         }
         GoalAction::Decline(input) => {
             lorebay_core::decline_goal(write, caller, pursuit, input).await
@@ -910,6 +957,9 @@ async fn apply_action(
             lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
         }
         GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
+        GoalAction::ProposeChange(input) => {
+            lorebay_core::propose_goal_change(write, caller, pursuit, input).await
+        }
     };
     Ok(Applied::Done(Box::new(changed?)))
 }
@@ -976,13 +1026,14 @@ pub(crate) async fn decline<S: WebApiState>(
 
 enum GoalWriteExit {
     Goal(GoalError),
+    NeedsClick(Box<StepUpWait>),
     Transport(ApiProblem),
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 impl From<GoalError> for GoalWriteExit {
     fn from(error: GoalError) -> Self {
         match error {
-            GoalError::NeedsClick(wait) => Self::Waiting(*wait),
+            GoalError::NeedsClick(wait) => Self::NeedsClick(wait),
             other => Self::Goal(other),
         }
     }
@@ -1069,4 +1120,32 @@ pub(crate) async fn bind<S: WebApiState>(
     )
     .await?;
     Ok(Json(WriteResult::done(pursued)))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes", operation_id = "propose_goal_change", request_body = lorebay_core::ProposedGoalChange,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 201, body = WriteResult<Goal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; goal.gates_owner_only; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.change_stale; goal.decider_not_allowed; goal.state_invalid; goal.not_ready; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn propose_change<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::ProposedGoalChange>,
+) -> Result<Response, ApiProblem> {
+    write_goal(&state, caller, path, key, GoalAction::ProposeChange(input)).await
 }

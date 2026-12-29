@@ -1,16 +1,20 @@
 use super::declined_duplicates::RefuseReadTarget;
+use lorebay_core::NamedSpace;
 use lorebay_core::TaskOutcomeKind;
 use std::sync::Arc;
 
+use chrono::{Duration, Utc};
 use lorebay_core::{
-    AcceptTaskInput, Caller, DoneLatelyGoals, DoneLatelySeries, LinkAddress, NamedSpace,
+    AcceptTaskInput, Caller, CancelTaskInput, DoneLatelyGoals, DoneLatelySeries, LinkAddress,
     NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTarget, TaskTitle, accept_task, archive_space, create_space, create_task, finish_task,
+    TaskCancelCode, TaskCancelReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space,
+    cancel_task, create_space, create_task, finish_task, inbox_records, inbox_task_record,
     link_agent_file, list_latest_results, list_task_outcomes, read_done_lately,
-    read_returned_failed, read_space, return_task, set_goal,
+    read_own_returned_failed, read_returned_failed, read_space, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
+use uuid::Uuid;
 
 use super::goals::input as goal_input;
 use super::helpers::{
@@ -165,6 +169,22 @@ async fn returned_failed_counts_an_agent_failure_under_unfiled() {
     .await;
 }
 
+async fn send_back(fixture: &Fixture, id: &str) {
+    let input = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
+        .build();
+    let target = TaskTarget {
+        path_space: None,
+        task_id: id,
+    };
+    fixture
+        .state
+        .run_write(async |write| return_task(write, &fixture.person, target, input).await)
+        .await
+        .unwrap();
+}
+
 async fn returned_on_goal(fixture: &Fixture) -> String {
     let goal = fixture
         .state
@@ -176,26 +196,7 @@ async fn returned_on_goal(fixture: &Fixture) -> String {
         .goal(goal.key)
         .build();
     let id = finished_by(fixture, &fixture.agent, SPACE, (task, None)).await;
-    let input = ReturnTaskInput::builder()
-        .version(1)
-        .reason(TaskReason::try_from("Check the totals".to_owned()).unwrap())
-        .build();
-    fixture
-        .state
-        .run_write(async |write| {
-            return_task(
-                write,
-                &fixture.person,
-                TaskTarget {
-                    path_space: None,
-                    task_id: &id,
-                },
-                input,
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    send_back(fixture, &id).await;
     id
 }
 
@@ -436,6 +437,27 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &str, reviewer: Option<
 }
 
 #[tokio::test]
+async fn inbox_records_leaves_returned_task_out_of_new_work() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let id = finished(fixture, "team", "Report").await;
+        send_back(fixture, &id).await;
+        let connection = &fixture.database;
+        let tenant = fixture.person.tenant_id.parse().unwrap();
+        let person = Uuid::parse_str(fixture.person.person_id()).unwrap();
+        let task = inbox_task_record(connection, tenant, &id)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let records = inbox_records(connection, person, &[task]).await.unwrap();
+
+        assert!(!records.tasks[&task].new_for_reader);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn list_latest_results_hides_a_file_denied_by_host_policy() {
     databases(async |fixture| {
         fixture.space().await;
@@ -512,6 +534,196 @@ async fn list_task_outcomes_includes_visible_failure() {
         assert!(outcomes.page.items.iter().any(|outcome| {
             outcome.task_id == failed && outcome.kind == TaskOutcomeKind::Failed
         }));
+    })
+    .await;
+}
+
+fn resolver_with(fixture: &Fixture, extras: &[(&str, &str, i64)]) -> Arc<TestCallerResolver> {
+    let resolver = TestCallerResolver::default();
+    let now = Utc::now();
+    let agent = fixture.agent.agent.as_ref().unwrap();
+    resolver.add_sponsored_agent(
+        &fixture.person.tenant_id,
+        fixture.person.person_id(),
+        fixture.person.account_id.as_deref(),
+        TestCallerResolver::sponsored_now(&agent.id, &agent.name, now),
+    );
+    for &(id, name, days_ago) in extras {
+        let created = now - Duration::days(days_ago);
+        resolver.add_sponsored_agent(
+            &fixture.person.tenant_id,
+            fixture.person.person_id(),
+            fixture.person.account_id.as_deref(),
+            TestCallerResolver::sponsored_now(id, name, created),
+        );
+    }
+    Arc::new(resolver)
+}
+
+async fn cancel_held_task(fixture: &Fixture, agent: &Caller) {
+    let task = fixture.task("Draft summary").await;
+    let words = TaskReason::try_from("Not needed anymore".to_owned()).unwrap();
+    let input = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words,
+            of: None,
+        })
+        .build();
+    fixture
+        .state
+        .run_write(async |write| cancel_task(write, agent, target(&task), input).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn read_own_returned_failed_counts_each_sponsored_agent() {
+    databases(async |fixture| {
+        fixture.space().await;
+        returned_on_goal(fixture).await;
+        cancel_held_task(fixture, &fixture.agent).await;
+        let idle_id = "01900000-0000-7000-8000-0000000000aa";
+        let resolver = resolver_with(fixture, &[(idle_id, "Alpha", 90)]);
+        let state = fixture.state_with(Gates {
+            caller: Some(resolver),
+            ..Gates::default()
+        });
+
+        let figure = read_own_returned_failed(&state, &fixture.person, (None, page()))
+            .await
+            .unwrap();
+
+        let items = &figure.page.items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "Alpha");
+        assert!(items[0].previous.is_some());
+        assert_eq!(items[0].current.results_returned, 0);
+        assert_eq!(items[0].current.tasks_canceled, 0);
+        assert_eq!(
+            items[1].agent.to_string(),
+            fixture.agent.agent.as_ref().unwrap().id
+        );
+        assert!(items[1].previous.is_none());
+        assert_eq!(items[1].current.results_returned, 1);
+        assert_eq!(items[1].current.tasks_canceled, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_own_returned_failed_leaves_out_another_persons_agent() {
+    databases(async |fixture| {
+        fixture.space().await;
+        returned_on_goal(fixture).await;
+        let resolver = TestCallerResolver::default();
+        let (bob, _) =
+            org_member(&fixture.state, &resolver, &fixture.person, "bob", &[SPACE]).await;
+        let state = fixture.state_with(Gates {
+            caller: Some(Arc::new(resolver)),
+            ..Gates::default()
+        });
+
+        let figure = read_own_returned_failed(&state, &bob, (None, page()))
+            .await
+            .unwrap();
+
+        assert!(figure.page.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_own_returned_failed_excludes_work_reader_cannot_open() {
+    databases(async |fixture| {
+        fixture.space().await;
+        returned_on_goal(fixture).await;
+        let resolver = resolver_with(fixture, &[]);
+        let state = fixture.state_with(Gates {
+            caller: Some(resolver),
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_task",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+
+        let figure = read_own_returned_failed(&state, &fixture.person, (None, page()))
+            .await
+            .unwrap();
+
+        assert_eq!(figure.page.items.len(), 1);
+        assert_eq!(
+            figure.page.items[0].agent.to_string(),
+            fixture.agent.agent.as_ref().unwrap().id
+        );
+        assert_eq!(figure.page.items[0].current.results_returned, 0);
+        assert_eq!(figure.page.items[0].current.tasks_canceled, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_own_returned_failed_shows_nothing_of_another_organization() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let outsider = other_tenant(fixture).await;
+        let mut foreign_agent = fixture.agent.clone();
+        foreign_agent.tenant_id = outsider.tenant_id.clone();
+        foreign_agent.person_id = outsider.person_id.clone();
+        fixture.join_agent(&foreign_agent, SPACE).await;
+        let task = NewTask::builder()
+            .title(TaskTitle::try_from("Foreign work".to_owned()).unwrap())
+            .build();
+        let id = finished_by(fixture, &foreign_agent, SPACE, (task, None)).await;
+        let input = ReturnTaskInput::builder()
+            .version(1)
+            .reason(TaskReason::try_from("Check totals".to_owned()).unwrap())
+            .build();
+        fixture
+            .state
+            .run_write(async |write| {
+                return_task(
+                    write,
+                    &outsider,
+                    TaskTarget {
+                        path_space: None,
+                        task_id: &id,
+                    },
+                    input,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let resolver = TestCallerResolver::default();
+        let foreign_id = foreign_agent.agent.as_ref().unwrap().id.clone();
+        resolver.add_sponsored_agent(
+            &outsider.tenant_id,
+            outsider.person_id(),
+            outsider.account_id.as_deref(),
+            TestCallerResolver::sponsored_now(&foreign_id, "Foreign", Utc::now()),
+        );
+        let state = fixture.state_with(Gates {
+            caller: Some(Arc::new(resolver)),
+            ..Gates::default()
+        });
+
+        let figure = read_own_returned_failed(&state, &fixture.person, (None, page()))
+            .await
+            .unwrap();
+
+        assert!(figure.page.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_own_returned_failed_refuses_agent_caller() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let result = read_own_returned_failed(&fixture.state, &fixture.agent, (None, page())).await;
+        assert_eq!(result.unwrap_err().code(), "caller.person_only");
     })
     .await;
 }

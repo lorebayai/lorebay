@@ -15,6 +15,8 @@ use lorebay_notifications::{
 use url::Url;
 use uuid::Uuid;
 
+mod goals;
+
 use crate::messages;
 use crate::notification_directory::recipient_caller;
 
@@ -24,6 +26,7 @@ pub(crate) struct ServerDigestSections {
     library: LibraryState,
     web_base: Url,
     quote_limit: usize,
+    goal_limit: usize,
 }
 
 impl ServerDigestSections {
@@ -31,13 +34,14 @@ impl ServerDigestSections {
         database: Database,
         library: LibraryState,
         web_base: Url,
-        quote_limit: usize,
+        (quote_limit, goal_limit): (usize, usize),
     ) -> Self {
         Self {
             database,
             library,
             web_base,
             quote_limit,
+            goal_limit,
         }
     }
 
@@ -99,10 +103,9 @@ impl ServerDigestSections {
 impl DigestSections for ServerDigestSections {
     fn sections<'a>(&'a self, ask: &'a DigestAsk) -> BoxFuture<'a, Result<DigestContributions>> {
         Box::pin(async move {
-            // TODO(#447): the goal rows.
             Ok(DigestContributions {
                 requests: self.requests(ask).await?,
-                goals: Vec::new(),
+                goals: self.goals(ask).await?,
             })
         })
     }

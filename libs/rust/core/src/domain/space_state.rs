@@ -61,8 +61,8 @@ impl HeldRequest {
         host_kind: Option<&str>,
     ) -> Option<Self> {
         match operation {
-            // Deleting is only a person's to ask, and nothing else on the list has an Approval.
-            Some("archive_space" | "remove_member") => Some(Self::Control),
+            // Deleting a space is only a person's to ask, and the other held-allowed operations have no Approval.
+            Some("archive_space" | "erase_knowledge" | "remove_member") => Some(Self::Control),
             Some("change_space") => only_opens(arguments?).then_some(Self::MakesOpen),
             Some(_) => None,
             None => settings
@@ -365,7 +365,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         DeleteSpace | RecordRequestPickup => ArchiveRule::Allowed,
         // The tenant cap governs archived memberships because the effective Owner can restore.
         ChangeSpaceRoleCap => ArchiveRule::Allowed,
-        DeleteAgentFile | RemoveComment => ArchiveRule::OwnerOnly,
+        DeleteAgentFile | EraseKnowledge | RemoveComment => ArchiveRule::OwnerOnly,
         ApprovePersonalContextProposal
         | DeclinePersonalContextProposal
         | DeletePersonalContext
@@ -383,6 +383,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ApproveGoal
         | DeclineGoal
         | ProposeGoal
+        | ProposeGoalChange
         | ConfirmGoal
         | AnswerGoal
         | BlockGoal
@@ -447,6 +448,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
+        | RecordKnowledgeReads
         | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile
@@ -555,6 +557,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CreateExport
         | DeleteSpace
         | RecordSpaceContextDelivery
+        | EraseKnowledge
         | RemoveComment
         | RemoveMember => HoldRule::Allowed,
         DeleteAgentFile => HoldRule::LeadOnly,
@@ -576,6 +579,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ApproveGoal
         | DeclineGoal
         | ProposeGoal
+        | ProposeGoalChange
         | ConfirmGoal
         | AnswerGoal
         | BlockGoal
@@ -632,6 +636,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp
+        | RecordKnowledgeReads
         | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile

@@ -50,6 +50,9 @@ struct CreateStepUpRequest {
     #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 256)]
     hash: Option<Value>,
     #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>, minimum = 1)]
+    version: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     password: Option<Secret<Value>>,
 }
@@ -84,7 +87,7 @@ struct StepUpResponse {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; session.fresh_sign_in_required, with a challenge bound to this one decision whatever sign_in.fresh_for allows elsewhere; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_changed; goal.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed (including a missing Idempotency-Key for an account without a password); step_up.password_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -144,12 +147,74 @@ fn parse_input(
 ) -> Result<StepUpInput, AuthProblem> {
     let (request, goal, space) = parse_references(body)?;
     let decision = required_text_field("decision", body.decision.as_ref())?;
-    let (proposal, hash) = match decision.as_str() {
-        "approve" if request.is_some() => (
+    let version = body
+        .version
+        .as_ref()
+        .map(|value| {
+            value.as_i64().filter(|v| *v > 0).ok_or_else(|| {
+                AuthProblem::from(field_problem(
+                    "version",
+                    "invalid",
+                    message!(messages, "auth-validation-failed-step-up-goal-field"),
+                ))
+            })
+        })
+        .transpose()?;
+    let (proposal, hash) = proposal_fields(&decision, request.is_some(), body, version)?;
+    let password = match body.password.as_ref().map(Secret::expose) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            require_non_empty("password", value)?;
+            Some(Secret::from(value.clone()))
+        }
+        Some(_) => return Err(malformed().into()),
+    };
+    Ok(StepUpInput::builder()
+        .address(address)
+        .tenant_id(tenant_id)
+        .request(request)
+        .goal(goal)
+        .space(space)
+        .decision(decision)
+        .proposal(proposal)
+        .hash(hash)
+        .version(version)
+        .password(password)
+        .key(key)
+        .build())
+}
+
+fn proposal_fields(
+    decision: &str,
+    has_request: bool,
+    body: &CreateStepUpRequest,
+    version: Option<i64>,
+) -> Result<(Option<String>, Option<String>), AuthProblem> {
+    Ok(match decision {
+        "approve" if has_request && version.is_some() => {
+            if body.proposal.is_some() || body.hash.is_some() {
+                return Err(field_problem(
+                    "version",
+                    "invalid",
+                    message!(messages, "auth-validation-failed-step-up-goal-field"),
+                )
+                .into());
+            }
+            (None, None)
+        }
+        "approve" if has_request => (
             Some(required_text_field("proposal", body.proposal.as_ref())?),
             Some(required_text_field("hash", body.hash.as_ref())?),
         ),
         "confirm" => {
+            if version.is_some() {
+                return Err(field_problem(
+                    "version",
+                    "invalid",
+                    message!(messages, "auth-validation-failed-step-up-goal-field"),
+                )
+                .into());
+            }
             for (field, value) in [("proposal", &body.proposal), ("hash", &body.hash)] {
                 if value.is_some() {
                     return Err(field_problem(
@@ -170,27 +235,7 @@ fn parse_input(
             )
             .into());
         }
-    };
-    let password = match body.password.as_ref().map(Secret::expose) {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => {
-            require_non_empty("password", value)?;
-            Some(Secret::from(value.clone()))
-        }
-        Some(_) => return Err(malformed().into()),
-    };
-    Ok(StepUpInput::builder()
-        .address(address)
-        .tenant_id(tenant_id)
-        .request(request)
-        .goal(goal)
-        .space(space)
-        .decision(decision)
-        .proposal(proposal)
-        .hash(hash)
-        .password(password)
-        .key(key)
-        .build())
+    })
 }
 
 fn parse_references(body: &CreateStepUpRequest) -> Result<StepUpReferences, AuthProblem> {

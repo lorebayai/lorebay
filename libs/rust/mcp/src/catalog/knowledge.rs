@@ -42,19 +42,19 @@ pub(super) fn ask_question(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it or archive it, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
+        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it or archive it, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry and name, the entry’s exact name: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
         json!({
             "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":texts.title},"value":{"type":"string", "maxLength":texts.reason}},"required":["name","value"],"additionalProperties":false}},
             "meanwhile":{"type":"string", "maxLength":texts.title}, "task_id":{"type":"string"},
-            "operation":{"type":"string", "enum":["change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","remove_agent","disconnect_agent","disconnect_sign_in","add_person"]},
-            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
-                "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
+            "operation":{"type":"string", "enum":["erase_knowledge","change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","remove_agent","disconnect_agent","disconnect_sign_in","add_person","remove_person","change_person"]},
+            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
+                "entry":{"type":"string"}, "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
                 "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
                 "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
                 "agent":{"type":"string"}, "sign_in":{"type":"string"}, "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
                 "id":{"type":"string"}, "username":{"type":"string"},
-                "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
+                "role":{"type":"string","enum":["owner","admin","member","contributor","viewer"]},
                 "goals":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}, "requests":{"type":"string"}
             }, "additionalProperties":false}
         }),
@@ -285,8 +285,35 @@ pub(super) fn approve_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn not_me_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::NotMeKnowledge,
-        "Take back a relayed Knowledge approval on your person's word. Leave out space_id to take it from entry_id. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
-        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string", "maxLength":texts.note}}),
+        "Take back a relayed Knowledge approval or relayed mark up to date on your person's word. Leave out space_id to take it from entry_id. Send exactly one of version or mark. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
+        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "mark":{"type":"string"}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string", "maxLength":texts.note}}),
+        &["entry_id"],
+        false,
+    )
+}
+
+pub(super) fn up_to_date_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::UpToDateKnowledge,
+        "Record your person's mark up to date on one or several Knowledge entries in their name, with their exact words in quote. Only act on your person's own word; never use your own judgment. Leave out space_id to take it from entry_id. Marking an entry whose version in force you wrote is refused.",
+        json!({
+            "space_id": space_id(),
+            "entry_id": entry_id(),
+            "version": {"type": "integer", "minimum": 1},
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "entry": entry_id(),
+                        "version": {"type": "integer", "minimum": 1}
+                    },
+                    "required": ["entry", "version"],
+                    "additionalProperties": false
+                }
+            },
+            "quote": {"type": "string", "maxLength": texts.note}
+        }),
         &["entry_id", "version"],
         false,
     )

@@ -115,6 +115,7 @@ const words = z.intersection(
       preview: maybePreview.optional(),
     }),
     z.object({
+      erased_at: time.optional(),
       proposals: z.array(
         z.object({
           id,
@@ -274,6 +275,7 @@ const row = ref.extend({
       key: z.string().nullable(),
       kind: z.string(),
       title: z.string(),
+      path: z.string().optional(),
       version: positive,
     })
     .nullable(),

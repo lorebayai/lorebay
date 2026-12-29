@@ -14,14 +14,12 @@ use lorebay_core::{
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{
-    InProcessLeases, Job, JobContext, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
-    RunnerSettings, RunningJobs,
+    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, Parts, Secret};
 use sea_orm::DatabaseExecutor;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
-use tokio::sync::Notify;
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -32,7 +30,6 @@ pub struct FixedGate(pub HashSet<Uuid>);
 
 pub struct TestDatabase {
     pub database: Database,
-    pub options: DatabaseOptions,
     /// `history.audit_log` as retention runs with it.
     pub audit_kept: Duration,
     leases: Arc<dyn JobLeases>,
@@ -59,23 +56,6 @@ impl TestDatabase {
     ) -> Result<RunningJobs> {
         let job = log_job(consumer, wake, now)?;
         Ok(JobRunner::start(self.runner_settings(), vec![Arc::new(job)]).await?)
-    }
-
-    pub async fn run_observed(
-        &self,
-        consumer: Arc<dyn ChangeConsumer>,
-        wake: EventWake,
-        now: DateTime<Utc>,
-    ) -> Result<(RunningJobs, Arc<Notify>)> {
-        let finished = Arc::new(Notify::new());
-        let job = ObservedJob {
-            job: Arc::new(log_job(consumer, wake, now)?),
-            finished: finished.clone(),
-        };
-        Ok((
-            JobRunner::start(self.runner_settings(), vec![Arc::new(job)]).await?,
-            finished,
-        ))
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
@@ -198,7 +178,6 @@ pub async fn test_database() -> Result<TestDatabase> {
     };
     Ok(TestDatabase {
         database,
-        options,
         audit_kept: AuditRetention::default().0,
         leases,
         _guard: guard,
@@ -211,33 +190,6 @@ enum DatabaseGuard {
 }
 
 struct FixedClock(SystemTime);
-
-struct ObservedJob {
-    job: Arc<dyn Job>,
-    finished: Arc<Notify>,
-}
-
-impl Job for ObservedJob {
-    fn key(&self) -> &str {
-        self.job.key()
-    }
-
-    fn role(&self) -> ProcessRole {
-        self.job.role()
-    }
-
-    fn mode(&self) -> RunMode {
-        self.job.mode()
-    }
-
-    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let result = self.job.run(context).await;
-            self.finished.notify_one();
-            result
-        })
-    }
-}
 
 struct Migrator;
 

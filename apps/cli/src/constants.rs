@@ -53,6 +53,7 @@ pub(crate) const FEED_SURFACE: &str = "feed";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
+pub(crate) const KNOWLEDGE_CONFIRM_MISMATCH: &str = "knowledge.confirm_mismatch";
 pub(crate) const KNOWLEDGE_GROUP: &str = "knowledge";
 pub(crate) const KNOWLEDGE_PATH_TAKEN: &str = "knowledge.path_taken";
 pub(crate) const REQUEST_GROUP: &str = "request";

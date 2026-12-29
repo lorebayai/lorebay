@@ -50,6 +50,7 @@ pub(super) async fn call(
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
         ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalHistory => Box::pin(goals::history(state, caller, &arguments)).await,
         ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
         ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
         ToolName::GetGoalDoneCondition => {
@@ -67,6 +68,9 @@ pub(super) async fn call(
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
         ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
+        ToolName::ProposeGoalChange => {
+            Box::pin(goals::propose_change(state, caller, &arguments)).await
+        }
         ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::AnswerGoal => Box::pin(goals::answer(state, caller, &arguments)).await,
@@ -121,6 +125,9 @@ pub(super) async fn call(
         }
         ToolName::NotMeKnowledge => {
             return Box::pin(knowledge::take_back(state, caller, &arguments)).await;
+        }
+        ToolName::UpToDateKnowledge => {
+            return Box::pin(knowledge::mark_up_to_date(state, caller, &arguments)).await;
         }
         ToolName::DeclineKnowledge => {
             return Box::pin(knowledge::decline(state, caller, &arguments)).await;

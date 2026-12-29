@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -170,7 +171,7 @@ impl NewArrival {
         (request_id, task_id): (Uuid, Option<Uuid>),
         source_id: Option<Uuid>,
         actor_person_id: Option<Uuid>,
-        created_at: DateTimeWithTimeZone,
+        (created_at, version): (DateTimeWithTimeZone, Option<i64>),
     ) -> Self {
         Self {
             space_id,
@@ -183,7 +184,7 @@ impl NewArrival {
             actor_person_id,
             not_yet_reason: None,
             captured_target: None,
-            version: None,
+            version,
             created_at,
         }
     }
@@ -534,7 +535,7 @@ pub(super) fn queue_taken_back(
     for (agent, task) in recipients {
         let target = (row.space_id, agent);
         let source = (row.id, task);
-        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+        let answer = NewArrival::answer(target, source, Some(decision), Some(actor), (at, None));
         let item = NewArrival {
             kind: "not_me",
             ..answer
@@ -1034,7 +1035,8 @@ async fn render_rows(
         (&context, &filtered, &lookups.requests),
     )
     .await?;
-    assemble_items(state.settings(), &context, &lookups, filtered)
+    let zone = state.reader_zone(handle.transaction(), caller).await?;
+    assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
 /// Unlinks a duplicate's target the agent cannot read, so that no decline names it.
@@ -1485,7 +1487,10 @@ async fn load_relays(
                             || (proposal.id == id && proposal.status == "stale")
                     })
                 }),
-                kind => matches!(kind, "question" | "approval" | "goal_proposal"),
+                kind => matches!(
+                    kind,
+                    "question" | "approval" | "goal_proposal" | "goal_change"
+                ),
             };
             missed.then_some(id)
         })
@@ -2091,6 +2096,7 @@ fn assemble_items(
     context: &ArrivalContext,
     lookups: &LoadedLookups,
     filtered: Vec<agent_arrival::Model>,
+    zone: TimeZone,
 ) -> Result<RenderedArrivals, PersonRequestError> {
     let format_lookups = ArrivalLookups {
         settings,
@@ -2113,6 +2119,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        zone,
     };
     let mut unreadable_count = 0_u64;
     let mut last_unreadable: Option<agent_arrival::Model> = None;

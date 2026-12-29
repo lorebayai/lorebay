@@ -2,7 +2,7 @@ import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
 import { agentName } from "../agent-name";
-import { requestAskerName } from "../tables/request-name";
+import { erasedKnowledgeName, requestAskerName } from "../tables/request-name";
 
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
@@ -361,6 +361,8 @@ function mapWithdrawal(
 }
 
 function proposalTitle(t: Translate, req: SpaceRequest): string {
+  if (req.proposals.length === 0 && req.words?.erased_at)
+    return erasedKnowledgeName(t, req.words.erased_at);
   if (req.proposals.length > 1)
     return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
@@ -933,6 +935,9 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      ...(req.proposals.length === 0 && req.words?.erased_at
+        ? { erasedAt: req.words.erased_at }
+        : {}),
       approvalRelay: approvalRelay(t, req),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),

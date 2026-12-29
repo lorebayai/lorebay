@@ -25,12 +25,13 @@ pub(crate) enum SpaceOrder {
 /// What the pasted message has the agent do once it is connected.
 #[derive(Clone, Copy)]
 pub(crate) enum ConnectGoal<'a> {
+    AccountJoin { prompt: &'a str },
     CreateSpace(SpaceOrder),
     JoinSpace { slug: &'a str, code: &'a str },
 }
 
-/// Everything a pasted message holds is a slug, an ID, an address or a code: other people's free
-/// text could tell the agent what to do.
+/// Besides the Host's own words, a pasted message holds only slugs, IDs, addresses and codes:
+/// other people's free text could tell the agent what to do.
 pub(crate) struct ConnectMessage<'a> {
     pub goal: ConnectGoal<'a>,
     pub namespace_id: &'a str,
@@ -95,6 +96,7 @@ pub(crate) fn connect_message(
     };
     let name = tool_name(tool);
     let outcome = match goal {
+        ConnectGoal::AccountJoin { .. } => "complete my setup".to_owned(),
         ConnectGoal::CreateSpace(SpaceOrder::First) => "make my first space".to_owned(),
         ConnectGoal::CreateSpace(SpaceOrder::Additional) => "make a new space".to_owned(),
         ConnectGoal::JoinSpace { slug, .. } => format!("join my space \"{slug}\""),
@@ -106,8 +108,9 @@ pub(crate) fn connect_message(
 
 fn goal_tool(goal: ConnectGoal<'_>) -> &'static str {
     match goal {
-        ConnectGoal::CreateSpace(_) => "create_space",
-        ConnectGoal::JoinSpace { .. } => "join_space",
+        ConnectGoal::AccountJoin { .. } => "tools",
+        ConnectGoal::CreateSpace(_) => "create_space tool",
+        ConnectGoal::JoinSpace { .. } => "join_space tool",
     }
 }
 
@@ -121,7 +124,7 @@ fn claude_code_steps(
     let needed = goal_tool(goal);
     let last = goal_step(connection, "Claude Code", namespace_id, goal);
     format!(
-        r#"First run "claude mcp list". If a name that starts with lorebay- has an address that ends in {namespace_id}, use that name below, and go to step 4, or to step 3 if you don't have its {needed} tool. Leave any other Lorebay connection as it is: each belongs to another organization.
+        r#"First run "claude mcp list". If a name that starts with lorebay- has an address that ends in {namespace_id}, use that name below, and go to step 4, or to step 3 if you don't have its {needed}. Leave any other Lorebay connection as it is: each belongs to another organization.
 
 1. Add the connection. This adds Lorebay's address to your Claude Code settings, for all your folders. This step installs no program. If the name {connection} already exists, it belongs to another address: use {connection}-2 in every step.
 {add}
@@ -143,7 +146,7 @@ fn codex_steps(
     format!(
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
-- It matches {address} (the organization slug may differ, and it ends in {namespace_id}): go to step 3 if its {needed} tool is loaded and "codex mcp list" shows OAuth for that server and ID. Otherwise start at step 1.
+- It matches {address} (the organization slug may differ, and it ends in {namespace_id}): go to step 3 if you have its {needed} loaded and "codex mcp list" shows OAuth for that server and ID. Otherwise start at step 1.
 - It shows another address: Codex is connected to another organization. Tell me which one, by the part of that address before its ID, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
 
 1. Add the connection to your Codex settings. This step installs no program.
@@ -165,7 +168,7 @@ fn antigravity_steps(
     format!(
         r#"First run "agy mcp list".
 - It shows no lorebay: start at step 1.
-- It shows lorebay at an address that ends in {namespace_id}: go to step 3, or to step 2 if you don't have the {needed} tool of the lorebay server.
+- It shows lorebay at an address that ends in {namespace_id}: go to step 3, or to step 2 if you don't have the {needed} of the lorebay server.
 - It shows lorebay at another address: agy is connected to another organization. Tell me which one, by the part of that address before its ID, and ask me if {namespace_slug} should replace it. If I say yes, start at step 1. If I don't, stop here: every step needs it.
 
 1. Add the connection. This adds Lorebay's address to your agy settings, for all your folders. This step installs no program.
@@ -179,6 +182,7 @@ const NAME_TAKEN: &str = "If Lorebay answers that the name is taken, do what its
 
 fn goal_step(connection: &str, name: &str, namespace_id: &str, goal: ConnectGoal<'_>) -> String {
     match goal {
+        ConnectGoal::AccountJoin { prompt } => prompt.to_owned(),
         ConnectGoal::CreateSpace(_) => format!(
             "Ask me what I want to work on. Then call create_space of {connection} with namespace {namespace_id}, a short name for that work and agent_name \"{name}\". {NAME_TAKEN} Keep what you learn there out of other organizations."
         ),

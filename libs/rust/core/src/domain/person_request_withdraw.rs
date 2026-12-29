@@ -361,6 +361,12 @@ pub async fn withdraw_person_request(
                 "request-already-decided"
             )));
         }
+        if parent.status == "stale" && parent.kind == "goal_change" {
+            return Err(PersonRequestError::AlreadyStale(message!(
+                messages,
+                "core-request-already-stale"
+            )));
+        }
         if parent.status != "withdrawn" || proposal_id.is_some() {
             finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
         } else {
@@ -720,9 +726,6 @@ async fn check_withdrawal_access(
     caller: &Caller,
     parent: &request::Model,
 ) -> Result<(), SpaceAccessError> {
-    if parent.reverses_decision.is_some() {
-        return Err(SpaceAccessError::PermissionRequired);
-    }
     if asking_join(caller, parent) {
         check_join_withdrawal_access(access, caller, parent).await?;
     } else if let Some(space) = parent.space_id {
@@ -749,7 +752,8 @@ async fn check_withdrawal_access(
             return Err(SpaceAccessError::NotFound);
         }
     }
-    if parent.requester_agent_id != caller.agent_id()
+    if parent.reverses_decision.is_some()
+        || parent.requester_agent_id != caller.agent_id()
         || stored_id(caller.person_id()) != Some(parent.requested_by)
     {
         return Err(SpaceAccessError::PermissionRequired);

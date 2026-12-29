@@ -60,6 +60,46 @@ goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
 
+goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
+goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
+goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.
+goal-change-step-up-wait = This change rewords a check. Review it in Lorebay before approving it. { $link }
+goal-change-version-changed = Nothing was recorded. The proposal is at version { $version }. Read it before deciding.
+
+goal-terms-taken-back = Version { $version } taken back by { $person } (Not me)
+goal-drop-taken-back = [qaa] Drop taken back by { $person } (Not me)
+goal-take-back-change-current = Restores the prior terms of { $goal } as a new version and reopens this proposal.
+goal-take-back-change-drop = Reopens { $goal } as Active. Its canceled tasks stay Canceled.
+goal-take-back-change-later = Keeps the later terms of { $goal } and opens a reversing change if anything remains to restore.
+goal-reversing-change = v{ $version }'s change was taken back by { $person } (Not me); review it.
+
+goal-change-difference = { $field }: { $before } → { $after }{ $tag }
+goal-change-add-remove = { $verb } { $field }: { $words }{ $tag }
+goal-change-easier = makes it easier
+goal-change-harder = makes it harder
+goal-change-reworded = reworded · review it as making it easier
+goal-change-add = Add
+goal-change-remove = Remove
+goal-change-field-title = Title
+goal-change-field-outcome = Outcome
+goal-change-field-constraints = Constraints
+goal-change-field-deadline = Deadline
+goal-change-field-cadence = Cadence
+goal-change-field-budget = Budget
+goal-change-field-budget-words = Budget words
+goal-change-field-evidence = evidence
+goal-change-field-kind = kind
+goal-change-field-decider = decider
+goal-change-field-target = target
+goal-change-field-gate = gate
+
+goal-changes-waiting = { $count } { $count ->
+    [one] change waiting
+   *[other] changes waiting
+    }
+
+goal-change-drop = Drop { $goal }: { $reason }
+
 core-validation-failed-goal-update-required = [qaa] A goal update needs a headline and a health.
 
 core-validation-failed-goal-update-fields = [qaa] Give on_track, at_risk or off_track health; done and stopped cannot be combined.
@@ -117,3 +157,51 @@ goal-not-pursuer-only = [qaa] { $action ->
     [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
    *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
 }
+
+goal-history-invalid-chapter = Give a chapter this goal holds, without a cursor.
+goal-history-missing = Update missing
+goal-history-no-round = No round yet
+goal-history-round = Round { $number } · { $headline }
+goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
+goal-history-plan-change = Plan changed: { $diff }
+goal-history-check = C-{ $number } { $before ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} → { $after ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} · { $actor } checked this
+goal-history-terms = Terms v{ $number } · set by { $actor } { $channel ->
+    [chat] in chat
+    [cli] via { request-channel-cli }
+    [step_up] { request-channel-step-up }
+   *[web] { request-channel-web }
+}
+goal-history-reopened = Reopened by { $actor }
+goal-history-approved-again = Approved again by { $actor }
+goal-history-pursuit-started = { $actor } started pursuing
+goal-history-takeover = { $actor } took over from { $previous }
+goal-history-pursuit-ended = { $actor } stopped: { $reason }{ $state ->
+    [active] { " · " }{ $goal } still active
+   *[ended] { "" }
+    }
+goal-history-update = { $headline } · { $health ->
+    [at_risk] At risk
+    [off_track] Off track
+   *[on_track] On track
+}{ $done ->
+    [done] { " · " }done report
+   *[open] { "" }
+    }{ $late ->
+    [late] { " · " }added after the close
+   *[on_time] { "" }
+    }
+goal-history-finished = { $state ->
+    [achieved] Achieved · confirmed by { $actor }
+    [proposed] { $goal } returned to Proposed · Not me by { $actor }
+   *[dropped] Dropped by { $actor }: { $reason }
+    }

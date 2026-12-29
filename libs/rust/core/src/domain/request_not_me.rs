@@ -23,7 +23,7 @@ use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, re
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
 use super::task_offers::taker;
-use super::{PersonRequestError, PersonRequestPerson, RequestHold};
+use super::{PersonRequestError, PersonRequestPerson, PersonRequestTarget, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
@@ -33,18 +33,21 @@ use crate::entity::{
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository,
-    TaskResultRepository, TaskVerdictRepository, TenantRepository,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, RelaySignIn, WriteOperation};
+use crate::{CallTarget, LibrarySettings, RelaySignIn, TargetKind, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
     Knowledge {
         entry_id: Uuid,
         version: i64,
+    },
+    KnowledgeMark {
+        mark_id: Uuid,
     },
     Request {
         request_id: Uuid,
@@ -61,7 +64,7 @@ pub enum DecisionTarget {
 pub enum NotMeRead {
     Hidden,
     NotFound,
-    State(NotMe),
+    State(Box<NotMe>),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -80,6 +83,8 @@ pub struct NotMe {
     pub task: Option<Box<NotMeTask>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voided_by: Option<PersonRequestPerson>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,6 +253,7 @@ struct NotMeReadContext {
     entries: HashMap<Uuid, entry::Model>,
     versions: HashSet<(Uuid, i64)>,
     knowledge_relays: HashMap<(Uuid, i64), relay::Model>,
+    mark_relays: HashMap<Uuid, (relay::Model, Uuid)>,
     requests: HashMap<Uuid, request::Model>,
     relays: HashMap<(Uuid, Uuid), relay::Model>,
     decisions: HashSet<(Uuid, Uuid)>,
@@ -331,7 +337,7 @@ async fn task_not_me_states(
                 .get(&decision_id)
                 .filter(|row| row.space_id == task.space_id)?;
             let state = if relay.person_id == reader.id {
-                NotMeRead::State(task_not_me_state(task, relay, reader))
+                NotMeRead::State(Box::new(task_not_me_state(task, relay, reader)))
             } else {
                 NotMeRead::Hidden
             };
@@ -445,6 +451,7 @@ fn task_not_me_state(
                 .build(),
         )),
         version: None,
+        mark: None,
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
@@ -462,18 +469,18 @@ async fn not_me_read_context(
 ) -> Result<NotMeReadContext, PersonRequestError> {
     let pairs = request_pairs(targets);
     let knowledge_pairs = knowledge_pairs(targets);
+    let mark_relays = load_mark_relays(c, tenant, targets).await?;
     let knowledge_relays = RequestRelayRepository::builder()
         .connection(c)
         .build()
         .by_knowledge_pairs(&knowledge_pairs)
         .await?;
-    let ids: Vec<_> = pairs
-        .iter()
-        .map(|(id, _)| *id)
-        .chain(knowledge_relays.iter().filter_map(|row| row.request_id))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let ids = unique_uuids(
+        pairs
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(knowledge_relays.iter().filter_map(|row| row.request_id)),
+    );
     let (requests, decisions) = not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
@@ -483,13 +490,13 @@ async fn not_me_read_context(
         .into_iter()
         .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
-    let entry_ids: Vec<_> = knowledge_pairs
-        .iter()
-        .map(|(id, _)| *id)
-        .chain(relays.values().filter_map(|row| row.knowledge_id))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
+    let entry_ids = unique_uuids(
+        knowledge_pairs
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(relays.values().filter_map(|row| row.knowledge_id))
+            .chain(mark_relays.values().map(|(_, entry_id)| *entry_id)),
+    );
     let entries = not_me_entries(c, tenant, reader.id, &entry_ids).await?;
     let versions = existing_versions(c, &knowledge_pairs).await?;
     let knowledge_relays = knowledge_relays
@@ -506,6 +513,7 @@ async fn not_me_read_context(
         entries,
         versions,
         knowledge_relays,
+        mark_relays,
         reader,
         requests,
         relays,
@@ -612,47 +620,75 @@ async fn not_me_read_spaces(
 }
 
 impl NotMeReadContext {
+    fn read_mark(&self, mark_id: Uuid, settings: &LibrarySettings) -> NotMeRead {
+        let Some((relay, entry_id)) = self.mark_relays.get(&mark_id) else {
+            return NotMeRead::NotFound;
+        };
+        let Some(entry) = self.entries.get(entry_id) else {
+            return NotMeRead::NotFound;
+        };
+        if relay.person_id != self.reader.id {
+            return NotMeRead::Hidden;
+        }
+        NotMeRead::State(Box::new(not_me_mark_state(
+            relay,
+            entry,
+            (&self.reader, settings),
+        )))
+    }
+
+    fn resolve_target(
+        &self,
+        target: DecisionTarget,
+    ) -> Result<(&relay::Model, &request::Model), NotMeRead> {
+        match target {
+            DecisionTarget::Request {
+                request_id,
+                decision_id,
+            } => {
+                let request = self.requests.get(&request_id).ok_or(NotMeRead::NotFound)?;
+                let Some(relay) = self.relays.get(&(request_id, decision_id)) else {
+                    let in_decisions = self.decisions.contains(&(request_id, decision_id));
+                    return Err(missing_relay_error(request, decision_id, in_decisions));
+                };
+                Ok((relay, request))
+            }
+            DecisionTarget::Knowledge { entry_id, version } => {
+                if !self.entries.contains_key(&entry_id)
+                    || !self.versions.contains(&(entry_id, version))
+                {
+                    return Err(NotMeRead::NotFound);
+                }
+                let relay = self
+                    .knowledge_relays
+                    .get(&(entry_id, version))
+                    .ok_or(NotMeRead::Hidden)?;
+                let request = relay
+                    .request_id
+                    .and_then(|id| self.requests.get(&id))
+                    .ok_or(NotMeRead::NotFound)?;
+                Ok((relay, request))
+            }
+            DecisionTarget::KnowledgeMark { .. } | DecisionTarget::Task { .. } => {
+                Err(NotMeRead::NotFound)
+            }
+        }
+    }
+
     fn read(
         &self,
         target: DecisionTarget,
         settings: &LibrarySettings,
     ) -> Result<NotMeRead, PersonRequestError> {
-        let (relay, request) = match target {
-            DecisionTarget::Request {
-                request_id,
-                decision_id,
-            } => {
-                let Some(request) = self.requests.get(&request_id) else {
-                    return Ok(NotMeRead::NotFound);
-                };
-                let Some(relay) = self.relays.get(&(request_id, decision_id)) else {
-                    return Ok(
-                        if request.decision_id == Some(decision_id)
-                            || self.decisions.contains(&(request_id, decision_id))
-                        {
-                            NotMeRead::Hidden
-                        } else {
-                            NotMeRead::NotFound
-                        },
-                    );
-                };
-                (relay, request)
-            }
-            DecisionTarget::Task { .. } => return Ok(NotMeRead::NotFound),
-            DecisionTarget::Knowledge { entry_id, version } => {
-                if !self.entries.contains_key(&entry_id)
-                    || !self.versions.contains(&(entry_id, version))
-                {
-                    return Ok(NotMeRead::NotFound);
-                }
-                let Some(relay) = self.knowledge_relays.get(&(entry_id, version)) else {
-                    return Ok(NotMeRead::Hidden);
-                };
-                let Some(request) = relay.request_id.and_then(|id| self.requests.get(&id)) else {
-                    return Ok(NotMeRead::NotFound);
-                };
-                (relay, request)
-            }
+        if let DecisionTarget::KnowledgeMark { mark_id } = target {
+            return Ok(self.read_mark(mark_id, settings));
+        }
+        if matches!(target, DecisionTarget::Task { .. }) {
+            return Ok(NotMeRead::NotFound);
+        }
+        let (relay, request) = match self.resolve_target(target) {
+            Ok(pair) => pair,
+            Err(early) => return Ok(early),
         };
         if relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
@@ -668,7 +704,7 @@ impl NotMeReadContext {
         if let Some(pick) = self.holds.get(&relay.id) {
             self.read_hold(&mut state, pick);
         }
-        Ok(NotMeRead::State(state))
+        Ok(NotMeRead::State(Box::new(state)))
     }
 
     /// A counting hold reads `held`; one past its deadline has voided the decision.
@@ -721,6 +757,7 @@ fn not_me_state(
         entry: None,
         task: None,
         version: None,
+        mark: None,
         voided_by: relay.voided_by.map(|id| PersonRequestPerson {
             id: id.to_string(),
             name: reader.name.clone(),
@@ -747,6 +784,97 @@ fn not_me_state(
     Ok(state)
 }
 
+async fn load_mark_relays(
+    c: &impl ConnectionTrait,
+    tenant: Uuid,
+    targets: &[DecisionTarget],
+) -> Result<HashMap<Uuid, (relay::Model, Uuid)>, PersonRequestError> {
+    let mark_ids: Vec<Uuid> = targets
+        .iter()
+        .filter_map(|target| match target {
+            DecisionTarget::KnowledgeMark { mark_id } => Some(*mark_id),
+            _ => None,
+        })
+        .collect();
+    if mark_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mark_rows = KnowledgeMarkRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, &mark_ids)
+        .await?;
+    let relays: HashMap<Uuid, relay::Model> = RequestRelayRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(tenant, &mark_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.tenant_id == tenant && row.operation == "up_to_date_knowledge")
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(mark_rows
+        .into_iter()
+        .filter_map(|mark| Some((mark.id, (relays.get(&mark.id)?.clone(), mark.knowledge_id))))
+        .collect())
+}
+
+fn unique_uuids(ids: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
+    ids.into_iter()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(super) fn not_me_mark_entry(
+    mark_id: Uuid,
+    entry: &entry::Model,
+    settings: &LibrarySettings,
+) -> NotMe {
+    NotMe {
+        state: "available".into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        task: None,
+        version: None,
+        mark: Some(mark_id.to_string()),
+        voided_by: None,
+        hold: None,
+    }
+}
+
+pub(super) fn not_me_mark_state(
+    relay: &relay::Model,
+    entry: &entry::Model,
+    (reader, settings): (&space_person::Model, &LibrarySettings),
+) -> NotMe {
+    NotMe {
+        state: if relay.voided_at.is_some() {
+            "voided"
+        } else {
+            "available"
+        }
+        .into(),
+        operation: "not_me_knowledge".into(),
+        request: None,
+        decision: None,
+        mode: None,
+        entry: Some(Box::new(not_me_entry(entry, settings))),
+        task: None,
+        version: None,
+        mark: Some(relay.id.to_string()),
+        voided_by: relay.voided_by.map(|id| PersonRequestPerson {
+            id: id.to_string(),
+            name: reader.name.clone(),
+            former: false,
+        }),
+        hold: None,
+    }
+}
+
 fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry {
     NotMeEntry {
         id: entry.id.to_string(),
@@ -767,6 +895,7 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
 
 fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
     if request.kind == "goal_proposal"
+        || (request.kind == "goal_change" && operation == "approve_goal")
         || request.take_option_id.is_some()
         || matches!(
             operation,
@@ -842,8 +971,6 @@ pub async fn not_me_request(
     target: super::PersonRequestTarget<'_>,
     input: NotMeRequestInput,
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    use super::PersonRequestTarget;
-    use crate::{CallTarget, TargetKind, WriteOperation};
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -867,6 +994,14 @@ pub async fn not_me_request(
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
+            write,
+            caller,
+            (&observed, &relay, step, input),
+        ))
+        .await;
+    }
+    if observed.kind == "goal_change" && relay.operation == "approve_goal" {
+        return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
             (&observed, &relay, step, input),
@@ -1097,7 +1232,10 @@ async fn taken_back_receipt(
         "request-already-decided-taken-back",
         person = Value::Text(person.name),
         request = named_request(row, "the"),
-        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
+        noun = Value::Message(decision_noun(
+            (&row.kind, row.reverses_decision),
+            Some(&relay.operation)
+        )),
         time = Value::Time {
             at: hold.deadline_at.to_utc(),
             zone: None,
@@ -1149,7 +1287,14 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
+    let parent = if row.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
+    } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
         Box::pin(super::goals::reopen_goal_request(
             write,
             row,
@@ -1161,6 +1306,7 @@ async fn not_me_decision(
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    super::goals::record_reopened_stale(write, &parent, require_stored_id(caller.person_id())?)?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
@@ -1345,7 +1491,10 @@ pub(super) async fn finish_preview_not_me(
         alternate.push(id_line);
         Some(alternate)
     };
-    let noun = decision_noun(&request.kind, Some(&relay.operation));
+    let noun = decision_noun(
+        (&request.kind, request.reverses_decision),
+        Some(&relay.operation),
+    );
     confirm_void_preview(
         write,
         (input.confirm, input.preview),
@@ -1495,7 +1644,7 @@ pub(super) async fn settle_void(
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
     let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
-    let parent = reopen_for_void(write, &before, &relay, (knowledge, at)).await?;
+    let parent = reopen_held_request(write, (&before, &relay), (holder, at)).await?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1507,6 +1656,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    super::goals::record_reopened_stale(write, &parent, holder)?;
     queue_taken_back(
         write,
         &parent,
@@ -1523,13 +1673,12 @@ pub(super) async fn settle_void(
     Ok(())
 }
 
-async fn reopen_for_void(
+async fn reopen_held_request(
     write: &mut crate::Write<'_>,
-    before: &request::Model,
-    relay: &relay::Model,
-    (knowledge, at): (bool, i64),
+    (before, relay): (&request::Model, &relay::Model),
+    (holder, at): (Uuid, i64),
 ) -> Result<request::Model, PersonRequestError> {
-    if knowledge {
+    if relay.operation == "decline_knowledge" {
         let (proposal, entry) = declined_child(write, relay).await?;
         reopen_decline(
             write,
@@ -1537,6 +1686,13 @@ async fn reopen_for_void(
             relay.person_id,
             at,
         )
+        .await
+    } else if before.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            before.clone(),
+            holder,
+        ))
         .await
     } else if matches!(before.kind.as_str(), "achievement" | "blocked_goal") {
         Box::pin(super::goals::reopen_goal_request(
@@ -1590,7 +1746,11 @@ pub(super) async fn not_me_result(
         super::key::ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    Ok(super::DecidedRequest { request, removed })
+    Ok(super::DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: None,
+    })
 }
 
 pub(super) async fn locked_relay(
@@ -1613,9 +1773,13 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+pub(super) fn decision_noun(
+    (kind, reverses): (&str, Option<Uuid>),
+    operation: Option<&str>,
+) -> Message {
     let operation = match operation {
         Some("decline_request") if kind == "question" => "dismiss_question",
+        Some("decline_goal") if reverses.is_some() => "dismiss_goal",
         other => other.unwrap_or_default(),
     };
     message!(
@@ -1718,7 +1882,7 @@ async fn own_decision_refusal(
             });
     Ok(own.then(|| {
         own_decision(decision_noun(
-            &observed.kind,
+            (&observed.kind, observed.reverses_decision),
             observed.resolution_decision.as_deref(),
         ))
     }))
@@ -2029,13 +2193,32 @@ async fn restore_create(
     Ok(())
 }
 
+fn missing_relay_error(
+    request: &request::Model,
+    decision_id: Uuid,
+    in_decisions: bool,
+) -> NotMeRead {
+    if request.decision_id == Some(decision_id) || in_decisions {
+        NotMeRead::Hidden
+    } else {
+        NotMeRead::NotFound
+    }
+}
+
 pub(super) async fn not_me_space(
     write: &crate::Write<'_>,
     caller: &crate::Caller,
     space: &str,
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
-    use super::space_access::{WRITE_ROLES, check_space_membership};
-    let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
+    use super::space_access::{WRITE_ROLES, check_space_membership, tenant_space};
+    let (space_row, _) = tenant_space(write.transaction(), caller, space).await?;
+    let id = space_row.id.to_string();
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&id)
+        .await?;
+    let space = check_space_membership(write.access(), caller, &id, WRITE_ROLES, false).await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }
@@ -2075,7 +2258,9 @@ fn request_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, Uuid)> {
                 request_id,
                 decision_id,
             } => Some((request_id, decision_id)),
-            DecisionTarget::Knowledge { .. } | DecisionTarget::Task { .. } => None,
+            DecisionTarget::Knowledge { .. }
+            | DecisionTarget::KnowledgeMark { .. }
+            | DecisionTarget::Task { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()
@@ -2087,7 +2272,9 @@ fn knowledge_pairs(targets: &[DecisionTarget]) -> Vec<(Uuid, i64)> {
         .iter()
         .filter_map(|target| match target {
             DecisionTarget::Knowledge { entry_id, version } => Some((*entry_id, *version)),
-            DecisionTarget::Request { .. } | DecisionTarget::Task { .. } => None,
+            DecisionTarget::Request { .. }
+            | DecisionTarget::KnowledgeMark { .. }
+            | DecisionTarget::Task { .. } => None,
         })
         .collect::<HashSet<_>>()
         .into_iter()

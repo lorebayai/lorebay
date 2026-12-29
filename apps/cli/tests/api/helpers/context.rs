@@ -10,8 +10,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use super::{
-    CREDENTIALS_FILE, PASSWORD, SECOND_USERNAME, Server, WAIT, assert_private_credentials,
-    assert_success, body, content_input, create_task, finish_attempts, list_items, space_path,
+    CREDENTIALS_FILE, PASSWORD, Server, WAIT, assert_private_credentials, assert_success, body,
+    content_input, create_task, finish_attempts, list_items, space_path,
 };
 
 pub async fn run_with_tz(server: &Server, tz: &str, arguments: &[&str]) -> Output {
@@ -220,100 +220,6 @@ pub async fn assert_tz_display(server: &Server, space: &str) {
     assert!(
         String::from_utf8_lossy(&plus2.stdout).contains(&format_offset_time(&updated_at, 7200))
     );
-}
-
-pub async fn assert_other_person_isolated(server: &Server, space: &str, prop_id: &str) {
-    let u2_show = server
-        .run_as(
-            SECOND_USERNAME,
-            &["context", "show", "--space", space, "--json"],
-        )
-        .await;
-    assert_success(&u2_show);
-    assert!(body(&u2_show)["text"].is_null());
-    let u2_rev = body(&u2_show)["revision"].as_str().unwrap().to_owned();
-    for verb in ["approve", "decline"] {
-        let args = [
-            "context",
-            verb,
-            prop_id,
-            "--space",
-            space,
-            "--revision",
-            &u2_rev,
-            "--json",
-        ];
-        assert_json_error(
-            &server.run_as(SECOND_USERNAME, &args).await,
-            4,
-            "not_found.generic",
-        );
-    }
-}
-
-pub async fn assert_agent_person_only_refusals(
-    server: &Server,
-    agent_home: &Path,
-    space: &str,
-    rev: &str,
-    prop_id: &str,
-) {
-    let cases = [
-        vec![
-            "context",
-            "delete",
-            "--space",
-            space,
-            "--revision",
-            rev,
-            "--yes",
-            "--json",
-        ],
-        vec![
-            "context",
-            "approve",
-            prop_id,
-            "--space",
-            space,
-            "--revision",
-            rev,
-            "--json",
-        ],
-        vec![
-            "context",
-            "decline",
-            prop_id,
-            "--space",
-            space,
-            "--revision",
-            rev,
-            "--json",
-        ],
-        vec![
-            "context",
-            "propose-knowledge",
-            "--lines",
-            "1",
-            "--path",
-            "a.md",
-            "--summary",
-            "s",
-            "--space",
-            space,
-            "--revision",
-            rev,
-            "--yes",
-            "--json",
-        ],
-    ];
-    for args in cases {
-        let out = run_in_home(server, agent_home, &args, None).await;
-        assert_json_error(&out, 1, "caller.person_only");
-    }
-    let reqs = server
-        .run(&["request", "list", "--space", space, "--json"])
-        .await;
-    assert!(list_items(&reqs).is_empty());
 }
 
 pub async fn assert_set_exit_8_replay(

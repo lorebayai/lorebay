@@ -62,6 +62,8 @@ pub(crate) struct StepUpInput {
     pub decision: String,
     pub proposal: Option<String>,
     pub hash: Option<String>,
+    #[builder(default = None)]
+    pub version: Option<i64>,
     pub password: Option<Secret<String>>,
     pub key: Option<IdempotencyKey>,
 }
@@ -211,7 +213,8 @@ fn request_problem(error: PersonRequestError) -> AuthProblem {
         PersonRequestError::Access(error) => error
             .problem()
             .map_or_else(|| internal_problem(&error, "step-up").into(), Into::into),
-        PersonRequestError::ProposalChanged { .. } => error
+        PersonRequestError::ProposalChanged { .. }
+        | PersonRequestError::GoalVersionChanged { .. } => error
             .problem()
             .map_or_else(|| internal_problem(&error, "step-up").into(), Into::into),
         other => internal_problem(&other, "step-up creation").into(),
@@ -527,6 +530,20 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
 }
 
 fn step_up_target(input: &StepUpInput) -> Result<StepUpTarget<'_>, StepUpError> {
+    if let Some(version) = input.version {
+        if input.decision != "approve"
+            || input.proposal.is_some()
+            || input.hash.is_some()
+            || version < 1
+        {
+            return Err(PersonRequestError::Validation {
+                field: "version",
+                detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
+            }
+            .into());
+        }
+        return Ok(StepUpTarget::GoalChange { version });
+    }
     match input.decision.as_str() {
         "confirm" => {
             for (field, value) in [("proposal", &input.proposal), ("hash", &input.hash)] {
@@ -643,7 +660,7 @@ fn keyed_step_up(
     key: IdempotencyKey,
 ) -> Result<KeyedWrite, StepUpError> {
     let object_ids = match target {
-        StepUpTarget::Goal => vec![request_id],
+        StepUpTarget::Goal | StepUpTarget::GoalChange { .. } => vec![request_id],
         StepUpTarget::Proposal { proposal, .. } => vec![request_id, proposal],
     };
     let call = RouteCall::builder()
@@ -653,10 +670,15 @@ fn keyed_step_up(
         .object_ids(object_ids)
         .build();
     // Without a password the body holds no secret, so the key binds the version read.
-    let digest = if input.password.is_none() || matches!(target, StepUpTarget::Goal) {
+    let digest = if input.password.is_none()
+        || matches!(target, StepUpTarget::Goal | StepUpTarget::GoalChange { .. })
+    {
         let mut body = json!({"decision": &input.decision, "hash": &input.hash});
         if input.goal.is_some() {
             body["goal"] = json!(true);
+        }
+        if let StepUpTarget::GoalChange { version } = target {
+            body["version"] = json!(version);
         }
         RequestDigest::of(&call, &body)
     } else {

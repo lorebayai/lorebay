@@ -60,6 +60,14 @@ function RequestKeyLink({
   );
 }
 
+function retryLine({ content, scene }: TaskView) {
+  return (
+    <span className={css.barLine}>
+      {content.failed?.retrySummary ?? content.failed?.needs ?? scene.title}
+    </span>
+  );
+}
+
 export function AskSponsor({
   view,
   topic,
@@ -104,10 +112,7 @@ export function AskSponsor({
                   heading: label,
                   title: label,
                   actor: <Mark name={view.scene.agent} size="md" />,
-                  short:
-                    view.content.failed?.retrySummary ??
-                    view.content.failed?.needs ??
-                    view.scene.title,
+                  short: retryLine(view),
                   subtitle: t("web.tasks.taskPage.sponsorCanRetry", {
                     sponsor,
                   }),
@@ -242,14 +247,9 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
   );
 }
 
-export function NoReviewerCard({ view }: { view: TaskView }) {
-  const t = useTranslations();
+export function NoReviewerNotice({ view }: { view: TaskView }) {
   if (!view.scene.noReviewerReason) return null;
-  return (
-    <WaitingNotice heading={t("web.tasks.taskReview.statusNoReviewer")}>
-      <p>{view.scene.noReviewerReason}</p>
-    </WaitingNotice>
-  );
+  return <p className={css.noReview}>{view.scene.noReviewerReason}</p>;
 }
 
 export function decisionReceipt(view: TaskView): DecisionReceipt | undefined {
@@ -568,7 +568,9 @@ export function currentAction(
               : "web.tasks.taskPage.answeredVerb",
           )
         : ask.kind === "prompt"
-          ? heading
+          ? view.scene.kind === "failed"
+            ? retryLine(view)
+            : heading
           : waitingOnReviewer,
     actions: (
       <Controls
@@ -664,7 +666,7 @@ export function ReviewStrip({
         variant={bar ? "bar" : "card"}
       />
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
     </section>
@@ -740,7 +742,7 @@ export function Side({
         </div>
       )}
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />

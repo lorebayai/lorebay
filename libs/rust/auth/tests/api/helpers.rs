@@ -140,7 +140,8 @@ pub mod messages {
          test-decline = Decline\n\
          test-invite = Invite\n\
          test-join-limit = This Host limits joining.\n\
-         plan-ended = Acme stopped asking for this OK.\n",
+         plan-ended = Acme stopped asking for this OK.\n\
+         review-required = This space is under review.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -2635,6 +2636,7 @@ fn add_control_operations(settings: &mut LibrarySettings, parts: &Parts) -> Resu
     let operations = &mut settings.control_operations.0;
     operations.extend(lorebay_auth::agent_control_operations(parts)?);
     operations.push(lorebay_auth::add_person_control_operation(parts)?);
+    operations.extend(lorebay_auth::person_control_operations(parts)?);
     Ok(())
 }
 

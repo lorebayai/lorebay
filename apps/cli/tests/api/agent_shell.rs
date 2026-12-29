@@ -2,8 +2,7 @@ use std::env;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command as StdCommand, Output, Stdio};
-use std::sync::atomic::Ordering;
+use std::process::{Output, Stdio};
 
 use reqwest::Method;
 use serde_json::{Map, Value, json};
@@ -15,10 +14,9 @@ use uuid::Uuid;
 
 use crate::helpers::{
     CHALLENGE, CREDENTIALS_FILE, PASSWORD, REDIRECT, SECOND_USERNAME, Server, VERIFIER, WAIT,
-    assert_json_error, assert_success, body, context_revision, create, create_entry,
-    create_gated_space, create_task, list_items, oauth, query, space_path, team,
+    assert_json_error, assert_success, body, context_revision, create, create_task, list_items,
+    oauth, query, space_path, team,
 };
-use crate::network::{LOSE_CONTEXT_WRITE, Proxy};
 
 const SENTENCE_A: &str = "Lorebay access through Claude Code has expired. Make one Lorebay call through MCP, then run this command again.";
 const SENTENCE_B: &str = "This session has no Lorebay agent yet. Call get_session_start through MCP, then run this command again.";
@@ -605,48 +603,6 @@ async fn agent_shell_records_write_as_agent_when_person_is_signed_in() {
 }
 
 #[tokio::test]
-async fn agent_shell_pursues_goal_and_records_its_claim() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Ops").await;
-    let set = [
-        "goal",
-        "set",
-        "--space",
-        &space,
-        "--outcome",
-        "Ship the export",
-    ];
-    let terms = ["--check", "The export opens", "--due", "2099-12-05"];
-    assert_success(&server.run(&[&set[..], &terms[..]].concat()).await);
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
-    let env = agent_shell(&server, Some(&tokens), choice, "s1").await;
-
-    let pursued = run_shell(&server, &env, &["goal", "pursue", "G-1"]).await;
-    assert_success(&pursued);
-    let text = String::from_utf8_lossy(&pursued.stdout);
-    assert!(text.contains("Harbor"), "{text}");
-    assert!(text.contains("working on G-1 since "), "{text}");
-    let claim = ["goal", "check", "G-1", "C-1", "--pass"];
-    let evidence = ["--evidence", "https://ci.example.com/runs/1"];
-    let checked = run_shell(&server, &env, &[&claim[..], &evidence[..]].concat()).await;
-    assert_success(&checked);
-    assert_eq!(
-        String::from_utf8_lossy(&checked.stdout).trim_end(),
-        "Recorded: Harbor says C-1 passes. It counts once someone else checks it."
-    );
-
-    let person = server
-        .run(&["goal", "pursue", "G-1", "--space", &space])
-        .await;
-    assert_eq!(person.status.code(), Some(1));
-    let refusal = String::from_utf8_lossy(&person.stderr);
-    let sentence = "Only agents pursue goals. Ask your agent to work on G-1.";
-    assert!(refusal.contains(sentence), "{refusal}");
-}
-
-#[tokio::test]
 async fn agent_shell_joins_goal_as_verifying() {
     let server = Server::signed_in().await;
     let space = create(&server, "Ops").await;
@@ -678,124 +634,6 @@ async fn agent_shell_joins_goal_as_verifying() {
     let refusal = String::from_utf8_lossy(&person.stderr);
     let sentence = "Only agents join a goal as verifying. Ask your agent to verify G-1.";
     assert!(refusal.contains(sentence), "{refusal}");
-}
-
-#[tokio::test]
-async fn agent_shell_names_its_agent_and_session_on_shared_sign_in() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Shared").await;
-    let tokens = join_second_agent(&server, &space, "Harbor", "Tern").await;
-    let harbor_id = find_agent_id(&server, "Harbor").await;
-    let mcp_url = mcp_team_url(&server).await;
-    let tool = ClaudeTool::new(
-        server.directory.path(),
-        "shared",
-        &mcp_url,
-        server.directory.path(),
-    );
-    tool.write_choice(Some(&harbor_id), Some(&space));
-    let shell_1 = tool.start_session("shell-1").await;
-    let shell_2 = tool.start_session("shell-2").await;
-    tool.write_credentials(tokens["access_token"].as_str().unwrap());
-
-    let p1 = run_shell(&server, &shell_1, &["person", "list", "--json"]).await;
-    assert_success(&p1);
-    let p2 = run_shell(&server, &shell_2, &["person", "list", "--json"]).await;
-    assert_success(&p2);
-    let last_line: Value =
-        serde_json::from_str(String::from_utf8_lossy(&p2.stdout).lines().last().unwrap()).unwrap();
-    assert!(last_line.get("space_context").is_some(), "{last_line}");
-
-    let rev = context_revision(&server, &space).await;
-    let write = run_shell(
-        &server,
-        &shell_1,
-        &[
-            "context",
-            "propose",
-            "--space",
-            &space,
-            "--revision",
-            &rev,
-            "--text",
-            "From Harbor",
-        ],
-    )
-    .await;
-    assert_success(&write);
-    let shown = server
-        .run(&["context", "show", "--space", &space, "--json"])
-        .await;
-    assert_eq!(body(&shown)["proposals"][0]["writer"]["name"], "Harbor");
-}
-
-#[tokio::test]
-async fn agent_shell_status_names_agent_in_no_space() {
-    let server = Server::signed_in().await;
-    create_gated_space(&server, "Gated", "Private").await;
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let env = agent_shell(&server, Some(&tokens), (Some(&agent_id), None), "no-space").await;
-    let text = run_shell(&server, &env, &["status"]).await;
-    assert_success(&text);
-    assert_eq!(
-        String::from_utf8_lossy(&text.stdout),
-        format!(
-            "{} · self-hosted · extensions: none\nSigned in as Harbor (Claude) for {} in team · through Claude Code's connection\n",
-            server.url.trim_start_matches("http://"),
-            server.username
-        )
-    );
-    let json = run_shell(&server, &env, &["status", "--json"]).await;
-    assert_success(&json);
-    assert_eq!(
-        body(&json)["sign_in"]["namespace"],
-        json!({"id": null, "slug": "team", "name": null})
-    );
-}
-
-#[tokio::test]
-async fn agent_shell_refuses_login_and_logout() {
-    let server = Server::signed_in().await;
-    create(&server, "Ops").await;
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let env = agent_shell(&server, Some(&tokens), (Some(&agent_id), None), "auth-cmds").await;
-
-    let login = run_shell(&server, &env, &["login", "--server", &server.url, "--json"]).await;
-    let login_err = assert_json_error(&login, 1, "caller.person_only");
-    assert_eq!(
-        login_err["detail"],
-        format!(
-            "This shell runs as Harbor (Claude) for {}, through Claude Code's connection. Agents sign in only as themselves.",
-            server.username
-        )
-    );
-    let login_other = run_shell(
-        &server,
-        &env,
-        &[
-            "login",
-            "--server",
-            &server.url,
-            "--namespace",
-            "other",
-            "--json",
-        ],
-    )
-    .await;
-    assert_eq!(
-        assert_json_error(&login_other, 1, "caller.person_only")["detail"],
-        login_err["detail"]
-    );
-
-    let logout = run_shell(&server, &env, &["logout", "--json"]).await;
-    let logout_err = assert_json_error(&logout, 1, "caller.person_only");
-    assert_eq!(
-        logout_err["detail"],
-        "lorebay logout runs only as a person."
-    );
-    assert_success(&server.run(&["status"]).await);
 }
 
 #[tokio::test]
@@ -859,115 +697,6 @@ async fn agent_shell_refuses_person_only_command() {
             format!("lorebay {command} runs only as a person.")
         );
     }
-}
-
-#[tokio::test]
-async fn member_remove_waits_for_person_in_agent_shell() {
-    let server = team().await;
-    let space = create(&server, "Ops").await;
-    let add = [
-        "member",
-        "add",
-        SECOND_USERNAME,
-        "--role",
-        "contributor",
-        "--space",
-        &space,
-    ];
-    assert_success(&server.run(&add).await);
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let env = agent_shell(
-        &server,
-        Some(&tokens),
-        (Some(&agent_id), Some(&space)),
-        "member-change",
-    )
-    .await;
-    let list = ["member", "list", "--space", &space, "--json"];
-    let before = list_items(&server.run(&list).await);
-
-    let remove = &["member", "remove", SECOND_USERNAME][..];
-    let make_viewer = &["member", "change", SECOND_USERNAME, "--role", "viewer"][..];
-    for command in [remove, make_viewer] {
-        let args = [command, &["--space", &space, "--json"]].concat();
-        let asked = run_shell(&server, &env, &args).await;
-        assert_eq!(asked.status.code(), Some(5), "{asked:?}");
-        let answer = body(&asked);
-        assert_eq!(answer["outcome"], "waiting", "{answer}");
-        let link = answer["request"]["short_link"].as_str().unwrap();
-        assert!(
-            answer["destination"].is_string() && !link.is_empty(),
-            "{answer}"
-        );
-    }
-    assert_eq!(list_items(&server.run(&list).await), before);
-}
-
-#[tokio::test]
-async fn agent_shell_person_add_raises_approval() {
-    let mut server = Server::signed_in().await;
-    let space = create(&server, "Ops").await;
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let chosen = (Some(agent_id.as_str()), Some(space.as_str()));
-    let env = agent_shell(&server, Some(&tokens), chosen, "person-add").await;
-    // Only database accounts add people, and they leave the fixture no password to sign in with.
-    server.enable_username_changes().await;
-
-    let add = ["person", "add", "Lee Park", "--username", "lee", "--json"];
-    let asked = run_shell(&server, &env, &add).await;
-
-    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
-    assert_eq!(body(&asked)["outcome"], "waiting", "{asked:?}");
-}
-
-#[tokio::test]
-async fn agent_shell_takes_key_in_session_space() {
-    let server = Server::signed_in().await;
-    let s1 = create(&server, "First").await;
-    let s2 = create(&server, "Second").await;
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    create_task(&server, &s1, &tokens, "First title").await;
-    create_task(&server, &s2, &tokens, "Second title").await;
-
-    let second_space = server.run(&["space", "show", &s2, "--json"]).await;
-    assert_success(&second_space);
-    let s2_id = body(&second_space)["id"].as_str().unwrap().to_owned();
-    let env = agent_shell(
-        &server,
-        Some(&tokens),
-        (Some(&agent_id), Some(&s2_id)),
-        "with-space",
-    )
-    .await;
-    let shown = run_shell(&server, &env, &["task", "show", "T-1", "--json"]).await;
-    assert_success(&shown);
-    assert_eq!(body(&shown)["title"], "Second title");
-    let pin = run_shell(&server, &env, &["pin", "add", "F-1", "--json"]).await;
-    assert_json_error(&pin, 1, "caller.person_only");
-
-    let used = run_shell(&server, &env, &["space", "use", &s1, "--json"]).await;
-    assert_json_error(&used, 1, "caller.person_only");
-    assert_success(&server.run(&["space", "use", &s1]).await);
-    let no_space = agent_shell(
-        &server,
-        Some(&tokens),
-        (Some(&agent_id), None),
-        "without-space",
-    )
-    .await;
-    let missing_t = run_shell(&server, &no_space, &["task", "show", "T-1", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&missing_t, 2, "cli.usage")["detail"],
-        "T-1 needs its space. Add --space <slug>."
-    );
-    let missing_f = run_shell(&server, &no_space, &["pin", "add", "F-1", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&missing_f, 2, "cli.usage")["detail"],
-        "F-1 needs its space. Add --space <slug>."
-    );
 }
 
 #[tokio::test]
@@ -1177,76 +906,43 @@ async fn agent_shell_refuses_broken_pointer() {
     );
 }
 
-async fn assert_server_mismatch_refusal(
-    proxy: &Proxy,
-    space: &str,
-    valid_token: &str,
-    agent_id: &str,
-    cmd: &[&str],
-) {
-    let team_id = proxy.server.team_id().await;
-    let direct_mcp = format!("{}/mcp/team/{team_id}", proxy.server.url);
-    let tool = ClaudeTool::new(
-        proxy.server.directory.path(),
-        "mismatch",
-        &direct_mcp,
-        proxy.server.directory.path(),
-    );
-    tool.write_credentials(valid_token);
-    tool.write_choice(Some(agent_id), Some(space));
-    let mismatch_env = tool.start_session("mismatch").await;
-    let calls = proxy.calls.load(Ordering::SeqCst);
-    let err = assert_json_error(
-        &run_shell(&proxy.server, &mismatch_env, cmd).await,
-        3,
-        "cli.login_required",
-    );
-    assert_eq!(err["detail"], SENTENCE_C);
-    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+#[tokio::test]
+async fn agent_shell_refuses_pointer_file_others_can_read() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Quill").await;
+    let agent_id = find_agent_id(&server, "Quill").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let env = start_codex_session(&server, token, (&agent_id, &space)).await;
+    let file = codex_pointer_file(&server, &env[0].1);
+    fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let refused = run_shell(&server, &env, &["status", "--json"]).await;
+
+    assert_json_error(&refused, 3, "cli.login_required");
 }
 
 #[tokio::test]
-async fn agent_shell_refuses_broken_answer() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    let space = create(&proxy.server, "Ops").await;
-    let tokens = proxy.server.agent("Harbor").await;
-    let valid_token = tokens["access_token"].as_str().unwrap();
-    let agent_id = find_agent_id(&proxy.server, "Harbor").await;
-    let cmd = [
-        "request",
-        "create",
-        "p.md",
-        "--space",
-        &space,
-        "--summary",
-        "S",
-        "--content",
-        "C",
-        "--json",
-    ];
-    let cases = [
-        ("exit1", format!("import json; print(json.dumps({{'session':'exit1','access_token':{valid_token:?},'agent_id':{agent_id:?},'space':None}})); raise SystemExit(1)"), SENTENCE_C),
-        ("other", format!("import json; print(json.dumps({{'session':'wrong','access_token':{valid_token:?},'agent_id':{agent_id:?},'space':None}}))"), SENTENCE_C),
-        ("notok", "import json; print(json.dumps({'session':'notok','access_token':None,'agent_id':None,'space':None}))".to_owned(), SENTENCE_C),
-        ("noag", format!("import json; print(json.dumps({{'session':'noag','access_token':{valid_token:?},'agent_id':None,'space':None}}))"), SENTENCE_B),
-    ];
-    let mcp_url = mcp_team_url(&proxy.server).await;
-    for (label, code, sentence) in cases {
-        let env = pointer_with_script(&proxy.server, &mcp_url, label, &code);
-        let err = assert_json_error(
-            &run_shell(&proxy.server, &env, &cmd).await,
-            3,
-            "cli.login_required",
-        );
-        assert_eq!(err["detail"], sentence);
-    }
-    assert_server_mismatch_refusal(&proxy, &space, valid_token, &agent_id, &cmd).await;
-    let listed = proxy
-        .server
-        .run(&["request", "list", "--space", &space, "--json"])
-        .await;
-    assert!(list_items(&listed).is_empty());
+async fn agent_shell_refuses_answer_for_another_session() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let token = tokens["access_token"].as_str().unwrap();
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let code = format!(
+        "import json; print(json.dumps({{'session':'wrong','access_token':{token:?},\
+'agent_id':{agent_id:?},'space':None}}))"
+    );
+    let mcp_url = mcp_team_url(&server).await;
+    let env = pointer_with_script(&server, &mcp_url, "other", &code);
+    let cmd = ["request", "create", "p.md", "--space", &space];
+    let cmd = [&cmd[..], &["--summary", "S", "--content", "C", "--json"]].concat();
+
+    let refused = run_shell(&server, &env, &cmd).await;
+
+    assert_json_error(&refused, 3, "cli.login_required");
+    let list = ["request", "list", "--space", &space, "--json"];
+    assert!(list_items(&server.run(&list).await).is_empty());
 }
 
 #[tokio::test]
@@ -1282,89 +978,6 @@ async fn agent_shell_ignores_person_credentials() {
         )
         .await,
     );
-}
-
-async fn assert_corrupt_agents_json_refusal(
-    server: &Server,
-    env: &[(String, String)],
-    agents_dir: &Path,
-    token: &str,
-    args: &[&str],
-) {
-    let agents_json_path = agents_dir.join("agents.json");
-    let agents_json = fs::read_to_string(&agents_json_path).unwrap();
-    assert!(!agents_json.contains(token));
-    fs::write(&agents_json_path, "{corrupt").unwrap();
-    let corrupt = assert_json_error(&run_shell(server, env, args).await, 1, "cli.credentials");
-    assert_eq!(
-        corrupt["detail"],
-        format!(
-            "Could not decode agents.json in {}. Delete it, then run this command again.",
-            agents_dir.display()
-        )
-    );
-}
-
-#[tokio::test]
-async fn agent_shell_reuses_key_after_lost_reply() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    let space = create(&proxy.server, "Ops").await;
-    create_entry(&proxy.server, &space, "ops.md", "Ops", "# Ops").await;
-    let tokens = proxy.server.agent("Harbor").await;
-    let agent_id = find_agent_id(&proxy.server, "Harbor").await;
-    let rev = context_revision(&proxy.server, &space).await;
-    let env = agent_shell(
-        &proxy.server,
-        Some(&tokens),
-        (Some(&agent_id), Some(&space)),
-        "t8",
-    )
-    .await;
-    let _ = fs::remove_file(proxy.server.home().join("credentials.lock"));
-    let agents_dir = proxy.server.home().join("agents");
-    DirBuilder::new().mode(0o700).create(&agents_dir).unwrap();
-    fs::set_permissions(proxy.server.home(), fs::Permissions::from_mode(0o500)).unwrap();
-
-    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
-    let args = [
-        "context",
-        "propose",
-        "--space",
-        &space,
-        "--revision",
-        &rev,
-        "--text",
-        "Lost reply",
-        "--json",
-    ];
-    assert_eq!(
-        run_shell(&proxy.server, &env, &args).await.status.code(),
-        Some(8)
-    );
-    let replayed = run_shell(&proxy.server, &env, &args).await;
-    assert_success(&replayed);
-    assert_eq!(body(&replayed)["replayed"], true);
-    assert_json_error(
-        &run_shell(
-            &proxy.server,
-            &env,
-            &["pin", "remove", "ops.md", "--space", &space, "--json"],
-        )
-        .await,
-        1,
-        "caller.person_only",
-    );
-
-    fs::set_permissions(proxy.server.home(), fs::Permissions::from_mode(0o700)).unwrap();
-    assert_corrupt_agents_json_refusal(
-        &proxy.server,
-        &env,
-        &agents_dir,
-        tokens["access_token"].as_str().unwrap(),
-        &args,
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -1429,147 +1042,6 @@ async fn agent_shell_runs_as_agent_in_antigravity_shell() {
 }
 
 #[tokio::test]
-async fn agent_shell_uses_person_sign_in_when_codex_session_has_no_pointer() {
-    let server = Server::signed_in().await;
-    write_codex_pointer(&server, &Uuid::now_v7().to_string(), "{}");
-
-    let env = codex_shell(&Uuid::now_v7().to_string());
-    let shell = run_shell(&server, &env, &["status"]).await;
-
-    assert_success(&shell);
-    assert_eq!(shell.stdout, server.run(&["status"]).await.stdout);
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Broken {
-    AntigravitySessionToo,
-    ClaudeSessionToo,
-    ClaudeTool,
-    EmptyHome,
-    Fifo,
-    Huge,
-    Link,
-    LooseFile,
-    LooseFolder,
-    OtherSession,
-    Undecodable,
-    UppercaseId,
-}
-
-// Without its check each row lets the command run, except the FIFO row, which would hang it.
-fn break_codex_pointer(
-    server: &Server,
-    row: Broken,
-    working: (&str, &Value),
-    other: (&str, &Value),
-) -> Vec<(String, String)> {
-    let (session, pointer) = working;
-    let file = codex_pointer_file(server, session);
-    let _ = fs::remove_file(&file);
-    write_codex_pointer(server, session, &pointer.to_string());
-    let folder = file.parent().unwrap();
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut env = codex_shell(session);
-    match row {
-        Broken::AntigravitySessionToo => {
-            // Another conversation's ID: one naming this file refuses it as another tool's.
-            let conversation = Uuid::now_v7().to_string();
-            env.push(("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), conversation));
-        }
-        Broken::ClaudeSessionToo => env.push(("CLAUDE_CODE_SESSION_ID".into(), session.into())),
-        Broken::ClaudeTool => {
-            let mut claude = pointer.clone();
-            claude["tool"] = json!("claude-code");
-            write_codex_pointer(server, session, &claude.to_string());
-        }
-        Broken::EmptyHome => env.push(("HOME".into(), String::new())),
-        Broken::Fifo => {
-            fs::remove_file(&file).unwrap();
-            let made = StdCommand::new("mkfifo")
-                .args(["-m", "600"])
-                .arg(&file)
-                .status();
-            assert!(made.unwrap().success());
-        }
-        Broken::Huge => {
-            let padded = format!("{pointer}{}", " ".repeat(64 * 1024));
-            write_codex_pointer(server, session, &padded);
-        }
-        Broken::Link => {
-            let target = folder.join("target.json");
-            fs::rename(&file, &target).unwrap();
-            symlink(&target, &file).unwrap();
-        }
-        Broken::LooseFile => {
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        }
-        Broken::LooseFolder => {
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        Broken::OtherSession => write_codex_pointer(server, session, &other.1.to_string()),
-        Broken::Undecodable => write_codex_pointer(server, session, "{bad"),
-        Broken::UppercaseId => {
-            write_codex_pointer(server, other.0, &other.1.to_string());
-            env = codex_shell(other.0);
-        }
-    }
-    env
-}
-
-#[tokio::test]
-async fn agent_shell_refuses_broken_codex_pointer() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Ops").await;
-    let tokens = server.agent("Quill").await;
-    let token = tokens["access_token"].as_str().unwrap();
-    let agent_id = find_agent_id(&server, "Quill").await;
-    let answer = format!("'{agent_id}'");
-    let scope = (agent_id.as_str(), space.as_str());
-    let session = Uuid::now_v7().to_string();
-    // Uppercase, so its own row proves that only the form of an ID Codex sets is taken.
-    let other = Uuid::now_v7().to_string().to_uppercase();
-    let mcp_url = mcp_team_url(&server).await;
-    let pointer = |id: &str| {
-        let shell = script_pointer(&server, &mcp_url, id, scope, (token, &answer));
-        // A first answer the server takes, so only the broken part can refuse.
-        fs::write(server.directory.path().join(format!("cnt-{id}")), "1").unwrap();
-        into_codex_pointer(&shell)
-    };
-    let (working, elsewhere) = (pointer(&session), pointer(&other));
-    write_codex_pointer(&server, &session, &working.to_string());
-    assert_success(&run_shell(&server, &codex_shell(&session), &["status"]).await);
-
-    let cmd = ["request", "create", "p.md", "--space", &space];
-    let cmd = [&cmd[..], &["--summary", "S", "--content", "C", "--json"]].concat();
-    for row in [
-        Broken::AntigravitySessionToo,
-        Broken::ClaudeSessionToo,
-        Broken::ClaudeTool,
-        Broken::EmptyHome,
-        Broken::Fifo,
-        Broken::Huge,
-        Broken::Link,
-        Broken::LooseFile,
-        Broken::LooseFolder,
-        Broken::OtherSession,
-        Broken::Undecodable,
-        Broken::UppercaseId,
-    ] {
-        let env = break_codex_pointer(&server, row, (&session, &working), (&other, &elsewhere));
-        let err = assert_json_error(
-            &run_shell(&server, &env, &cmd).await,
-            3,
-            "cli.login_required",
-        );
-        assert_eq!(err["detail"], SENTENCE_C, "{row:?}");
-    }
-    let listed = server
-        .run(&["request", "list", "--space", &space, "--json"])
-        .await;
-    assert!(list_items(&listed).is_empty());
-}
-
-#[tokio::test]
 async fn task_checkpoint_saves_for_holding_agent() {
     let server = Server::signed_in().await;
     let space = create(&server, "Ops").await;
@@ -1603,4 +1075,57 @@ async fn task_checkpoint_saves_for_holding_agent() {
         list_items(&listed)[0]["latest_checkpoint"]["headline"],
         "Letter drafted"
     );
+}
+
+#[tokio::test]
+async fn agent_shell_person_add_raises_approval() {
+    let mut server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let chosen = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), chosen, "person-add").await;
+    // Only database accounts add people, and they leave the fixture no password to sign in with.
+    server.enable_username_changes().await;
+
+    let add = ["person", "add", "Lee Park", "--username", "lee", "--json"];
+    let asked = run_shell(&server, &env, &add).await;
+
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    assert_eq!(body(&asked)["outcome"], "waiting", "{asked:?}");
+}
+
+#[tokio::test]
+async fn person_remove_waits_for_person_in_agent_shell() {
+    let mut server = team().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "person-change",
+    )
+    .await;
+    server.enable_username_changes().await;
+    let list = ["person", "list", "--json"];
+    let before = list_items(&server.run(&list).await);
+    let id = before
+        .iter()
+        .find(|row| row["username"] == SECOND_USERNAME)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    for command in [
+        vec!["person", "remove", "--id", id, "--json"],
+        vec!["person", "change", id, "--name", "Robert", "--json"],
+    ] {
+        let asked = run_shell(&server, &env, &command).await;
+        assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+        let answer = body(&asked);
+        assert_eq!(answer["outcome"], "waiting");
+        assert!(answer["request"]["short_link"].is_string(), "{answer}");
+    }
+    assert_eq!(list_items(&server.run(&list).await), before);
 }

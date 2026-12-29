@@ -38,10 +38,17 @@ export function knowledgeProposalName(
   request: RequestAsker & {
     target: { path: string } | null;
     proposals: readonly unknown[];
+    words?: object | null;
     task: { key: string } | null;
   },
   reader?: string,
 ): string {
+  const erasedAt =
+    request.words && "erased_at" in request.words
+      ? request.words.erased_at
+      : undefined;
+  if (request.proposals.length === 0 && typeof erasedAt === "string")
+    return erasedKnowledgeName(t, erasedAt);
   if (request.target)
     return t("web.requests.name.knowledgeTarget", {
       path: request.target.path,
@@ -96,4 +103,8 @@ export function isAgentJoinRequest(request: {
     request.resolution?.decision === "ok_agent" ||
     request.resolution?.decision === "decline_agent"
   );
+}
+
+export function erasedKnowledgeName(t: Translate, at: string): string {
+  return t("web.requests.name.erased", { date: new Date(at) });
 }

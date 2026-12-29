@@ -3,15 +3,16 @@ use std::slice::from_ref;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
+use jiff::tz::TimeZone;
 use lorebay_auth::AuthState;
 use lorebay_core::{
     ACTIVITY_SURFACE, Caller, FEED_SURFACE, FeedCard, FeedError, FeedFilters, FeedLine, FeedPage,
     FeedPeriod, FeedPeriodError, FeedPeriodRange, FeedPosition, FeedRecord, SpaceAccessError,
     TenantError, has_other_spaces, list_feed, people_names, space_address,
 };
-use lorebay_http::{CALLER_BROWSER_ONLY, NOT_FOUND_GENERIC};
+use lorebay_http::{ApiTime, CALLER_BROWSER_ONLY, NOT_FOUND_GENERIC};
 use lorebay_mcp::{McpTool, McpToolFailure, ToolOrigin};
-use lorebay_messages::message;
+use lorebay_messages::{TimeStyle, agent_time, message};
 use lorebay_problem::Problem;
 use lorebay_types::encoded_record_url;
 use serde::{Deserialize, Serialize};
@@ -78,6 +79,9 @@ struct RecordItem {
     key: Option<String>,
     title: String,
     state: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<String>,
     link: String,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,9 +324,10 @@ fn build_notes(
 ) -> Vec<String> {
     let mut notes = Vec::new();
     if page.next_cursor.is_some()
-        && let Some(at) = last_card_at
+        && let Some(at) = last_card_at.and_then(ApiTime::parse_utc)
     {
-        let local = FeedPeriod::format_rfc3339_local(at, ctx.time_zone);
+        let zone = TimeZone::get(ctx.time_zone.unwrap_or("UTC")).unwrap_or(TimeZone::UTC);
+        let local = agent_time(at.0, &zone, TimeStyle::DateOffset);
         notes.push(format!(
             "There is more in this period. Call list_feed again with next_cursor, or say that you covered only changes since {local}."
         ));
@@ -388,6 +393,7 @@ fn shape_spaces(cards: &[FeedCard], ctx: &ShapeContext<'_>) -> Vec<SpaceItem> {
             key: card.record.key.clone(),
             title: card.record.title.clone(),
             state: card.record.state.clone(),
+            review: card.record.review.clone(),
             link: item_link(card, &space_link, ctx.activity_released),
             short_link: card.record.short_link.clone(),
             more_changes: 0,

@@ -127,12 +127,6 @@ impl UpdateReads {
             return Ok(None);
         };
         let terms = self.terms.get(&row.id).ok_or(GoalError::NotFound)?;
-        let zone = TimeZone::get(&last.zone).map_err(anyhow::Error::from)?;
-        let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
-            .map_err(anyhow::Error::from)?
-            .to_zoned_datetime(zone.clone())
-            .date();
-        let due = periods::due_date(date, &terms.cadence, last.due_day)?;
         let next_zone = self
             .zones
             .get(&row.owner_person_id)
@@ -140,14 +134,7 @@ impl UpdateReads {
             .transpose()
             .map_err(anyhow::Error::from)?
             .unwrap_or(TimeZone::UTC);
-        let at = due
-            .to_zoned_datetime(next_zone)
-            .and_then(|d| d.end_of_day())
-            .map_err(anyhow::Error::from)?;
-        Ok(
-            DateTime::from_timestamp_millis(at.timestamp().as_millisecond())
-                .map(|at| at.fixed_offset()),
-        )
+        Ok(Some(periods::next_due_at(last, &terms.cadence, next_zone)?))
     }
 
     pub(super) fn health(
@@ -217,6 +204,7 @@ impl UpdateReads {
 fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
     periods
         .iter()
+        .filter(|p| p.ended_at.is_none_or(|end| end >= p.starts_at))
         .filter_map(|period| {
             Some(GoalHealthPeriod {
                 period: period_words(period),
@@ -239,10 +227,17 @@ fn has_reason_rule(row: &space_goal::Model) -> bool {
 }
 
 fn period_words(period: &space_goal_period::Model) -> String {
-    let start = date_in_zone(period.starts_at, &period.zone)
-        .unwrap_or_else(|_| format_month_day(period.starts_at));
-    let end = date_in_zone(period.due_at, &period.zone)
-        .unwrap_or_else(|_| format_month_day(period.due_at));
+    period_dates(period, period)
+}
+
+pub(super) fn period_dates(
+    first: &space_goal_period::Model,
+    last: &space_goal_period::Model,
+) -> String {
+    let start = date_in_zone(first.starts_at, &first.zone)
+        .unwrap_or_else(|_| format_month_day(first.starts_at));
+    let end =
+        date_in_zone(last.due_at, &last.zone).unwrap_or_else(|_| format_month_day(last.due_at));
     if start.split_once(' ').map(|p| p.0) == end.split_once(' ').map(|p| p.0) {
         format!(
             "{start}–{}",

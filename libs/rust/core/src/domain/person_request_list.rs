@@ -5,7 +5,9 @@ use std::slice;
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -107,6 +109,9 @@ pub enum RequestWords {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ProposalWords {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased_at: Option<ApiTime>,
     pub proposals: Vec<ProposalWordItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -120,6 +125,14 @@ pub struct ProposalWordItem {
     pub difference: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<Box<super::Goal>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<String>>,
+    #[schema(required = true)]
+    pub preview: Option<Box<super::GoalHealth>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -843,6 +856,16 @@ pub(super) async fn project_requests_at(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    project_nonempty_requests((handle, state), tenant, caller, rows, (mode, now)).await
+}
+
+async fn project_nonempty_requests(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    tenant: &str,
+    caller: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
@@ -957,6 +980,7 @@ struct ProjectionData<'a> {
 impl<'a> ProjectionData<'a> {
     fn into_projection(self) -> RequestProjection<'a> {
         RequestProjection {
+            erased: &self.extras.5,
             relays: self.relays,
             not_me: self.not_me,
             settings: self.settings,
@@ -989,7 +1013,7 @@ impl<'a> ProjectionData<'a> {
             caller: self.caller,
             mode: self.mode,
             leave_projection: &self.extras.4,
-            viewer_joins: &self.extras.5,
+            viewer_joins: &self.extras.6,
         }
     }
 }
@@ -1149,8 +1173,33 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashMap<Uuid, DateTimeWithTimeZone>,
     HashSet<Uuid>,
 );
+
+async fn erased_requests(
+    tx: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, DateTimeWithTimeZone>, PersonRequestError> {
+    let erased = covering_tombstones(
+        tx,
+        &rows
+            .iter()
+            .filter(|row| row.kind == "knowledge")
+            .map(|row| Scope {
+                kind: ScopeKind::Record,
+                id: row.id,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .into_iter()
+    .filter(|tombstone| tombstone.cause == ErasureCause::Erasure)
+    .map(|tombstone| (tombstone.scope.id, tombstone.created_at))
+    .collect::<HashMap<_, _>>();
+    Ok(erased)
+}
 
 async fn load_request_extras(
     (handle, state): (OperationHandle<'_>, &LibraryState),
@@ -1164,6 +1213,7 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let erased = erased_requests(handle.transaction(), rows).await?;
     let viewer_joins = viewer_sponsored_joins(handle.transaction(), tenant, rows).await?;
     Ok((
         agents,
@@ -1171,6 +1221,7 @@ async fn load_request_extras(
         vendor_marks,
         agent_counts,
         leave_projection,
+        erased,
         viewer_joins,
     ))
 }
@@ -1460,6 +1511,7 @@ type ReasonFields = (Option<String>, Option<String>, Option<Value>);
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    erased: &'a HashMap<Uuid, DateTimeWithTimeZone>,
     relays: &'a HashMap<Uuid, relay::Model>,
     not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
     settings: &'a LibrarySettings,
@@ -1791,7 +1843,7 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             self.goal_proposal_decisions(row)
         } else if row.kind == "blocked_goal" {
             if row.waits_on.map(|id| id.to_string()).as_deref()
@@ -1881,15 +1933,25 @@ impl RequestProjection<'_> {
             return Vec::new();
         }
         [
-            result_decision(
-                "approve_goal",
-                "Approve",
-                Vec::new(),
-                goal_version_bound(row),
-            ),
+            RequestDecision {
+                requires_step_up: row
+                    .values
+                    .as_ref()
+                    .is_some_and(|v| v["requires_step_up"] == true),
+                ..result_decision(
+                    "approve_goal",
+                    "Approve",
+                    Vec::new(),
+                    goal_version_bound(row),
+                )
+            },
             result_decision(
                 "decline_goal",
-                "Decline",
+                if row.reverses_decision.is_some() {
+                    "Dismiss"
+                } else {
+                    "Decline"
+                },
                 Vec::new(),
                 goal_version_bound(row),
             ),
@@ -2162,7 +2224,7 @@ impl RequestProjection<'_> {
             decision_id: row.decision_id?,
         })?;
         match state {
-            super::NotMeRead::State(state) => Some(state.clone()),
+            super::NotMeRead::State(state) => Some((**state).clone()),
             _ => None,
         }
     }
@@ -2211,7 +2273,7 @@ impl RequestProjection<'_> {
             }
         } else if row.kind == "agent_join" {
             agent_bound(row)
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             goal_version_bound(row)
         } else if matches!(row.kind.as_str(), "achievement" | "blocked_goal") {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
@@ -2301,11 +2363,15 @@ impl RequestProjection<'_> {
         relay: &relay::Model,
         bare: &str,
     ) -> Option<String> {
-        if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
+        if matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+            && row.requester_agent_id == Some(relay.agent_id)
+        {
             return Some(format!("relayed by {bare}, which proposed it"));
         }
-        if matches!(row.kind.as_str(), "achievement" | "blocked_goal")
-            && let Some(goal_id) = row.goal_id
+        if matches!(
+            row.kind.as_str(),
+            "achievement" | "blocked_goal" | "goal_change"
+        ) && let Some(goal_id) = row.goal_id
             && self
                 .goal_pursuits
                 .get(&goal_id)
@@ -2795,12 +2861,17 @@ impl RequestProjection<'_> {
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
-            "goal_proposal" => {
+            "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
+                    erased_at: None,
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
                         goal: None,
+                        effects: None,
+                        preview: None,
+                        rationale: None,
+                        base_version: None,
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),
@@ -2924,6 +2995,10 @@ impl RequestProjection<'_> {
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
                     goal: None,
+                    effects: None,
+                    preview: None,
+                    rationale: None,
+                    base_version: None,
                     target: ProposalWordTarget {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
@@ -2938,7 +3013,13 @@ impl RequestProjection<'_> {
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
+        let erased_at = if proposals.is_empty() {
+            self.erased.get(&row.id).map(|at| ApiTime(at.to_utc()))
+        } else {
+            None
+        };
         Ok(RequestWords::Proposal(ProposalWords {
+            erased_at,
             proposals,
             note: row.reverses_decision.and(row.prompt.clone()),
         }))
@@ -3282,8 +3363,10 @@ async fn request_goal_pursuits(
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| {
-            matches!(row.kind.as_str(), "achievement" | "blocked_goal")
-                && row.decision_id.is_some_and(|id| relays.contains_key(&id))
+            matches!(
+                row.kind.as_str(),
+                "achievement" | "blocked_goal" | "goal_change"
+            ) && row.decision_id.is_some_and(|id| relays.contains_key(&id))
         })
         .filter_map(|row| row.goal_id)
         .collect::<BTreeSet<_>>()
@@ -3707,7 +3790,10 @@ pub(super) fn request_targets_task(kind: &str) -> bool {
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
     if matches!(row.kind.as_str(), "agent_join" | "approval") {
         "approval"
-    } else if matches!(row.kind.as_str(), "knowledge" | "goal_proposal") {
+    } else if matches!(
+        row.kind.as_str(),
+        "knowledge" | "goal_proposal" | "goal_change"
+    ) {
         "proposal"
     } else {
         &row.kind
@@ -3718,7 +3804,7 @@ fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
         "blocked_goal" => "answer",
-        "achievement" | "goal_proposal" => "decide",
+        "achievement" | "goal_proposal" | "goal_change" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",

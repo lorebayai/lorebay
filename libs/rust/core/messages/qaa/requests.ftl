@@ -11,6 +11,8 @@ work-end-no-change = [qaa] No change was made. { $holds ->
     [in-org] [qaa] { $name } is already in { $place }.
     [member] [qaa] { $name } is already a member of { $place }.
     [not-member] [qaa] { $name } is no longer a member of { $place }.
+    [person-removed] [qaa] The person is already removed.
+    [person-change] [qaa] The person already has that name and role.
     [out] [qaa] The agent is already out of this space.
     [role] [qaa] { $name } already has the { $role } role in { $place }.
     [settings] [qaa] { $name } already has these settings.
@@ -34,6 +36,9 @@ work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
 core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
+
+request-stale-goal-ended = { $goal } was { $state }
+request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.

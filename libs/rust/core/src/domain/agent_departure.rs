@@ -444,7 +444,7 @@ fn disconnects(input: &AgentDepartureInput) -> bool {
     input.space_id.is_none() && input.membership == AgentMembershipEffect::Remove
 }
 
-async fn open_outside_requests(
+pub(crate) async fn open_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
     asker: OutsideAsker,
@@ -1026,7 +1026,7 @@ pub(super) async fn end_sponsored_work_in_spaces(
     let spaces = member_spaces(&members);
     let in_scope = |space, agent| pairs.contains(&(space, agent));
     let locked = (person.id, &[][..], &[][..]);
-    lock_sponsor_work(transaction, (&spaces, &agents), &[], locked, in_scope).await?;
+    lock_sponsor_work(write, (&spaces, &agents), &[], locked, in_scope).await?;
     let rows = departure_rows_in_spaces(
         (transaction, reason_limit),
         &agents,
@@ -1125,7 +1125,7 @@ async fn locked_sponsored_rows(
         .map(|row| row.id)
         .collect::<Vec<_>>();
     lock_sponsor_work(
-        transaction,
+        write,
         (&spaces, &agents),
         &member_ids,
         (require_stored_id(person)?, &[][..], &[]),
@@ -2474,13 +2474,14 @@ async fn cascade_departure_tasks(
 }
 
 // `approved` is a request the same write resolves; locked later, it would break the ID order.
-pub(super) async fn lock_sponsor_work(
-    transaction: &DatabaseTransaction,
+pub(crate) async fn lock_sponsor_work(
+    write: &Write<'_>,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
     (person, approved, owned): (Uuid, &[Uuid], &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
+    let transaction = write.transaction();
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope, usize::MAX).await?;
     let (waiting, _) = departing_requests(transaction, spaces, person).await?;
@@ -2499,7 +2500,11 @@ pub(super) async fn lock_sponsor_work(
         .into_iter()
         .collect::<Vec<_>>();
     let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
-    lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
+    let goals = lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
+    if !write.time_is_fixed() {
+        super::goals::hold_after_close(write, &goals.iter().map(|g| g.id).collect::<Vec<_>>())
+            .await?;
+    }
     TaskRepository::builder()
         .connection(transaction)
         .build()
@@ -2779,7 +2784,7 @@ async fn end_memberships(
             .await?;
         if matches!(
             input.cause.as_str(),
-            "agent_removed" | "sponsor_left" | "sponsor_removed"
+            "agent_removed" | "space_archived" | "sponsor_left" | "sponsor_removed"
         ) {
             super::agent_departure_notice::remember_departures(
                 write.transaction(),
@@ -3471,7 +3476,7 @@ pub async fn lock_agent_control_departure(
     }
     let member_ids = members.iter().map(|row| row.id).collect::<Vec<_>>();
     lock_sponsor_work(
-        tx,
+        write,
         (&spaces, &[agent]),
         &member_ids,
         (person, &extra, &[]),

@@ -99,15 +99,16 @@ fn relay_filter(operation: WriteOperation, id: Uuid) -> Option<Condition> {
                 .and(relay::Column::Operation.eq("answer_goal"))
         }
         ApproveGoal | DeclineGoal | ConfirmGoal | NotYetGoal => {
-            let kind = match operation {
-                ApproveGoal | DeclineGoal => "goal_proposal",
-                _ => "achievement",
+            let kinds: &[&str] = match operation {
+                ApproveGoal | DeclineGoal => &["goal_proposal", "goal_change"],
+                _ => &["achievement"],
             };
             let requests = Query::select()
                 .column(request::Column::DecisionId)
                 .from(request::Entity)
                 .and_where(request::Column::GoalId.eq(id))
-                .and_where(request::Column::Kind.eq(kind))
+                .and_where(request::Column::Kind.is_in(kinds.iter().copied()))
+                .and_where(request::Column::DecisionId.is_not_null())
                 .order_by(request::Column::CreatedAt, Order::Desc)
                 .limit(1)
                 .take();

@@ -25,7 +25,7 @@ use crate::domain::goals::{
 };
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{policy_readable_entries, resolved_display_name};
-use crate::domain::knowledge_input::derive_knowledge_title;
+use crate::domain::knowledge_input::{derive_knowledge_display_name, derive_knowledge_title};
 use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
@@ -40,6 +40,7 @@ use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
+use crate::domain::{StoredReason, TaskState, is_sent_back};
 use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_goal as goal,
@@ -52,7 +53,8 @@ use crate::entity::{
 };
 use crate::messages;
 use crate::repository::{
-    GoalTermsRepository, RESULT_BATCH, RequestRelayRepository, TaskVerdictRepository,
+    GoalTermsRepository, RESULT_BATCH, RequestRelayRepository, TaskResultRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
@@ -223,6 +225,8 @@ struct Records {
     expired_voiders: HashMap<Uuid, Uuid>,
     relay_proposals: HashMap<Uuid, Uuid>,
     duplicates: HashMap<Uuid, String>,
+    /// Each anchored task whose current result was sent back, with its review state.
+    sent_back: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
     reader_kind: ReaderKind,
@@ -400,10 +404,31 @@ impl Records {
             .await?;
         records.load_goal_states(access).await?;
         records.load_update_notes(access).await?;
-        let mut scopes = records.scopes(rows, cards, explicit_space);
-        scopes.push(tenant_scope(tenant));
+        records.load_sent_back(access, cards.clone()).await?;
+        let scopes = records.scopes(rows, cards, tenant, explicit_space);
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_sent_back<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        cards: impl Iterator<Item = &'a card::Model>,
+    ) -> Result<(), FeedError> {
+        let ids: Vec<_> = cards
+            .filter(|card| card.anchor_kind == "task")
+            .map(|card| card.anchor_id)
+            .collect();
+        self.sent_back = TaskResultRepository::builder()
+            .connection(access.tx)
+            .build()
+            .latest_for_tasks(&ids)
+            .await?
+            .into_iter()
+            .filter(|(_, result)| is_sent_back(&result.review_state))
+            .map(|(task, result)| (task, result.review_state))
+            .collect();
+        Ok(())
     }
 
     async fn load_people<'a>(
@@ -615,6 +640,7 @@ impl Records {
                 .is_none()
                 .then(|| self.goal_states.get(&goal.id).cloned())
                 .flatten(),
+            review: None,
             short_link: cause
                 .is_none()
                 .then_some(self.settings.as_ref())
@@ -926,6 +952,7 @@ impl Records {
         &self,
         rows: impl Iterator<Item = &'a change::Model> + Clone,
         cards: impl Iterator<Item = &'a card::Model> + Clone,
+        tenant: Uuid,
         explicit_space: Option<Uuid>,
     ) -> Vec<Scope> {
         rows.clone()
@@ -977,6 +1004,7 @@ impl Records {
                     .copied()
                     .map(record_scope),
             )
+            .chain([tenant_scope(tenant)])
             .collect()
     }
 
@@ -1138,6 +1166,11 @@ impl Records {
                 task.title.clone()
             },
             state: cause.is_none().then(|| task.state.clone()),
+            review: self
+                .sent_back
+                .get(&task.id)
+                .filter(|_| cause.is_none() && task.state == TaskState::Done.as_str())
+                .cloned(),
             short_link: cause
                 .is_none()
                 .then_some(self.settings.as_ref())
@@ -1417,11 +1450,16 @@ impl Records {
         match row.subkind.as_str() {
             "task_started" => "Started working".into(),
             "task_ended" => "Stopped working".into(),
-            "task_failed" => task
-                .failure_tried
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map_or_else(|| "Task failed".into(), |tried| format!("Failed · {tried}")),
+            "task_failed" => self
+                .settings
+                .as_ref()
+                .zip(StoredReason::task(task))
+                .map_or_else(
+                    || "Task failed".into(),
+                    |(settings, reason)| {
+                        format!("Failed · {}", reason.message(&settings.catalogs).english())
+                    },
+                ),
             "task_canceled" if self.reader_kind == ReaderKind::SharedAgent => "Canceled".into(),
             "task_canceled" => task
                 .cancel_words
@@ -1494,7 +1532,8 @@ impl Records {
                 knowledge_rule_sentence(self.reader_kind, &row.values, &title)
             }
             "knowledge_approved" => {
-                knowledge_approved_sentence(self.reader_kind, &row.values, &title)
+                let place = entry_place(record.path.as_deref(), &title);
+                knowledge_approved_sentence(self.reader_kind, &row.values, &place)
             }
             _ => title,
         })
@@ -1630,7 +1669,7 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
-        if request.kind == "goal_proposal" {
+        if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
             return format!(
                 "Proposed {}{suffix}",
                 goal_title.or(prompt).unwrap_or("a goal")
@@ -1868,7 +1907,7 @@ impl Records {
                 relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
             })
             .map(|relay| relay.operation.as_str());
-        let noun = decision_noun(&request.kind, operation).english();
+        let noun = decision_noun((&request.kind, request.reverses_decision), operation).english();
         let knowledge_title = (request.kind == "knowledge")
             .then(|| self.proposal_title(row, request))
             .flatten();
@@ -2316,19 +2355,27 @@ fn knowledge_rule_sentence(reader: ReaderKind, values: &Value, title: &str) -> S
     format!("Changed rule {title}")
 }
 
+// An entry's own name says little without its folders.
+fn entry_place(path: Option<&str>, title: &str) -> String {
+    let folders = path.into_iter().flat_map(|path| path.rsplit('/').skip(1));
+    let mut names: Vec<_> = folders.map(derive_knowledge_display_name).collect();
+    names.reverse();
+    names.push(title.to_owned());
+    names.join(" › ")
+}
+
 fn knowledge_approved_sentence(reader: ReaderKind, values: &Value, title: &str) -> String {
-    if reader == ReaderKind::Person {
-        return format!("Approved {title}");
-    }
+    let agent = reader != ReaderKind::Person;
     match values.get("action").and_then(Value::as_str) {
-        Some("create") => format!("Approved new {title}"),
-        Some("change") => match rule_flags(values) {
-            (Some(false), Some(true)) => format!("Approved a change to {title}, now a rule"),
-            (Some(true), Some(false)) => {
-                format!("Approved a change to {title}, no longer a rule")
-            }
-            _ => format!("Approved a change to {title}"),
-        },
+        Some("create") if agent => format!("Approved new {title}"),
+        Some("change") => {
+            let rule = match rule_flags(values) {
+                (Some(false), Some(true)) if agent => ", now a rule",
+                (Some(true), Some(false)) if agent => ", no longer a rule",
+                _ => "",
+            };
+            format!("Approved a change to {title}{rule}")
+        }
         _ => format!("Approved {title}"),
     }
 }
@@ -2363,6 +2410,7 @@ fn render_card(
             key: None,
             title: identity.name.clone(),
             state: None,
+            review: None,
             short_link: records
                 .words
                 .cause(scopes)
@@ -2377,7 +2425,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_decisions(pairs, records.reader_kind);
+    let lines = fold_decisions(pairs);
     let mut lines = fold(records, lines);
     lines.sort_by_key(|line| line.kind != "goal_update");
     if records.latest_goal_cards.get(&card.anchor_id) == Some(&card.id)
@@ -2410,7 +2458,7 @@ fn render_card(
     })
 }
 
-fn fold_decisions(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
+fn fold_decisions(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
         .filter(|(row, _)| row.subkind == "answer")
@@ -2434,13 +2482,9 @@ fn fold_decisions(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) ->
         };
         let prior = &mut lines[idx];
         if row.subkind == "knowledge_approved" {
-            if reader != ReaderKind::Person {
-                prior.text.clone_from(&line.text);
-            }
+            prior.text.clone_from(&line.text);
         } else if prior.counts.contains_key("knowledge_approved") {
-            if reader != ReaderKind::Person {
-                line.text.clone_from(&prior.text);
-            }
+            line.text.clone_from(&prior.text);
             mem::swap(prior, &mut line);
         } else if verdict {
             mem::swap(prior, &mut line);
@@ -2500,7 +2544,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
     group(
         lines,
         |line| {
-            if line.kind == "goal_update" || line.counts.contains_key("check_reading") {
+            if keeps_words(line) {
                 return None;
             }
             line.actor
@@ -2522,6 +2566,13 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             )]
         },
     )
+}
+
+// A change count would hide these lines' words.
+fn keeps_words(line: &FeedLine) -> bool {
+    line.kind == "goal_update"
+        || line.counts.contains_key("check_reading")
+        || (line.counts.contains_key("task_failed") && line.text.starts_with("Failed · "))
 }
 
 fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
@@ -2734,11 +2785,6 @@ mod rule_tests {
                 ReaderKind::SharedAgent,
                 serde_json::json!({"action": "change"}),
                 "Approved a change to Guide",
-            ),
-            (
-                ReaderKind::Person,
-                serde_json::json!({"action": "change"}),
-                "Approved Guide",
             ),
         ];
         for (reader, values, expected) in cases {
