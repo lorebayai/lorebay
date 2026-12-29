@@ -172,6 +172,7 @@
   },
   "membersClient": {
     "members": "Members",
+    "agentDetailsUnavailable": "Couldn’t load agent details.",
     "noLongerInOrg": "This person is no longer in {organization}.",
     "roleFailed": "The role couldn’t be changed.",
     "removalFailed": "The person couldn’t be removed."

@@ -14,7 +14,6 @@ import { pageNamespace } from "../../server/namespace";
 import { endSessionOnRefusal } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { slotContext } from "../../slots";
-import type { SponsoredAgent } from "../../views/people/members/model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { MembersClient } from "./members-client";
@@ -73,22 +72,19 @@ export async function MembersPageView({
     if (!listMembers && !isCoreRole(query.role)) query.role = undefined;
     const canManageAgents = namespace.permissions.has("manage_agents");
     const canReadRegistry =
-      canManageAgents && isReleased("agent_registry", released);
+      canManageAgents &&
+      isReleased("agent_registry", released) &&
+      (!restrictedTo || restrictedTo.includes("agent_registry"));
 
     const membersPageSize = getConfig().lists.rows;
     const [roster, agentsBySponsor] = await Promise.all([
       listMembers
-        ? readHostMembersPage(
-            listMembers,
-            namespace.slug,
-            query,
-            membersPageSize,
-          )
-        : readPeoplePage(namespace.slug, query, membersPageSize),
+        ? readHostMembersPage(listMembers, namespace.id, query, membersPageSize)
+        : readPeoplePage(namespace.id, query, membersPageSize),
       readSponsoredAgents(namespace.id, canReadRegistry).catch(
         (error: unknown) => {
           endSessionOnRefusal(error, address);
-          return new Map<string, SponsoredAgent[]>();
+          return undefined;
         },
       ),
     ]);
@@ -125,17 +121,18 @@ export async function MembersPageView({
       if (personId) {
         const byId =
           roster.items.find((person) => person.id === personId) ??
-          (await readMemberById(namespace.slug, personId));
+          (await readMemberById(namespace.id, personId));
         if (!byId) return missingResult();
         if (byId.username !== username)
           return renameRedirect(byId.username, byId.id);
         selectedPerson = byId;
       } else {
         selectedPerson =
-          roster.items.find((person) => person.username === username) ??
-          (await readMemberByUsername(namespace.slug, username));
+          roster.items.find(
+            (person) => person.username === username && !person.removed_at,
+          ) ?? (await readMemberByUsername(namespace.id, username));
         if (!selectedPerson) {
-          const renamed = await readMemberById(namespace.slug, username).catch(
+          const renamed = await readMemberById(namespace.id, username).catch(
             (error: unknown) => {
               endSessionOnRefusal(error, address);
               return undefined;
@@ -159,7 +156,7 @@ export async function MembersPageView({
       ),
     ];
     const hostRoles: Record<string, string> =
-      adapter && ids.length ? await adapter.readRoles(namespace.slug, ids) : {};
+      adapter && ids.length ? await adapter.readRoles(namespace.id, ids) : {};
     function project(person: RosterPerson) {
       const hostRoleId = person.hostRoleId ?? hostRoles[person.id];
       return {
@@ -195,6 +192,7 @@ export async function MembersPageView({
       selectedMember,
       canManage: namespace.permissions.has("manage_members"),
       canReadRegistry,
+      agentDetailsUnavailable: agentsBySponsor === undefined,
       membersHeader: host.slots.membersHeader?.(ctx),
       memberRowEnd,
       membersFooter: host.slots.membersFooter?.(ctx),
@@ -247,6 +245,7 @@ export async function MembersPageView({
         selectedMember={data.selectedMember}
         canManage={data.canManage}
         canReadRegistry={data.canReadRegistry}
+        agentDetailsUnavailable={data.agentDetailsUnavailable}
         membersHeader={data.membersHeader}
         memberRowEnd={data.memberRowEnd}
         membersFooter={data.membersFooter}

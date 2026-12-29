@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useRouter } from "next/navigation";
 import {
   useContext,
@@ -121,6 +122,7 @@ export function MembersClient({
   selectedMember,
   canManage,
   canReadRegistry,
+  agentDetailsUnavailable,
   membersHeader,
   memberRowEnd,
   membersFooter,
@@ -141,6 +143,7 @@ export function MembersClient({
   selectedMember?: MemberRecord;
   canManage: boolean;
   canReadRegistry: boolean;
+  agentDetailsUnavailable: boolean;
   membersHeader?: ReactNode;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
@@ -1379,6 +1382,17 @@ export function MembersClient({
         <Notice role="status" tone="warning">
           {t(resumeNotice)}
         </Notice>
+      )}
+      {agentDetailsUnavailable && (
+        <OutcomeLine
+          outcome={{
+            kind: "failed",
+            message: t("web.people.membersClient.agentDetailsUnavailable"),
+          }}
+          onRetry={() => {
+            router.refresh();
+          }}
+        />
       )}
       <MembersView
         namespace={namespace}

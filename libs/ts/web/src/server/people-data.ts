@@ -45,7 +45,7 @@ function projectAgent({
 
 export function projectMember(
   person: Person,
-  agentsBySponsor: ReadonlyMap<string, readonly SponsoredAgent[]>,
+  agentsBySponsor: ReadonlyMap<string, readonly SponsoredAgent[]> | undefined,
 ): MemberRecord {
   return {
     id: person.id,
@@ -59,7 +59,7 @@ export function projectMember(
     photo: null,
     sponsoredAgents: person.removed_at
       ? []
-      : [...(agentsBySponsor.get(person.id) ?? [])],
+      : [...(agentsBySponsor?.get(person.id) ?? [])],
   };
 }
 

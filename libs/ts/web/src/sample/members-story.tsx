@@ -2172,12 +2172,6 @@ export function OrgMembersStory({
   const [page, setPage] = useState(
     state === "page-two" ? 2 : state === "page-three" ? 3 : 1,
   );
-  const [selected, setSelected] = useState(
-    addressedUsername ??
-      (state === "details" || state === "role" || state === "remove"
-        ? "alex"
-        : undefined),
-  );
   const records = world.members.flatMap(
     ({ id, role, joined }): MemberRecord[] => {
       const who = person(id);
@@ -2297,6 +2291,13 @@ export function OrgMembersStory({
       });
     }
   }
+  const [selected, setSelected] = useState(() =>
+    addressedUsername
+      ? records.find(({ username }) => username === addressedUsername)?.id
+      : state === "details" || state === "role" || state === "remove"
+        ? "alex"
+        : undefined,
+  );
   const viewer = records.find(({ id }) => id === viewerId);
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
@@ -2361,7 +2362,7 @@ export function OrgMembersStory({
       webhooks: removesPriya ? 1 : undefined,
     };
   }
-  const current = records.find(({ username }) => username === selected);
+  const current = records.find(({ id }) => id === selected);
   const visible = records.filter(
     (row) =>
       (!row.removed_at || filters.former) &&
@@ -2369,10 +2370,16 @@ export function OrgMembersStory({
       matchesFoldedText(row.name, filters.q ?? ""),
   );
   function follow(href: string) {
-    const route = matchRoute(new URL(href, window.location.origin).pathname);
+    const url = new URL(href, window.location.origin);
+    const route = matchRoute(url.pathname);
     if (route?.params.namespace === namespace.slug) {
       if (route.id === "member") {
-        setSelected(route.params.username);
+        const id = url.searchParams.get("person");
+        setSelected(
+          id ??
+            records.find(({ username }) => username === route.params.username)
+              ?.id,
+        );
         return;
       }
       if (route.id === "members") {
@@ -2598,7 +2605,7 @@ export function OrgMembersStory({
           }}
           page={{ number: page, size: pageSize, total: visible.length }}
           onPageChange={setPage}
-          selectedUsername={selected}
+          selectedMemberId={selected}
           onNavigate={mountedFrame.onNavigate}
           availability={listAvailability}
           onRetry={retry}

@@ -104,8 +104,10 @@ removal refused · A removal with no answer.
 
 ## Members that load or fail
 
-The title and the filters stay while the list loads or fails. An opened
-record loads and fails inside its own panel, with its Back in place.
+The title stays above the roster while it loads. If sponsored agent
+details fail to load, a retry appears above the roster and the counts
+stay visible. An opened record loads and fails inside its own panel,
+with its Back in place.
 
 Storybook: Loading · Members can't load · Members can't load on a phone · A
 record loading · A record loading on a phone · A record can't load · A
