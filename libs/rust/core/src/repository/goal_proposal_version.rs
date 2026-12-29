@@ -1,5 +1,8 @@
+use crate::entity::space_goal_proposal_version::Column;
 use crate::entity::space_goal_proposal_version::{ActiveModel, Entity, Model};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -15,6 +18,18 @@ impl<C: ConnectionTrait> GoalProposalVersionRepository<'_, C> {
     }
     pub async fn at_version(&self, request: Uuid, version: i64) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id((request, version))
+            .one(self.connection)
+            .await
+    }
+    pub async fn at_version_in(
+        &self,
+        requests: &[Uuid],
+        version: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RequestId.is_in(requests.iter().copied()))
+            .filter(Column::Version.eq(version))
+            .order_by_desc(Column::RequestId)
             .one(self.connection)
             .await
     }

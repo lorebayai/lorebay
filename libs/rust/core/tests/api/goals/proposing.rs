@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::pursuit::at;
 use super::{databases, member};
-use crate::helpers::{SPACE, title};
+use crate::helpers::{Fixture, SPACE, page, title};
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -503,16 +503,18 @@ async fn revision_after_returned_approval_keeps_approved_terms_history() {
         )
         .await;
         let goal = propose(&r.state, &r.quill).await;
-        approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+        let key = restore_revised_proposal(f, &r, &goal).await;
+        let decision = relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let old = get_goal(&r.state, &r.sam, SPACE, &goal.key, Some(1))
             .await
-            .unwrap();
-        let key = &goal.proposed.as_ref().unwrap().request.key;
-        let decision = relayed_decision(&r, key).await;
-        super::confirming::confirm_not_me(&r, key, decision).await;
+            .unwrap()
+            .goal;
+        assert_eq!(old.title, goal.title);
         revise(
             &r.state,
             &r.quill,
-            key,
+            &key,
             json!({"outcome":{"parts":[{"quoted":"Ship the agreed release"}]}}),
         )
         .await
@@ -525,7 +527,7 @@ async fn revision_after_returned_approval_keeps_approved_terms_history() {
             channel: Some(lorebay_core::ActorChannel::Web),
             ..r.sam.clone()
         };
-        let saved = approve(&r.state, &browser, &current, None, 3)
+        let saved = approve(&r.state, &browser, &current, None, 4)
             .await
             .unwrap();
         assert_eq!(saved.terms.version, 2);
@@ -539,6 +541,52 @@ async fn revision_after_returned_approval_keeps_approved_terms_history() {
         );
     })
     .await;
+}
+
+async fn restore_revised_proposal(
+    f: &Fixture,
+    r: &super::confirming::RelayTeam,
+    goal: &Goal,
+) -> String {
+    let key = &goal.proposed.as_ref().unwrap().request.key;
+    revise(&r.state, &r.quill, key, json!({"title":"Partner launch"}))
+        .await
+        .unwrap();
+    lorebay_core::archive_space(&r.state, &f.person, SPACE, true)
+        .await
+        .unwrap();
+    lorebay_core::restore_space(&r.state, &f.person, SPACE)
+        .await
+        .unwrap();
+    for agent in [&r.quill, &r.juno] {
+        f.join_agent(agent, SPACE).await;
+    }
+    let mut restored = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+        .await
+        .unwrap()
+        .goal;
+    restored.proposed = None;
+    approve(&r.state, &r.juno, &restored, Some("Approved"), 2)
+        .await
+        .unwrap();
+    let requests = lorebay_core::list_person_requests(
+        &r.state,
+        &r.sam,
+        SPACE,
+        page(),
+        lorebay_core::PersonRequestFilters::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap();
+    requests
+        .items
+        .iter()
+        .find(|row| row.status == lorebay_core::PersonRequestStatus::Resolved)
+        .unwrap()
+        .key
+        .as_deref()
+        .unwrap()
+        .to_owned()
 }
 
 pub(super) async fn revise(

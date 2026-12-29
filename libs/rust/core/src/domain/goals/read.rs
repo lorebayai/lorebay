@@ -210,16 +210,16 @@ async fn read_record(
     let goal = if row.state == "proposed"
         && let Some(version) = version
     {
-        let request = super::proposal::requests(tx, &[row.id])
+        let requests: Vec<_> = super::proposal::requests(tx, &[row.id])
             .await?
             .into_iter()
             .filter(|r| r.kind == "goal_proposal")
-            .max_by_key(|r| r.target_version)
-            .ok_or(GoalError::NotFound)?;
+            .map(|r| r.id)
+            .collect();
         let saved = crate::repository::GoalProposalVersionRepository::builder()
             .connection(tx)
             .build()
-            .at_version(request.id, version)
+            .at_version_in(&requests, version)
             .await?
             .ok_or(GoalError::NotFound)?;
         let draft = serde_json::from_value(saved.draft.ok_or(GoalError::NotFound)?)
