@@ -873,6 +873,10 @@ export function ActivityDetail({
           {/* The server's full sentence names a task by key; a titled record below names it better. */}
           {item.taskActivity && item.records?.some(({ title }) => title) ? (
             item.taskActivity
+          ) : item.kind === "Result" && item.object && item.actor ? (
+            t("web.catchUp.inbox.deliveredResult", {
+              actor: `\u2068${item.actor}\u2069`,
+            })
           ) : (
             <Sentence item={item} />
           )}

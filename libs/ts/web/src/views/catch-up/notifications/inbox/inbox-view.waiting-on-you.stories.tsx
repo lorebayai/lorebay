@@ -912,3 +912,67 @@ export const FinishedTaskQuestionPhone: Story = {
   },
   play: openQuestion,
 };
+
+export const DismissLockedWhileUnknown: Story = {
+  ...scenario("answer-unknown", false, "Dismiss locked while reply is unknown"),
+  play: async ({ canvas, canvasElement }) => {
+    const pane = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
+    );
+    await expect(
+      pane.queryByRole("button", { name: "More actions" }),
+    ).toBeNull();
+    await expect(
+      within(canvasElement.ownerDocument.body).queryByRole("menuitem", {
+        name: "Dismiss",
+      }),
+    ).toBeNull();
+    for (const button of pane.queryAllByRole("button")) {
+      if (button.hasAttribute("data-answer-option")) {
+        await expect(button).toBeDisabled();
+      }
+    }
+  },
+};
+
+export const NextSkipsHeldQuestion: Story = {
+  ...scenario("default", false, "Next skips held questions"),
+  play: async ({ canvas, userEvent }) => {
+    const rows = () =>
+      canvas
+        .getAllByRole("button")
+        .filter((el) => el.hasAttribute("data-queue-row"));
+    const second = rows()[1];
+    const first = rows()[0];
+    if (!second || !first) throw new Error("Expected at least two queue rows");
+    await userEvent.click(second);
+    const paneAfterB = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
+    );
+    const optionB = paneAfterB
+      .getAllByRole("button")
+      .find((el) => el.hasAttribute("data-answer-option"));
+    if (!optionB) throw new Error("Expected answer option on second row");
+    await userEvent.click(optionB);
+
+    await userEvent.click(first);
+    const paneAfterA = within(
+      await canvas.findByRole("region", { name: "Selected record" }),
+    );
+    const optionA = paneAfterA
+      .getAllByRole("button")
+      .find((el) => el.hasAttribute("data-answer-option"));
+    if (!optionA) throw new Error("Expected answer option on first row");
+    await userEvent.click(optionA);
+
+    await userEvent.click(paneAfterA.getByRole("button", { name: "Next" }));
+    const heading = await canvas.findByRole("heading", { level: 2 });
+    await expect(heading).not.toHaveTextContent(
+      /Send the launch email to Starter customers/i,
+    );
+    await expect(heading).not.toHaveTextContent(
+      /Can I use the Crew Rule as written/i,
+    );
+    await expect(heading).toHaveFocus();
+  },
+};

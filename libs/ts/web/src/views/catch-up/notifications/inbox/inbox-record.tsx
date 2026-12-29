@@ -152,6 +152,8 @@ export function InboxRecord({
   showEffects,
   cardPosition,
   inSplit = false,
+  onNextWaiting,
+  phoneMoreTarget,
 }: {
   view: InboxViewProps;
   request?: Request;
@@ -193,6 +195,8 @@ export function InboxRecord({
     onNext?: () => void;
   };
   inSplit?: boolean;
+  onNextWaiting?: () => void;
+  phoneMoreTarget?: HTMLElement | null;
 }) {
   const t = useTranslations();
   const singleKeys = useContext(FrameSingleKeys);
@@ -540,16 +544,25 @@ export function InboxRecord({
   const dismissBinding = inlineAllowed("Dismissed")
     ? callbacks?.inline?.Dismissed
     : undefined;
+  const actionsLocked = Boolean(
+    suspended ||
+    heldNote?.kind === "unknown" ||
+    writeRetries?.some((retry) => retry.sending),
+  );
+  function dismissQuestion() {
+    if (actionsLocked || !dismissBinding || !current) return;
+    void decide(current, dismissBinding, current.question);
+  }
   return (
     <>
       <RequestDetail
         key={id}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
-        shortcuts={
-          view.frame ? singleKeys : (view.shortcutsEnabled ?? false)
-        }
+        shortcuts={singleKeys}
         cardPosition={cardPosition}
+        onNextWaiting={onNextWaiting}
+        phoneMoreTarget={phoneMoreTarget}
         inSplit={inSplit}
         answerScope={answerScope}
         actor={requestActor(current, actors)}
@@ -581,17 +594,11 @@ export function InboxRecord({
           )
         }
         management={
-          !suspended &&
+          !actionsLocked &&
           (managed || inlineAllowed("Dismissed")) && (
             <RequestManagementMenu
               {...management}
-              onDismiss={
-                dismissBinding
-                  ? () => {
-                      void decide(current, dismissBinding, current.question);
-                    }
-                  : undefined
-              }
+              onDismiss={dismissBinding ? dismissQuestion : undefined}
               dismissLabel={t("web.catchUp.inbox.dismissQuestion")}
             />
           )
@@ -677,11 +684,7 @@ export function InboxRecord({
         navigation={navigation}
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
-        actionsSuspended={
-          suspended ||
-          heldNote?.kind === "unknown" ||
-          writeRetries?.some((retry) => retry.sending)
-        }
+        actionsSuspended={actionsLocked}
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
           (allowed || Boolean(knowledgeDraft)) &&

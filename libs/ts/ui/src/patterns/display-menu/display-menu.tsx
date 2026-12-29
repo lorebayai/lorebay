@@ -43,7 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../primitives/select";
-import { Switch, SwitchRow, SwitchThumb } from "../../primitives/switch";
+import { SwitchRow } from "../../primitives/switch";
 import { cx } from "../../styles/cx";
 import {
   PhoneSheet,
@@ -178,7 +178,7 @@ function PopoverDisplayMenu({
     <Button
       type="button"
       variant={iconOnly ? "ghost" : "secondary"}
-      size="sm"
+      size={iconOnly ? "sm" : "md"}
       leadingIcon={triggerIcon}
       className={cx(styles.inboxTrigger, className)}
       aria-label={ariaLabel}
@@ -237,7 +237,7 @@ function PopoverDisplayMenu({
         <div className={styles.group}>
           <div className={styles.row}>
             <span className={styles.rowLabel}>
-              {t("ui.patterns.displayMenu.order")}
+              {t("ui.patterns.displayMenu.sort")}
             </span>
             <Select
               value={sort.value}
@@ -247,7 +247,7 @@ function PopoverDisplayMenu({
             >
               <SelectTrigger
                 className={styles.selectTrigger}
-                aria-label={t("ui.patterns.displayMenu.order")}
+                aria-label={t("ui.patterns.displayMenu.sort")}
               >
                 <SelectValue>
                   {sort.options.find((o) => o.value === sort.value)?.label ??
@@ -272,34 +272,33 @@ function PopoverDisplayMenu({
           <span className={styles.groupTitle}>
             {t("ui.patterns.displayMenu.show")}
           </span>
-          {shows.map((item) => (
-            <label key={item.id} className={styles.switchRow}>
-              <span className={styles.rowLabel}>{item.label}</span>
-              <Switch
-                checked={item.checked}
-                onCheckedChange={(checked) => {
-                  item.onChange(checked);
+          <div className={styles.switchList}>
+            {shows.map((item) => (
+              <SwitchRow
+                key={item.id}
+                variant={presentation === "sheet" ? "phone" : undefined}
+                label={item.label}
+                switchProps={{
+                  checked: item.checked,
+                  onCheckedChange: (checked) => {
+                    item.onChange(checked);
+                  },
                 }}
-              >
-                <SwitchThumb />
-              </Switch>
-            </label>
-          ))}
-          {unreadOnly && (
-            <label className={styles.switchRow}>
-              <span className={styles.rowLabel}>
-                {t("ui.patterns.displayMenu.unreadOnly")}
-              </span>
-              <Switch
-                checked={unreadOnly.checked}
-                onCheckedChange={(checked) => {
-                  unreadOnly.onChange(checked);
+              />
+            ))}
+            {unreadOnly && (
+              <SwitchRow
+                variant={presentation === "sheet" ? "phone" : undefined}
+                label={t("ui.patterns.displayMenu.unreadOnly")}
+                switchProps={{
+                  checked: unreadOnly.checked,
+                  onCheckedChange: (checked) => {
+                    unreadOnly.onChange(checked);
+                  },
                 }}
-              >
-                <SwitchThumb />
-              </Switch>
-            </label>
-          )}
+              />
+            )}
+          </div>
         </div>
       )}
       {(onMarkAllRead || (changed && onReset)) && (

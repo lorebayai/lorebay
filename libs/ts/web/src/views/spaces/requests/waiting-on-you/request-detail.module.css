@@ -379,9 +379,16 @@
   justify-items: center;
   align-content: center;
   text-align: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   min-block-size: 100%;
   padding-block: var(--space-xl);
+}
+
+.phoneAnsweredActions {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: min(22rem, 100%);
+  padding-block-start: var(--space-sm);
 }
 
 .phoneAnsweredIcon {

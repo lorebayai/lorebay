@@ -45,7 +45,6 @@ export const All: Story = {
   args: {
     state: "all",
     phone: false,
-    inboxBanner: <SlotPlaceholder name="inboxBanner" layout="block" />,
     notificationGroups: { choice: "security", label: "‹notificationGroups›" },
   },
   name: "The All tab",
@@ -620,12 +619,12 @@ export const MarkAllRead: Story = {
     ).toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
     const menu = within(await page.findByRole("dialog", { name: "Display" }));
-    await userEvent.click(menu.getByRole("combobox", { name: "Order" }));
+    await userEvent.click(menu.getByRole("combobox", { name: "Sort" }));
     await userEvent.click(
       await page.findByRole("option", { name: "Oldest first" }),
     );
     await expect(
-      menu.getByRole("combobox", { name: "Order" }),
+      menu.getByRole("combobox", { name: "Sort" }),
     ).toHaveTextContent("Oldest first");
     await userEvent.click(
       menu.getByRole("button", { name: "Mark all as read" }),

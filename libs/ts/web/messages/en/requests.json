@@ -131,6 +131,8 @@
     "previousRequest": "Previous request",
     "nextRequest": "Next request",
     "position": "{index} of {total}",
+    "moreActions": "More actions",
+    "dismissQuestion": "Dismiss",
     "seeDetails": "See details",
     "asks": "{name} asks",
     "asked": "{name} asked",

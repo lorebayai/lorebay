@@ -10,6 +10,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { FactList } from "@lorebay/ui/fact-list";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
@@ -28,6 +29,7 @@ import {
   ChevronDown,
   ChevronUp,
   CircleCheck,
+  Ellipsis,
 } from "lucide-react";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { isReleased } from "../../../../capabilities";
@@ -53,6 +55,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslations } from "#translator";
 import {
   actInText,
@@ -138,6 +141,8 @@ export function RequestDetail({
   details,
   readOnlyHint,
   cardPosition,
+  onNextWaiting,
+  phoneMoreTarget,
   inSplit = false,
 }: {
   request: Request;
@@ -196,6 +201,8 @@ export function RequestDetail({
     onPrevious?: () => void;
     onNext?: () => void;
   };
+  onNextWaiting?: () => void;
+  phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
 }) {
@@ -350,6 +357,42 @@ export function RequestDetail({
     request.kind === "Question" && !stepUp && !currentReceipt;
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
   const isAnsweredHeld = Boolean(isTrueAnswer && held && onUndo);
+  const phoneAnsweredInline = isQuestionCard && phone && isAnsweredHeld;
+  const advance = onNextWaiting ?? cardPosition?.onNext;
+  function dismissQuestion() {
+    if (actionsSuspended) return;
+    onDecision("Dismissed", request.question, true);
+  }
+  const effectiveManagement =
+    management ??
+    (!receipt &&
+    !outcome &&
+    !stepUp &&
+    !actionsSuspended &&
+    request.kind === "Question" &&
+    isDecisionAllowed("Dismissed") ? (
+      <Menu presentation={phone ? "sheet" : "popover"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              data-request-menu={request.id}
+              data-phone={phone || undefined}
+              icon={Ellipsis}
+              size="sm"
+              label={t("web.requests.requestDetail.moreActions")}
+            />
+          }
+        />
+        <MenuContent
+          align="end"
+          aria-label={t("web.requests.requestDetail.moreActions")}
+        >
+          <MenuItem value="dismiss" onSelect={dismissQuestion}>
+            {t("web.requests.requestDetail.dismissQuestion")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    ) : undefined);
   const shortAsker =
     (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
   const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -361,31 +404,7 @@ export function RequestDetail({
       action={currentReceipt.action}
     />
   ) : outcome && held && onUndo && isTrueAnswer ? (
-    phone && request.kind === "Question" ? (
-      <div className={css.phoneAnsweredFoot} data-request-held="">
-        <p className={css.phoneHeldSummary} role="status">
-          <strong>{outcome.answer}</strong>
-        </p>
-        {cardPosition?.onNext && (
-          <Button
-            variant="primary"
-            size="touch"
-            className={css.nextButton}
-            onClick={cardPosition.onNext}
-          >
-            {t("web.requests.requestDetail.nextQuestion")}
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="touch"
-          className={css.phoneUndo}
-          onClick={onUndo}
-        >
-          {t("web.requests.inlineDecision.undo")}
-        </Button>
-      </div>
-    ) : (
+    phone && request.kind === "Question" ? undefined : (
       <div className={css.answeredStack}>
         <div className={css.answeredBand} data-request-held="">
           <span className={css.answeredCheck} aria-hidden="true">
@@ -404,13 +423,13 @@ export function RequestDetail({
             {t("web.requests.inlineDecision.undo")}
           </Button>
         </div>
-        {cardPosition?.onNext && (
+        {advance && (
           <Button
             variant="primary"
             size="md"
             leadingIcon={ArrowRight}
             className={css.nextButton}
-            onClick={cardPosition.onNext}
+            onClick={advance}
           >
             {t("web.requests.requestDetail.next")}
           </Button>
@@ -441,13 +460,13 @@ export function RequestDetail({
           }
         }
       />
-      {cardPosition?.onNext && (
+      {advance && (
         <Button
           variant="primary"
           size={phone ? "touch" : "md"}
           leadingIcon={phone ? undefined : ArrowRight}
           className={css.nextButton}
-          onClick={cardPosition.onNext}
+          onClick={advance}
         >
           {t(
             phone
@@ -727,10 +746,31 @@ export function RequestDetail({
     );
   const inlineDesktopQuestionActions =
     isQuestionCard && !phone && !isAnsweredHeld && !outcome;
+  const phoneDetailsTrigger = phone && isQuestionCard && !outcome && (
+    <div className={css.phoneDetailsRow}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={css.detailsPhoneButton}
+        onClick={() => {
+          setPhoneDetailsOpen(true);
+        }}
+      >
+        {t("web.requests.requestDetail.seeDetails")}
+      </Button>
+    </div>
+  );
   const footer =
     !inlineDesktopQuestionActions &&
+    !phoneAnsweredInline &&
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error || blocked || shownActions || declineRemaining || afterActions) ? (
+    (error ||
+      blocked ||
+      shownActions ||
+      phoneDetailsTrigger ||
+      declineRemaining ||
+      afterActions) ? (
       <>
         {error && (
           <Notice tone="danger" role="alert">
@@ -749,27 +789,14 @@ export function RequestDetail({
         )}
         {keptDecline && resolved}
         {shownActions}
-        {phone && isQuestionCard && !outcome && (
-          <div className={css.phoneDetailsRow}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={css.detailsPhoneButton}
-              onClick={() => {
-                setPhoneDetailsOpen(true);
-              }}
-            >
-              {t("web.requests.requestDetail.seeDetails")}
-            </Button>
-          </div>
-        )}
+        {phoneDetailsTrigger}
         {declineRemaining}
         {afterActions}
       </>
     ) : undefined;
   const topBar =
-    !phone && (cardPosition || (!receipt && !outcome && management)) ? (
+    !phone &&
+    (cardPosition || (!receipt && !outcome && effectiveManagement)) ? (
       <>
         <span className={css.cardPosition}>
           {cardPosition &&
@@ -797,7 +824,7 @@ export function RequestDetail({
               />
             </>
           )}
-          {!receipt && !outcome && management}
+          {!receipt && !outcome && effectiveManagement}
         </span>
       </>
     ) : undefined;
@@ -877,9 +904,19 @@ export function RequestDetail({
                 </span>
               )}
             </div>
-            {phone && !receipt && !outcome && management && (
-              <span className={css.phoneCardMenu}>{management}</span>
-            )}
+            {phone &&
+              !receipt &&
+              !outcome &&
+              effectiveManagement &&
+              !phoneMoreTarget && (
+                <span className={css.phoneCardMenu}>{effectiveManagement}</span>
+              )}
+            {phone &&
+              !receipt &&
+              !outcome &&
+              effectiveManagement &&
+              phoneMoreTarget &&
+              createPortal(effectiveManagement, phoneMoreTarget)}
           </div>
           <h2
             data-pane-heading
@@ -952,7 +989,7 @@ export function RequestDetail({
             </span>
             <span className={css.paneMetaEnd}>
               <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
-              {!topBar && !receipt && !outcome && management}
+              {!topBar && !receipt && !outcome && effectiveManagement}
             </span>
           </div>
           <RequestReference
@@ -974,11 +1011,41 @@ export function RequestDetail({
         </>
       )}
       {isQuestionCard && phone && isTrueAnswer && outcome && (
-        <div className={css.phoneAnsweredCenter}>
+        <div
+          className={css.phoneAnsweredCenter}
+          data-request-held={held && onUndo ? "" : undefined}
+        >
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
           </h2>
+          {held && onUndo && (
+            <>
+              <p className={css.phoneHeldSummary} role="status">
+                <strong>{outcome.answer}</strong>
+              </p>
+              <div className={css.phoneAnsweredActions}>
+                {advance && (
+                  <Button
+                    variant="primary"
+                    size="touch"
+                    className={css.nextButton}
+                    onClick={advance}
+                  >
+                    {t("web.requests.requestDetail.nextQuestion")}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  className={css.phoneUndo}
+                  onClick={onUndo}
+                >
+                  {t("web.requests.inlineDecision.undo")}
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}

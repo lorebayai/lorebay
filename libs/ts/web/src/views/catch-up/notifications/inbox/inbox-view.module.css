@@ -67,11 +67,17 @@
   text-align: start;
 }
 
-.page[data-empty] .emptyCenter {
+.page[data-empty] .emptyCenter,
+.emptyCenter[data-only-resolved] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-block-size: calc(100dvh - 14rem);
+  gap: var(--space-lg);
+  min-block-size: calc(100dvh - 10rem);
   align-content: center;
+}
+
+.emptyCenter[data-only-resolved] [data-empty-state] {
+  min-block-size: 0;
 }
 
 .page [data-older] > div {
