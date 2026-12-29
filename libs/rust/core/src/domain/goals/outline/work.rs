@@ -496,6 +496,15 @@ fn redact_header_requests(header: Option<&mut GoalOutlineHeader>, readable: &BTr
             .goal
             .waiting
             .retain(|w| w.full().is_some_and(|w| readable.contains(&w.request.id)));
+        if h.goal
+            .goal
+            .proposed
+            .as_ref()
+            .and_then(|p| p.full())
+            .is_some_and(|p| !readable.contains(&p.request.id))
+        {
+            h.goal.goal.proposed = None;
+        }
     }
 }
 
