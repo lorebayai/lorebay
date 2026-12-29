@@ -1,4 +1,7 @@
+use crate::agent_file_stores::uploaded_as;
 use crate::catch_up::shared_channel_state;
+use crate::helpers::file_short_link;
+use crate::helpers::{preview_delete, with_blob_stores};
 use crate::request_reads::RequestReadExt;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -1309,6 +1312,54 @@ async fn shared_goal_confirmation_hides_waiter_and_not_yet_reason() {
             read(&t.state, &t.quill, "G-1").await.confirmation,
             Some(GoalConfirmation::NotYet { .. })
         ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn confirm_keeps_claimed_evidence_version() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        let (t, owner) = stepped_goal(f).await;
+        let task = f.task("Evidence versions").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"First").await;
+        uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Second").await;
+        let link = file_short_link(&t.state, &owner, &file.key).await;
+        record(
+            &t,
+            &t.quill,
+            "C-1",
+            NewFinding {
+                evidence: Some(link),
+                ..pass()
+            },
+        )
+        .await;
+        uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Third").await;
+        let reviewed = preview(&t, &owner).await;
+        let request = goal(f, &t).await.waiting[0].expect_full().request.id;
+        step_up_goal(&t, &owner, request).await;
+        let input = confirmed_claims(
+            reviewed["revision"].as_i64().unwrap(),
+            request,
+            &["C-1", "C-2"],
+        );
+        assert!(matches!(
+            confirm(&t, &owner, input).await.unwrap(),
+            ConfirmGoalOutcome::Done(_)
+        ));
+        assert_eq!(
+            preview_delete(&f.state, &f.person, &file.key, 2)
+                .await
+                .checks,
+            vec![json!({"goal":"G-1", "check":"C-1"})]
+        );
+        assert!(
+            preview_delete(&f.state, &f.person, &file.key, 3)
+                .await
+                .checks
+                .is_empty()
+        );
     })
     .await;
 }

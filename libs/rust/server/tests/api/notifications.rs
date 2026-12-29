@@ -45,7 +45,7 @@ use uuid::Uuid;
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
     ConfigurableReadPolicy, Fixture, browser_session, join_space_agent, json_call, mcp_tool_call,
-    oauth_agent_connection, users_file_builder, write_users_file,
+    oauth_agent_connection, users_file_builder, verbatim, write_users_file,
 };
 use crate::listeners::{configure, serve};
 
@@ -78,8 +78,8 @@ impl TypeHandler for HostMilestoneHandler {
     fn render(&self, fields: &Fields, _: &RenderContext) -> Option<RenderedText> {
         let m = fields.0.get("milestone")?.as_str()?;
         let r = RenderedText::builder()
-            .subject(format!("Milestone {m}"))
-            .lines(vec![format!("Reached {m}.").into()])
+            .subject(verbatim(format!("Milestone {m}")))
+            .lines(vec![verbatim(format!("Reached {m}."))])
             .action(None::<Action>);
         Some(r.build())
     }
@@ -91,7 +91,7 @@ fn milestone_type() -> NotificationType {
         .class(NotificationClass::Activity { category: None })
         .update_kind(Some(UpdateKind::Host(HostKind {
             key: "acme.milestone".into(),
-            label: "Milestones".into(),
+            label: verbatim("Milestones"),
             group: KindGroup::Goals,
         })))
         .email(EmailRule::Never)

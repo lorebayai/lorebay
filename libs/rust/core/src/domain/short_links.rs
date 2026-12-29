@@ -588,9 +588,9 @@ pub fn file_address(
 pub fn attach_file_version(body: &mut Value, versions: &[FileVersion], requested: i64) {
     let latest = versions
         .iter()
-        .map(|entry| match entry {
-            FileVersion::Live { number, .. } => *number,
-            FileVersion::Erased(erased) => erased.number,
+        .filter_map(|entry| match entry {
+            FileVersion::Live { number, .. } => Some(*number),
+            FileVersion::Erased(_) => None,
         })
         .max()
         .unwrap_or(requested as u64);

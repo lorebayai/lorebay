@@ -131,13 +131,45 @@ pub async fn invoke(
 }
 
 pub async fn invoke_at(
-    (server, path): (&Server, &str),
+    location: (&Server, &str),
     tokens: &Value,
     name: &str,
     arguments: Value,
     version: &str,
 ) -> Value {
+    invoke_request(
+        location,
+        tokens,
+        name,
+        arguments,
+        (version, request_body("tools/call", version)),
+    )
+    .await
+}
+
+pub async fn read_request_card(server: &Server, tokens: &Value, arguments: Value) -> Value {
+    let version = NEWEST_VERSION;
     let mut body = request_body("tools/call", version);
+    body["params"]["_meta"]["lorebay/request-card-read"] = json!(true);
+    let result = invoke_request(
+        (server, &server.mcp_path().await),
+        tokens,
+        "get_request",
+        arguments,
+        (version, body),
+    )
+    .await;
+    assert_eq!(result["isError"], false, "{result}");
+    result["structuredContent"].clone()
+}
+
+async fn invoke_request(
+    (server, path): (&Server, &str),
+    tokens: &Value,
+    name: &str,
+    arguments: Value,
+    (version, mut body): (&str, Value),
+) -> Value {
     body["params"]["name"] = json!(name);
     body["params"]["arguments"] = arguments;
     let response = server

@@ -315,7 +315,7 @@ const WRITE_UNAUTHORIZED: u8 = 40;
 const WRITE_DELAY_BODY: u8 = 41;
 const RULE_PAGE_ONE: u8 = 50;
 const WRITE_WAITING: u8 = 51;
-const WRITE_NOTICE_WAITING: u8 = 80;
+const WRITE_NOTICE_WAITING: u8 = 82;
 const WRITE_NOTICE_DONE: u8 = 81;
 const NOTICE_ID: &str = "f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
 const NOTICE_ADDRESS: &str =
@@ -326,6 +326,7 @@ const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -513,6 +514,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     }
     if let Some(response) = write_outcome_response(&state, &headers)
         .or_else(|| request_fault_response(&state, &headers, refresh))
+        .or_else(|| file_delete_without_preview(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -1419,4 +1421,16 @@ async fn request_answer_prints_repeat_notice() {
         String::from_utf8_lossy(&output.stdout),
         format!("{NOTICE_SAY}\n")
     );
+}
+
+fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with("DELETE ")
+        || !headers.contains("/files/")
+        || !headers.contains("/versions/")
+        || !take_fault(&state.fault, FILE_DELETE_WITHOUT_PREVIEW)
+    {
+        return None;
+    }
+    let body = json!({"outcome":"done"}).to_string();
+    Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
