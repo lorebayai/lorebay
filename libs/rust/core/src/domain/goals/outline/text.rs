@@ -3,6 +3,7 @@ use std::iter::once;
 use std::slice::from_ref;
 
 use jiff::tz::TimeZone;
+use lorebay_messages::TimeStyle;
 use lorebay_types::Sha256;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -183,6 +184,7 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
         names: &loaded.agents,
         viewer: None,
         zone: &TimeZone::UTC,
+        time_style: TimeStyle::DateOffset,
     };
     let viewer = read.cursor.caller.agent_id().map(|id| id.to_string());
     let shown = AgentForms {

@@ -18,6 +18,7 @@ pub(in crate::domain) struct AgentForms<'a> {
     pub names: &'a HashMap<Uuid, String>,
     pub viewer: Option<&'a str>,
     pub zone: &'a TimeZone,
+    pub time_style: TimeStyle,
 }
 
 impl AgentForms<'_> {
@@ -34,7 +35,7 @@ impl AgentForms<'_> {
 
     pub fn time(&self, prefix: &str, millis: i64) -> Marked {
         let at = DateTime::from_timestamp_millis(millis).unwrap_or_default();
-        let clock = agent_time(at, self.zone, TimeStyle::Offset);
+        let clock = agent_time(at, self.zone, self.time_style);
         Marked::from(prefix).then(Marked::mark(clock, "", false))
     }
 }

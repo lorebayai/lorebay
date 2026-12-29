@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::mem::take;
 
 use jiff::tz::TimeZone;
-use lorebay_messages::message;
+use lorebay_messages::{TimeStyle, message};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -223,6 +223,7 @@ async fn serve_outline_text(
         names: &loaded.agent_names,
         viewer: viewer_id.as_deref(),
         zone,
+        time_style: TimeStyle::Offset,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
