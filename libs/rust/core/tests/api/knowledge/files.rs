@@ -221,6 +221,7 @@ async fn assert_declined_file_history(fixture: &Fixture) {
             let answer = PersonRequestRejection::new(
                 child.hash.clone(),
                 None,
+                None,
                 Some("Replaced by the updated guide.".to_owned()),
             )?;
             reject_person_request(write, owner, SPACE, &child.id, answer).await
