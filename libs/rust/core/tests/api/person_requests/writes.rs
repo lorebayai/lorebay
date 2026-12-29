@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use chrono::{TimeDelta, Timelike, Utc};
 use lorebay_core::{
     ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
@@ -3786,4 +3787,87 @@ async fn archived_rule_writes(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(entry.version, Some(1));
     assert_eq!(before.items.len(), after.items.len());
     Ok(())
+}
+
+#[tokio::test]
+async fn shared_task_resume_refusal_uses_request_id_address() {
+    let check = async |f: &Fixture| {
+        f.space().await;
+        let asked = super::questions::hold_question(f, &f.person).await.unwrap();
+        let state = shared_channel_state(f);
+        let task = lorebay_core::TaskTarget {
+            path_space: Some(SPACE),
+            task_id: asked.request.from_task_id.as_ref().unwrap().expose(),
+        };
+        for (state, concealed) in [(&state, true), (&f.state, false)] {
+            let input = TaskChanges::builder()
+                .title(None)
+                .state(Some(lorebay_core::TaskState::Working))
+                .result(None)
+                .build();
+            let error = state
+                .run_write(async |w| change_task(w, &f.agent, task, input).await)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), "task.state_invalid");
+            let words = error.to_string();
+            assert_eq!(words.contains("R-"), !concealed, "{words}");
+            if concealed {
+                assert!(words.contains(&format!("/requests/{}", asked.request.details.id)));
+            }
+        }
+    };
+    with_postgres(check).await;
+    with_sqlite(async |f, _| check(f).await).await;
+}
+
+#[tokio::test]
+async fn shared_open_review_refusal_hides_reviewer_and_request_key() {
+    let check = async |f: &Fixture| {
+        f.space().await;
+        let reviewer = crate::add_space_admin(f, "bob", "Bob").await;
+        let task = crate::finish_and_ask_review_on_delivered(&f.state, f, &reviewer).await;
+        let read = read_task(&f.state, &f.agent, SPACE, &task.key, None)
+            .await
+            .unwrap();
+        let request = read.task.review_request.as_ref().unwrap().expect_full();
+        let state = shared_channel_state(f);
+        for (state, concealed) in [(&state, true), (&f.state, false)] {
+            let repeated = lorebay_core::read_review_outcome(
+                state,
+                &f.agent,
+                task.task_id.expose(),
+                Some(Uuid::parse_str(&request.id).unwrap()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                matches!(
+                    repeated.request,
+                    Some(lorebay_core::RequestRead::Waiting { .. })
+                ),
+                concealed
+            );
+            let error = state
+                .run_write(async |w| {
+                    lorebay_core::review_task(
+                        w,
+                        &f.agent,
+                        target(&task),
+                        lorebay_core::ReviewTaskInput::default(),
+                    )
+                    .await
+                })
+                .await
+                .unwrap_err();
+            let words = error.to_string();
+            assert_eq!(words.contains("Bob"), !concealed, "{words}");
+            assert_eq!(words.contains("R-"), !concealed, "{words}");
+            if concealed {
+                assert!(words.contains(&format!("/requests/{}", request.id)));
+            }
+        }
+    };
+    with_postgres(check).await;
+    with_sqlite(async |f, _| check(f).await).await;
 }

@@ -13,11 +13,14 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
     server_timeout, validation_failed,
 };
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+
+use crate::messages;
 
 #[derive(Debug)]
 pub(super) struct ToolError {
@@ -191,7 +194,7 @@ impl ToolError {
             InvalidField::builder()
                 .field(field)
                 .code(code)
-                .detail(detail)
+                .detail(agent_only(detail))
                 .build(),
         ])
     }
@@ -440,6 +443,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
                 Self::from_space_access(&error)
             }
+            PersonRequestError::AgentFile(error) => error.into(),
             PersonRequestError::Problem(problem) => Self::from_problem(*problem),
             PersonRequestError::StalePlan => Self::from_problem(server_timeout()),
             PersonRequestError::Task(TaskAccessError::Space(
@@ -570,11 +574,17 @@ impl From<TaskChangeError> for ToolError {
     }
 }
 
+/// A sentence only an agent reads, which stays English.
+pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "agent-only text stays English")]
+    Message::verbatim(sentence.into())
+}
+
 pub(super) fn not_found_response() -> Response {
     ProblemResponse::from(
         Problem::builder()
             .code(NOT_FOUND_GENERIC)
-            .detail("The path doesn't exist or you don't have access.")
+            .detail(message!(messages, "mcp-path-not-found"))
             .build(),
     )
     .into_response()
@@ -584,7 +594,7 @@ pub(super) fn timeout_notice_response(notice: String) -> Response {
     let mut response = timeout_response();
     response
         .extensions_mut()
-        .insert(ProblemNotice(notice.into()));
+        .insert(ProblemNotice(agent_only(notice)));
     response
 }
 

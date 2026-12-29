@@ -120,7 +120,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredHandOffs

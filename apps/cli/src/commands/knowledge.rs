@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, OutputMode, Page,
+    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeCommand as Command,
+    KnowledgeEdits, OutputMode, Page,
 };
 use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
@@ -27,7 +28,8 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             proposal,
             hash,
             no_wait,
-        } => approve_proposal(store, (space, proposal), (hash, no_wait)).await,
+            changes,
+        } => approve_proposal(store, (space, proposal), (hash, no_wait, mode), changes).await,
         Command::Decline {
             space,
             proposal,
@@ -536,9 +538,14 @@ fn version_field(body: &Value, field: &str) -> String {
         }
         "approved_by" => {
             let approver = display_value(&provenance["approved_by"]["name"]);
-            match provenance["channel"].as_str() {
+            let line = match provenance["channel"].as_str() {
                 Some(channel) => format!("{approver}, {channel}"),
                 None => approver,
+            };
+            if let Some(editor) = provenance["edited_by"]["name"].as_str() {
+                format!("{line} · Edited by {editor} before approving")
+            } else {
+                line
             }
         }
         "change" => version_change(body),
@@ -573,19 +580,27 @@ fn version_change(body: &Value) -> String {
 async fn approve_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
-    (hash, no_wait): (String, bool),
+    (hash, no_wait, mode): (String, bool, OutputMode),
+    changes: KnowledgeApprovalChanges,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
     let path = space.path(&["knowledge", "proposals", &key, "approve"])?;
-    let body = json!({"hash":hash});
+    let (mut body, digest) = content::approval_edit(changes)?;
+    body["hash"] = json!(hash);
     let response = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&body))
+        .authorized_input(
+            &space.session,
+            (Method::POST, &path),
+            Some(&body),
+            digest.as_deref(),
+        )
         .await
         .map_err(super::person_requests::outdated_guidance)?;
     if response[DESTINATION].is_string() {
         let id = Uuid::parse_str(&key).map_err(|_| invalid_response())?;
         let session = &space.session;
-        return super::person_requests::hand_off_step_up(session, response, id, no_wait).await;
+        return super::person_requests::hand_off_step_up(session, response, id, (no_wait, mode))
+            .await;
     }
     Ok(super::person_requests::request_outcome(response))
 }

@@ -604,6 +604,7 @@ pub(super) async fn file_history(
     let shown_mark = shown.and_then(|id| marks.get(&id));
     let people: Vec<_> = live
         .filter_map(|row| row.person_id)
+        .chain(versions.iter().filter_map(|(row, _)| row.deleted_by))
         .chain(versions.iter().filter_map(|(row, _)| row.removed_by))
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
@@ -706,9 +707,13 @@ impl FileVersion {
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
             let by = row
-                .removed_by
+                .deleted_by
+                .or(row.removed_by)
                 .and_then(|id| people.get(&id.to_string()).map(String::as_str));
-            let tombstone_values = erased_values_with_by(Some(number), erased_at, by);
+            let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by);
+            if let Some(reason) = &row.delete_reason {
+                tombstone_values.insert("reason".into(), Value::String(reason.clone()));
+            }
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
                 tombstone: gone_line(code, &tombstone_values).english(),
@@ -1005,7 +1010,7 @@ impl FileVisibility {
         let versions = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_for_files(files)
+            .current_for_files(files)
             .await?;
         Self::with_versions(tx, files, versions).await
     }

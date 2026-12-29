@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use lorebay_messages::{Value, message};
 use lorebay_types::{Released, Surface};
 use typed_builder::TypedBuilder;
+
+use crate::messages;
 
 type Renderer = Arc<dyn Fn(&ServerWordsInput) -> Option<String> + Send + Sync>;
 
@@ -123,9 +126,20 @@ impl ServerWords {
             .map(|(_, words)| words(input))
     }
 
+    /// The host's configured words without checking a surface gate; `None` when none is registered.
+    pub fn override_words(
+        &self,
+        place: ServerWordPlace,
+        input: &ServerWordsInput,
+    ) -> Option<String> {
+        self.0
+            .get(&place)
+            .map(|(_, words)| words(input).unwrap_or_default())
+    }
+
     pub fn render(&self, place: ServerWordPlace, input: &ServerWordsInput) -> String {
-        if let Some((_, renderer)) = self.0.get(&place) {
-            return renderer(input).unwrap_or_default();
+        if let Some(words) = self.override_words(place, input) {
+            return words;
         }
         match place {
             ServerWordPlace::AccountJoinPrompt => String::new(),
@@ -133,9 +147,12 @@ impl ServerWords {
                 "{} isn't in a space yet. {} can bring it into one with that space's join prompt.",
                 input.agent, input.sponsor
             ),
-            ServerWordPlace::DepartedSponsorBringBack => {
-                format!("a Server admin can add {} back.", input.sponsor)
-            }
+            ServerWordPlace::DepartedSponsorBringBack => message!(
+                messages,
+                "departed-sponsor-bring-back",
+                sponsor = Value::Text(input.sponsor.clone()),
+            )
+            .english(),
             ServerWordPlace::FirstSpaceNextStep if input.sponsor_can_create_spaces => format!(
                 "You're in no space yet. Ask {} what they want to work on, then make a space for it with create_space. If they paste a space's join prompt, join that space instead.",
                 input.sponsor

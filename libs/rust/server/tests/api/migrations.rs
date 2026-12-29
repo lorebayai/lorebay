@@ -65,7 +65,7 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
         }
         let expected = if matches!(
             table.as_str(),
-            "erasure_journal_mark" | "export_revocation_position"
+            "erasure_journal_mark" | "export_revocation_position" | "restore_state"
         ) && column == "id"
         {
             Some("boolean")

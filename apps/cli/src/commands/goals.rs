@@ -1743,6 +1743,10 @@ fn work_lines(work: &Value) -> Vec<String> {
         lines.push(format!("Work · {}", parts.join(" · ")));
     }
     for question in questions {
+        if let Some(say) = output::notice_say(question) {
+            lines.push(say.to_owned());
+            continue;
+        }
         lines.push(format!(
             "{} · {}",
             display_value(&question["key"]),
@@ -1937,6 +1941,10 @@ fn prepare_proposal(request: &mut Value, inferred: &[String], generated_title: b
 }
 
 fn proposal_lines(body: &Value, lines: &mut Vec<String>) {
+    if let Some(say) = output::notice_say(&body["proposed"]) {
+        lines.push(say.to_owned());
+        return;
+    }
     if let Some(words) = body["proposed"]["words"].as_str() {
         lines.push(format!(
             "{words} · proposal v{} · {}",

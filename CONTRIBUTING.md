@@ -107,6 +107,10 @@ root is `$HOME/.cache/lorebay/entity-tools-postgres` and the build directory is
    or edits, by name, as [contribution.md](playbook/core/contribution.md#ci)
    describes. Push once they pass; CI runs the full suites while reviews run.
 
+When resetting a development database while keeping its blob store, stop the
+server and remove the objects under the configured `<root>/marks/` prefix
+before restarting. The new database starts its mark sequence from zero.
+
 ## Pull requests
 
 - Run x86_64 and aarch64 image smokes by hand with the [Image Smoke](.github/workflows/image-smoke.yml) workflow.

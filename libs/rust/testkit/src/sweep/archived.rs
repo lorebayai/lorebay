@@ -884,7 +884,7 @@ macro_rules! __archived_write_cases {
             DeclineRequest => Refused(Case("archived_DeclineRequest")),
             DeclineTask => Refused(Case("archived_decline_task")),
             DeleteAccount => Unscoped("operates outside a single space"),
-            DeleteAgentFile => Allowed(Library("agent_file_stores archive scenario")),
+            DeleteFile => Allowed(Library("services/daemon/tests/api/agents/agent_files/deletion.rs::archived_space_allows_only_owner_deletion")),
             DeleteComment => Refused(Case("archived_DeleteComment")),
             DeleteExpiredAccountLinks => Unscoped("operates outside a single space"),
             DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),

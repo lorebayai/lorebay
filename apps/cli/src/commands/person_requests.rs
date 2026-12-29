@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeChanges, OutputMode, Page, PersonRequestCommand,
-    PersonRequestStatus,
+    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeChanges, OutputMode, Page,
+    PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
@@ -83,13 +83,15 @@ pub(super) async fn run(
             person_request,
             no_wait,
             version,
+            hash,
+            changes,
         } => {
             approve(
                 store,
                 (space, person_request),
-                version.as_deref(),
+                (version.as_deref(), hash.as_deref()),
                 no_wait,
-                mode,
+                (mode, changes),
             )
             .await
         }
@@ -438,9 +440,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         .and_then(Value::as_array)
         .and_then(|requests| requests.first())
         .unwrap_or(&response);
-    if body.get("id").is_none()
-        && let Some(say) = body["say"].as_str()
-    {
+    if let Some(say) = output::notice_say(body) {
         return Outcome::sentence(response.clone(), say);
     }
     // The server says why a Rule change can't be approved when it serves no step-up page.
@@ -596,17 +596,12 @@ async fn change(
 ) -> Result<Outcome> {
     let (space, key, _) = entry_named(store, supplied.as_deref(), &entry, REQUEST_GROUP).await?;
     let mut body = target("change", &key, version);
-    let (text, digest) = content::read(changes.content)?;
-    for (field, value) in [
-        ("path", changes.path),
-        ("name", changes.name),
-        ("summary", changes.summary),
-        ("content", text),
-        ("rationale", rationale),
-    ] {
-        if let Some(value) = value {
-            body[field] = json!(value);
-        }
+    let (fields, digest) = content::knowledge_fields(changes)?;
+    for (field, value) in fields {
+        body[field] = value;
+    }
+    if let Some(rationale) = rationale {
+        body["rationale"] = json!(rationale);
     }
     submit(&space, &body, digest.as_deref()).await
 }
@@ -641,18 +636,10 @@ async fn revise(
     let store = &named.store;
     let (space, key) =
         Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
-    let (text, digest) = content::read(changes.content)?;
-    let mut body = json!({"proposal_id": proposal_id});
-    for (field, value) in [
-        ("path", changes.path),
-        ("name", changes.name),
-        ("summary", changes.summary),
-        ("content", text),
-        ("rationale", rationale),
-    ] {
-        if let Some(value) = value {
-            body[field] = json!(value);
-        }
+    let (mut fields, digest) = content::knowledge_fields(changes)?;
+    fields.insert("proposal_id".into(), json!(proposal_id));
+    if let Some(rationale) = rationale {
+        fields.insert("rationale".into(), json!(rationale));
     }
     request(
         &space.session,
@@ -660,7 +647,7 @@ async fn revise(
             Method::POST,
             space.path(&[PERSON_REQUESTS, &key, "revisions"])?,
         ),
-        Some(&body),
+        Some(&Value::Object(fields)),
         digest.as_deref(),
     )
     .await
@@ -1106,14 +1093,24 @@ pub(super) async fn hand_off_step_up(
     session: &Session,
     waiting_body: Value,
     proposal: Uuid,
-    no_wait: bool,
+    (no_wait, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     let line = waiting_body["detail"]
         .as_str()
         .ok_or_else(invalid_response)?
         .to_owned();
     let watched = Watched::Proposal(proposal);
-    wait_in_browser(session, waiting_body, (line, watched), no_wait).await
+    let removed = waiting_body.get("removed").cloned();
+    if matches!(mode, OutputMode::Human) {
+        output::write_removed_hints(&waiting_body)?;
+    }
+    let mut outcome = wait_in_browser(session, waiting_body, (line, watched), no_wait).await?;
+    if matches!(mode, OutputMode::Json)
+        && let Some(removed) = removed
+    {
+        outcome.body["removed"] = removed;
+    }
+    Ok(outcome)
 }
 
 pub(super) async fn hand_off_goal_step_up(
@@ -1293,9 +1290,9 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
-    version: Option<&str>,
+    review: (Option<&str>, Option<&str>),
     no_wait: bool,
-    mode: OutputMode,
+    (mode, changes): (OutputMode, KnowledgeApprovalChanges),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1304,7 +1301,12 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if let Some(preview) = verify_proposal_read(place.session(), &current, version, mode).await? {
+    if changes.has_edits() {
+        return approve_with_edits((&place, &key), current, review, changes, (no_wait, mode)).await;
+    }
+    if let Some(preview) =
+        verify_proposal_read(place.session(), &current, &key, review, mode).await?
+    {
         return Ok(preview);
     }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
@@ -1324,11 +1326,90 @@ async fn approve(
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
     }
-    let call = (&place, key.as_str());
-    let (target, body) = send_decision(store, call, "approve", json!({}), Some(current)).await?;
+    let (target, body) =
+        send_decision(store, (&place, &key), "approve", json!({}), Some(current)).await?;
+    approval_outcome(place.session(), target, body, (no_wait, mode)).await
+}
+
+async fn approve_with_edits(
+    (place, key): (&RequestPlace, &str),
+    current: Value,
+    review: (Option<&str>, Option<&str>),
+    changes: KnowledgeApprovalChanges,
+    wait: (bool, OutputMode),
+) -> Result<Outcome> {
+    let session = place.session();
+    let store = &session.store;
+    let (request, proposal) = editable_review(&current, review)?;
+    let possible_retry = WriteKey::saved_target(store, &session.sign_in)
+        .await?
+        .is_some();
+    if !possible_retry
+        && let Some(preview) = verify_proposal_read(session, &current, key, review, wait.1).await?
+    {
+        return Ok(preview);
+    }
+    let (input, file_digest) = content::approval_edit(changes)?;
+    // A read after a lost reply sees the new revision. Identify the write by its original command
+    // and file contents, scoped to the resolved request and proposal IDs.
+    let digest = format!(
+        "{request}:{}:{}",
+        proposal.id,
+        file_digest.unwrap_or_default()
+    );
+    let saved = WriteKey::saved_with_target(store, &session.sign_in, Some(&digest)).await?;
+    let (write, target) = match saved {
+        Some(bound) => bound,
+        None => {
+            if possible_retry
+                && let Some(preview) =
+                    verify_proposal_read(session, &current, key, review, wait.1).await?
+            {
+                return Ok(preview);
+            }
+            let target = decision_target(&current, "approve")?;
+            let write = WriteKey::begin(store, &session.sign_in, Some(&digest)).await?;
+            let target = write.bind_target(store, target).await?;
+            (write, target)
+        }
+    };
+    let result = post_decision(place, &target, "approve", &input, &write).await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    approval_outcome(session, target, result.map_err(outdated_guidance)?, wait).await
+}
+
+fn editable_review(
+    current: &Value,
+    (version, hash): (Option<&str>, Option<&str>),
+) -> Result<(Uuid, ReviewedProposal)> {
+    if current["kind"] != "proposal"
+        || !single_proposal(current)
+            .is_some_and(|child| matches!(child["action"].as_str(), Some("create" | "change")))
+    {
+        return Err(Failure::Usage(
+            "Edits apply to a single Knowledge creation or change proposal.".into(),
+        ));
+    }
+    if version.is_none() && hash.is_none() {
+        return Err(Failure::Usage(
+            "Approving with edits requires --version or --hash from the proposal you reviewed."
+                .into(),
+        ));
+    }
+    proposal_review(current).ok_or_else(invalid_response)
+}
+
+async fn approval_outcome(
+    session: &Session,
+    target: WriteTarget,
+    body: Value,
+    wait: (bool, OutputMode),
+) -> Result<Outcome> {
     // A plain Approval waits with a destination too, and must open nothing.
     if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
-        return hand_off_step_up(place.session(), body, target.id, no_wait).await;
+        return hand_off_step_up(session, body, target.id, wait).await;
     }
     let text = receipt_line(&body, "approve");
     Ok(Outcome::sentence(body, text))
@@ -1337,15 +1418,16 @@ async fn approve(
 async fn verify_proposal_read(
     session: &Session,
     current: &Value,
-    version: Option<&str>,
+    key: &str,
+    (version, hash): (Option<&str>, Option<&str>),
     mode: OutputMode,
 ) -> Result<Option<Outcome>> {
     let Some(child) = single_proposal(current) else {
-        return if version.is_none() {
+        return if version.is_none() && hash.is_none() {
             Ok(None)
         } else {
             Err(Failure::Usage(
-                "--version applies to a single Knowledge proposal.".into(),
+                "--version and --hash apply to a single Knowledge proposal.".into(),
             ))
         };
     };
@@ -1359,13 +1441,21 @@ async fn verify_proposal_read(
             ))
         })?;
     let mark = proposal.mark(request);
-    if version.map_or(seen.as_ref() == Some(&proposal), |version| version == mark) {
+    let seen_here = seen.as_ref() == Some(&proposal);
+    let verified = match (version, hash) {
+        (Some(version), _) => version == mark,
+        (_, Some(hash)) => hash == proposal.hash && (seen_here || Uuid::parse_str(key).is_ok()),
+        _ => seen_here,
+    };
+    if verified {
         return Ok(None);
     }
     if !can_approve(current, child) {
         return unavailable_proposal_approval(current, child).map(Some);
     }
-    let detail = if version.is_some() || seen.is_some() {
+    let detail = if hash == Some(proposal.hash.as_str()) && !seen_here {
+        "Review this request first, or use its ID or --version with request approve."
+    } else if version.is_some() || hash.is_some() || seen.is_some() {
         "This proposal changed since you read it. Review the current proposal, then run approve again."
     } else {
         "Review this proposal, then run approve again."
@@ -1584,7 +1674,6 @@ async fn send_decision(
     input: Value,
     prefetched: Option<Value>,
 ) -> Result<(WriteTarget, Value)> {
-    let http = Http::new()?;
     let digest = prefetched
         .as_ref()
         .filter(|_| action == "approve")
@@ -1604,10 +1693,7 @@ async fn send_decision(
                     .await?
             }
         };
-        let (path, body) = decision_call(place, &target, action, &input)?;
-        let answer = http
-            .authorized_write(place.session(), (Method::POST, &path), &body, &write)
-            .await?;
+        let answer = post_decision(place, &target, action, &input, &write).await?;
         Ok::<_, Failure>((target, answer))
     }
     .await;
@@ -1615,6 +1701,19 @@ async fn send_decision(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     result.map_err(outdated_guidance)
+}
+
+async fn post_decision(
+    place: &RequestPlace,
+    target: &WriteTarget,
+    action: &str,
+    input: &Value,
+    write: &WriteKey,
+) -> Result<Value> {
+    let (path, body) = decision_call(place, target, action, input)?;
+    Http::new()?
+        .authorized_write(place.session(), (Method::POST, &path), &body, write)
+        .await
 }
 
 fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
@@ -1723,6 +1822,7 @@ fn decision_call(
             }
             place.path(&[&id, action])?
         }
+        WriteTargetKind::TaskVerdict => return Err(invalid_response()),
     };
     Ok((path, body))
 }
@@ -1735,6 +1835,9 @@ fn request_label(request: &Value) -> Option<&str> {
 }
 
 fn receipt_line(body: &Value, action: &str) -> String {
+    if let Some(say) = output::notice_say(body) {
+        return say.to_owned();
+    }
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
         Some("confirm_goal") => "confirmed",

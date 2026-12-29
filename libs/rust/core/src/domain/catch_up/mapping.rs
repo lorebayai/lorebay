@@ -67,6 +67,7 @@ const IGNORED: &[&str] = &[
     "pin.moved",
     "pin.removed",
     "round.added",
+    "request.answer_not_sent",
     "request.held",
     "request.hold_taken_back",
     "request.opened",
