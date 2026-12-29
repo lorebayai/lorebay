@@ -7,10 +7,10 @@ use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
     AgentFileError, Caller, CompleteUploadError, CompletedUpload, FileAt, GoalError,
-    KnowledgeError, LibraryState, RecordedFinding, SpaceError, StartedAgentFile, StorePart,
-    StoreReport, TenantError, complete_upload_in_write, find_repeat, prepare_agent_file_report,
-    put_agent_file_part, read_started_agent_file, resolve_upload_report_target,
-    settle_knowledge_report_access_refusal, upload_address_caller,
+    KnowledgeError, LibraryState, RecordedFinding, SpaceAccessError, SpaceError, StartedAgentFile,
+    StorePart, StoreReport, TenantError, complete_upload_in_write, find_repeat,
+    prepare_agent_file_report, put_agent_file_part, read_started_agent_file,
+    resolve_upload_report_target, settle_knowledge_report_access_refusal, upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, WriteResult, malformed};
@@ -417,9 +417,16 @@ async fn finish_report<S: WebApiState>(
             Ok(_) => 201_u16,
             Err(
                 CompleteUploadError::Goal(GoalError::NotFound)
-                | CompleteUploadError::Knowledge(KnowledgeError::NotFound),
+                | CompleteUploadError::Knowledge(
+                    KnowledgeError::NotFound | KnowledgeError::Access(SpaceAccessError::NotFound),
+                ),
             ) => 404_u16,
-            Err(CompleteUploadError::Goal(GoalError::RoleNotAllowed(_))) => 403_u16,
+            Err(
+                CompleteUploadError::Goal(GoalError::RoleNotAllowed(_))
+                | CompleteUploadError::Knowledge(KnowledgeError::Access(
+                    SpaceAccessError::PermissionRequired,
+                )),
+            ) => 403_u16,
             Err(
                 CompleteUploadError::Goal(GoalError::Validation { .. })
                 | CompleteUploadError::Knowledge(KnowledgeError::Input(_)),

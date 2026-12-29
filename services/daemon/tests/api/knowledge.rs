@@ -1095,7 +1095,12 @@ async fn assert_contributor_rule_edge_cases(
 
 #[tokio::test]
 async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
-    let (server, owner) = setup().await;
+    let server = Server::configured(|config| {
+        config["files"]["advanced"]["inline_upload"] = json!("64KiB");
+    })
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
     seed(&server, &owner, "Guide").await;
     let original = read(&server, &owner, &by_key(&knowledge_key(1))).await;
     for (extra, field, detail) in text_refusals() {
@@ -1836,6 +1841,15 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         )
         .await;
     }
+    let attachment = json!({"version":1,"name":"note.txt","content":"Note","encoding":"utf-8"});
+    let body = padded_body(attachment.to_string(), 448 * 1024 + 1);
+    let path = resource(&by_key(&knowledge_key(1)), "attach");
+    assert_problem(
+        raw(server, owner, Method::POST, &path, body).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
     let body = padded_body(
         json!({"name":"Space"}).to_string(),
         lorebay_http::HttpLimits::default().body_limit + 1,

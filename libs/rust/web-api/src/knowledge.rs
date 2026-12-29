@@ -22,7 +22,9 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
+use lorebay_http::{
+    ApiTime, Page, PageQuery, RequestLanguage, RouteLimits, present, with_request_limits,
+};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -33,7 +35,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::comments::dispatch_entry as dispatch_entry_comments;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, CommentCaller, NamespaceCaller};
-use crate::files::INLINE_START_BODY;
+use crate::files::{INLINE_START_BODY, start_body_limit};
 use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::SubmittedBatchResponse;
@@ -1483,7 +1485,24 @@ async fn dispatch<S: WebApiState>(
     let caller = NamespaceCaller::from_request_parts(&mut parts, &state).await?;
     let path = path.map_err(IntoResponse::into_response)?;
     let key = parts.extensions.get::<IdempotencyKey>().copied();
-    dispatch_entry(state, caller, path, key, Request::from_parts(parts, body))
+    let request = Request::from_parts(parts, body);
+    if request.method() == Method::POST
+        && matches!(suffix_pair(&path.0.rest), Some((_, EntryOperation::Attach)))
+    {
+        let inline_upload = state.library().settings().core.files.inline_upload;
+        let limits = RouteLimits::builder()
+            .body_limit(start_body_limit(inline_upload))
+            .build();
+        return Ok(
+            Box::pin(with_request_limits(&limits, request, async |request| {
+                dispatch_entry(state, caller, path, key, request)
+                    .await
+                    .unwrap_or_else(IntoResponse::into_response)
+            }))
+            .await,
+        );
+    }
+    dispatch_entry(state, caller, path, key, request)
         .await
         .map_err(IntoResponse::into_response)
 }
