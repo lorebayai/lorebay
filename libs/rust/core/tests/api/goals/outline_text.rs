@@ -153,6 +153,32 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
     .await;
 }
 
+async fn read_all_parts(
+    t: &super::findings::Team,
+    caller: &lorebay_core::Caller,
+    base: Input,
+    first: &lorebay_core::GoalOutlineText,
+) -> String {
+    let mut combined = first.text.clone();
+    for part in 2..=first.parts {
+        let next = outline(
+            &t.state,
+            caller,
+            at("G-1"),
+            Input {
+                part: Some(Json(json!(part))),
+                revision: Some(Text(first.revision.clone())),
+                ..base.clone()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next.revision, first.revision);
+        combined.push_str(&next.text);
+    }
+    combined
+}
+
 #[tokio::test]
 async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
     databases(async |f| {
@@ -170,35 +196,15 @@ async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
                 .text
                 .contains("ask for round 1 for the whole decision")
         );
-        let first = outline(
-            &t.state,
-            &t.ana,
-            at("G-1"),
-            Input::builder().round(Some(Json(json!(1)))).build(),
-        )
-        .await
-        .unwrap();
+        let selector = Input::builder().round(Some(Json(json!(1)))).build();
+        let first = outline(&t.state, &t.ana, at("G-1"), selector.clone())
+            .await
+            .unwrap();
         assert!(first.parts > 1 && first.text.contains("ask for round 1, part 2"));
         send_round(&t.state, &t.quill, "G-1", round_input("Later"))
             .await
             .unwrap();
-        let mut combined = first.text.clone();
-        for part in 2..=first.parts {
-            let next = outline(
-                &t.state,
-                &t.ana,
-                at("G-1"),
-                Input::builder()
-                    .round(Some(Json(json!(1))))
-                    .part(Some(Json(json!(part))))
-                    .revision(Some(Text(first.revision.clone())))
-                    .build(),
-            )
-            .await
-            .unwrap();
-            assert_eq!(next.revision, first.revision);
-            combined.push_str(&next.text);
-        }
+        let combined = read_all_parts(&t, &t.ana, selector, &first).await;
         assert_eq!(
             combined.chars().filter(|c| *c == '\u{754c}').count(),
             choice.chars().count()
@@ -276,7 +282,14 @@ async fn long_check_wordings_keep_rounds_in_whole_outline() {
             .map(|n| pass_fail(&format!("Check {n} {}", "word ".repeat(190))))
             .collect();
         start(f, &t, checks).await;
-        send_round(&t.state, &t.quill, "G-1", round_input("First round"))
+        let long_found = "f".repeat(6_900);
+        let mut first_round = round_input("First round");
+        first_round.decisions = vec![DecisionInput::builder().choice("Keep rollout").build()];
+        first_round.found = vec![NewRoundFound {
+            words: long_found.clone(),
+            evidence_link: None,
+        }];
+        send_round(&t.state, &t.quill, "G-1", first_round)
             .await
             .unwrap();
         send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
@@ -288,21 +301,22 @@ async fn long_check_wordings_keep_rounds_in_whole_outline() {
         let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
             .await
             .unwrap();
+        assert!(whole.text.contains("First round"), "{}", whole.text);
+        assert!(whole.text.contains("Keep rollout"), "{}", whole.text);
+        assert!(whole.text.contains("ask for round 1"), "{}", whole.text);
         assert!(whole.text.contains("Newest round"), "{}", whole.text);
         assert!(
             whole.text.contains("C-1") && whole.text.contains("C-4"),
             "{}",
             whole.text
         );
-        let ch = outline(
-            &t.state,
-            &t.ana,
-            at("G-1"),
-            Input::builder().chapter(Some(Json(json!(1)))).build(),
-        )
-        .await
-        .unwrap();
-        assert!(ch.text.contains("Check 1 word"), "{}", ch.text);
+        let selector = Input::builder().chapter(Some(Json(json!(1)))).build();
+        let ch = outline(&t.state, &t.ana, at("G-1"), selector.clone())
+            .await
+            .unwrap();
+        let chapter_text = read_all_parts(&t, &t.ana, selector, &ch).await;
+        assert!(chapter_text.contains("Check 1 word"), "{chapter_text}");
+        assert!(chapter_text.contains(&long_found), "{chapter_text}");
     })
     .await;
 }

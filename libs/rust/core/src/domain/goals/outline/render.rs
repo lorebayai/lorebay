@@ -532,12 +532,25 @@ fn section(content: &Content) -> u8 {
     }
 }
 
-fn cap_decision(choice: &str, number: i64) -> String {
-    let line = choice.split_whitespace().collect::<Vec<_>>().join(" ");
+fn cap_round_line(text: &str, number: i64) -> (String, bool) {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() > 200 {
-        format!("{} · ask for round {number}", cap(&line, 200))
+        (format!("{} · ask for round {number}", cap(&line, 200)), true)
     } else {
+        (line, false)
+    }
+}
+
+fn cap_decision(choice: &str, number: i64) -> String {
+    cap_round_line(choice, number).0
+}
+
+fn cap_found(f: &NewRoundFound, number: i64) -> String {
+    let (line, capped) = cap_round_line(&format_found(f), number);
+    if capped {
         line
+    } else {
+        format!("{line} · Round {number}")
     }
 }
 
@@ -849,11 +862,7 @@ fn chapter_group(
             && let Content::Round(r) = content
             && round_excerpt_cap(ch, r, oldest_full, query) == Some(0)
         {
-            group.extend(
-                r.found
-                    .iter()
-                    .map(|f| format!("{} · Round {}", format_found(f), r.number).into()),
-            );
+            group.extend(r.found.iter().map(|f| cap_found(f, r.number).into()));
         }
     }
     group
