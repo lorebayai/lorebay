@@ -1106,7 +1106,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         : field,
     ) ??
     (!served
-      ? filterKeys
+      ? (["agent", "sponsor", "goal", "group", "status"] as const)
           .filter((key) => key !== "goal" || !goal)
           .map((id) => ({
             id,
