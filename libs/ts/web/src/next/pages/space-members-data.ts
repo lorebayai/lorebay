@@ -16,6 +16,7 @@ import {
   spaceRoleName,
   withinCap,
   type AddPersonCandidate,
+  type MemberTaskState,
   type RoleChoice,
   type RosterAgent,
   type RosterPerson,
@@ -588,7 +589,7 @@ export function rosterRows(
     canOpenAgentPage?: boolean;
     waitingRequests?: readonly SpaceRequestSummary[];
     agentStates?: ReadonlyMap<string, ListedAgent>;
-    tasksById?: ReadonlyMap<string, { title: string; failed?: boolean }>;
+    tasksById?: ReadonlyMap<string, { title: string; state: MemberTaskState }>;
     /** By waiting agent: where the reader gives it their OK. */
     okHrefs?: ReadonlyMap<string, string>;
     t: Translate;
@@ -647,7 +648,7 @@ export function rosterRows(
         ? {
             id: currentTask.task_id,
             title: taskInfo.title,
-            ...(taskInfo.failed ? { failed: true } : {}),
+            state: taskInfo.state,
             ...(taskHref ? { href: taskHref } : {}),
           }
         : undefined;

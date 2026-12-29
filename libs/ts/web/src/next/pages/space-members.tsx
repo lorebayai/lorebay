@@ -8,7 +8,7 @@ import {
   listSpaceRequests,
   type SpaceRequestSummary,
 } from "../../api/space-members";
-import { readTaskById } from "../../api/tasks";
+import { readTaskById, type TaskDetail } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -137,7 +137,7 @@ async function readTasksById(
   spaceId: string,
   agents: ReadonlyMap<string, ListedAgent>,
   address: string,
-): Promise<ReadonlyMap<string, { title: string; failed?: boolean }>> {
+): Promise<ReadonlyMap<string, { title: string; state: TaskDetail["state"] }>> {
   const ids = new Set<string>();
   for (const agent of agents.values()) {
     const task = agent.current_task;
@@ -145,7 +145,10 @@ async function readTasksById(
   }
   const list = [...ids];
   if (!list.length) return new Map();
-  const tasks = new Map<string, { title: string; failed?: boolean }>();
+  const tasks = new Map<
+    string,
+    { title: string; state: TaskDetail["state"] }
+  >();
   await runBounded(list, async (taskId) => {
     try {
       const detail = await call(readTaskById, {
@@ -154,10 +157,7 @@ async function readTasksById(
       });
       const title = detail.title.trim();
       if (title) {
-        tasks.set(taskId, {
-          title,
-          ...(detail.state === "failed" ? { failed: true } : {}),
-        });
+        tasks.set(taskId, { title, state: detail.state });
       }
     } catch (error) {
       endSessionOnRefusal(error, address);

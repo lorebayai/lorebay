@@ -1652,7 +1652,7 @@ function MembersScenario({
         return {
           ...agent,
           href,
-          ...(agent.task ? { task: { ...agent.task, failed: true } } : {}),
+          ...(agent.task ? { task: { ...agent.task, state: "failed" } } : {}),
           spaceState: { kind: "failed", label: "Failed", tone: "off" },
         };
       }

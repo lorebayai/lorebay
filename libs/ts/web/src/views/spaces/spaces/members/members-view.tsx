@@ -87,6 +87,7 @@ import {
   type AddPersonCandidate,
   type MemberChange,
   type MemberDialog,
+  type MemberTaskState,
   type RoleChoice,
   type RosterAgent,
   type RosterPerson,
@@ -268,6 +269,21 @@ const displayDefaults = {
 } as const;
 
 const allowedSorts = ["name", "role"] as const;
+
+function agentTaskLabel(t: Translate, state?: MemberTaskState): string {
+  switch (state) {
+    case "failed":
+      return t("web.spaceManage.members.statusFailed");
+    case "done":
+      return t("web.spaceManage.members.statusDone");
+    case "canceled":
+      return t("web.spaceManage.members.statusCanceled");
+    case "planned":
+      return t("web.spaceManage.members.statusPlanned");
+    default:
+      return t("web.spaceManage.members.workingOn");
+  }
+}
 
 function agentStatusLabel(t: Translate, status: string) {
   const key = Object.hasOwn(statusKeys, status)
@@ -1014,9 +1030,7 @@ function Roster({
           ...(selectedAgent.task
             ? [
                 {
-                  label: selectedAgent.task.failed
-                    ? t("web.spaceManage.members.statusFailed")
-                    : t("web.spaceManage.members.workingOn"),
+                  label: agentTaskLabel(t, selectedAgent.task.state),
                   value: agentTaskHref ? (
                     <Link
                       href={agentTaskHref}
@@ -1648,22 +1662,23 @@ function Roster({
                   className={css.recordContent}
                   data-phone={phone || undefined}
                 >
-                  {selectedAgent && !waiting && !join && (
-                    <Dot
-                      word={
-                        selectedAgent.task?.failed ||
-                        selectedAgent.spaceState?.kind === "failed"
-                          ? t("web.spaceManage.members.statusFailed")
-                          : agentStatusLabel(t, selectedAgent.status)
-                      }
-                      tone={
-                        selectedAgent.task?.failed ||
-                        selectedAgent.spaceState?.kind === "failed"
-                          ? "off"
-                          : selectedAgent.tone
-                      }
-                    />
-                  )}
+                  {selectedAgent &&
+                    !waiting &&
+                    !join &&
+                    selectedAgent.task?.state !== "failed" && (
+                      <Dot
+                        word={
+                          selectedAgent.spaceState?.kind === "failed"
+                            ? t("web.spaceManage.members.statusFailed")
+                            : agentStatusLabel(t, selectedAgent.status)
+                        }
+                        tone={
+                          selectedAgent.spaceState?.kind === "failed"
+                            ? "off"
+                            : selectedAgent.tone
+                        }
+                      />
+                    )}
                   {selectedAgent && join && (
                     <WaitingCard
                       action={{

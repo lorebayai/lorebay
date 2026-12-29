@@ -18,12 +18,15 @@ export function spaceRoleName(t: Translate, role: string) {
   const name = Object.hasOwn(roleNames, role) ? roleNames[role] : undefined;
   return name ? t(name) : role;
 }
+export type MemberTaskState =
+  "planned" | "working" | "waiting" | "done" | "failed" | "canceled";
+
 interface MemberTask {
   id: string;
   title: string;
   name?: string;
   href?: string;
-  failed?: boolean;
+  state?: MemberTaskState;
 }
 export interface RoleChoice {
   role: SpaceRole;
