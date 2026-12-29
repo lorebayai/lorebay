@@ -76,6 +76,15 @@ pub(crate) enum ApiUpToDateOutcome {
     PartlyDone,
 }
 
+impl From<KnowledgeMarkOutcome> for ApiUpToDateOutcome {
+    fn from(outcome: KnowledgeMarkOutcome) -> Self {
+        match outcome {
+            KnowledgeMarkOutcome::Done => Self::Done,
+            KnowledgeMarkOutcome::PartlyDone => Self::PartlyDone,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct UpToDateClearedEntryResponse {
@@ -135,10 +144,7 @@ fn to_up_to_date_response(
     namespace_id: String,
     result: KnowledgeMarkBatchResult,
 ) -> Result<UpToDateResponse, ApiProblem> {
-    let outcome = match result.outcome {
-        KnowledgeMarkOutcome::Done => ApiUpToDateOutcome::Done,
-        KnowledgeMarkOutcome::PartlyDone => ApiUpToDateOutcome::PartlyDone,
-    };
+    let outcome = result.outcome.into();
     let entries = result
         .entries
         .into_iter()

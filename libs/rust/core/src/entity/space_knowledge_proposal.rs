@@ -92,6 +92,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceKnowledge1,
+    #[sea_orm(has_many = "super::space_knowledge_approval_outcome::Entity")]
+    SpaceKnowledgeApprovalOutcome,
     #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
     SpaceKnowledgeProposalRevision,
     #[sea_orm(has_many = "super::space_knowledge_proposal_view::Entity")]
@@ -145,6 +147,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_knowledge_approval_outcome::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeApprovalOutcome.def()
     }
 }
 

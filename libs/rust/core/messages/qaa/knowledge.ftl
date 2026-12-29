@@ -21,3 +21,6 @@ knowledge-move-effect =
         [one] [qaa] 1 entry links here; its links redirect to the new path.
        *[other] [qaa] { $count } entries link here; their links redirect to the new path.
     }
+
+core-knowledge-batch-not-viewed = [qaa] View every proposal in the batch before approving all ({ $viewed } of { $of } viewed).
+core-knowledge-step-up-required = [qaa] Approve this Rule change on the step-up page.

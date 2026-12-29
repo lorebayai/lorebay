@@ -496,7 +496,7 @@ async fn finish_decision(
     Ok(result)
 }
 
-fn record_resolved_decision(
+pub(super) fn record_resolved_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
@@ -920,7 +920,10 @@ fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
 }
 
 /// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
-async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, PersonRequestError> {
+pub(super) async fn entry_batches(
+    write: &Write<'_>,
+    entry: Uuid,
+) -> Result<Vec<Uuid>, PersonRequestError> {
     let mut batches = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -958,7 +961,7 @@ async fn settle_batches(
     Ok(())
 }
 
-async fn reload_proposal(
+pub(super) async fn reload_proposal(
     write: &Write<'_>,
     id: Uuid,
 ) -> Result<proposal::Model, PersonRequestError> {
@@ -970,7 +973,10 @@ async fn reload_proposal(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, PersonRequestError> {
+pub(super) async fn reload_entry(
+    write: &Write<'_>,
+    id: Uuid,
+) -> Result<entry::Model, PersonRequestError> {
     KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -980,7 +986,7 @@ async fn reload_entry(write: &Write<'_>, id: Uuid) -> Result<entry::Model, Perso
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn lock_delete_proposal_pins(
+pub(super) async fn lock_delete_proposal_pins(
     tx: &DatabaseTransaction,
     caller: &Caller,
     space: &str,
@@ -1111,7 +1117,7 @@ async fn save_decision(
     Ok((decision, decided_at))
 }
 
-async fn close_if_decided(
+pub(super) async fn close_if_decided(
     transaction: &DatabaseTransaction,
     parent: person_request::Model,
     decision: Uuid,
@@ -1172,7 +1178,7 @@ pub(super) async fn resolution_channel_and_tool(
     Ok((channel, device, None))
 }
 
-async fn apply_person_request(
+pub(super) async fn apply_person_request(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     person_request: &proposal::Model,
@@ -1444,7 +1450,7 @@ pub(super) async fn waiting_person_name(
         .ok_or_else(|| anyhow::anyhow!("Waiting person name is missing").into())
 }
 
-async fn prepare_bound_target(
+pub(super) async fn prepare_bound_target(
     write: &Write<'_>,
     caller: &Caller,
     (parent, stored, entry): (&person_request::Model, &proposal::Model, &entry::Model),
@@ -1783,7 +1789,7 @@ async fn save_edited_target(
         .await?)
 }
 
-async fn finish_applied_side_effects(
+pub(super) async fn finish_applied_side_effects(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, &proposal::Model),
@@ -2119,7 +2125,7 @@ fn record_dismissal(
     );
 }
 
-async fn persist_approval(
+pub(super) async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),

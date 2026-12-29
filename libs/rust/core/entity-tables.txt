@@ -54,6 +54,7 @@ space_goal_terms
 space_goal_verifier
 space_hold
 space_knowledge
+space_knowledge_approval_outcome
 space_knowledge_mark
 space_knowledge_mark_outcome
 space_knowledge_proposal

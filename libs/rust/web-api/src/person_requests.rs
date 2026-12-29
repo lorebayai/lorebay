@@ -10,12 +10,14 @@ use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
-    ApprovalEdit, ApprovePersonRequestOutcome, BatchViewedCount, CallTarget, Caller,
-    LibrarySettings, LibraryState, OnceOutcome, ProposalEditState, RequestDecision, RequestHold,
-    RequestRead, RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError,
-    StepUpWait, ViewKnowledgeResult, WriteCall, WriteOperation, Written, approval_words,
-    approve_person_request_with_edit, list_agent_waiting_requests, present_person_request,
-    read_request_step_up, read_viewed_knowledge, record_step_up_opener, view_knowledge, write_once,
+    ApprovalEdit, ApprovePersonRequestOutcome, BatchViewedCount, CallTarget, Caller, CallerError,
+    KnowledgeBatchApproval, KnowledgeBatchLeftOut, LibrarySettings, LibraryState, OnceOutcome,
+    ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
+    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, ViewKnowledgeResult,
+    WriteCall, WriteOperation, Written, approval_words, approve_knowledge_batch,
+    approve_person_request_with_edit, authorize_repeat, list_agent_waiting_requests,
+    present_person_request, read_knowledge_batch_approval_run, read_request_step_up,
+    read_viewed_knowledge, record_step_up_opener, view_knowledge, write_once,
     write_once_or_release,
 };
 use lorebay_core::{
@@ -49,7 +51,7 @@ use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::method_refusal;
+use crate::knowledge::{ApiUpToDateOutcome, method_refusal};
 use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
@@ -286,14 +288,18 @@ pub(crate) struct EditRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct DecisionRequest {
     #[serde(default)]
-    #[schema(required = true)]
-    hash: String,
+    #[schema(nullable = false)]
+    hash: Option<String>,
     #[serde(default)]
     #[builder(default = None)]
     quote: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     edit: Option<EditRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    #[schema(nullable = false)]
+    all: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -1819,15 +1825,15 @@ pub(crate) async fn revise<S: WebApiState>(
     ),
     request_body = DecisionRequest,
     responses(
-        (status = 200, body = DeclinedRequestResponse),
+        (status = 200, body = ApproveKnowledgeResponse),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.batch_not_viewed; knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; knowledge.step_up_required; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1844,7 +1850,14 @@ pub(crate) async fn approve<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DecisionRequest>,
 ) -> Result<Response, ApiProblem> {
-    if request.hash.trim().is_empty() || request.hash.contains('\0') {
+    if caller.is_agent() && request.all.is_some() {
+        return Err(CallerError::PersonRequired.into());
+    }
+    if request.all == Some(true) {
+        return Box::pin(approve_all(state, caller, path, key, request)).await;
+    }
+    let hash = request.hash.clone().unwrap_or_default();
+    if hash.trim().is_empty() || hash.contains('\0') {
         return Err(PersonRequestError::InvalidHash.into());
     }
     let space = if key.is_some() {
@@ -1865,7 +1878,7 @@ pub(crate) async fn approve<S: WebApiState>(
         .clone()
         .map(|edit| ApprovalEdit::new(edit.path, edit.name.into(), edit.summary, edit.content))
         .transpose()?;
-    let input = (request.hash, request.quote, edit);
+    let input = (hash, request.quote, edit);
     let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
     let written = write_once_or_release(state.library(), call, async |write| {
@@ -1882,7 +1895,97 @@ pub(crate) async fn approve<S: WebApiState>(
         Ok(approve_once_outcome(proposal_uuid, outcome))
     })
     .await;
-    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
+    match Box::pin(finish_approve_body(
+        &state,
+        &caller,
+        &path.proposal,
+        written,
+    ))
+    .await?
+    {
+        Ok(body) => {
+            Ok((StatusCode::OK, Json(ApproveKnowledgeResponse::Single(body))).into_response())
+        }
+        Err(waiting) => Ok(waiting),
+    }
+}
+
+async fn approve_all<S: WebApiState>(
+    state: S,
+    caller: Caller,
+    path: ProposalPath,
+    key: Option<IdempotencyKey>,
+    request: DecisionRequest,
+) -> Result<Response, ApiProblem> {
+    caller.person()?;
+    validate_approve_all_request(&request)?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let keyed = keyed_approve(&caller, key, &space, &path.proposal, &request)?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ApprovePersonRequest,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let result = approve_knowledge_batch(write, &caller, &space, &path.proposal).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(200_u16)
+            .result_ids(vec![result.run_id])
+            .build();
+        Ok::<_, ApiProblem>((result, outcome))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            authorize_repeat(
+                state.library(),
+                &caller,
+                WriteOperation::ApprovePersonRequest,
+                CallTarget::Space(&space),
+            )
+            .await?;
+            read_knowledge_batch_approval_run(
+                state.library(),
+                &caller,
+                &space,
+                outcome.result_ids[0],
+            )
+            .await?
+        }
+    };
+    let response = ApproveKnowledgeBatchResponse::try_from(result)?;
+    Ok((
+        StatusCode::OK,
+        Json(ApproveKnowledgeResponse::Batch(response)),
+    )
+        .into_response())
+}
+
+fn validate_approve_all_request(request: &DecisionRequest) -> Result<(), ApiProblem> {
+    for (field, present) in [
+        ("hash", request.hash.is_some()),
+        ("edit", request.edit.is_some()),
+        ("quote", request.quote.is_some()),
+    ] {
+        if present {
+            return Err(ApiProblem::invalid(
+                field,
+                "invalid",
+                message!(
+                    messages,
+                    "web-api-validation-failed-field-not-accepted",
+                    field = Value::Text(field.to_owned())
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn approve_once_outcome(
@@ -1984,17 +2087,29 @@ async fn finish_approve<S: WebApiState>(
     proposal: &str,
     written: Result<Written<ApproveResult>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
+    match finish_approve_body(state, caller, proposal, written).await? {
+        Ok(body) => Ok((StatusCode::OK, Json(body)).into_response()),
+        Err(waiting) => Ok(waiting),
+    }
+}
+
+async fn finish_approve_body<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    proposal: &str,
+    written: Result<Written<ApproveResult>, ProposalApproveExit>,
+) -> Result<Result<DeclinedRequestResponse, Response>, ApiProblem> {
     let settings = state.library().settings();
     let mut response = match written {
         Ok(Written::First(ApproveResult::Done(written, applied))) => {
             DeclinedRequestResponse::from_approval(settings, written, applied)?
         }
         Err(ProposalApproveExit::NeedsClick(wait)) => {
-            return Ok((
+            return Ok(Err((
                 StatusCode::ACCEPTED,
                 Json(WaitingApprovalResponse::from(*wait)),
             )
-                .into_response());
+                .into_response()));
         }
         Ok(Written::First(ApproveResult::Waiting(wait))) => {
             if caller.channel == Some(ActorChannel::Cli)
@@ -2004,11 +2119,11 @@ async fn finish_approve<S: WebApiState>(
             {
                 record_step_up_opener(state.library(), caller, request_id, None).await?;
             }
-            return Ok((
+            return Ok(Err((
                 StatusCode::ACCEPTED,
                 Json(WaitingApprovalResponse::from(wait)),
             )
-                .into_response());
+                .into_response()));
         }
         Ok(Written::Repeated(outcome)) => finish_repeated_approve(state, caller, &outcome).await?,
         Err(ProposalApproveExit::RuleRelay {
@@ -2033,7 +2148,7 @@ async fn finish_approve<S: WebApiState>(
             .await?,
         );
     }
-    Ok((StatusCode::OK, Json(response)).into_response())
+    Ok(Ok(response))
 }
 
 async fn finish_repeated_approve<S: WebApiState>(
@@ -2888,6 +3003,53 @@ impl From<AppliedKnowledgeVersion> for AppliedVersionResponse {
             edited_by: applied.edited_by,
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ApproveKnowledgeLeftOutResponse {
+    proposal_id: String,
+    code: String,
+    message: String,
+}
+
+impl From<KnowledgeBatchLeftOut> for ApproveKnowledgeLeftOutResponse {
+    fn from(item: KnowledgeBatchLeftOut) -> Self {
+        Self {
+            proposal_id: item.proposal_id,
+            code: item.code,
+            message: item.message,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ApproveKnowledgeBatchResponse {
+    outcome: ApiUpToDateOutcome,
+    approved: Vec<String>,
+    left_out: Vec<ApproveKnowledgeLeftOutResponse>,
+    request: Box<PersonRequestResponse>,
+}
+
+impl TryFrom<KnowledgeBatchApproval> for ApproveKnowledgeBatchResponse {
+    type Error = ApiProblem;
+
+    fn try_from(result: KnowledgeBatchApproval) -> Result<Self, Self::Error> {
+        Ok(Self {
+            outcome: result.outcome.into(),
+            approved: result.approved,
+            left_out: result.left_out.into_iter().map(Into::into).collect(),
+            request: Box::new((*result.request).try_into()?),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ApproveKnowledgeResponse {
+    Batch(ApproveKnowledgeBatchResponse),
+    Single(DeclinedRequestResponse),
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

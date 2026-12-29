@@ -1,5 +1,6 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, knowledge_key, list_page,
@@ -479,6 +480,27 @@ fn assert_request_schema_fields(schemas: &Value) {
         schemas["RemoveMemberRequest"]["properties"]["requests"].is_object(),
         "RemoveMemberRequest.requests"
     );
+    let decision_req = &schemas["KnowledgeProposalDecisionRequest"];
+    assert!(decision_req["properties"]["all"].is_object());
+    assert!(
+        !required_schema_fields(schemas, "KnowledgeProposalDecisionRequest")
+            .contains(&"hash".to_owned())
+    );
+    for (schema, fields) in [
+        (
+            "ApproveKnowledgeBatchResponse",
+            &["outcome", "approved", "left_out", "request"][..],
+        ),
+        (
+            "ApproveKnowledgeLeftOutResponse",
+            &["proposal_id", "code", "message"][..],
+        ),
+    ] {
+        let required = required_schema_fields(schemas, schema);
+        for field in fields {
+            assert!(required.contains(&(*field).to_owned()), "{schema}.{field}");
+        }
+    }
 }
 
 fn assert_file_detail_variants(schemas: &Value) {
@@ -923,5 +945,417 @@ async fn view_knowledge_refuses_outdated_proposal() {
         read(&server, &owner, proposal_request["key"].as_str().unwrap()).await["proposals"][0]["viewed"],
         false
     );
+    server.stop().await;
+}
+
+fn approve_proposal_path(proposal_id: &str) -> String {
+    format!("{}/proposals/{proposal_id}/approve", knowledge_path())
+}
+
+#[tokio::test]
+async fn approve_all_refuses_until_caller_viewed_each() {
+    let (server, owner, bob, _, eve, agent, batch) = setup_team_batch_for_view(true).await;
+    let eve = eve.unwrap();
+    let req_key = batch["requests"][0]["key"].as_str().unwrap();
+    let p0 = &batch["requests"][0]["proposals"][0];
+    let p0_id = p0["id"].as_str().unwrap();
+
+    // Another person's view does not satisfy the caller's viewed gate.
+    read(&server, &bob, req_key).await;
+    assert_batch_not_viewed(&server, &owner, p0_id, (0, 2)).await;
+    body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &view_proposal_path(p0_id),
+            json!({"hash": p0["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_batch_not_viewed(&server, &owner, p0_id, (1, 2)).await;
+
+    let after_refusal = read(&server, &owner, req_key).await;
+    assert_eq!(after_refusal["status"], "pending");
+    assert_eq!(after_refusal["proposals"][0]["status"], "pending");
+    assert_eq!(after_refusal["proposals"][1]["status"], "pending");
+
+    assert_approve_all_refusals(&server, (&owner, &agent, &eve), p0).await;
+    server.stop().await;
+}
+
+async fn assert_batch_not_viewed(
+    server: &Server,
+    caller: &Value,
+    proposal_id: &str,
+    (viewed, of): (u64, u64),
+) {
+    let problem = assert_problem(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &approve_proposal_path(proposal_id),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.batch_not_viewed",
+    )
+    .await;
+    assert_eq!(problem["viewed"], viewed);
+    assert_eq!(problem["of"], of);
+}
+
+async fn assert_approve_all_refusals(
+    server: &Server,
+    (owner, agent, eve): (&Value, &Value, &Value),
+    p0: &Value,
+) {
+    let p0_id = p0["id"].as_str().unwrap();
+    for (caller, status, code) in [
+        (agent, StatusCode::FORBIDDEN, "caller.person_only"),
+        (eve, StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        assert_problem(
+            request(
+                server,
+                caller,
+                Method::POST,
+                &approve_proposal_path(p0_id),
+                json!({"all": true}),
+            )
+            .await,
+            status,
+            code,
+        )
+        .await;
+    }
+    for payload in [
+        json!({"all": true, "hash": p0["hash"]}),
+        json!({"all": true, "quote": "Approve"}),
+        json!({"all": true, "edit": {"summary": "Edited"}}),
+    ] {
+        assert_problem(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &approve_proposal_path(p0_id),
+                payload,
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn approve_all_approves_viewed_and_leaves_others_open() {
+    let server =
+        Server::configured_with_users(&[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)], |_| {})
+            .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let entry = seed(&server, &owner, "Rule").await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let batch = submit_team_batch(&server, &agent, &entry).await;
+    let req_key = batch["requests"][0]["key"].as_str().unwrap();
+    let proposals = batch["requests"][0]["proposals"].as_array().unwrap();
+    let (p0_id, p1_id) = (
+        proposals[0]["id"].as_str().unwrap(),
+        proposals[1]["id"].as_str().unwrap(),
+    );
+
+    read(&server, &bob, req_key).await;
+    let response = request(
+        &server,
+        &bob,
+        Method::POST,
+        &approve_proposal_path(p0_id),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let approved = response.json::<Value>().await.unwrap();
+    assert_eq!(approved["outcome"], "done");
+    assert_eq!(approved["approved"], json!([p0_id, p1_id]));
+    assert_eq!(approved["left_out"], json!([]));
+    assert_eq!(approved["request"]["status"], "pending");
+    assert_eq!(approved["request"]["proposals"][0]["status"], "approved");
+    assert_eq!(approved["request"]["proposals"][1]["status"], "approved");
+    assert_eq!(approved["request"]["proposals"][2]["status"], "pending");
+
+    let closed = super::decline_code(
+        &server,
+        &owner,
+        &proposals[2],
+        json!({"hash": proposals[2]["hash"], "reason": "not_needed"}),
+    )
+    .await;
+    assert_eq!(closed["status"], "resolved");
+    server.stop().await;
+}
+
+async fn submit_team_batch(server: &Server, agent: &Value, entry: &Value) -> Value {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &submit_path(),
+        json!({
+            "proposals": [
+                proposed("Plain one"),
+                proposed("Plain two"),
+                {"action": "change", "target_key": entry["key"], "version": 1, "rule": true, "rationale": "Rule"}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
+}
+
+#[tokio::test]
+async fn approve_all_answers_partly_done_naming_left_out() {
+    let (server, owner) = setup().await;
+    let outdated_entry = seed(&server, &owner, "Outdated").await;
+    let deleted_entry = seed(&server, &owner, "Gone").await;
+    let rule_entry = seed(&server, &owner, "Rule").await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let batch = submit_mixed_batch(
+        &server,
+        &agent,
+        (&outdated_entry, &deleted_entry, &rule_entry),
+    )
+    .await;
+    let proposals = batch["requests"][0]["proposals"].as_array().unwrap();
+    let (p_kept, p_outdated, p_stale, p_rule) =
+        (&proposals[0], &proposals[1], &proposals[2], &proposals[3]);
+    let p_kept_id = p_kept["id"].as_str().unwrap();
+
+    change_entry(
+        &server,
+        &owner,
+        outdated_entry["key"].as_str().unwrap(),
+        json!({"summary": "Changed concurrently"}),
+    )
+    .await;
+    super::helpers::delete_entry(&server, &owner, deleted_entry["key"].as_str().unwrap()).await;
+
+    // Only p_kept is viewed; the gate waits on p_rule too, not on p_outdated or p_stale.
+    view_one(&server, &owner, p_kept).await;
+    assert_batch_not_viewed(&server, &owner, p_kept_id, (1, 2)).await;
+
+    view_one(&server, &owner, p_rule).await;
+    let partly = replay_approve_all(&server, &owner, p_kept_id).await;
+    assert_partly_done_result(&partly, p_kept_id, (p_outdated, p_stale, p_rule));
+
+    assert_outdated_only_refuses(&server, &owner, &agent).await;
+    assert_rule_only_refuses(&server, &owner, &agent).await;
+    server.stop().await;
+}
+
+async fn replay_approve_all(server: &Server, caller: &Value, proposal_id: &str) -> Value {
+    let key = Uuid::now_v7().to_string();
+    let path = approve_proposal_path(proposal_id);
+    let first = idempotency::send(
+        server,
+        caller,
+        (Method::POST, &path, &key),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = first.json::<Value>().await.unwrap();
+    let repeated = idempotency::send(
+        server,
+        caller,
+        (Method::POST, &path, &key),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(repeated.status(), StatusCode::OK);
+    let repeated = repeated.json::<Value>().await.unwrap();
+    assert_eq!(repeated, first);
+    first
+}
+
+fn assert_partly_done_result(
+    partly: &Value,
+    p_kept_id: &str,
+    (p_outdated, p_stale, p_rule): (&Value, &Value, &Value),
+) {
+    assert_eq!(partly["outcome"], "partly_done");
+    assert_eq!(partly["approved"], json!([p_kept_id]));
+    assert_eq!(
+        partly["left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (&item["proposal_id"], &item["code"]))
+            .collect::<Vec<_>>(),
+        vec![
+            (&p_outdated["id"], &json!("knowledge.proposal_out_of_date")),
+            (&p_stale["id"], &json!("knowledge.proposal_stale")),
+            (&p_rule["id"], &json!("knowledge.step_up_required")),
+        ]
+    );
+    assert_eq!(
+        partly["left_out"][2]["message"],
+        "Approve this Rule change on the step-up page."
+    );
+    assert_eq!(partly["request"]["status"], "pending");
+    assert_eq!(partly["request"]["proposals"][0]["status"], "approved");
+    assert_eq!(partly["request"]["proposals"][3]["status"], "pending");
+}
+
+async fn submit_mixed_batch(
+    server: &Server,
+    agent: &Value,
+    (outdated, deleted, rule): (&Value, &Value, &Value),
+) -> Value {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &submit_path(),
+        json!({
+            "proposals": [
+                proposed("Kept"),
+                {"action": "change", "target_key": outdated["key"], "version": 1, "summary": "Proposed summary", "rationale": "Edit"},
+                {"action": "change", "target_key": deleted["key"], "version": 1, "content": "Stale", "rationale": "Edit"},
+                {"action": "change", "target_key": rule["key"], "version": 1, "rule": true, "rationale": "Rule"}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn view_one(server: &Server, caller: &Value, proposal: &Value) {
+    body(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &view_proposal_path(proposal["id"].as_str().unwrap()),
+            json!({"hash": proposal["hash"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+}
+
+async fn assert_outdated_only_refuses(server: &Server, owner: &Value, agent: &Value) {
+    let outdated_only = seed(server, owner, "OnlyOutdated").await;
+    let batch = request(
+        server,
+        agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals": [{"action": "change", "target_key": outdated_only["key"], "version": 1, "summary": "Proposed", "rationale": "Edit"}]}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    let p_id = batch["requests"][0]["proposals"][0]["id"].as_str().unwrap();
+    change_entry(
+        server,
+        owner,
+        outdated_only["key"].as_str().unwrap(),
+        json!({"summary": "Updated"}),
+    )
+    .await;
+    assert_problem(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &approve_proposal_path(p_id),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_out_of_date",
+    )
+    .await;
+}
+
+async fn assert_rule_only_refuses(server: &Server, owner: &Value, agent: &Value) {
+    let rule_only = seed(server, owner, "OnlyRule").await;
+    let rule_batch = request(
+        server,
+        agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals": [{"action": "change", "target_key": rule_only["key"], "version": 1, "rule": true, "rationale": "Rule"}]}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    let rule_prop = &rule_batch["requests"][0]["proposals"][0];
+    let rule_prop_id = rule_prop["id"].as_str().unwrap();
+    view_one(server, owner, rule_prop).await;
+    assert_problem(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &approve_proposal_path(rule_prop_id),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.step_up_required",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn approve_all_refuses_contributor_on_own_party_batch() {
+    let server =
+        Server::configured_with_users(&[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)], |_| {})
+            .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob writer").await;
+    let response = request(
+        &server,
+        &bob_agent,
+        Method::POST,
+        &submit_path(),
+        json!({"proposals": [proposed("Bob one"), proposed("Bob two")]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let batch = response.json::<Value>().await.unwrap();
+    let p0_id = batch["requests"][0]["proposals"][0]["id"].as_str().unwrap();
+
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &approve_proposal_path(p0_id),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     server.stop().await;
 }
