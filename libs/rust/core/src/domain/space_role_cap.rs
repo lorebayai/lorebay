@@ -475,13 +475,21 @@ async fn preview_raised_space(
     space: &ChangedSpace,
 ) -> Result<CappedSpacePreview, SpaceRoleCapError> {
     let space_id = space.member.space_id;
+    let to = space.roles.authorized();
     let agents = if !space.archived && space.from == SpaceRole::Viewer {
         let rows = MemberRepository::builder()
             .connection(write.transaction())
             .build()
             .active_agents_for_sponsor(space_id, person)
             .await?;
-        let mut agents: Vec<_> = agent_removal_previews(&rows).into_values().collect();
+        let new_cap = Some(to.for_agent());
+        let mut writable = Vec::new();
+        for row in rows {
+            if parse_role(&row.role)?.capped(new_cap) != SpaceRole::Viewer {
+                writable.push(row);
+            }
+        }
+        let mut agents: Vec<_> = agent_removal_previews(&writable).into_values().collect();
         agents.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
         agents
     } else {
@@ -491,7 +499,7 @@ async fn preview_raised_space(
         space_id: space_id.to_string(),
         space_name: space.name.clone(),
         from: space.from,
-        to: space.roles.authorized(),
+        to,
         new_owners: Vec::new(),
         goals: Vec::new(),
         agents,

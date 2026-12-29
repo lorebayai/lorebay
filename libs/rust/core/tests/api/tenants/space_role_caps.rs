@@ -3,8 +3,8 @@ use lorebay_core::{
     Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions, PersonDetails,
     Position, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError,
     SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind, add_person,
-    add_space_member, change_space, change_space_role_cap, create_space, create_task,
-    list_directory_people, list_space_members, read_events, read_space,
+    add_space_member, change_agent_member_role, change_space, change_space_role_cap, create_space,
+    create_task, list_directory_people, list_space_members, read_events, read_space,
 };
 use lorebay_core::{archive_space, restore_space};
 use serde_json::{Value, json};
@@ -425,6 +425,8 @@ async fn preview_lift_restores(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = space_with_admin(fixture).await?;
     let (state, owner) = (&fixture.state, &fixture.person);
     let team = read_space(state, owner, SPACE).await?;
+    fixture.agent_named(owner, "reader").await;
+    change_agent_member_role(state, owner, SPACE, "reader", "alice", SpaceRole::Viewer).await?;
     space_of(fixture, &bob, "Review").await?;
     add_space_member(state, &bob, "review", "alice", SpaceRole::Admin).await?;
     space_of(fixture, &bob, "Notes").await?;
