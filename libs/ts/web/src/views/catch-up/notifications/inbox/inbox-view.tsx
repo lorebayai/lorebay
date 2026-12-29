@@ -437,12 +437,14 @@ function InboxContent(projection: InboxViewProps) {
     },
     () => null,
   );
-  const [memoryDisplay, setMemoryDisplay] =
-    useState<InboxDisplayChoice>(defaultInboxDisplay);
-  let displayChoice: InboxDisplayChoice = displayKey
-    ? defaultInboxDisplay
-    : memoryDisplay;
-  if (storedDisplay) {
+  const [memoryDisplay, setMemoryDisplay] = useState<{
+    key?: string;
+    value: InboxDisplayChoice;
+  }>({ key: undefined, value: defaultInboxDisplay });
+  const memoryFallback =
+    memoryDisplay.key === displayKey ? memoryDisplay.value : undefined;
+  let displayChoice: InboxDisplayChoice = memoryFallback ?? defaultInboxDisplay;
+  if (!memoryFallback && storedDisplay) {
     try {
       const parsed: unknown = JSON.parse(storedDisplay);
       if (parsed && typeof parsed === "object") {
@@ -461,14 +463,17 @@ function InboxContent(projection: InboxViewProps) {
   }
   function updateDisplay(next: InboxDisplayChoice) {
     if (!displayKey || typeof window === "undefined") {
-      setMemoryDisplay(next);
+      setMemoryDisplay({ key: displayKey, value: next });
       return;
     }
     try {
       window.localStorage.setItem(displayKey, JSON.stringify(next));
+      if (memoryDisplay.key === displayKey) {
+        setMemoryDisplay({ key: undefined, value: defaultInboxDisplay });
+      }
       window.dispatchEvent(new Event("lorebay:display-change"));
     } catch {
-      setMemoryDisplay(next);
+      setMemoryDisplay({ key: displayKey, value: next });
     }
   }
   const [viewed, setViewed] = useState<

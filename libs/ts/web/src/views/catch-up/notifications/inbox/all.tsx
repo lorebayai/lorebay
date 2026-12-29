@@ -462,17 +462,23 @@ export function ActivityRow({
           </span>
         )
       )}
-      {(display.age || item.minutes >= 1440) && (
-        <time
-          className={css.activityWhen}
-          dateTime={time.dateTime}
-          aria-hidden="true"
-        >
-          {time.label}
-        </time>
-      )}
-      {display.kind && item.kind && (
-        <span className={css.activityWhen}>{kindLabel(t, item.kind)}</span>
+      {(display.age || item.minutes >= 1440 || (display.kind && item.kind)) && (
+        <span className={css.activityEnd}>
+          {display.kind && item.kind && (
+            <span className={css.activityKindTag}>
+              {kindLabel(t, item.kind)}
+            </span>
+          )}
+          {(display.age || item.minutes >= 1440) && (
+            <time
+              className={css.activityWhen}
+              dateTime={time.dateTime}
+              aria-hidden="true"
+            >
+              {time.label}
+            </time>
+          )}
+        </span>
       )}
       {href ? (
         <a

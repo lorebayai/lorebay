@@ -44,15 +44,11 @@ async function openComments(canvasElement: HTMLElement) {
 async function decide(canvasElement: HTMLElement, decline: boolean) {
   const page = inPage(canvasElement);
   if (decline) {
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline…" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Not needed" }),
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline change" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
   } else {
     await userEvent.click(await page.findByRole("button", { name: "Approve" }));
   }

@@ -251,6 +251,7 @@ export function FocusedRequestClient({
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [closedCard, setClosedCard] = useState<ClosedRequestState>();
+  const [evictedId, setEvictedId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
@@ -262,6 +263,7 @@ export function FocusedRequestClient({
       setError(undefined);
       setErrorCode(undefined);
       setClosedCard(undefined);
+      setEvictedId(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setNotMePreview(undefined);
@@ -334,19 +336,20 @@ export function FocusedRequestClient({
     });
   }, [onClose, pathname, router]);
 
-  if (!model) {
-    if (!failure) return null;
+  if (!model || evictedId === model.id) {
+    if (!failure && evictedId !== model?.id) return null;
     return (
       <FailedRequestDrawer
         phone={phone}
         open={!leaving}
         detail={
-          failure.detail ??
+          (evictedId === model?.id && showClientError(t, error)) ||
+          failure?.detail ||
           t("web.requests.read.unavailable", { brand: t("brand") })
         }
         back={back?.label}
         onClose={closeDrawer}
-        onRetry={refresh}
+        onRetry={evictedId === model?.id ? undefined : refresh}
         finalFocus={finalFocus}
       />
     );
@@ -409,11 +412,33 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
+        const missingRefusal =
+          result.code === "access.denied" ||
+          result.code.startsWith("not_found.");
+        if (missingRefusal) {
+          setErrorCode(result.code);
+          setError({
+            messageKey: result.messageKey,
+            detail: result.detail,
+            fallback: "decision",
+          });
+          setEvictedId(currentModel.id);
+          router.refresh();
+          return;
+        }
+        const isProposalWrite =
+          intent.kind === "approve_knowledge" ||
+          intent.kind === "decline_knowledge";
         const closedReason =
           intent.kind === "undo"
             ? undefined
             : closedReasonFromCode(result.code);
-        if (closedReason && currentModel.status === "pending") {
+        // A child proposal conflict may leave sibling proposals pending on the parent review.
+        if (
+          closedReason &&
+          currentModel.status === "pending" &&
+          !(isProposalWrite && result.code === "request.already_decided")
+        ) {
           setClosedCard({
             id: currentModel.id,
             reason: closedReason,

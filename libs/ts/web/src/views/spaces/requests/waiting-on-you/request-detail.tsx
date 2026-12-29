@@ -231,6 +231,13 @@ export function RequestDetail({
     "reasons",
     noReasons,
   );
+  const [changesDraft] = useKeptDraft(keptAs, "changes", emptyReason);
+  const [resultDeclineDraft] = useKeptDraft(
+    keptAs,
+    "result-decline",
+    emptyReason,
+  );
+  const [remainingDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   // A withdrawn or stale request has a notice in place of an outcome.
   useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
@@ -292,8 +299,7 @@ export function RequestDetail({
   );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
-  if (declineDraft.text && outcome && !writesClosed)
-    setDeclineDraft(emptyReason);
+  if (declineDraft.text && answerSent) setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
@@ -592,11 +598,15 @@ export function RequestDetail({
       {isolateValues(request.why)}
     </p>
   );
-  const chat = !actionOverride && !currentReceipt && !outcome && chatHint && (
-    <div className={css.chat}>
-      <WaitingHint>{chatHint}</WaitingHint>
-    </div>
-  );
+  const chat = !actionOverride &&
+    !currentReceipt &&
+    !outcome &&
+    !closedState &&
+    chatHint && (
+      <div className={css.chat}>
+        <WaitingHint>{chatHint}</WaitingHint>
+      </div>
+    );
   const closedMessage = closedState
     ? closedRequestMessage(closedState, {
         withdrawnBy: (by) =>
@@ -620,7 +630,12 @@ export function RequestDetail({
       : draft || declineDraft.text
     : "";
   const closedReasons = closedState
-    ? reasons.entries.map((entry) => entry.value.text.trim()).filter(Boolean)
+    ? [
+        ...reasons.entries.map((entry) => entry.value.text.trim()),
+        changesDraft.text.trim(),
+        resultDeclineDraft.text.trim(),
+        remainingDraft.text.trim(),
+      ].filter(Boolean)
     : [];
   const shownActions = closedMessage ? (
     <div className={css.questionActions} data-closed-card="">
@@ -633,7 +648,11 @@ export function RequestDetail({
       </p>
       {closedWords && <UnsentWords words={closedWords} phone={phone} />}
       {closedReasons.map((words, index) => (
-        <UnsentWords key={index} words={words} phone={phone} />
+        <UnsentWords
+          key={`${String(index)}:${words}`}
+          words={words}
+          phone={phone}
+        />
       ))}
     </div>
   ) : keptAnswer && !actionOverride ? (
@@ -696,7 +715,12 @@ export function RequestDetail({
         <span className={css.metaChips}>
           <RequestChip
             kind={request.kind}
-            blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
+            blocking={
+              !receipt &&
+              !closedState &&
+              (!outcome || !!onUndo) &&
+              request.blocking
+            }
           />
           {request.taskFinished && (
             <StateChip tone="neutral">

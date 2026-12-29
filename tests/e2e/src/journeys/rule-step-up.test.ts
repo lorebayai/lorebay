@@ -191,7 +191,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       await signInPage.submit(loginOf(lead), lead.password);
       await page.waitForURL((url) => !url.pathname.endsWith("/sign-in"));
       await page.getByRole("button", { name: "Continue to approval" }).click();
-      await page.getByRole("button", { name: "Approve Rule" }).click();
+      await page.getByRole("button", { name: "Approve" }).click();
       await expect(page.getByText(/on the step-up page/)).toBeVisible();
       const finished = await cliRun.wait();
       expect(finished.exitCode).toBe(0);
@@ -265,8 +265,8 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
     await expect(page.getByText("Approved")).toBeVisible();
     await expect(page.getByText(/on the step-up page/)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Decline…" }).click();
-    await page.getByRole("button", { name: "Decline Rule change" }).click();
+    await page.getByRole("button", { name: "Decline" }).click();
+    await page.getByRole("button", { name: "Decline" }).click();
     await expect(page.getByText("Declined")).toBeVisible();
     await expect(page.getByText(/Anything/)).toHaveCount(0);
   });

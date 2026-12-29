@@ -230,7 +230,7 @@
     "pageSearch": "Move focus to the page’s search",
     "files": "Step through files",
     "compare": "Flip between versions",
-    "answer": "Pick an option; Enter sends it",
+    "answer": "Choose an answer (Undo for 10 seconds)",
     "help": "List these shortcuts",
     "closePanel": "Close a side panel, a menu or search"
   },

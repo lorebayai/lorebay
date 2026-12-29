@@ -162,11 +162,25 @@
   content: "";
 }
 
-.activityWhen {
+.activityEnd {
   grid-area: time;
   justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.activityWhen,
+.activityKindTag {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.activityKindTag {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
 }
 
 .activityTrigger {
@@ -196,7 +210,8 @@
   pointer-events: auto;
 }
 
-.activityRow:has(.activityRead):is(:hover, :focus-within) .activityWhen {
+.activityRow:has(.activityRead):is(:hover, :focus-within)
+  :is(.activityWhen, .activityEnd) {
   opacity: 0;
 }
 

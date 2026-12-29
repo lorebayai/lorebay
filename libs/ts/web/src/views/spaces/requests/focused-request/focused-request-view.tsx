@@ -219,7 +219,7 @@ export function FailedRequestDrawer({
   detail: string;
   back?: string;
   onClose: () => void;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   const t = useTranslations();
   return (

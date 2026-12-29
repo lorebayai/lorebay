@@ -838,16 +838,32 @@ export function InboxClient({
       data: {
         ...window.data,
         items: items.filter((item) => itemId(item) !== id),
-        // A record left in a list is selected and read again, without end.
+        // A record left in any band stays visible or gets read again after eviction.
         waiting: waiting && {
           ...waiting,
           items: waiting.items.filter(other),
           also_decide: waiting.also_decide.filter(other),
+          resolved: waiting.resolved.filter(other),
         },
       },
     });
+    setGoalConsent((prev) =>
+      prev?.intent.request.id === id ? undefined : prev,
+    );
     select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
+  }
+
+  function retireRetries(id: string) {
+    for (const entry of acceptedWrites.current) {
+      if (entry.row === id) acceptedWrites.current.delete(entry);
+    }
+    setFailedWrites((previous) =>
+      previous.filter((item) => item.accepted.row !== id),
+    );
+    setGoalConsent((prev) =>
+      prev?.intent.request.id === id ? undefined : prev,
+    );
   }
 
   const evictRecord = useEffectEvent(removeRecord);
@@ -871,7 +887,10 @@ export function InboxClient({
                 : { ...b, [holdKey(rec.requestId, rec.deadline)]: rec },
             );
           if (result.value.kind === "request") {
-            const { id, hold } = result.value.row;
+            const { id, hold, state } = result.value.row;
+            if (state !== "open") {
+              retireRetries(id);
+            }
             if (hold?.kind === "pick" && hold.state === "taken_back")
               setHolds((b) => ({
                 ...b,
@@ -896,14 +915,11 @@ export function InboxClient({
                 id: requestId,
                 reason: closedReason,
                 unsent: result.code !== "request.already_decided",
+                // Preserve an already-known decline kind across subsequent 409 reads.
+                kind: previous[requestId]?.kind,
               },
             }));
-            for (const entry of acceptedWrites.current) {
-              if (entry.row === requestId) acceptedWrites.current.delete(entry);
-            }
-            setFailedWrites((previous) =>
-              previous.filter((item) => item.accepted.row !== requestId),
-            );
+            retireRetries(requestId);
             setFocusError(undefined);
             return;
           }
@@ -1474,10 +1490,19 @@ export function InboxClient({
           removeRecord(row);
           return false;
         }
+        const isProposalWrite =
+          intent.kind === "decision" &&
+          (intent.operation === "approve_knowledge" ||
+            intent.operation === "decline_knowledge" ||
+            intent.operation === "dismiss_knowledge");
         const closedReason = isUndo(intent)
           ? undefined
           : closedReasonFromCode(response.code);
-        if (closedReason) {
+        // A child proposal conflict may leave sibling proposals pending on the parent review.
+        if (
+          closedReason &&
+          !(isProposalWrite && response.code === "request.already_decided")
+        ) {
           const isDeclineWrite =
             intent.kind === "decision" &&
             (intent.operation === "decline_request" ||
@@ -1495,12 +1520,7 @@ export function InboxClient({
             },
           }));
           setFocusError(undefined);
-          for (const entry of acceptedWrites.current) {
-            if (entry.row === row) acceptedWrites.current.delete(entry);
-          }
-          setFailedWrites((previous) =>
-            previous.filter((item) => item.accepted.row !== row),
-          );
+          retireRetries(row);
           void refresh(latest.current.filters);
           return false;
         }
