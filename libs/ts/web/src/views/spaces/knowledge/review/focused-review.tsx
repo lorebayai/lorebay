@@ -298,6 +298,11 @@ export function FocusedReview({
       drawn.id === latestProposal.id &&
       latestProposal.condition !== "decided" &&
       !latestProposal.erasure &&
+      !latestProposal.changes.some(
+        (change) =>
+          change.erasure &&
+          !drawn.changes.find(({ id }) => id === change.id)?.erasure,
+      ) &&
       texts(drawn) !== texts(latestProposal),
   );
   const inheritedBase = useContext(FrameWebBase);
@@ -306,6 +311,7 @@ export function FocusedReview({
   const comments =
     !proposal.erasure &&
     !proposal.erasedAt &&
+    !proposal.changes.every((change) => change.erasure) &&
     isReleased("comments", navigation.released)
       ? recordComments
       : undefined;
@@ -493,14 +499,15 @@ export function FocusedReview({
   const pending = decidedElsewhere
     ? []
     : changes.filter(
-        ({ id, stale, withdrawn }) => !stale && !withdrawn && !decisions[id],
+        ({ id, stale, withdrawn, erasure }) =>
+          !stale && !withdrawn && !erasure && !decisions[id],
       );
   const stale = changes.filter(
     (change) => change.stale && !change.withdrawn && !decisions[change.id],
   );
   const withdrawnChanges = changes.filter((change) => change.withdrawn);
   const reviewable = changes.filter(
-    (change) => !change.stale && !change.withdrawn,
+    (change) => !change.stale && !change.withdrawn && !change.erasure,
   );
   const declined = changes.filter(
     ({ id, takenBackBy }) => !takenBackBy && decisions[id]?.kind === "declined",
@@ -1353,12 +1360,17 @@ export function FocusedReview({
         {reference}
         {byline}
         <Heading {...headingProps}>
-          {t.rich("web.knowledgeReview.focusedReview.erasedTitle", {
-            name: erasure.name,
-            date: erasure.date,
-            person: (name) => <bdi>{name}</bdi>,
-            when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
-          })}
+          {t.rich(
+            erasure.name
+              ? "web.knowledgeReview.focusedReview.erasedTitle"
+              : "web.knowledgeReview.focusedReview.erasedTitleUnknown",
+            {
+              name: erasure.name ?? "",
+              date: erasure.date,
+              person: (name) => <bdi>{name}</bdi>,
+              when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
+            },
+          )}
         </Heading>
         <p className={css.outcome}>
           {t("web.knowledgeReview.focusedReview.erasedNote")}

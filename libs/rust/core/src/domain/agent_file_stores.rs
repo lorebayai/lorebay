@@ -1194,7 +1194,7 @@ async fn poll_office_extract_once(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2781,7 +2781,7 @@ async fn read_report_store(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2822,7 +2822,7 @@ async fn read_store(
             store_target(at.as_ref(), store),
             async |handle| {
                 checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     at.as_ref(),
                     store,
@@ -2925,7 +2925,7 @@ async fn check_goal_store(
     let handle = access.handle();
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(handle.transaction(), &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((None, parent, row))
@@ -2972,7 +2972,7 @@ async fn check_task_store(
     let completing = matches!(check, StoreCheck::Complete);
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((task, parent, row))
@@ -3428,6 +3428,7 @@ pub(super) async fn end_scan_refusal(
     }
     if (ended_now || row.refused_at.is_some())
         && let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
@@ -3547,11 +3548,29 @@ async fn end_oversized(
         return Err(AgentFileError::StoreEnded);
     }
     if let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(AgentFileError::LargerThanDeclared)
+}
+
+async fn may_delete_upload(
+    state: &LibraryState,
+    row: &version::Model,
+) -> Result<bool, AgentFileError> {
+    let window = state.restore_window().await?;
+    let Some(keep_until) = window.keep_until else {
+        return Ok(true);
+    };
+    if state.read_time() >= keep_until.to_utc() {
+        return Ok(true);
+    }
+    // Keep objects for uploads begun before release until the retention window passes.
+    Ok(window
+        .released_at
+        .is_some_and(|released| row.created_at.is_some_and(|at| at > released)))
 }
 
 async fn finish_object(streams: &FileStreams, row: &version::Model) -> Result<(), AgentFileError> {

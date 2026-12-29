@@ -28,6 +28,7 @@ use super::helpers::{
 use super::person_requests::writes::{member, person};
 
 mod erase;
+pub(crate) mod erase_proposal;
 mod rules_limit;
 mod search;
 
@@ -54,11 +55,7 @@ async fn assert_proposal_erasure(fixture: &Fixture) {
     let stored = add_test_comment(fixture, first).await;
     let kept = add_test_comment(fixture, sibling).await;
     let expected = prepare_add(fixture, first).await;
-    let scope = Scope {
-        kind: ScopeKind::Record,
-        id: expected.record_id,
-    };
-    erase_comment_scope(fixture, &scope, expected.space_id, ErasureCause::Erasure).await;
+    erase_proposal::erase_declined(fixture, &ids[0]).await;
     assert_erased_proposal(fixture, first, expected, stored.id).await;
     let sibling_page = list_comments(&fixture.state, &fixture.person, sibling, page())
         .await
@@ -661,8 +658,10 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     fixture.space().await;
     for (name, summary, content) in [
         ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
-        ("Other", "BUILD AxxB/ \u{00E4}", "Body"),
+        ("Other", "BUILD \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
+        ("Curly", "Doctor\u{2019}s", "See the \u{201C}note\u{201D}."),
+        ("Next", "Notes", "Doctor's \"note\" here."),
     ] {
         create(&fixture.state, &fixture.person, name, summary, content)
             .await
@@ -670,13 +669,16 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     }
     for (keyword, expected) in [
         ("build", vec!["K-1", "K-2", "K-3"]),
-        ("a%_b\\", vec!["K-1"]),
-        ("%", vec!["K-1"]),
-        ("_", vec!["K-1"]),
-        ("\\", vec!["K-1"]),
+        ("%", vec![]),
+        ("_", vec![]),
+        ("\\", vec![]),
         ("\u{00C4}", vec!["K-1", "K-2"]),
         ("\u{00E4}", vec!["K-1", "K-2"]),
         ("\u{200B}", vec![]),
+        ("doctor's", vec!["K-4", "K-5"]),
+        ("doctor\u{2019}s", vec!["K-4", "K-5"]),
+        ("\"note\"", vec!["K-3", "K-4", "K-5"]),
+        ("\u{201C}note\u{201D}", vec!["K-3", "K-4", "K-5"]),
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
@@ -755,6 +757,25 @@ async fn change(
         return Err(anyhow::anyhow!("expected direct knowledge entry").into());
     };
     Ok(written.entry)
+}
+
+#[tokio::test]
+async fn move_to_current_path_omits_redirect_notice() {
+    with_sqlite(async |fixture, _| assert_same_path_move(fixture).await).await;
+    with_postgres(assert_same_path_move).await;
+}
+
+async fn assert_same_path_move(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, person) = (&fixture.state, &fixture.person);
+    create(state, person, "guide", "Guide", "# Guide")
+        .await
+        .unwrap();
+    create(state, person, "index", "Index", "[Guide](entry:guide)")
+        .await
+        .unwrap();
+    let unchanged = rename_entry(state, person, "guide", 1).await.unwrap();
+    assert!(unchanged.effect.is_none());
 }
 
 #[tokio::test]

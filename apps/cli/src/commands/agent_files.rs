@@ -107,10 +107,19 @@ async fn compare(
     (from, to): (i64, i64),
 ) -> Result<Outcome> {
     let (space, file, _) = locate(store, space, file).await?;
+    compare_versions(&space, &file, (from, to)).await
+}
+
+pub(super) async fn compare_versions(
+    space: &Space,
+    file: &str,
+    (from, to): (i64, i64),
+) -> Result<Outcome> {
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file compare", None)
+            .await;
     }
-    let path = space.path(&[FILES, &file, "compare"])?;
+    let path = space.path(&[FILES, file, "compare"])?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -903,12 +912,8 @@ fn file_output(body: Value) -> Outcome {
     if body["link"].is_object() {
         return link_output(body);
     }
-    if let Some(tombstone) = body["tombstone"].as_str() {
-        let values = vec![
-            Field::SingleLine("Version", display_field(&body, "number")),
-            Field::SingleLine("Tombstone", tombstone.to_owned()),
-        ];
-        return Outcome::new(body, Fields::builder().values(values).build());
+    if body["tombstone"].is_string() {
+        return tombstone_output(body);
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
@@ -959,6 +964,18 @@ fn file_output(body: Value) -> Outcome {
         values.push(Field::SingleLine("Restored", line.to_owned()));
     }
     push_file_text(&body, &mut values);
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn tombstone_output(body: Value) -> Outcome {
+    let mut values = Vec::new();
+    if body["id"].is_string() {
+        values.push(Field::SingleLine("ID", display_field(&body, "id")));
+    }
+    values.extend([
+        Field::SingleLine("Version", display_field(&body, "number")),
+        Field::SingleLine("Tombstone", display_field(&body, "tombstone")),
+    ]);
     Outcome::new(body, Fields::builder().values(values).build())
 }
 
@@ -1219,9 +1236,9 @@ async fn delete(
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
     records::merge_version(linked, Some(version))?;
-    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
     let http = Http::new()?;
     if store.agent.is_some() {
+        let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
         let body = http
             .authorized(
                 &space.session,
@@ -1232,6 +1249,11 @@ async fn delete(
             .await?;
         return Ok(file_output(body));
     }
+    let label = file.clone();
+    let (space, pinned_file) =
+        super::pin_target(&http, &space, Some((&space.path(&[FILES, &file])?, "id"))).await?;
+    let file = pinned_file.unwrap_or(file);
+    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
     let body = json!({"reason": reason, "confirm": false});
     match http
         .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
@@ -1251,7 +1273,7 @@ async fn delete(
                 preview,
                 (mode, yes),
                 "",
-                ("Delete", &format!("{file} v{version}")),
+                ("Delete", &format!("{label} v{version}")),
             )?;
         }
         Err(error) => return Err(error),

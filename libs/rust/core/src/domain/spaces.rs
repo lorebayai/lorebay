@@ -2079,7 +2079,13 @@ pub async fn create_begun_agent_space(
     write
         .ask_created_space_join(caller, &target, (&agent.name, new_agent))
         .await?;
-    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let owner = (
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(caller.person_id())?,
+    );
+    write
+        .charge_agent_write(owner, &agent.id, &agent.name)
+        .await??;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await

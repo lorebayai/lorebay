@@ -59,9 +59,9 @@ requests appear in Facts marked "Doesn’t block task".
 
 ## Task page, a result waiting for review
 
-The result is the page. T-19 opens Crew FAQ in Changes, with one row of files above it: each file is a tab with its count of asks, and Changes | Whole file sits at the row's end. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Under the title, one review bar holds Harbor's line and how long ago it asked, the asks count, the checks summary and `Review`. The asks count brings the next ask into view and focuses it. `Review` opens one review sheet: a popover under Review on a computer, a tall sheet on a phone. Its heading names the version, a line with the pips and count opens Tested, and the verdicts sit as choice rows (`Looks good`, or `Accept version N` once there is more than one version, `Request changes`, `Decline`) for an eligible decider, with the acceptance rule in place of Accept when a Contributor's own agent produced the result. Request changes opens a reason with the tags Incomplete, Needs evidence and Has errors and requires words; Decline opens a reason choice and a duplicate task key for Duplicate of…. One submit names the chosen verdict (`Looks good` or `Accept version N`, `Send changes`, `Decline`) and stays hidden until a verdict is chosen. Details and History sit at the end of the title row; Details opens a drawer with the record, reviewer notes, earlier verdicts and every file, and History opens How it got here.
+The result is the page. T-19 opens Crew FAQ with one row of files above it: each file is a tab with its count of asks. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Directly under the result sits a sticky footer holding any hidden-text warning, the checks line (`1 of 3 checked`, auto-opened when a check failed, or `No checks were agreed`) and the two equal buttons: `Ask for changes` and the main button (`Read the rest` until every required part has been on the page, then `Looks good`). `Ask for changes` opens the sheet focused on its reason field (`What should change?`) with `Send to Harbor` and a quiet `Decline` line. `More` retains `Review` (the full choice sheet with `Looks good` or `Accept version N`, `Ask for changes`, `Decline`), `Ask for changes…` and `Decline…`. `Sub-tasks`, `Files`, `Earlier versions`, `Activity N` and `Details` sit below as closed lines (empty sections are omitted).
 
-On a phone the page draws its own sticky header row (Back to Tasks, Details, More) instead of the shell header and space sections, then the title on one line where it fits, the facts line with the agent and the version, and the files as chips. The notes sit under their passage. While a review waits, the workspace dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above it. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column and the decision is pinned under the task.
+On a phone the page draws its own sticky header row (`Back to Tasks`, `More`) instead of the shell header and space sections, then the title, the open file name with `1 of 2` and a clipped fading preview of its first page, then the checks line and stacked full-width buttons (main on top) with `See details` underneath. Closing a verdict restores focus to the updated status or task menu. In the side panel the result reads in one narrow column with the same inline checks line and decision buttons.
 
 Story: Task page, a result waiting for review.
 
@@ -69,19 +69,19 @@ Story: Task page, a result waiting for review.
 
 ## Check a Verified item
 
-The checks summary (the pips and how many items were checked) opens Tested under it: a popover on a computer, a tall sheet on a phone. Tested shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and None stated when empty. While nothing was tested, the page shows the summary and Tested only for a review waiting on the reader. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
+The checks line (pips and how many items were checked) opens the checks inline above the decision buttons on desktop and phone, and opens by itself when a check fails. It shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and `No checks were agreed` when empty. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
 
 Story: Check a Verified item.
 
 ## Tested from the review bar
 
-The checks summary in the review bar opens Tested in place, with the reader still in view behind it. A long list scrolls inside the popover.
+The checks line opens the checks inline above the decision buttons with the result still in view.
 
 Story: Tested open · an item open.
 
 ## Request changes
 
-The review sheet opens with Request changes chosen. Its row opens the tags Incomplete, Needs evidence and Has errors, the required words field and the hint `Harbor gets your words at its next call.`; `Send changes` stays disabled until the words are written, with `Write what should change.` below it.
+`Ask for changes` opens the sheet focused on the reason field with the tags Incomplete, Needs evidence and Has errors, the required words field, the hint `Harbor gets your words at its next call.` and a quiet `Decline` line; `Send to Harbor` stays disabled until the words are written, with `Write what should change.` below it.
 
 Story: Request changes.
 
@@ -93,7 +93,7 @@ Story: Decline.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. A finished task reads Done, here and on the list. Under the title, in place of the review bar, a reader who may accept gets `Looks good` (`Accept version N` once there is more than one version) and `Ask for review`, with no heading over them, while `More` retains allowed verdict actions (including `Accept result…` on deliveries without an eligible reviewer and unassigned `To review` tasks). When nobody else can review, a line above the actions reads `No one else can review here yet`. The checks summary sits under the status line when something was tested, and reads `Not checked yet`, with no pips or count, while nothing of a finished task's was checked; a fact with nothing to say is left out. Once the result is accepted, `Not checked yet` there reads `See what was tested` and opens the same list, still headed `Not checked yet`. The page has one Back: on a phone, Back to Tasks, also in the side panel.
+Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. A finished task reads Done, here and on the list. Under the result sits the same guarded decision bar (`Ask for changes` and `Read the rest` → `Looks good`, checks line and hidden-text warning), while `Ask for review` stays available when another reviewer exists and `More` retains allowed verdict actions. When nobody else can review, a line above the actions reads `No one else can review here yet`. The page has one Back: on a phone, Back to Tasks, also in the side panel.
 
 Story: Task page, delivered with no review.
 
@@ -132,13 +132,13 @@ On the Goal row of a Working, Waiting or Done task, the task's person, Owner or 
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens under its own sticky header row: Back to Tasks, Details as ⓘ and the task menu, with no shell header or space section tabs. The title sits on one line where it fits; the facts line shows the agent and the version, and the files sit as chips above the text. The ask sits under its passage. The dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above the dock without covering its last line.
+Crew FAQ opens under its own sticky header row: Back to Tasks and the task menu, with no shell header or space section tabs. Above the chips sits `1 of 3` when more than one file exists; an overflowing preview clips and fades with its own `Read the rest` control independent of acceptance rights. Directly below sits the checks line, stacked full-width buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath.
 
 Story: Phone, a result waiting for review.
 
 ## Phone, Tested
 
-The checks summary in the dock opens Tested as a tall sheet. Tested lists each item with its evidence, and while a review waits ends with a full-width `Review version N` that opens the review sheet.
+The checks line opens Tested inline above the decision buttons with each item and its evidence.
 
 Story: Phone · Tested.
 
@@ -154,9 +154,43 @@ The task menu opens as a phone sheet holding History, copy link, cancel and ever
 
 Story: Phone · the task menu.
 
+## Returned · relayed verdict
+
+The verdict shows the recording agent and the person's quoted words. That person can choose **Not me** beside the verdict. A confirmation shows every consequence from the server and offers **Take it back** and **Cancel**. When the consequences change, the confirmation shows the new words and asks again. After confirmation the task leaves Returned when the surviving verdict permits it.
+
+## Returned · relayed verdict on a phone
+
+The same action opens a bottom sheet with the consequences in one wrapping block. **Take it back** sits above **Cancel**.
+
+## Accepted · relayed verdict without a request
+
+Taking back an acceptance on a direct delivery leaves the result without that verdict and the version picker shows its refreshed state.
+
+## Accepted · relayed verdict without a request on a phone
+
+The version picker and the **Not me** sheet show the same state and consequences as on a computer.
+
+## Earlier relayed verdict
+
+In Details, **Earlier verdicts** gives each eligible verdict its own **Not me**. Taking back an earlier acceptance leaves the standing return and its action in place. Taking back the return can reopen the result review.
+
+## Earlier relayed verdict on a phone
+
+Details and the confirmation each open in a bottom sheet. Cancel returns to the verdict in Details.
+
+## Taken-back verdicts seen by another reader
+
+Earlier verdicts retain their quoted words and the record of who took them back, even when the task has only one result version. Only the person whose agent recorded the verdict receives the action.
+
+## Taken-back verdicts seen by another reader on a phone
+
+The Details sheet shows the same history with the quotes and take-back marks.
+
 ## Versions
 
 The version switcher sits at the end of the files row on a computer, after Changes | Whole file and before Compare. It is named `Version N` and opens a popover of version rows newest first. Each row is bold `Version N` over `attempt N · review state · date`, with a check on the row on screen. Moving to an earlier version shows a neutral notice above the result, `Reading version 1 · version 2 is the latest`, with a ghost `Back to version 2`; Check this stays available only on the latest version.
+
+If the selected result cannot be read, the task title and version picker stay available with the read error and **Try again**.
 
 Story: Versions.
 

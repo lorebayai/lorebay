@@ -1,3 +1,5 @@
+use crate::repository::unique_uuids;
+use std::iter::once;
 use std::slice::from_ref;
 
 use lorebay_messages::{Message, TimeStyle, Value, message};
@@ -177,24 +179,6 @@ pub(super) async fn check_file_task(
     Ok((task, goals))
 }
 
-pub(super) async fn check_task_spend(
-    access: OperationAccess<'_>,
-    caller: &Caller,
-    check: TaskCheck<'_>,
-    spend: Option<&crate::SpendInput>,
-) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    if spend.is_some() {
-        let (task, goal) = check_task_with_goal(access, caller, check, &[]).await?;
-        if let OperationAccess::Write(write) = access {
-            super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
-                .await?;
-        }
-        Ok((task, goal))
-    } else {
-        Ok((check_task(access, caller, check).await?, None))
-    }
-}
-
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
 pub(super) async fn check_task_with_goal(
     access: OperationAccess<'_>,
@@ -218,14 +202,21 @@ pub(super) async fn check_cancel_task(
     Ok((task, descendants))
 }
 
+fn required_state(access: OperationAccess<'_>) -> Result<&LibraryState, TaskAccessError> {
+    access
+        .state()
+        .ok_or_else(|| TaskAccessError::Internal(anyhow::anyhow!("Task check requires state")))
+}
+
 async fn checked_task(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
     goal_lock: GoalLock<'_>,
 ) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let state = required_state(access)?;
     let (task, role, goals, descendants) =
-        check_task_party_with_goal(access, caller, check, goal_lock).await?;
+        check_task_party_with_goal(access, state, caller, check, goal_lock).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
         if ended_refuses(&task, check.action) {
@@ -235,19 +226,8 @@ async fn checked_task(
         }
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(
-            (
-                access.handle().transaction(),
-                match access {
-                    OperationAccess::Write(write) => Some(write.state()),
-                    OperationAccess::Read(_) => None,
-                },
-            ),
-            caller,
-            &task,
-            error,
-        )
-        .await?);
+        let at = (state, access.handle().transaction());
+        return Err(display_error(at, caller, &task, error).await?);
     }
     Ok((task, goals, descendants))
 }
@@ -257,13 +237,25 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
-    let (task, role, _, _) =
-        check_task_party_with_goal(access, caller, check, GoalLock::None).await?;
+    let state = required_state(access)?;
+    let (task, role, _, _) = check_task_party_with_goal(
+        access,
+        state,
+        caller,
+        check,
+        if check.action == TaskAction::Claim {
+            GoalLock::PlannedChild(&[])
+        } else {
+            GoalLock::None
+        },
+    )
+    .await?;
     Ok((task, role))
 }
 
 async fn check_task_party_with_goal(
     access: OperationAccess<'_>,
+    state: &LibraryState,
     caller: &Caller,
     check: TaskCheck<'_>,
     goal_lock: GoalLock<'_>,
@@ -306,7 +298,10 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?,
     };
     let role = share_person_filing_role(access, caller, &task, check.action, role).await?;
-    check_named_party(connection, &task, caller, role, check.action).await?;
+    check_named_party((state, connection), &task, caller, role, check.action).await?;
+    if check.action == TaskAction::Change && !caller.is_agent() {
+        return Err(TaskAccessError::PermissionRequired);
+    }
     let (task, goals, descendants) =
         lock_task_with_goals(handle, access, task, check.action, goal_lock).await?;
     let role = if person_filing(caller, check.action) {
@@ -316,10 +311,7 @@ async fn check_task_party_with_goal(
             .await?
             .ok_or(TaskAccessError::NotFound)?
     };
-    check_named_party(connection, &task, caller, role, check.action).await?;
-    if check.action == TaskAction::Change && !caller.is_agent() {
-        return Err(TaskAccessError::PermissionRequired);
-    }
+    check_named_party((state, connection), &task, caller, role, check.action).await?;
     Ok((task, role, goals, descendants))
 }
 
@@ -330,6 +322,17 @@ async fn share_person_filing_role(
     action: TaskAction,
     fallback: SpaceRole,
 ) -> Result<SpaceRole, TaskAccessError> {
+    if action == TaskAction::Cancel
+        && !caller.is_agent()
+        && let OperationAccess::Write(write) = access
+    {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&task.space_id.to_string())
+            .await?;
+        return Ok(fallback);
+    }
     if !person_filing(caller, action) {
         return Ok(fallback);
     }
@@ -365,6 +368,9 @@ async fn lock_task_with_goals(
         return Ok((observed, GoalLocks::default(), Vec::new()));
     };
     let connection = handle.transaction();
+    if action == TaskAction::Cancel {
+        return lock_cancel_task(access, observed).await;
+    }
     let (goals, also_lock) = match goal_lock {
         GoalLock::None => {
             let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
@@ -375,7 +381,7 @@ async fn lock_task_with_goals(
             (GoalLocks::builder().current(current).build(), also_lock)
         }
         GoalLock::Filing(target_ref) => (
-            share_filing_goals(connection, &observed, target_ref).await?,
+            lock_filing_goals(connection, &observed, target_ref).await?,
             &[][..],
         ),
     };
@@ -398,7 +404,7 @@ async fn lock_goal_by_id(
     Ok(repository.lock_by_ids(&[goal_id]).await?.into_iter().next())
 }
 
-async fn share_filing_goals(
+async fn lock_filing_goals(
     connection: &DatabaseTransaction,
     task: &Model,
     target_ref: Option<&str>,
@@ -414,7 +420,7 @@ async fn share_filing_goals(
     let mut ids: Vec<Uuid> = task.goal_id.into_iter().chain(target_id).collect();
     ids.sort_unstable();
     ids.dedup();
-    let rows = repo.share_by_ids(&ids).await?;
+    let rows = repo.lock_by_ids(&ids).await?;
     let current = task
         .goal_id
         .and_then(|id| rows.iter().find(|row| row.id == id).cloned());
@@ -423,7 +429,7 @@ async fn share_filing_goals(
 }
 
 async fn check_named_party(
-    connection: &DatabaseTransaction,
+    (state, connection): (&LibraryState, &DatabaseTransaction),
     task: &Model,
     caller: &Caller,
     role: SpaceRole,
@@ -442,20 +448,15 @@ async fn check_named_party(
     }
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error((connection, None), caller, task, error).await?),
+        Err(error) => Err(display_error((state, connection), caller, task, error).await?),
     }
 }
 
 async fn waiting_error(
-    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
+    (state, connection): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
     task: &Model,
 ) -> Result<TaskAccessError, TaskAccessError> {
-    let Some(state) = state else {
-        return Ok(TaskAccessError::Waiting {
-            requests: String::new(),
-        });
-    };
     let concealed = super::request_reads::conceals_request_details(state, connection, caller)
         .await
         .map_err(|error| {
@@ -501,14 +502,38 @@ async fn waiting_error(
     Ok(TaskAccessError::Waiting { requests })
 }
 
+async fn lapsed_error(
+    (state, connection): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    task: &Model,
+) -> Result<TaskAccessError, TaskAccessError> {
+    let at = match task.claim_lapsed_at {
+        Some(at) => {
+            state
+                .reader_time(connection, caller, at.to_utc(), TimeStyle::Time)
+                .await?
+        }
+        None => Value::Text(String::new()),
+    };
+    Ok(TaskAccessError::ClaimLapsed(message!(
+        messages,
+        "core-task-claim-lapsed",
+        task = Value::Text(format_key(KeyKind::Task, task.number)),
+        at = at
+    )))
+}
+
 pub(super) async fn display_error(
-    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
+    (state, connection): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
     task: &Model,
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        return waiting_error((connection, state), caller, task).await;
+        return waiting_error((state, connection), caller, task).await;
+    }
+    if matches!(error, TaskAccessError::ClaimLapsed(_)) {
+        return lapsed_error((state, connection), caller, task).await;
     }
     if !matches!(
         error,
@@ -531,11 +556,14 @@ pub(super) async fn display_error(
         .transpose()?
         .unwrap_or_default();
     let key = format_key(KeyKind::Task, task.number);
-    let since = task.claimed_at.map(|time| Value::Time {
-        at: time.to_utc(),
-        zone: None,
-        style: TimeStyle::Clock,
-    });
+    let since = match task.claimed_at {
+        Some(time) => Some(
+            state
+                .reader_time(connection, caller, time.to_utc(), TimeStyle::Clock)
+                .await?,
+        ),
+        None => None,
+    };
     let detail = held_message(&error, key, name, since);
     Ok(match error {
         TaskAccessError::Held(_) => TaskAccessError::Held(detail),
@@ -607,19 +635,7 @@ fn check_party(
         && task.lapsed_holder.is_some()
         && task.lapsed_holder == caller.agent_id()
     {
-        return Err(TaskAccessError::ClaimLapsed(message!(
-            messages,
-            "core-task-claim-lapsed",
-            task = Value::Text(format_key(KeyKind::Task, task.number)),
-            at = task.claim_lapsed_at.map_or_else(
-                || Value::Text(String::new()),
-                |at| Value::Time {
-                    at: at.to_utc(),
-                    zone: None,
-                    style: TimeStyle::Time,
-                },
-            )
-        )));
+        return Err(TaskAccessError::ClaimLapsed(Message::default()));
     }
     if role == SpaceRole::Viewer {
         return Err(if action == TaskAction::PlanChild {
@@ -894,7 +910,7 @@ pub(super) async fn check_file_report(
     }
     match check_task_state(task, caller, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error((connection, Some(state)), caller, task, error).await?),
+        Err(error) => Err(display_error((state, connection), caller, task, error).await?),
     }
 }
 
@@ -1043,4 +1059,41 @@ async fn lock_task(
             .map(|row| (row, Vec::new()))
             .ok_or(TaskAccessError::NotFound),
     }
+}
+
+async fn lock_cancel_task(
+    access: OperationAccess<'_>,
+    observed: Model,
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let handle = access.handle();
+    let tx = handle.transaction();
+    let mut ids = super::task_leases::open_descendant_ids(tx, &[observed.id]).await?;
+    ids.push(observed.id);
+    let tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    let goals = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_ids(&unique_uuids(
+            &tasks.iter().filter_map(|t| t.goal_id).collect::<Vec<_>>(),
+        ))
+        .await?;
+    let (task, descendants) = lock_task(handle, observed, (TaskAction::Cancel, &[])).await?;
+    if once(&task).chain(descendants.iter()).any(|t| {
+        tasks
+            .iter()
+            .find(|old| old.id == t.id)
+            .is_none_or(|old| old.goal_id != t.goal_id)
+            || t.goal_id
+                .is_some_and(|id| !goals.iter().any(|g| g.id == id))
+    }) {
+        if let OperationAccess::Write(write) = access {
+            write.mark_stale_plan();
+        }
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok((task, GoalLocks::default(), descendants))
 }

@@ -66,9 +66,11 @@ export const PluginSuggested: Story = {
   name: "Plugin suggested",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy the request" }),
-    ).toBeVisible();
+    const dialog = within(await page.findByRole("dialog"));
+    const copy = await dialog.findByRole("button", {
+      name: "Copy plugin request",
+    });
+    await waitFor(() => expect(copy).toBeVisible());
   },
 };
 
@@ -88,9 +90,11 @@ export const CodexPluginSuggested: Story = {
   name: "Codex plugin suggested",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy the request" }),
-    ).toBeVisible();
+    const dialog = within(await page.findByRole("dialog"));
+    const copy = await dialog.findByRole("button", {
+      name: "Copy plugin request",
+    });
+    await waitFor(() => expect(copy).toBeVisible());
   },
 };
 
@@ -106,11 +110,12 @@ export const PluginRequestCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: "Copy the request" }),
+      await dialog.findByRole("button", { name: "Copy plugin request" }),
     );
     await expect(
-      await page.findByLabelText("Text to copy by hand"),
+      await dialog.findByLabelText("Text to copy by hand"),
     ).toHaveTextContent(pluginRequest);
   },
 };
@@ -140,9 +145,8 @@ export const ConnectCodex: Story = {
   name: "Connect Codex",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy the message" }),
-    ).toBeVisible();
+    const copy = await page.findByRole("button", { name: "Copy message" });
+    await waitFor(() => expect(copy).toBeVisible());
     await expect(
       page.getByRole("button", { name: "Do it by hand" }),
     ).toHaveAttribute("aria-expanded", "false");
@@ -160,13 +164,8 @@ export const ConnectAntigravity: Story = {
   name: "Connect Antigravity",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy the message" }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "More" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    const copy = await page.findByRole("button", { name: "Copy message" });
+    await waitFor(() => expect(copy).toBeVisible());
     await expect(
       page.getByRole("button", { name: "Do it by hand" }),
     ).toHaveAttribute("aria-expanded", "false");
@@ -237,13 +236,8 @@ export const ConnectCursor: Story = {
   name: "Connect Cursor",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Copy address" }),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "More" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    const copy = await page.findByRole("button", { name: "Copy address" });
+    await waitFor(() => expect(copy).toBeVisible());
   },
 };
 
@@ -302,9 +296,8 @@ export const ConnectionExpired: Story = {
   name: "Connection expired",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Check connection" }),
-    ).toBeVisible();
+    const check = await page.findByRole("button", { name: "Check connection" });
+    await waitFor(() => expect(check).toBeVisible());
   },
 };
 
@@ -319,9 +312,8 @@ export const WaitingForAdmin: Story = {
   name: "Waiting for Admin",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("button", { name: "Check connection" }),
-    ).toBeVisible();
+    const check = await page.findByRole("button", { name: "Check connection" });
+    await waitFor(() => expect(check).toBeVisible());
     await expect(
       page.getByRole("button", { name: "Copy link again" }),
     ).toBeVisible();
@@ -340,17 +332,18 @@ export const PromptCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const copy = await page.findByRole("button", {
-      name: "Copy a prompt for your agent",
+    const dialog = within(await page.findByRole("dialog"));
+    const copy = dialog.getByRole("button", {
+      name: "Copy prompt",
     });
     await userEvent.click(copy);
     await expect(
-      await page.findByText(
-        "Copy the selected prompt, then paste it into a new chat in your tool.",
-      ),
+      await dialog.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
-    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
-      joinTargets()[0]?.prompt,
+    await waitFor(() =>
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+        joinTargets()[0]?.prompt,
+      ),
     );
   },
 };
@@ -361,16 +354,18 @@ export const WholeMessageShown: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const toggle = await page.findByRole("button", {
-      name: "Show the whole message",
+      name: "Read the message",
     });
     await expect(
       page.queryByText(/These are the steps for connecting/u),
     ).toBeNull();
     await userEvent.click(toggle);
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(
-      page.getByText(/These are the steps for connecting/u),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        page.getByText(/These are the steps for connecting/u),
+      ).toBeVisible(),
+    );
   },
 };
 
@@ -384,13 +379,15 @@ export const MessageCopyRefused: Story = {
     if (tool?.kind !== "message" || !tool.message)
       throw new Error("Missing the Claude Code message.");
     await userEvent.click(
-      await page.findByRole("button", { name: "Copy the message" }),
+      await page.findByRole("button", { name: "Copy message" }),
     );
     await expect(
-      await page.findByText("Copy the selected message by hand."),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
-    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
-      tool.message,
+    await waitFor(() =>
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+        tool.message,
+      ),
     );
   },
 };
@@ -550,7 +547,8 @@ export const ConnectToAnotherServer: Story = {
     await userEvent.clear(input);
     await userEvent.type(input, "team.example");
     for (const name of ["Claude", "Codex"]) {
-      await userEvent.click(page.getByRole("button", { name }));
+      await userEvent.click(page.getByRole("combobox", { name: "Tool" }));
+      await userEvent.click(page.getByRole("option", { name }));
       await expect(
         page.getByText("Copy the address from that server’s own page."),
       ).toBeVisible();
@@ -615,9 +613,9 @@ export const OtherToolAddressCopyRefused: Story = {
     const tool = joinTools(agentServer).find(({ id }) => id === "other");
     if (tool?.kind !== "other") throw new Error("Missing the other tool.");
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "More" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Tool" }));
     await userEvent.click(
-      await page.findByRole("button", { name: tool.label }),
+      await page.findByRole("option", { name: tool.label }),
     );
     await userEvent.click(
       await page.findByRole("button", { name: "Copy address" }),

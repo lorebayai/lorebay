@@ -19,6 +19,7 @@ import type {
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -26,6 +27,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { unreadResultPart } from "./result-read";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
@@ -257,8 +259,10 @@ export interface TaskPageViewProps extends SceneNavigation {
   hearsNextChat?: boolean;
   ownAgentWork?: boolean;
   canAnswer?: boolean;
-  canTakeBackVerdict?: boolean;
-  takeBackVerdictId?: string;
+  takeBackVerdictIds?: readonly string[];
+  focusVerdictId?: string;
+  pendingTakeBackVerdictId?: string;
+  notMeError?: string;
   waitingOnReviewer?: string;
   pendingVerdict?: boolean;
   decisionError?: string;
@@ -267,7 +271,15 @@ export interface TaskPageViewProps extends SceneNavigation {
     kind: "already_decided" | "version_changed";
     message: string;
     fromVersion?: number;
+    direct?: boolean;
   };
+  failedDocuments?: readonly {
+    id: string;
+    key: string;
+    name: string;
+    version: number;
+    status?: number;
+  }[];
   stale: boolean;
   staleFromVersion?: number;
   taskHref?: string;
@@ -292,6 +304,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   versionPage?: {
     /** The version being read. */
     loading?: number;
+    unavailable?: boolean;
     error?: string;
     onRetry: () => void;
   };
@@ -307,6 +320,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   returnReason?: string;
   returnTag?: string;
   earlierVerdicts: readonly EarlierVerdict[];
+  takenBackDecisions?: readonly { id: string; words: string }[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
   tab: TabId;
@@ -357,11 +371,13 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
+  /** Open Approval IDs that can still be declined from this task page. */
+  openDeclineIds?: readonly string[];
   /** Leaves closed drafts to a host that keeps them while switching requests. */
   keepClosedDrafts?: boolean;
   requestPager?: RequestPager;
   voidedVerdict?: VoidedVerdict;
-  onTakeBackVerdict?: () => void;
+  onTakeBackVerdict?: (id: string) => void;
   taskRecord?: TaskRecord;
   nextAsk?: Ask;
   reviewers: readonly string[];
@@ -397,6 +413,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     reason?: string,
     details?: DecisionDetails,
     reviewRevision?: number,
+    direct?: boolean,
   ) => boolean | TaskRequestOutcome | Promise<boolean | TaskRequestOutcome>;
   onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
@@ -570,7 +587,23 @@ export function useTask(
   const [animateVerdict, setAnimateVerdict] = useState(false);
   const [chapterToken, setChapterToken] = useState(0);
   const [readingRequest, setReadingRequest] = useState<ReadingRequest>();
+  const rootRef = useRef<HTMLElement | null>(null);
+  const versionsHandler = useRef<(() => void) | null>(null);
+  const pendingVersionsJump = useRef(false);
   const resultCommentsHeading = useId();
+  useEffect(() => {
+    return () => {
+      pendingVersionsJump.current = false;
+      versionsHandler.current = null;
+    };
+  }, []);
+  const registerEarlierVersions = useCallback((fn: (() => void) | null) => {
+    versionsHandler.current = fn;
+    if (fn && pendingVersionsJump.current) {
+      pendingVersionsJump.current = false;
+      fn();
+    }
+  }, []);
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
@@ -606,7 +639,7 @@ export function useTask(
     props.initialDetails ?? false,
   );
   const initialDetailsKey = props.initialDetails
-    ? (props.takeBackVerdictId ?? "initial")
+    ? (props.focusVerdictId ?? "initial")
     : undefined;
   const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
     useState(initialDetailsKey);
@@ -974,6 +1007,11 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  const openDeclineIds =
+    props.openDeclineIds ??
+    (ask?.kind === "approval" && (canDeclinePayment || paymentAccepted)
+      ? [ask.id]
+      : []);
   const [draftScope, setDraftScope] = useState(
     `${props.spaceId}:${props.taskId}`,
   );
@@ -985,10 +1023,12 @@ export function useTask(
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" ||
+        draft.wasReadOnly ||
+        !openDeclineIds.includes(id)) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
-        : ask?.id === id)
+        : openDeclineIds.includes(id) || (ask?.id === id && paymentAccepted))
         ? [{ id, ...draft }]
         : [],
   );
@@ -1264,6 +1304,7 @@ export function useTask(
     reason?: string,
     _pointer?: boolean,
     details?: DecisionDetails,
+    direct?: boolean,
   ) {
     const decline =
       next === "declined"
@@ -1277,15 +1318,33 @@ export function useTask(
       });
       return;
     }
+    const isDirect = Boolean(direct);
+    const hasFailedDocs = Boolean(props.failedDocuments?.length);
+    const hasUnread =
+      next === "accepted" &&
+      unreadResultPart(
+        {
+          spaceId: scene.spaceId,
+          scene,
+          content: props.content,
+          documents: props.documents,
+          files: props.files,
+          failedDocuments: props.failedDocuments ?? [],
+          reading: props.reading,
+          version,
+        },
+        version,
+      ) !== undefined;
     if (
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
-      reviewConflict ||
-      reviewChanged ||
-      (reviewRequested && !reviewBinding) ||
+      (!isDirect && reviewConflict) ||
+      (!isDirect && reviewChanged) ||
+      (!isDirect && reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
-      (next === "accepted" && !canAccept) ||
+      (next === "accepted" &&
+        (!canAccept || compareOpen || hasFailedDocs || hasUnread)) ||
       (next === "changes" && (!canRequestChanges || !reason?.trim())) ||
       attempted.current === resultEditorKey
     )
@@ -1306,6 +1365,7 @@ export function useTask(
       next === "declined" ? undefined : reason,
       decline ?? details,
       reviewBinding ? reviewBinding.revision : liveRevision,
+      isDirect,
     );
     if (typeof outcome === "boolean") {
       if (!outcome) {
@@ -1335,7 +1395,7 @@ export function useTask(
         }
         if (answer.conflict === "version_changed") {
           setMode("ask");
-          setReviewConflict(answer.error);
+          if (!isDirect) setReviewConflict(answer.error);
           setDecisionErrorState({
             key: resultEditorKey,
             message: answer.error,
@@ -1402,7 +1462,8 @@ export function useTask(
 
   function hasResultDocument(id: string) {
     return (
-      scene.kind === "result" && props.documents.some((doc) => doc.id === id)
+      (scene.kind === "result" || scene.kind === "delivered") &&
+      props.documents.some((doc) => doc.id === id)
     );
   }
 
@@ -1592,10 +1653,18 @@ export function useTask(
       });
     },
     setStepUp,
-    canTakeBackVerdict:
-      canAct && props.canTakeBackVerdict && !props.voidedVerdict,
-    takeBackVerdictId: props.takeBackVerdictId,
-    takeBackVerdict: canAct ? props.onTakeBackVerdict : undefined,
+    focusVerdictId: props.focusVerdictId,
+    notMeError: props.notMeError,
+    pendingTakeBackVerdictId: props.pendingTakeBackVerdictId,
+    takeBackVerdict: (id?: string) => {
+      if (
+        canAct &&
+        id &&
+        props.takeBackVerdictIds?.includes(id) &&
+        props.onTakeBackVerdict
+      )
+        return () => props.onTakeBackVerdict?.(id);
+    },
     verdict,
     verdictDialog,
     supplementVerdicts,
@@ -1704,9 +1773,10 @@ export function useTask(
     reviewChanged,
     reviewLatest,
     currentVerdict,
-    openReview: () => {
-      openReview(null);
+    openReview: (initial?: Verdict | null) => {
+      openReview(initial ?? null);
     },
+    failedDocuments: props.failedDocuments ?? [],
     previewFile,
     resultFile,
     adding: props.adding,
@@ -1715,6 +1785,14 @@ export function useTask(
     openFilePreview,
     closeFilePreview: () => {
       props.onPreviewFileChange(null);
+    },
+    showSummary: () => {
+      props.onPreviewFileChange(null);
+      props.onResultFileChange("");
+      setReadingRequest((prior) => ({
+        id: ":summary",
+        token: (prior?.token ?? 0) + 1,
+      }));
     },
     tested,
     verifiedCount: props.verifiedCount,
@@ -1797,7 +1875,35 @@ export function useTask(
       if (chapter !== undefined) openHistory(chapter);
     },
     readingFileRequest:
-      readingRequest?.id === resultFile ? readingRequest : undefined,
+      readingRequest?.id === resultFile || readingRequest?.id === ":summary"
+        ? readingRequest
+        : undefined,
+    rootRef,
+    bindRoot: (node: HTMLElement | null) => {
+      rootRef.current = node;
+    },
+    registerEarlierVersions,
+    openEarlierVersions: () => {
+      const handler = versionsHandler.current;
+      if (handler) {
+        pendingVersionsJump.current = false;
+        handler();
+        return;
+      }
+      pendingVersionsJump.current = true;
+      if (phone) showDetails(true);
+    },
+    focusReview: () => {
+      showDetails(false);
+      requestAnimationFrame(() => {
+        const heading = rootRef.current?.querySelector<HTMLElement>(
+          "[data-task-heading]",
+        );
+        if (!heading) return;
+        heading.scrollIntoView({ block: "start" });
+        heading.focus({ preventScroll: true });
+      });
+    },
     openResultFile,
     revealInReader,
   };

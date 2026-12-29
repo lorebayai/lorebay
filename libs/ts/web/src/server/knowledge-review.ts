@@ -2,7 +2,11 @@ import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
 import { agentName } from "../agent-name";
-import { erasedKnowledgeName, requestAskerName } from "../tables/request-name";
+import {
+  erasedKnowledgeName,
+  erasedProposalName,
+  requestAskerName,
+} from "../tables/request-name";
 
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
@@ -368,6 +372,7 @@ function proposalTitle(t: Translate, req: SpaceRequest): string {
   if (req.proposals.length > 1)
     return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
+  if (first?.erased) return erasedProposalName(t, first.erased);
   return (
     (first?.action === "create" && first.status === "pending"
       ? first.proposed_title
@@ -745,7 +750,7 @@ export async function readKnowledgeReviewData({
     detailed.flatMap((req) =>
       req.proposals.map(async (p) => {
         const entry = entryRefOf(p);
-        if (p.action === "create" || !entry) return;
+        if (p.erased || p.action === "create" || !entry) return;
         const live = await readEntry(entry);
         if (live) liveEntries.set(entry, live);
         baseEntries.set(
@@ -823,6 +828,40 @@ export async function readKnowledgeReviewData({
         approves: canApproveProposal(item),
       });
     const changes: ReviewChange[] = req.proposals.map((item) => {
+      if (item.erased) {
+        const decision = mapDecision(t, locale, item, req, timeZone, nowMs);
+        if (decision) decisions[item.id] = decision;
+        return {
+          id: item.id,
+          takenBackBy: item.taken_back_by,
+          entryId: item.target.id,
+          kind: item.action === "create" ? "new" : "edit",
+          title: erasedProposalName(t, item.erased),
+          before: "",
+          after: "",
+          placement: "",
+          effects: [],
+          ...(item.status === "stale" ? { stale: true } : {}),
+          ...(!withdrawn && item.status === "withdrawn"
+            ? {
+                withdrawn: mapWithdrawal(
+                  t,
+                  locale,
+                  req,
+                  timeZone,
+                  nowMs,
+                  viewerPersonId,
+                  item,
+                ),
+              }
+            : {}),
+          erasure: {
+            name: item.erased.by?.name,
+            date: formats(locale, timeZone).date(item.erased.at, nowMs),
+            isoDate: item.erased.at,
+          },
+        };
+      }
       const baseEntry = baseEntries.get(baseKeyOf(item));
       const baseContent = baseEntry?.content ?? "";
       const bodyChanged =
@@ -1021,6 +1060,9 @@ export async function readKnowledgeReviewData({
         ? { adminDecides: true }
         : {}),
       changes,
+      ...(changes.length === 1 && changes[0]?.erasure
+        ? { erasure: changes[0].erasure }
+        : {}),
       ...(req.proposals.length === 0 && req.words?.erased_at
         ? { erasedAt: req.words.erased_at }
         : {}),

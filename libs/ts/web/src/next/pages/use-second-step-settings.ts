@@ -41,6 +41,7 @@ export type SecurityFeedbackState =
 export function useSecondStepSettings({
   viewerId,
   codeRule,
+  codeFormat,
   showSecurityEmails,
   dialog,
   setDialog,
@@ -49,6 +50,7 @@ export function useSecondStepSettings({
 }: {
   viewerId: string;
   codeRule?: string;
+  codeFormat?: "six-digits";
   showSecurityEmails: boolean;
   dialog?: SecurityDialog;
   setDialog: Dispatch<SetStateAction<SecurityDialog | undefined>>;
@@ -125,6 +127,7 @@ export function useSecondStepSettings({
               qrPayload: app,
               authenticatorHref: app,
               codeRule,
+              codeFormat,
             },
           },
       );

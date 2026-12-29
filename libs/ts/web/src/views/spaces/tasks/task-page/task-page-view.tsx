@@ -1,5 +1,7 @@
 "use client";
 
+import { Notice } from "@lorebay/ui/notice";
+
 import { useTranslations } from "#translator";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -61,7 +63,6 @@ import {
   readOnlyRequest,
   WaitingDock,
   ReviewDock,
-  ReviewDockBody,
   ReviewStrip,
   Side,
 } from "./task-waiting";
@@ -69,7 +70,7 @@ import { ReviewSheet } from "./review-sheet";
 import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
-import { hasDetails, isResultPage, showsReviewDock } from "./review-bar";
+import { isResultPage, showsReviewDock } from "./review-bar";
 import {
   useTask,
   useTaskRequestDrafts,
@@ -221,11 +222,36 @@ function TaskPage({
   const { phone, scene, setTight } = view;
   const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
+  const restoreVersionFocus = useRef(false);
+  const versionPage = view.versionPage;
+  const retryVersion = () => {
+    restoreVersionFocus.current = true;
+    versionPage?.onRetry();
+  };
+  useLayoutEffect(() => {
+    if (
+      !restoreVersionFocus.current ||
+      versionPage?.loading !== undefined ||
+      (versionPage?.unavailable && !versionPage.error)
+    )
+      return;
+    restoreVersionFocus.current = false;
+    const root = page.current;
+    const target =
+      root?.querySelector<HTMLElement>(
+        "[data-result-version]:not([disabled])",
+      ) ?? root?.querySelector<HTMLElement>("[data-task-status]");
+    target?.focus({ preventScroll: true });
+  }, [versionPage?.loading, versionPage?.unavailable, versionPage?.error]);
   const foot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    view.bindRoot(page.current);
+  });
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [manualReturn, setManualReturn] = useState<string>();
   const [manualReturnAttempt, setManualReturnAttempt] = useState(0);
+  const [wide, setWide] = useState(false);
   const wasFocused = useRef(view.stepUp);
 
   useLayoutEffect(() => {
@@ -246,6 +272,7 @@ function TaskPage({
     if (!element || panel) return;
     const measure = () => {
       setTight(element.clientWidth < 780);
+      setWide(element.clientWidth >= 1000);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -360,7 +387,35 @@ function TaskPage({
       />
     );
   }
-  if (view.availability === "loading")
+  if (versionPage?.unavailable && versionPage.error) {
+    return (
+      <article
+        ref={page}
+        className={panel ? css.panelBody : css.page}
+        data-single=""
+        data-phone={phone || undefined}
+        data-page-column={view.layout === "page" ? "wide" : undefined}
+      >
+        <PhoneHeaderRow view={view} />
+        <Header
+          view={view}
+          level={view.layout === "page" ? 1 : 2}
+          onRetryVersion={retryVersion}
+        />
+        {phone && (
+          <Button
+            className={css.versionRetry}
+            variant="primary"
+            size="touch"
+            onClick={retryVersion}
+          >
+            {t("web.tasks.retry")}
+          </Button>
+        )}
+      </article>
+    );
+  }
+  if (view.availability === "loading" || versionPage?.unavailable)
     return (
       <LoadingTask
         phone={phone}
@@ -372,6 +427,11 @@ function TaskPage({
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
+  const notMeNotice = !view.detailsOpen && view.notMeError && (
+    <Notice tone="danger" role="alert">
+      {view.notMeError}
+    </Notice>
+  );
   const action = currentAction(view, t);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
@@ -404,7 +464,16 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
-  const detailed = hasDetails(view);
+  const activeAskId = scene.ask?.id;
+  const activeKey = scene.ask?.requestKey;
+  const urgentFacts = !view.historyRequest
+    ? view.scene.facts.filter(
+        ({ id, value, figure }) =>
+          (id.startsWith("wait-") || figure === "off") &&
+          (!activeAskId || id !== `wait-${activeAskId}`) &&
+          (!activeKey || !value.includes(activeKey)),
+      )
+    : [];
   const claimDock =
     phone && !waiting && !receipt ? props.claimOffer : undefined;
   const offerFollowup = !view.historyRequest && (
@@ -421,7 +490,17 @@ function TaskPage({
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
-      {!resultPage && <Facts view={view} />}
+      {urgentFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: urgentFacts,
+            },
+          }}
+        />
+      )}
       {offerFollowup}
     </div>
   );
@@ -551,6 +630,7 @@ function TaskPage({
         className={css.embedded}
         data-phone={phone || undefined}
       >
+        {notMeNotice}
         {props.embedded === "board" ? (
           <StatusLine
             icon={chip?.glyph}
@@ -660,7 +740,13 @@ function TaskPage({
             count={earlier.length}
           >
             {earlier.map((record) => (
-              <PriorVerdict key={record.id ?? record.version} record={record} />
+              <PriorVerdict
+                key={record.id ?? record.version}
+                record={record}
+                buttonSize={view.buttonSize}
+                onNotMe={view.takeBackVerdict(record.id)}
+                notMePending={view.pendingTakeBackVerdictId === record.id}
+              />
             ))}
           </TaskFold>
         )}
@@ -731,12 +817,9 @@ function TaskPage({
       resultPage &&
       !view.historyRequest &&
       view.canDecideResult &&
-      view.decisionAsk?.kind === "verdict";
-    const pinnedActions = panelReview ? (
-      <div className={css.panelReview}>
-        <ReviewDockBody view={view} />
-      </div>
-    ) : !view.historyRequest &&
+      view.decisionAsk?.kind === "verdict" &&
+      !view.compareOpen;
+    const pinnedActions = panelReview ? undefined : !view.historyRequest &&
       (view.decisionAsk ||
         receipt ||
         view.taskConflictNotice ||
@@ -750,8 +833,20 @@ function TaskPage({
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         {props.spaceBanner}
+        {notMeNotice}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
+        {!view.historyRequest && resultPage && urgentFacts.length > 0 && (
+          <Facts
+            view={{
+              ...view,
+              scene: {
+                ...view.scene,
+                facts: urgentFacts,
+              },
+            }}
+          />
+        )}
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -785,16 +880,26 @@ function TaskPage({
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         <ReviewSheet view={view} />
-        {detailed && <DetailsDrawer view={view} />}
       </article>
     );
   }
 
+  const hasOfferFollowup =
+    !view.historyRequest &&
+    Boolean(props.offerConnect || (props.claimOffer && !claimDock));
+  const desktopFailedCard =
+    !phone &&
+    scene.kind === "failed" &&
+    Boolean(view.content.failed?.failure) &&
+    view.decisionAsk?.kind === "prompt" &&
+    Boolean(view.decisionAsk.prompt) &&
+    !hasOfferFollowup;
   const content = (
     <>
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
+      {notMeNotice}
       <ReadOnlyRequestDrafts view={view} />
       <ReadOnlyCheckDrafts view={view} />
       {view.stale &&
@@ -820,34 +925,55 @@ function TaskPage({
           </Button>
         )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}
-      {!phone && resultPage && (
-        <ReviewStrip
-          view={view}
-          action={waiting}
-          receipt={receipt}
-          pager={pager}
-          retry={retry}
-        />
-      )}
-      <div className={css.main}>
-        <TaskBody view={view} compact={view.layout === "panel"} />
+      <div className={css.bodyGrid}>
+        {!phone &&
+          resultPage &&
+          !(wide && !view.historyRequest && !view.compareOpen) && (
+            <ReviewStrip
+              view={view}
+              action={waiting}
+              receipt={receipt}
+              pager={pager}
+              retry={retry}
+            />
+          )}
+        {!phone &&
+          !resultPage &&
+          !desktopFailedCard &&
+          !view.historyRequest && (
+            <Side
+              view={view}
+              action={waiting}
+              receipt={receipt}
+              pager={pager}
+              retry={
+                <>
+                  {retry}
+                  {offerFollowup}
+                </>
+              }
+            />
+          )}
+        <div className={css.main}>
+          <TaskBody
+            view={view}
+            compact={view.layout === "panel"}
+            wide={wide}
+            strip={
+              !phone && resultPage ? (
+                <ReviewStrip
+                  view={view}
+                  action={waiting}
+                  receipt={receipt}
+                  pager={pager}
+                  retry={retry}
+                />
+              ) : undefined
+            }
+          />
+        </div>
       </div>
-      {phone ? (
-        !phoneFactsFirst && !view.historyRequest && phoneFacts
-      ) : resultPage ? null : (
-        <Side
-          view={view}
-          action={waiting}
-          receipt={receipt}
-          pager={pager}
-          retry={
-            <>
-              {retry}
-              {offerFollowup}
-            </>
-          }
-        />
-      )}
+      {phone && !phoneFactsFirst && !view.historyRequest && phoneFacts}
     </>
   );
   const reviewDock = reviewDockActive ? <ReviewDock view={view} /> : null;
@@ -876,7 +1002,8 @@ function TaskPage({
           <WaitingCard action={waiting} receipt={receipt} pager={pager} />
         </div>
       )}
-      {view.tight &&
+      {phone &&
+        view.tight &&
         !resultPage &&
         (action ||
           receipt ||
@@ -900,6 +1027,7 @@ function TaskPage({
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}
       data-delivered={delivered || undefined}
+      data-failed={scene.kind === "failed" || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
@@ -930,7 +1058,7 @@ function TaskPage({
       )}
       {cancel}
       <ReviewSheet view={view} />
-      {detailed && <DetailsDrawer view={view} />}
+      {phone && <DetailsDrawer view={view} />}
     </article>
   );
 }

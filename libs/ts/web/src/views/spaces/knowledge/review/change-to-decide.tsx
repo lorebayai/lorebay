@@ -1,17 +1,13 @@
 "use client";
 
 import { DiffView } from "@lorebay/ui/diff-view";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
+import { SheetDetails } from "../../../../shell/sheet-details";
 import css from "./change-to-decide.module.css";
 
 export type ChangeAct = "new" | "change" | "rule" | "move" | "removal";
@@ -65,6 +61,18 @@ export function writtenForText(t: Translate, version: number) {
   return t("web.knowledge.writtenFor", { version });
 }
 
+export function sheetDetailLabels(t: Translate) {
+  return {
+    about: t("web.knowledge.about"),
+    folder: t("web.knowledge.folder"),
+    address: t("web.knowledge.address"),
+    afterApproval: t("web.knowledge.afterApproval"),
+    similar: t("web.knowledge.similar"),
+    seeDetails: t("web.knowledge.seeDetails"),
+    whyAndDetails: t("web.knowledge.whyAndDetails"),
+  };
+}
+
 function renderSentence(sentence: ReactNode) {
   return (
     <bdi>
@@ -113,6 +121,97 @@ function Facts({
   separateEffects?: boolean;
 }) {
   const t = useTranslations();
+  if (separateEffects) {
+    const rows: Fact[] = [
+      ...(goesIn
+        ? [
+            {
+              id: "goesIn",
+              label: t("web.knowledge.folder"),
+              value: <span dir="auto">{goesIn}</span>,
+            },
+          ]
+        : []),
+      ...(movesTo
+        ? [
+            {
+              id: "movesTo",
+              label: t("web.knowledge.movesToLabel"),
+              value: <span dir="auto">{movesTo}</span>,
+            },
+          ]
+        : []),
+      ...(was?.title
+        ? [
+            {
+              id: "oldTitle",
+              label: t("web.knowledge.oldTitleLabel"),
+              value: <span dir="auto">{was.title}</span>,
+            },
+          ]
+        : []),
+      ...(title
+        ? [
+            {
+              id: "newTitle",
+              label: t("web.knowledge.newTitleLabel"),
+              value: <span dir="auto">{title}</span>,
+            },
+          ]
+        : []),
+      ...(was?.address
+        ? [
+            {
+              id: "oldAddress",
+              label: t("web.knowledge.oldAddressLabel"),
+              value: <LtrValue>{was.address}</LtrValue>,
+            },
+          ]
+        : []),
+      ...(address
+        ? [
+            {
+              id: "newAddress",
+              label: t("web.knowledge.newAddressLabel"),
+              value: <LtrValue>{address}</LtrValue>,
+            },
+          ]
+        : []),
+      ...(rule
+        ? [
+            {
+              id: "rule",
+              label: t("web.knowledge.ruleLabel"),
+              value: t("web.knowledge.ruleMark", { rule }),
+            },
+          ]
+        : []),
+      ...(removes
+        ? [
+            {
+              id: "removes",
+              label: t("web.knowledge.actionLabel"),
+              value: t("web.knowledge.removes"),
+            },
+          ]
+        : []),
+    ];
+    return (
+      <>
+        {rows.length > 0 && <FactList variant="sheet" facts={rows} />}
+        {effects.length > 0 && (
+          <div className={css.factLines}>
+            {effects.map((sentence, index) => (
+              <p key={index} dir="auto">
+                {renderSentence(sentence)}
+              </p>
+            ))}
+          </div>
+        )}
+        {!hideSummary && summary && <SummaryDiff summary={summary} />}
+      </>
+    );
+  }
   const sentences = [
     goesIn && t("web.knowledge.goesIn", { folder: goesIn }),
     movesTo && t("web.knowledge.movesTo", { folder: movesTo }),
@@ -127,27 +226,17 @@ function Facts({
   ].filter(Boolean);
   return (
     <>
-      {sentences.length > 0 &&
-        (separateEffects ? (
-          <div className={css.factLines}>
-            {sentences.map((sentence, index) => (
-              <p key={index} dir="auto">
-                {/* Not every server sentence ends with a full stop. */}
-                {renderSentence(sentence)}
-              </p>
-            ))}
-          </div>
-        ) : (
-          <p>
-            {sentences.map((sentence, index) => (
-              <Fragment key={index}>
-                {index > 0 && " "}
-                {/* Not every server sentence ends with a full stop. */}
-                {renderSentence(sentence)}
-              </Fragment>
-            ))}
-          </p>
-        ))}
+      {sentences.length > 0 && (
+        <p>
+          {sentences.map((sentence, index) => (
+            <Fragment key={index}>
+              {index > 0 && " "}
+              {/* Not every server sentence ends with a full stop. */}
+              {renderSentence(sentence)}
+            </Fragment>
+          ))}
+        </p>
+      )}
       {title && <p dir="auto">{t("web.knowledge.newTitle", { title })}</p>}
       {was?.title && (
         <p dir="auto">{t("web.knowledge.oldTitle", { title: was.title })}</p>
@@ -199,6 +288,16 @@ export function ChangeToDecide({
     rows?: readonly Fact[];
     underRows?: ReactNode;
     details?: ReactNode;
+    /** Omits the outer sunken band when the diff itself draws Now and New blocks. */
+    stacked?: boolean;
+    /** Uses the neutral sunken surface for the Rule text band. */
+    quiet?: boolean;
+    /** Moves a new entry's summary into Details as About. */
+    hideSummary?: boolean;
+    /** Folds the reason and details into a bottom sheet on phones. */
+    phone?: boolean;
+    disclosureLabel?: string;
+    phoneLabel?: string;
   };
   /** Read sentinels that sit after everything the person must read. */
   end?: ReactNode;
@@ -216,29 +315,54 @@ export function ChangeToDecide({
   ) : (
     children
   );
+  const bodyContent = (
+    <>
+      {kindLine && <p className={css.kindLine}>{kindLine}</p>}
+      {sheet?.heading}
+      {body}
+      {!sheet?.hideSummary &&
+        (summaryLine ??
+          (facts.summary && (
+            <SummaryDiff summary={facts.summary} className={css.summaryDiff} />
+          )))}
+      {attachments}
+      <Facts {...facts} hideSummary separateEffects />
+      {end}
+    </>
+  );
+  const detailsBody = (details || sheet?.details) && (
+    <>
+      {details}
+      {sheet?.details}
+    </>
+  );
+  const phoneSheet = Boolean(
+    sheet?.phone && (sheet.why || quote || detailsBody),
+  );
+  const triggerLabel =
+    sheet?.disclosureLabel ??
+    (sheet ? t("web.knowledge.seeDetails") : t("web.knowledge.details"));
+  const phoneTriggerLabel =
+    sheet?.phoneLabel ?? t("web.knowledge.whyAndDetails");
   return (
     <div className={css.change}>
       {context && <p className={css.context}>{context}</p>}
       {notices}
       {sheet ? (
         <>
-          <SheetBand>
-            {kindLine && <p className={css.kindLine}>{kindLine}</p>}
-            {sheet.heading}
-            {body}
-            {summaryLine ??
-              (facts.summary && (
-                <SummaryDiff
-                  summary={facts.summary}
-                  className={css.summaryDiff}
-                />
-              ))}
-            {attachments}
-            <Facts {...facts} hideSummary separateEffects />
-            {end}
-          </SheetBand>
-          {sheet.why}
-          {quote}
+          {sheet.stacked ? (
+            <div className={css.stackedChange}>{bodyContent}</div>
+          ) : sheet.quiet ? (
+            <div className={css.quietBand}>{bodyContent}</div>
+          ) : (
+            <SheetBand>{bodyContent}</SheetBand>
+          )}
+          {!phoneSheet && (
+            <>
+              {sheet.why}
+              {quote}
+            </>
+          )}
           {sheet.rows && sheet.rows.length > 0 && (
             <FactList variant="sheet" facts={sheet.rows} />
           )}
@@ -254,17 +378,29 @@ export function ChangeToDecide({
           {end}
         </>
       )}
-      {(details || sheet?.details) && (
-        <Disclosure defaultOpen={detailsOpen}>
-          <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
-          <DisclosurePanel>
-            <div className={css.details}>
+      <SheetDetails
+        phone={phoneSheet}
+        label={triggerLabel}
+        phoneLabel={phoneTriggerLabel}
+        backLabel={t("web.knowledge.back")}
+        defaultOpen={detailsOpen}
+      >
+        {phoneSheet ? (
+          <>
+            {sheet?.why}
+            {quote}
+            {details}
+            {sheet?.details}
+          </>
+        ) : (
+          detailsBody && (
+            <>
               {details}
               {sheet?.details}
-            </div>
-          </DisclosurePanel>
-        </Disclosure>
-      )}
+            </>
+          )
+        )}
+      </SheetDetails>
     </div>
   );
 }

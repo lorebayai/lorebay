@@ -18,9 +18,12 @@ import {
   getInboxRequest,
   listAlsoDecide,
   listInboxRequests,
+  listRelayedDecisions,
   listWaitingFirst,
   listWaitingNext,
   type InboxRequest,
+  type RelayedDecisionItem,
+  type RelayedDecisionsPage,
 } from "../../api/requests";
 import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
@@ -43,6 +46,7 @@ import { deliverableFiles } from "./task-projection";
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
+  resolvedFilter: z.enum(["recent", "relayed"]).optional(),
   space: z.uuidv7().optional(),
   kind: filter.optional(),
   agent: z.uuidv7().optional(),
@@ -74,6 +78,8 @@ export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("new"), cursor: filter }),
   /** A page of You can also decide. */
   z.object({ tab: z.literal("also"), cursor: filter.optional() }),
+  /** A later page of Recorded by agents. */
+  z.object({ tab: z.literal("relayed"), cursor: filter }),
   z.object({
     tab: z.literal("all"),
     requests: z
@@ -89,11 +95,12 @@ export type InboxCursor = z.output<typeof inboxCursor>;
 
 type Waiting = z.output<typeof listWaitingFirst.answer>;
 type Update = z.output<typeof listInbox.answer>["items"][number];
-export type InboxItem = { row: InboxRequest } | { update: Update };
+export type InboxListItem = { row: InboxRequest } | { update: Update };
+export type InboxItem = InboxListItem | { relayed: RelayedDecisionItem };
 
 export type InboxData = {
   waiting: Waiting | null;
-  items: InboxItem[];
+  items: InboxListItem[];
   /** New for you, read with the Waiting on you tab. */
   newWork?: Update[];
   newWorkTotal?: number;
@@ -102,6 +109,9 @@ export type InboxData = {
   alsoDecide?: Waiting["also_decide"];
   alsoDecideCursor?: string;
   alsoDecideHasMore?: boolean;
+  /** Relayed decisions recorded in the viewer's name when view=relayed is active. */
+  relayed?: RelayedDecisionsPage | null;
+  relayedCursor?: string;
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
@@ -118,8 +128,13 @@ function updateKind(kind: string | undefined) {
   return listInbox.input.shape.kind.safeParse(kind).data;
 }
 
-function requestTime(row: InboxRequest) {
-  return row.resolution?.resolved_at ?? row.asked_at;
+function requestTime(row: InboxRequest & { shown_at?: string }) {
+  return (
+    row.shown_at ??
+    row.resolution?.resolved_at ??
+    (row.state === "withdrawn" ? row.decided_at : undefined) ??
+    row.asked_at
+  );
 }
 
 function compareInstants(a: string, b: string): number {
@@ -179,7 +194,7 @@ async function readAll(
 
   const rows = requests?.items ?? [];
   const notifications = updates?.items ?? [];
-  const items: InboxItem[] = [];
+  const items: InboxListItem[] = [];
   let r = 0;
   let u = 0;
 
@@ -262,10 +277,86 @@ async function readNewWork(
   };
 }
 
+async function readRelayedPage(
+  namespaceId: string,
+  filter: InboxFilters,
+  cursor?: string,
+  allowCursorFallback = false,
+): Promise<RelayedDecisionsPage> {
+  const size = getConfig().lists.largeRows;
+  let page: RelayedDecisionsPage;
+  try {
+    page = await call(listRelayedDecisions, {
+      namespace: namespaceId,
+      view: "relayed",
+      limit: size,
+      space: filter.space,
+      agent: filter.agent,
+      kind: filter.kind,
+      cursor,
+    });
+  } catch (error) {
+    if (
+      allowCursorFallback &&
+      cursor &&
+      error instanceof WebApiError &&
+      error.status === 422 &&
+      error.code === "validation.failed"
+    ) {
+      page = await call(listRelayedDecisions, {
+        namespace: namespaceId,
+        view: "relayed",
+        limit: size,
+        space: filter.space,
+        agent: filter.agent,
+        kind: filter.kind,
+      });
+    } else {
+      throw error;
+    }
+  }
+  if (page.items.length > size) invalidProjection();
+  return page;
+}
+
+export const relayedDecisionRef = z.strictObject({
+  id: z.uuidv7(),
+  space: z.strictObject({ id: z.uuidv7(), slug: filter }),
+  agentId: z.uuidv7(),
+});
+export type RelayedDecisionRef = z.output<typeof relayedDecisionRef>;
+
+export async function readRelayedDecision(
+  namespaceId: string,
+  ref: RelayedDecisionRef,
+): Promise<RelayedDecisionItem | undefined> {
+  let cursor: string | undefined;
+  do {
+    const page = await call(listRelayedDecisions, {
+      namespace: namespaceId,
+      view: "relayed",
+      space: ref.space.id,
+      agent: ref.agentId,
+      limit: 100,
+      cursor,
+    });
+    const match = page.items.find(
+      (item) =>
+        item.id === ref.id &&
+        item.space.id === ref.space.id &&
+        item.relay.agent.id === ref.agentId,
+    );
+    if (match) return match;
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return undefined;
+}
+
 export async function readInbox(
   namespace: string,
   namespaceId: string,
   filter: InboxFilters,
+  relayedCursor?: string,
 ): Promise<InboxData> {
   const counts = call(getInboxCounts, { namespace });
 
@@ -278,10 +369,14 @@ export async function readInbox(
   }
 
   const size = getConfig().lists.largeRows;
-  const [waiting, count, finished] = await Promise.all([
+  const wantsRelayed = filter.resolvedFilter === "relayed";
+  const [waiting, count, finished, relayed] = await Promise.all([
     call(listWaitingFirst, waitingQuery(namespace, filter, size)),
     counts,
     readNewWork(namespace, namespaceId),
+    wantsRelayed
+      ? readRelayedPage(namespaceId, filter, relayedCursor, true)
+      : undefined,
   ]);
   if (
     waiting.items.length > size ||
@@ -295,6 +390,8 @@ export async function readInbox(
     ...finished,
     waiting,
     alsoDecideHasMore: waiting.also_decide_count > waiting.also_decide.length,
+    relayed: relayed ?? null,
+    relayedCursor: relayed?.next_cursor ?? undefined,
     unread: count.unread,
     readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
@@ -331,6 +428,17 @@ export async function readOlderInbox(
       alsoDecideHasMore: page.next_cursor !== null,
       unread: 0,
       readAt: Date.parse(page.server_time),
+    };
+  }
+  if (cursor.tab === "relayed") {
+    const relayed = await readRelayedPage(namespaceId, filter, cursor.cursor);
+    return {
+      items: [],
+      waiting: null,
+      relayed,
+      relayedCursor: relayed.next_cursor ?? undefined,
+      unread: 0,
+      readAt: Date.parse(relayed.server_time),
     };
   }
   if (cursor.tab !== filter.tab) invalidProjection();
@@ -389,7 +497,7 @@ export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
   includeTitle = true,
-) {
+): Promise<InboxRequest> {
   const { id: request, space } = subject;
   const inbox = includeTitle ? true : undefined;
   const row = space

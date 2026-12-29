@@ -90,8 +90,20 @@
   min-inline-size: 0;
 }
 
+.actions:not([data-phone]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.actions:not([data-phone]) > button:only-child {
+  grid-column: 1 / -1;
+}
+
 .actions[data-phone] {
   justify-items: stretch;
+}
+
+.actions[data-phone] > [data-main-action] {
+  order: -1;
 }
 
 .options {

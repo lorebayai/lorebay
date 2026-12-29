@@ -9,9 +9,11 @@ import {
   AccordionPanel,
   AccordionTrigger,
 } from "@lorebay/ui/accordion";
+import { Button } from "@lorebay/ui/button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
+import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import type { Receipt, Request } from "../../../spaces/requests/request";
 import {
   AskerLine,
@@ -51,6 +53,9 @@ export function WaitingList({
   also,
   alsoEnd,
   end,
+  relayedEnd,
+  orgName,
+  hasFilters,
   undo,
   undoTakeBack,
   zones,
@@ -68,6 +73,9 @@ export function WaitingList({
   also: readonly Request[];
   alsoEnd?: ReactNode;
   end?: ReactNode;
+  relayedEnd?: ReactNode;
+  orgName?: string;
+  hasFilters?: boolean;
   undo: (request: Request) => (() => void) | undefined;
   undoTakeBack: (item: Activity) => (() => void) | undefined;
   zones: readonly string[];
@@ -130,6 +138,7 @@ export function WaitingList({
     count: ReactNode,
     children: ReactNode,
     footer?: ReactNode,
+    control?: ReactNode,
   ) {
     return (
       <AccordionItem
@@ -138,12 +147,26 @@ export function WaitingList({
         data-also={id === "also" || undefined}
         data-resolved={id === "resolved" || undefined}
       >
-        <AccordionHeader>
-          <AccordionTrigger className={css.resolvedHead}>
-            {title}
-            <span className={css.headCount}>{count}</span>
-          </AccordionTrigger>
-        </AccordionHeader>
+        {control ? (
+          <div className={css.resolvedHeadRow}>
+            <AccordionHeader>
+              <AccordionTrigger className={css.resolvedHead}>
+                {title}
+                {count !== undefined && (
+                  <span className={css.headCount}>{count}</span>
+                )}
+              </AccordionTrigger>
+            </AccordionHeader>
+            {control}
+          </div>
+        ) : (
+          <AccordionHeader>
+            <AccordionTrigger className={css.resolvedHead}>
+              {title}
+              <span className={css.headCount}>{count}</span>
+            </AccordionTrigger>
+          </AccordionHeader>
+        )}
         <AccordionPanel className={css.resolvedPanel}>
           {children}
           {footer}
@@ -199,7 +222,9 @@ export function WaitingList({
         </div>
       )}
       {end}
-      {(also.length > 0 || resolved.length > 0) && (
+      {(also.length > 0 ||
+        resolved.length > 0 ||
+        Boolean(view.onResolvedFilterChange)) && (
         <Accordion
           multiple
           value={[...zones]}
@@ -227,77 +252,177 @@ export function WaitingList({
               ),
               alsoEnd,
             )}
-          {resolved.length > 0 &&
+          {(resolved.length > 0 || Boolean(view.onResolvedFilterChange)) &&
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
-              view.head?.resolved === undefined
+              view.resolvedFilter === "relayed" || !view.head?.resolved
                 ? undefined
                 : t("web.catchUp.inbox.resolvedToday", {
                     count: countLabel(t, fmt, view.head.resolved),
                   }),
-              resolved.flatMap((item) => {
-                const request = item.request;
-                if (!request) return [];
-                const snapshot = receipt(item);
-                const outcome = outcomes[item.id];
-                const knowledgeDecisions = outcome?.knowledgeDecisions;
-                return (
-                  <QueueRow
-                    key={item.id}
-                    id={item.id}
-                    kind={request.kind}
-                    phone={phone}
-                    actor={requestActor(request, actors)}
-                    when={snapshot.when}
-                    words={requestWords(
-                      t,
-                      request,
-                      viewed[item.id]?.length,
-                      phone,
+              resolved.length === 0 ? (
+                view.resolvedFilter === "relayed" ? (
+                  <div className={css.resolvedEmptyWrap}>
+                    <p className={css.resolvedEmpty}>
+                      {orgName
+                        ? t("web.catchUp.inbox.nothingRecordedInOrg", {
+                            org: `\u2068${orgName}\u2069`,
+                          })
+                        : t("web.catchUp.inbox.nothingRecordedInYou")}
+                    </p>
+                    {hasFilters && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          view.onFiltersChange({});
+                        }}
+                      >
+                        {t("web.catchUp.inbox.clearFilter")}
+                      </Button>
                     )}
-                    detail={
-                      isTakenBack(takenBack, item.id) ? (
-                        t("web.catchUp.inbox.takenBack")
-                      ) : (
-                        <span
-                          className={
-                            knowledgeDecisions
-                              ? css.knowledgeReceipt
-                              : undefined
-                          }
-                        >
-                          <DotValues
-                            leads
-                            values={[
+                  </div>
+                ) : (
+                  <p className={css.resolvedEmpty}>
+                    {t("web.catchUp.inbox.nothingResolvedToday")}
+                  </p>
+                )
+              ) : (
+                resolved.flatMap((item) => {
+                  const snapshot = receipt(item);
+                  const request = item.request;
+                  if (!request) {
+                    if (view.resolvedFilter !== "relayed") return [];
+                    const actor: KindActor = {
+                      name: item.actor ?? "",
+                      initial: item.actorInitial,
+                      type: item.actorType ?? "agent",
+                    };
+                    const held = isTakenBack(takenBack, item.id);
+                    const voided = item.receipt?.verb === "Taken back";
+                    const outcomeLabel =
+                      item.receipt?.verb && !voided
+                        ? item.receipt.verb
+                        : undefined;
+                    const channelLabel = item.receipt?.channel
+                      ? lowerInitial(item.receipt.channel)
+                      : undefined;
+                    const channelCode = item.receipt?.channelCode;
+                    const showActor =
+                      Boolean(item.actor) &&
+                      channelCode !== "chat_relay" &&
+                      channelCode !== "cli_relay" &&
+                      !(channelLabel && /relayed by /iu.test(channelLabel));
+                    return (
+                      <QueueRow
+                        key={item.id}
+                        id={item.id}
+                        kind={item.kind ?? "Question"}
+                        phone={phone}
+                        actor={actor}
+                        when={snapshot.when}
+                        words={item.title || item.text || item.object || ""}
+                        detail={
+                          held ? (
+                            t("web.catchUp.inbox.takenBack")
+                          ) : (
+                            <DotValues
+                              leads
+                              values={[
+                                voided
+                                  ? t("web.catchUp.inbox.takenBack")
+                                  : outcomeLabel,
+                                showActor ? item.actor : undefined,
+                                channelLabel,
+                              ]}
+                            />
+                          )
+                        }
+                        pressed={!phone && selected === item.id}
+                        choose={(keyboard) => {
+                          pick(item.id, "resolved", keyboard);
+                        }}
+                        onUndo={!phone && held ? undoTakeBack(item) : undefined}
+                      />
+                    );
+                  }
+                  const outcome = outcomes[item.id];
+                  const knowledgeDecisions = outcome?.knowledgeDecisions;
+                  return (
+                    <QueueRow
+                      key={item.id}
+                      id={item.id}
+                      kind={request.kind}
+                      phone={phone}
+                      actor={requestActor(request, actors)}
+                      when={snapshot.when}
+                      words={requestWords(
+                        t,
+                        request,
+                        viewed[item.id]?.length,
+                        phone,
+                      )}
+                      detail={
+                        isTakenBack(takenBack, item.id) ? (
+                          t("web.catchUp.inbox.takenBack")
+                        ) : (
+                          <span
+                            className={
                               knowledgeDecisions
-                                ? outcome.message
-                                : snapshot.words,
-                              ...(knowledgeDecisions?.flatMap(
-                                ({ words, actor }) => [words, actor],
-                              ) ?? []),
-                              !knowledgeDecisions &&
-                                (item.receipt?.channelCode === "web"
-                                  ? t("web.catchUp.inbox.onTheWeb")
-                                  : item.receipt?.channel &&
-                                    lowerInitial(item.receipt.channel)),
-                            ]}
-                          />
-                        </span>
-                      )
-                    }
-                    pressed={!phone && selected === item.id}
-                    choose={(keyboard) => {
-                      pick(item.id, "resolved", keyboard);
-                    }}
-                    onUndo={
-                      !phone && isTakenBack(takenBack, item.id)
-                        ? undoTakeBack(item)
-                        : undefined
-                    }
-                  />
-                );
-              }),
+                                ? css.knowledgeReceipt
+                                : undefined
+                            }
+                          >
+                            <DotValues
+                              leads
+                              values={[
+                                knowledgeDecisions
+                                  ? outcome.message
+                                  : snapshot.words,
+                                ...(knowledgeDecisions?.flatMap(
+                                  ({ words, actor }) => [words, actor],
+                                ) ?? []),
+                                !knowledgeDecisions &&
+                                  (item.receipt?.channelCode === "web"
+                                    ? t("web.catchUp.inbox.onTheWeb")
+                                    : item.receipt?.channel &&
+                                      lowerInitial(item.receipt.channel)),
+                              ]}
+                            />
+                          </span>
+                        )
+                      }
+                      pressed={!phone && selected === item.id}
+                      choose={(keyboard) => {
+                        pick(item.id, "resolved", keyboard);
+                      }}
+                      onUndo={
+                        !phone && isTakenBack(takenBack, item.id)
+                          ? undoTakeBack(item)
+                          : undefined
+                      }
+                    />
+                  );
+                })
+              ),
+              view.resolvedFilter === "relayed" ? relayedEnd : undefined,
+              view.onResolvedFilterChange ? (
+                <ChoiceChip
+                  className={css.resolvedFilterChip}
+                  size={phone ? "phone" : "default"}
+                  pressed={view.resolvedFilter === "relayed"}
+                  onPressedChange={(pressed) => {
+                    if (pressed && !zones.includes("resolved"))
+                      toggle([...zones, "resolved"]);
+                    view.onResolvedFilterChange?.(
+                      pressed ? "relayed" : "recent",
+                    );
+                  }}
+                >
+                  {t("web.catchUp.inbox.recordedByAgents")}
+                </ChoiceChip>
+              ) : undefined,
             )}
         </Accordion>
       )}

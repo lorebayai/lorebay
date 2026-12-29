@@ -5,10 +5,15 @@ The Sign in screen's states and their Storybook stories. [Accounts screens](../o
 ## Sign in
 
 The sign-in page at `lorebay.example.com/sign-in`, which a signed-out
-link to a page behind sign-in opens first. Signing in or switching to
+link to a page behind sign-in opens first. It uses the shared cardless 412 px
+outside-the-app frame (`surface` edge to edge, centered logo 32 px from the
+top, centered title 40 px below, full-width 44 px / 48 px controls, centered
+language switcher at the foot). Signing in or switching to
 [Sign up](../sign-up/wireframes.md#sign-up-1) keeps the destination. Forgot your password? opens recovery
 where the account store offers it. An unconfirmed address sees Confirm your
-email first with Send it again.
+email first with Send it again. More than two providers fold the rest into a
+native disclosure labeled "Other ways to sign in" so every provider stays
+reachable without scripts.
 
 When provider buttons are offered, `‹newAccountNotice›` holds an optional
 line about creating an account directly above them.
@@ -78,10 +83,10 @@ Email alone.
 ## Choose your username
 
 The first sign-in asks for a username with the suggested one filled in,
-after the server address it completes. The rule is under the field before
-anything is refused. A taken name keeps what was typed, gives the reason
-under the field and offers a free suggestion that fills the field. With no
-name to suggest, the field is empty and asks for one.
+after the server address it completes. A taken name keeps what was typed,
+gives the reason and rule under the field, and offers a free suggestion that
+fills the field. With no name to suggest, the field is empty and shows a short
+prompt; the rule appears only on refusal.
 
 - Username
 - Username on a phone
@@ -143,10 +148,13 @@ the codes and I saved them.
 
 ## Account deleted
 
-The browser that deleted the account says "Your account is deleted" and
-names each organization that keeps the person's work as a former member's.
-Another browser that held the sign-in says "This account was deleted".
-Continue signs that browser out and shows "Your account is deleted".
-The completion view links to Create a new account.
+No card: a centered 412px column with the wordmark, 184px seal, 30px title
+"Your account is deleted", one sentence ("What you made stays in
+{organization}." for one organization, "What you made stays in your
+organizations." for several, or none when there are none), and a full-width
+48px "Create a new account" link. Another browser that held the sign-in
+says "This account was deleted" with "Continue" and no sentence. At the
+foot, when at least two languages are offered, a globe menu opens upward
+with Automatic first and applies the choice at once with no Save button.
 
 Story: Account deleted.

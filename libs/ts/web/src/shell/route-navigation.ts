@@ -123,6 +123,26 @@ function configuredBase(base: string) {
   };
 }
 
+export function relayedDecisionsHref(
+  base: string,
+  navigation: RouteNavigation,
+  agentId?: string,
+) {
+  const path = basedRouteHref(base, "inbox");
+  if (!path) return;
+  const query = new URLSearchParams();
+  if (navigation.namespace) query.set("namespace", navigation.namespace);
+  query.set("view", "relayed");
+  if (agentId) query.set("agent", agentId);
+  return allowedRouteHref(
+    base,
+    navigation,
+    `${path}?${query.toString()}`,
+    "inbox",
+    { selectNamespace: true },
+  );
+}
+
 export function basedRouteHref(base: string, route: RouteId, params?: Params) {
   const configured = configuredBase(base);
   if (!configured) return;

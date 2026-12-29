@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { z } from "zod";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
@@ -31,7 +32,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { routePath } from "../../routes";
+import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
@@ -58,6 +59,7 @@ import type { NotificationGroup } from "../../slots";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { usePageRoutes } from "../../shell/page-routes";
 import {
+  basedRouteHref,
   routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
@@ -109,6 +111,7 @@ import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you
 import {
   activityTime,
   asRequestAddress,
+  canReverseRelayed,
   canReverseUpdate,
   decisionActions,
   exactDecision,
@@ -117,6 +120,7 @@ import {
   operationVerb,
   questionReceiptTrail,
   readFocus,
+  relayedDecisionActivity,
   requestRowActivity,
   requestView,
   resolutionOutcome,
@@ -203,7 +207,9 @@ function subscribePhone(notify: () => void) {
 }
 
 function itemId(item: InboxItem) {
-  return "row" in item ? item.row.id : item.update.id;
+  if ("row" in item) return item.row.id;
+  if ("update" in item) return item.update.id;
+  return item.relayed.id;
 }
 
 function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
@@ -213,7 +219,13 @@ function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
         ...(data.waiting?.items ?? []),
         ...(data.waiting?.also_decide ?? []),
         ...(data.waiting?.resolved ?? []),
-      ].map((row) => ({ row }));
+      ]
+        .map((row): InboxItem => ({ row }))
+        .concat(
+          (data.relayed?.items ?? []).map((relayed): InboxItem => ({
+            relayed,
+          })),
+        );
 }
 
 function addressedRecord(
@@ -236,7 +248,9 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state === "resolved"
+            : "row" in source &&
+                (source.row.state === "resolved" ||
+                  source.row.state === "withdrawn")
               ? "resolved"
               : "queue",
       },
@@ -280,6 +294,22 @@ function appendNewWork(base: InboxData, page: InboxPageData): InboxData {
       ...(base.newWork ?? []),
       ...(page.newWork ?? []).filter(({ id }) => !ids.has(id)),
     ],
+  };
+}
+
+function appendRelayed(base: InboxData, page: InboxPageData): InboxData {
+  const existing = base.relayed?.items ?? [];
+  const ids = new Set(existing.map(({ id }) => id));
+  const incoming = page.relayed;
+  if (!incoming) return base;
+  return {
+    ...base,
+    readAt: page.readAt,
+    relayedCursor: page.relayedCursor,
+    relayed: {
+      ...incoming,
+      items: [...existing, ...incoming.items.filter(({ id }) => !ids.has(id))],
+    },
   };
 }
 
@@ -396,15 +426,20 @@ const detailHold = (
   d &&
   (d.kind === "request"
     ? rowHold(d.row, at, focus)
-    : nmHold(d.update.not_me, d.update.space, focus, at));
+    : d.kind === "relayed"
+      ? nmHold(d.item.not_me, d.item.space, focus, at)
+      : nmHold(d.update.not_me, d.update.space, focus, at));
 function syncHolds(
   base: HoldMap,
-  src: Parameters<typeof requestRowsOf>[0],
+  src: Parameters<typeof requestRowsOf>[0] & {
+    relayed?: InboxData["relayed"];
+  },
   at: number,
   replace: boolean,
   gen?: number,
 ): HoldMap {
   const rows = requestRowsOf(src);
+  const relayed = src.relayed?.items ?? [];
   const named = new Set<string>();
   const next: Record<string, HoldMap[string]> = replace ? {} : { ...base };
   let changed = false;
@@ -417,6 +452,8 @@ function syncHolds(
     if (!prior) changed = true;
   };
   for (const r of rows) put(rowHold(r, at));
+  for (const r of relayed)
+    put(nmHold(r.not_me, r.space, readFocus({ relayed: r }), at));
   for (const item of src.items)
     if ("update" in item)
       put(nmHold(item.update.not_me, item.update.space, readFocus(item), at));
@@ -425,13 +462,25 @@ function syncHolds(
     for (const [k, e] of Object.entries(base)) {
       if (named.has(k)) continue;
       // Once an Undo is forgotten, the record read while the answer was held looks stale.
+      const relayedVoided =
+        e.state === "held" &&
+        e.target !== undefined &&
+        relayed.some(
+          (r) =>
+            r.not_me?.state === "voided" &&
+            r.not_me.operation === "not_me_request" &&
+            e.target?.operation === "not_me_request" &&
+            r.not_me.request.id === e.target.request.id &&
+            r.not_me.decision === e.target.decision,
+        );
       if (
         e.state === "undone" ||
         (e.state === "held" &&
           e.acceptedAt !== undefined &&
           (gen === undefined || gen <= e.acceptedAt) &&
           !(e.target
-            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
+            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided" ||
+              relayedVoided
             : isPickEnded(byId.get(e.requestId), e.deadline)))
       )
         next[k] = e;
@@ -470,6 +519,10 @@ function sameReversal(left: NotMe, right: NotMe) {
 }
 
 function decidedOn(item: InboxItem) {
+  if ("relayed" in item) {
+    const { id, space, not_me } = item.relayed;
+    return [id, space.id, not_me?.state, heldNotMe(not_me)?.hold.deadline];
+  }
   if (!("row" in item)) return [item.update.id];
   const { id, state, space, target, hold, decisions, resolution } = item.row;
   // A held or taken-back answer leaves the choices as they were.
@@ -608,6 +661,7 @@ export function InboxClient({
   spacesComplete,
   displayTimeZone,
   filters,
+  initialAgent,
   permissions,
   webBase,
   addressed,
@@ -627,6 +681,7 @@ export function InboxClient({
   spacesComplete: boolean;
   displayTimeZone: string;
   filters: InboxFilters;
+  initialAgent?: InboxAgent;
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
@@ -690,6 +745,7 @@ export function InboxClient({
   const [older, setOlder] = useState<Older>(data.cursor ? "idle" : "done");
   const [newOlder, setNewOlder] = useState<Older>("idle");
   const [alsoOlder, setAlsoOlder] = useState<Older>("idle");
+  const [relayedOlder, setRelayedOlder] = useState<Older>("idle");
   const [failedWrites, setFailedWrites] = useState<
     { accepted: Accepted; detail: ClientText }[]
   >([]);
@@ -699,8 +755,10 @@ export function InboxClient({
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
   const [sendingPreview, setSendingPreview] = useState(false);
   const [receipt, setReceipt] = useState<ClientReceipt>();
-  const [agentChoices, setAgentChoices] = useState(
-    () => new Map<string, InboxAgent>(),
+  const [agentChoices, setAgentChoices] = useState(() =>
+    initialAgent
+      ? new Map<string, InboxAgent>([[initialAgent.id, initialAgent]])
+      : new Map<string, InboxAgent>(),
   );
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>(
     {},
@@ -719,6 +777,7 @@ export function InboxClient({
   const waitingRows = waiting?.items ?? [];
   const also = waiting?.also_decide ?? [];
   const resolved = waiting?.resolved ?? [];
+  const relayedItems = current.relayed?.items ?? [];
   const allRows = current.items;
   const rows = useMemo(
     () => windowItems(current, query.tab),
@@ -733,12 +792,20 @@ export function InboxClient({
     selection?.source ??
     (windowState.matches
       ? query.tab === "waiting"
-        ? rows.find((item) => "row" in item && item.row.state === "open")
+        ? query.resolvedFilter === "relayed"
+          ? (rows.find((item) => "relayed" in item) ??
+            rows.find((item) => "row" in item && item.row.state === "open"))
+          : rows.find((item) => "row" in item && item.row.state === "open")
         : rows[0]
       : undefined);
   const selectedId = selected ? itemId(selected) : undefined;
-  const selectedSpace =
-    selected && "row" in selected ? selected.row.space : null;
+  const selectedSpace = selected
+    ? "row" in selected
+      ? selected.row.space
+      : "relayed" in selected
+        ? selected.relayed.space
+        : null
+    : null;
   const lostSelectedSpace =
     selectedSpace !== null &&
     (!permissions.has("read_content") ||
@@ -746,8 +813,8 @@ export function InboxClient({
         !frame.spaces.some(({ id }) => id === selectedSpace.id)));
   if (
     lostSelectedSpace &&
-    focus?.detail.kind === "request" &&
-    focus.detail.row.id === selectedId
+    ((focus?.detail.kind === "request" && focus.detail.row.id === selectedId) ||
+      (focus?.detail.kind === "relayed" && focus.detail.item.id === selectedId))
   )
     setFocus(undefined);
   // The loaded record stays through a reload, so a press isn't lost; the server refuses an old version.
@@ -760,10 +827,13 @@ export function InboxClient({
       ? focus.detail
       : undefined;
   const listHeld = heldNotMe(
-    selected &&
-      ("row" in selected
+    selected
+      ? "row" in selected
         ? selected.row.resolution?.not_me
-        : selected.update.not_me),
+        : "relayed" in selected
+          ? selected.relayed.not_me
+          : selected.update.not_me
+      : undefined,
   );
   const cachedHold = detailHold(cachedDetail, undefined, 0);
   const stale =
@@ -946,6 +1016,8 @@ export function InboxClient({
     function rememberAgent(agent: InboxAgent) {
       next.set(agent.id, agent);
     }
+    if (initialAgent && !agentChoices.has(initialAgent.id))
+      rememberAgent(initialAgent);
     for (const item of current.items) {
       if ("row" in item && item.row.asker.kind === "agent")
         rememberAgent(item.row.asker);
@@ -954,11 +1026,19 @@ export function InboxClient({
     }
     for (const row of current.waiting?.items ?? [])
       if (row.asker.kind === "agent") rememberAgent(row.asker);
+    for (const item of current.relayed?.items ?? [])
+      rememberAgent({
+        id: item.relay.agent.id,
+        name: item.relay.agent.name,
+        sponsor: item.relay.sponsor,
+      });
     if (next.size) setAgentChoices(new Map([...agentChoices, ...next]));
   }
 
   function readAnswers(
-    read: Parameters<typeof requestRowsOf>[0],
+    read: Parameters<typeof requestRowsOf>[0] & {
+      relayed?: InboxData["relayed"];
+    },
     gen?: number,
   ) {
     const now = Date.now();
@@ -971,6 +1051,7 @@ export function InboxClient({
     next: InboxFilters,
     changeSource = false,
     origin = latest.current.origin,
+    relayedCursor?: string,
   ) {
     const generation = ++sequence.current;
     windowRead.current = "refresh";
@@ -982,6 +1063,7 @@ export function InboxClient({
       setOlder("idle");
       setNewOlder("idle");
       setAlsoOlder("idle");
+      setRelayedOlder("idle");
       publishWindow({
         ...latest.current,
         origin,
@@ -990,7 +1072,9 @@ export function InboxClient({
       });
     }
     setReadError(undefined);
-    const result = await networkResult(() => refreshInbox(scope, next));
+    const result = await networkResult(() =>
+      refreshInbox(scope, next, relayedCursor),
+    );
     if (generation !== sequence.current) return;
     windowRead.current = undefined;
     setLoading(false);
@@ -1004,6 +1088,7 @@ export function InboxClient({
       setOlder((before) => (before === "loading" ? "idle" : before));
       setNewOlder((before) => (before === "loading" ? "idle" : before));
       setAlsoOlder((before) => (before === "loading" ? "idle" : before));
+      setRelayedOlder((before) => (before === "loading" ? "idle" : before));
       return;
     }
     setFocusError(undefined);
@@ -1013,6 +1098,7 @@ export function InboxClient({
     setOlder(result.value.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setRelayedOlder("idle");
   }
 
   const replaceOrigin = useEffectEvent(() => {
@@ -1024,12 +1110,13 @@ export function InboxClient({
     lastAddress.current = addressed;
     const wanted = {
       ...filters,
-      agent: previous.agent,
       unread: previous.unread,
     };
     const changedSelection =
       newAddress ||
       previous.tab !== wanted.tab ||
+      previous.resolvedFilter !== wanted.resolvedFilter ||
+      previous.agent !== wanted.agent ||
       previous.space !== wanted.space ||
       previous.kind !== wanted.kind ||
       previous.order !== wanted.order;
@@ -1038,7 +1125,7 @@ export function InboxClient({
     }
     // The page an action sends back may predate a lost reply; only a new read settles one.
     const unknown = Object.values(heldNotes.notes).includes("unknown");
-    if (wanted.agent || wanted.unread || unknown) {
+    if (wanted.unread || unknown) {
       void refresh(wanted, changedSelection, data);
       return;
     }
@@ -1049,6 +1136,7 @@ export function InboxClient({
     setOlder(data.cursor ? "idle" : "done");
     setNewOlder("idle");
     setAlsoOlder("idle");
+    setRelayedOlder("idle");
     readAnswers(data, generation);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
@@ -1090,7 +1178,12 @@ export function InboxClient({
     if (focusedRequest) byId.set(focusedRequest.row.id, focusedRequest.row);
     return [...byId.values()];
   }, [allRows, focusedRequest, waiting]);
-  const clockRow = focusedRequest?.row.id;
+  const focusedRelayed = detail?.kind === "relayed" ? detail : undefined;
+  const clockRow =
+    focusedRequest?.row.id ??
+    (focusedRelayed?.item.not_me?.operation === "not_me_request"
+      ? focusedRelayed.item.not_me.request.id
+      : undefined);
   const canReadSpace = (space: { id: string; slug: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
@@ -1263,22 +1356,111 @@ export function InboxClient({
   function changeFilters(next: InboxFilters) {
     void leaveBackStep().then(() => {
       const url = new URL(window.location.href);
+      const view =
+        next.tab === "all"
+          ? "all"
+          : next.resolvedFilter === "relayed"
+            ? "relayed"
+            : undefined;
       const keys = {
-        view: next.tab === "all" ? "all" : undefined,
+        view,
         sort: next.order === "default" ? undefined : next.order,
         kind: next.kind,
         space: next.space,
+        agent: next.agent,
       };
       for (const [key, value] of Object.entries(keys)) {
         if (value) url.searchParams.set(key, value);
         else url.searchParams.delete(key);
       }
       url.searchParams.delete("request");
-      window.history.replaceState(null, "", url);
+      url.searchParams.delete("cursor");
+      if (url.search !== window.location.search)
+        window.history.pushState(null, "", url);
       select(undefined);
       void refresh(next, true);
     });
   }
+
+  const handlePopState = useEffectEvent(() => {
+    const inboxPath = new URL(
+      basedRouteHref(webBase, "inbox") ?? "/inbox",
+      window.location.origin,
+    ).pathname;
+    if (window.location.pathname !== inboxPath) return;
+    const basePrefix = inboxPath.replace(/\/inbox$/u, "");
+    const params = new URLSearchParams(window.location.search);
+    const ns = params.get("namespace");
+    if (ns && ns !== scope.namespace && ns !== scope.namespaceId) return;
+    const rawView = params.get("view");
+    const tab = rawView === "all" ? "all" : "waiting";
+    const resolvedFilter =
+      tab === "waiting" && rawView === "relayed" ? "relayed" : undefined;
+    const rawSort = params.get("sort");
+    const order =
+      rawSort === "oldest" ||
+      (tab === "waiting" && (rawSort === "space" || rawSort === "kind"))
+        ? rawSort
+        : "default";
+    const rawSpace = params.get("space") ?? undefined;
+    let space: string | undefined;
+    if (rawSpace) {
+      const matched = frame.spaces.find((entry) => {
+        if (entry.id === rawSpace) return true;
+        const path = new URL(entry.href, window.location.origin).pathname;
+        const stripped =
+          basePrefix && path.startsWith(basePrefix + "/")
+            ? path.slice(basePrefix.length)
+            : path;
+        const match = matchRoute(stripped, pageRoutes);
+        return match?.id === "space" && match.params.space === rawSpace;
+      });
+      if (matched) {
+        space = matched.id;
+      } else {
+        const spaceId = z.uuidv7().safeParse(rawSpace).data;
+        if (spaceId) space = spaceId;
+        else {
+          refreshPage();
+          return;
+        }
+      }
+    }
+    const rawAgent = params.get("agent") ?? undefined;
+    const agent = z.uuidv7().safeParse(rawAgent).data;
+    const kind = params.get("kind") || undefined;
+    const nextCursor =
+      resolvedFilter === "relayed"
+        ? params.get("cursor") || undefined
+        : undefined;
+    const next: InboxFilters = {
+      tab,
+      resolvedFilter,
+      order,
+      space,
+      agent,
+      kind,
+    };
+    const prev = latest.current.filters;
+    if (
+      prev.tab === next.tab &&
+      prev.resolvedFilter === next.resolvedFilter &&
+      prev.order === next.order &&
+      prev.space === next.space &&
+      prev.agent === next.agent &&
+      prev.kind === next.kind &&
+      !nextCursor
+    )
+      return;
+    select(undefined);
+    void refresh(next, true, latest.current.origin, nextCursor);
+  });
+  useEffect(() => {
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, []);
 
   async function loadPage(
     cursor: InboxCursor | undefined,
@@ -1311,11 +1493,21 @@ export function InboxClient({
     setState(
       result.value.cursor ||
         result.value.newWorkCursor ||
-        result.value.alsoDecideHasMore
+        result.value.alsoDecideHasMore ||
+        result.value.relayedCursor
         ? "idle"
         : "done",
     );
     return result.value;
+  }
+
+  function loadRelayed() {
+    const cursor = latest.current.data.relayedCursor;
+    void loadPage(
+      cursor ? { tab: "relayed", cursor } : undefined,
+      setRelayedOlder,
+      appendRelayed,
+    );
   }
 
   function loadOlder() {
@@ -2052,31 +2244,38 @@ export function InboxClient({
       return reverse({ source: src, target, space, row: subject.id }, "undo");
     }
     const space =
-      detail?.kind === "request" ? detail.row.space : detail?.update.space;
+      detail?.kind === "request"
+        ? detail.row.space
+        : detail?.kind === "relayed"
+          ? detail.item.space
+          : detail?.update.space;
     if (
       !selected ||
       !scoped(subject, itemId(selected), space?.id) ||
       !detail?.navigation ||
       !routeIsVisible(detail.navigation, "inbox") ||
-      (detail.kind === "update" && !canReverseUpdate(detail))
+      (detail.kind === "update" && !canReverseUpdate(detail)) ||
+      (detail.kind === "relayed" && !canReverseRelayed(detail))
     )
       return;
     const currentTarget =
       detail.kind === "update"
         ? detail.update.not_me
-        : [
-            detail.row.resolution?.not_me,
-            detail.row.acknowledged?.not_me,
-            ...detail.row.hand_offs.map(({ not_me }) => not_me),
-          ].find((target) => {
-            if (!target) return false;
-            const exact = reversalBinding(target);
-            return (
-              exact.operation === binding.operation &&
-              exact.targetId === binding.targetId &&
-              exact.version === binding.version
-            );
-          });
+        : detail.kind === "relayed"
+          ? detail.item.not_me
+          : [
+              detail.row.resolution?.not_me,
+              detail.row.acknowledged?.not_me,
+              ...detail.row.hand_offs.map(({ not_me }) => not_me),
+            ].find((target) => {
+              if (!target) return false;
+              const exact = reversalBinding(target);
+              return (
+                exact.operation === binding.operation &&
+                exact.targetId === binding.targetId &&
+                exact.version === binding.version
+              );
+            });
     const active =
       undo &&
       currentTarget?.operation === "not_me_request" &&
@@ -2283,6 +2482,33 @@ export function InboxClient({
       canReverse,
     );
   }
+  function showRelayed(
+    relayed: Extract<InboxItem, { relayed: unknown }>["relayed"],
+  ) {
+    const show =
+      focusedRelayed?.item.id === relayed.id ? focusedRelayed : undefined;
+    const hold = notMeHoldFor(relayed.not_me, show?.item.not_me);
+    const canReverse = show ? canReverseRelayed(show) : hold?.state === "held";
+    return applyHold(
+      relayedDecisionActivity(
+        relayed,
+        time,
+        webBase,
+        show && {
+          ...show,
+          navigation: show.navigation
+            ? withPages(show.navigation)
+            : show.navigation,
+        },
+        t,
+        reader,
+        canReverse,
+      ),
+      hold,
+      canReverse,
+    );
+  }
+  const relayedRows = relayedItems.map(showRelayed);
   const updates = allRows.map((item) =>
     "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
@@ -2311,7 +2537,10 @@ export function InboxClient({
     return showRequest(row);
   });
   for (const item of allRows)
-    if ("row" in item && item.row.state === "resolved")
+    if (
+      "row" in item &&
+      (item.row.state === "resolved" || item.row.state === "withdrawn")
+    )
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const focusedProvenance: ProvenanceSegment[] = focusedRow
@@ -2438,7 +2667,8 @@ export function InboxClient({
           section:
             query.tab === "all"
               ? ("all" as const)
-              : resolved.some(({ id }) => id === selectedId)
+              : resolved.some(({ id }) => id === selectedId) ||
+                  relayedItems.some(({ id }) => id === selectedId)
                 ? ("resolved" as const)
                 : ("queue" as const),
         }
@@ -2478,14 +2708,19 @@ export function InboxClient({
     !(focusError?.source === selected && focusError.missing)
       ? "row" in selected
         ? showRequest(selected.row)
-        : showUpdate(selected.update)
+        : "relayed" in selected
+          ? showRelayed(selected.relayed)
+          : showUpdate(selected.update)
       : undefined;
   if (
     focusedActivity?.updateId &&
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (focusedRequest?.row.state === "resolved")
+  if (
+    focusedRequest?.row.state === "resolved" ||
+    focusedRequest?.row.state === "withdrawn"
+  )
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
@@ -2795,6 +3030,25 @@ export function InboxClient({
       requests={windowState.matches ? waitingRows.map(viewRow) : []}
       alsoDecide={windowState.matches ? also.map(viewRow) : []}
       resolved={windowState.matches ? resolvedRows : []}
+      resolvedFilter={query.resolvedFilter ?? "recent"}
+      onResolvedFilterChange={(next) => {
+        changeFilters({
+          ...query,
+          tab: "waiting",
+          resolvedFilter: next === "relayed" ? "relayed" : undefined,
+        });
+      }}
+      relayed={windowState.matches ? relayedRows : []}
+      relayedTotal={windowState.matches ? current.relayed?.total : undefined}
+      relayedOlder={
+        windowState.matches &&
+        query.resolvedFilter === "relayed" &&
+        relayedItems.length > 0 &&
+        (current.relayedCursor || relayedOlder === "done")
+          ? relayedOlder
+          : undefined
+      }
+      onLoadRelayed={loadRelayed}
       updates={windowState.matches ? updates : []}
       newWork={windowState.matches ? newWorkRows : []}
       newWorkTotal={windowState.matches ? current.newWorkTotal : undefined}
@@ -2893,11 +3147,15 @@ export function InboxClient({
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
       initiallyOpen={Boolean(addressed && selection)}
-      initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
+      initiallyResolved={
+        query.resolvedFilter === "relayed" ||
+        (waitingRows.length === 0 && resolved.length > 0)
+      }
       older={older}
       onTabChange={(tab) => {
         changeFilters({
           tab,
+          resolvedFilter: undefined,
           order: "default",
           space: query.space,
           agent: query.agent,
