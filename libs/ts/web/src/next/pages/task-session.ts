@@ -210,12 +210,13 @@ function choiceDate(
   return formats(locale, timeZone).monthDay(date);
 }
 
-export function resultChoices(
+function resultChoices(
   t: Translate,
   locale: string,
   task: TaskDetail,
-  rows: readonly TaskResultVersion[] = [],
-  timeZone = "UTC",
+  rows: readonly TaskResultVersion[],
+  timeZone: string,
+  hideLatestReview: boolean,
 ): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
@@ -224,8 +225,10 @@ export function resultChoices(
       const version = task.result_version - index;
       const row = rows.find(({ version: loaded }) => loaded === version);
       const review =
-        task.state === "done" && version === task.result_version
-          ? task.review_words
+        hideLatestReview &&
+        task.state === "done" &&
+        version === task.result_version
+          ? undefined
           : row?.review_words;
       return {
         key: `saved:${String(version)}`,
@@ -285,10 +288,24 @@ export function useResultVersions(
     : invalidatedVersion === undefined
       ? read.rows
       : read.rows.filter(({ version }) => version !== invalidatedVersion);
-  // The latest result's review words can describe a verdict on an earlier version.
-  const taskForDisplay =
-    invalidatedVersion === undefined ? task : { ...task, review_words: null };
-  const choices = resultChoices(t, locale, taskForDisplay, freshRows, timeZone);
+  const latestRow = freshRows.find(({ version }) => version === newest);
+  // The latest summary can name an earlier verdict. Only the task read identifies its open request.
+  const hideLatestReview =
+    invalidatedVersion !== undefined ||
+    (task.review_request !== null &&
+      latestRow !== undefined &&
+      latestRow.review_words !== task.review_words);
+  const taskForDisplay = hideLatestReview
+    ? { ...task, review_words: null }
+    : task;
+  const choices = resultChoices(
+    t,
+    locale,
+    task,
+    freshRows,
+    timeZone,
+    hideLatestReview,
+  );
   const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{
@@ -549,10 +566,12 @@ export function useResultVersions(
     } catch {
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
-      setRead((prior) => ({
-        ...prior,
-        rows: prior.rows.filter((row) => row.version !== version),
-      }));
+      setRead((prior) => {
+        const rows = prior.rows.filter((row) => row.version !== version);
+        return rows.length === prior.rows.length
+          ? prior
+          : { ...prior, rows, cursor: undefined, firstLoaded: false };
+      });
       setFailure({
         version,
         select,
