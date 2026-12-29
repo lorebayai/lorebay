@@ -247,8 +247,8 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
     await page.goto(
       new URL(`${proposed.short_link ?? ""}?from=Anything`, web).href,
     );
-    const first = page.getByRole("group", { name: /First rule/ });
-    const second = page.getByRole("group", { name: /Second rule/ });
+    const first = page.getByRole("group", { name: /\bfirst\b/i });
+    const second = page.getByRole("group", { name: /\bsecond\b/i });
     await first.getByRole("button", { name: "Approve", exact: true }).click();
     const password = first.getByLabel("Password", { exact: true });
     await expect(password).toBeVisible();
