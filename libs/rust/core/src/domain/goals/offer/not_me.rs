@@ -13,7 +13,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_goal;
 use crate::entity::{space_person_request as request, space_request_relay as relay};
 use crate::members::goal_departure_roster;
-use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::repository::{GoalRepository, PersonRequestRepository, RequestRelayRepository};
 use crate::{
     Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, PersonRequestTarget, Write,
     messages,
@@ -149,7 +149,14 @@ pub(in crate::domain) async fn reopen_offer(
     if goal.state != "active" {
         return Ok(row);
     }
-    if open_ownership(write, &goal)
+    let offer_voided = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .voided_for_requests(row.tenant_id, &[row.id])
+        .await?
+        .iter()
+        .any(|relay| relay.operation == "offer_goal");
+    if offer_voided || open_ownership(write, &goal)
         .await
         .map_err(anyhow::Error::from)?
         .is_some_and(|other| other.id != row.id)
