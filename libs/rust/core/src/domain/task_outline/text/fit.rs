@@ -1,6 +1,10 @@
 use std::collections::HashSet;
 
-use crate::domain::outline_text::fit::*;
+use crate::domain::outline_text::fit::{
+    FittedPart, OUTLINE_TEXT_MAX_CHARS, OutlineMeta, PART_WAITING_MAX_CHARS,
+    PART1_WAITING_MAX_CHARS, PackItem, WholeChapter, closing_waiting_line, omitted_line,
+    opening_line, pack_parts,
+};
 use crate::domain::outline_text::marked::Marked;
 
 pub(super) fn fit_whole_outline(

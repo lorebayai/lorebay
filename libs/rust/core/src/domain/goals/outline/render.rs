@@ -231,7 +231,7 @@ pub(super) fn selected(
     forms: AgentForms<'_>,
 ) -> Result<Vec<Marked>, GoalError> {
     if let Some(number) = query.round {
-        return selected_round(data, number, forms);
+        return selected_round(data, number);
     }
     let Some(number) = query.chapter else {
         return Ok(Vec::new());
@@ -280,7 +280,7 @@ pub(super) fn object(
     round_cap: Option<usize>,
 ) -> Marked {
     match content {
-        Content::Round(r) => round_excerpt(r, forms, round_cap),
+        Content::Round(r) => round_excerpt(r, round_cap),
         Content::Event(e) => {
             let date = format_month_day(e.at.0.fixed_offset());
             if matches!(e.kind.as_str(), "request" | "outcome") && !e.by.is_empty() {
@@ -370,7 +370,7 @@ fn round_lines(r: &GoalOutlineRound) -> Vec<String> {
     lines
 }
 
-fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
+fn round(r: &GoalOutlineRound) -> Marked {
     round_lines(r).join("\n").into()
 }
 
@@ -853,8 +853,8 @@ fn chapter_group(
     group
 }
 
-fn round_excerpt(r: &GoalOutlineRound, forms: AgentForms<'_>, round_cap: Option<usize>) -> Marked {
-    let full = round(r, forms);
+fn round_excerpt(r: &GoalOutlineRound, round_cap: Option<usize>) -> Marked {
+    let full = round(r);
     match round_cap {
         Some(0) => format!(
             "Round {}: {} · {}",
@@ -925,11 +925,7 @@ fn end_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {
     )
 }
 
-fn selected_round(
-    data: &Loaded,
-    number: i64,
-    _forms: AgentForms<'_>,
-) -> Result<Vec<Marked>, GoalError> {
+fn selected_round(data: &Loaded, number: i64) -> Result<Vec<Marked>, GoalError> {
     let selected = data
         .objects
         .values()

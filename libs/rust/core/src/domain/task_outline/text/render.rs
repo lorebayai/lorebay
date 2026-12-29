@@ -13,7 +13,10 @@ use crate::domain::outline_text::fit::{
 };
 use crate::domain::outline_text::marked::Marked;
 pub(super) use crate::domain::outline_text::render::AgentForms;
-use crate::domain::outline_text::render::*;
+use crate::domain::outline_text::render::{
+    BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line, format_outcome_line,
+    format_requester, format_waiting_request_whole, mark_agent, marked_name, truncate_chars,
+};
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
 use crate::{
