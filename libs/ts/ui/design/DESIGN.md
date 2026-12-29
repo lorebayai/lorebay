@@ -1176,14 +1176,16 @@ here.
   A quoted selection uses a sunken block with up to three visible lines.
   Chips fade and shrink on removal. Quoted blocks and reduced-motion chips
   leave immediately.
-- **Agent rows.** Mark (with tool logo), name, what it does now and one state
-  on one line. Space, tool and last seen sit in Display. An agent that asks or
-  failed stands above the list.
-- **People rows.** Face, name and role on one line (sorted by name, "You"
-  beside the reader's name, arrow at end). Email, Work, Former members and any
-  organization-only member fields sit in Display. People who haven't answered
-  stand above the list, never only in a tab. Clicking a person opens the 400px
-  panel (a screen on phone).
+- **Agent rows.** Mark (with tool logo), name and one state when something
+  waits, failed or is blocked. Rows stay quiet by default; Work (and Working
+  or Idle) and Former members sit in Display. What waits on you stands above
+  the list. Clicking an agent opens the 400px panel, whose name links to the
+  agent's page when the reader may open it.
+- **People rows.** Face, name and role on one line (reader first as "You",
+  then sorted by name or role, arrow at end). Email, Work, Former members and
+  any organization-only member fields sit in Display. People who haven't
+  answered stand above the list, never only in a tab. Clicking a person opens
+  the 400px overlay panel (a screen on phone).
 - **Audit rows.** One sentence says who did what. Dates are headings; Details
   inside the opened row holds keys and addresses.
 - **Supporting files.** The FileTile composition opens and closes its
@@ -1607,10 +1609,12 @@ here.
   to the folder that opened the level. Reduced motion makes level changes
   immediate.
 - **Display menu.** Every list shows its first facts and one Display button
-  (sliders icon) at the end of its title row; on a phone it stands inside ⋯.
-  The menu holds View, Group (such as by goal), Sort, Show and Reset, applies
-  at once and is remembered for the person and list. What waits, is late,
-  failed or blocked shows even when its fact is off.
+  (sliders icon) at the end of its title row (or inside its toolbar once
+  search and filters appear); on a phone it stands inside ⋯. The popover is
+  280px wide, aligned to the end edge. The menu holds View, Group (such as by
+  goal), Sort, Show and Reset, applies at once and is remembered for the
+  person and list. What waits, is late, failed or blocked shows even when its
+  fact is off.
 - **ListPage.** The head of a list page holds the title, one count, one
   search (over 20 rows), one filter, Display and one main button. Keep the
   filters visible when nothing matches, with a Clear button. Use skeleton rows
@@ -2422,6 +2426,9 @@ components:
   sort-control-icon: {size: 14px}
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
+  display-menu: {width: 280px}
+  space-member-row: {height: 44px}
+  space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
   sortable-list-control: {rounded: 8px}

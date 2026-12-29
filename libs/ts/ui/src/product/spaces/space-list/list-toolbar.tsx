@@ -52,6 +52,7 @@ export function ListToolbar({
   sortControl,
   getResultCount,
   compactFilters,
+  immediatePhone,
   children,
 }: {
   phone: boolean;
@@ -69,6 +70,7 @@ export function ListToolbar({
   sortControl?: ReactNode;
   getResultCount?: (value: FilterSelections) => number;
   compactFilters?: boolean;
+  immediatePhone?: boolean;
   children?: ReactNode;
 }) {
   if (phone) {
@@ -86,6 +88,7 @@ export function ListToolbar({
         onSortChange={onSortChange}
         sortOptions={sortOptions}
         getResultCount={getResultCount}
+        immediate={immediatePhone}
       >
         {children}
       </PhoneToolbar>
@@ -146,6 +149,7 @@ type PhoneListToolsProps = {
   onSortChange?: (value: string) => void;
   sortOptions?: readonly SortOption[];
   getResultCount?: (value: FilterSelections) => number;
+  immediate?: boolean;
 };
 
 export function PhoneListTools(props: PhoneListToolsProps) {
@@ -165,6 +169,7 @@ function PhoneToolbar({
   onSortChange,
   sortOptions,
   getResultCount,
+  immediate,
   children,
 }: PhoneListToolsProps & { children?: ReactNode }) {
   const t = useTranslations();
@@ -183,25 +188,26 @@ function PhoneToolbar({
 
   function toggle(field: FilterField, value: string, checked: boolean) {
     const { clears } = field;
-    setDraft((previous) => {
-      const selected = previous[field.id] ?? [];
-      const remaining =
-        checked && clears
-          ? Object.fromEntries(
-              Object.entries(previous).filter(
-                ([fieldId]) => !clears.includes(fieldId),
-              ),
-            )
-          : previous;
-      return {
-        ...remaining,
-        [field.id]: checked
-          ? field.single
-            ? [value]
-            : [...selected, value]
-          : selected.filter((entry) => entry !== value),
-      };
-    });
+    const base = immediate ? filters : draft;
+    const selected = base[field.id] ?? [];
+    const remaining =
+      checked && clears
+        ? Object.fromEntries(
+            Object.entries(base).filter(
+              ([fieldId]) => !clears.includes(fieldId),
+            ),
+          )
+        : base;
+    const next = {
+      ...remaining,
+      [field.id]: checked
+        ? field.single
+          ? [value]
+          : [...selected, value]
+        : selected.filter((entry) => entry !== value),
+    };
+    setDraft(next);
+    if (immediate) onFiltersChange?.(next);
   }
 
   return (
@@ -287,11 +293,14 @@ function PhoneToolbar({
                 )}
                 {children && <div data-drawer-no-drag="">{children}</div>}
                 {fields.map((field) => {
+                  const activeValues = immediate ? filters : draft;
                   const row = (option: FilterOption) => (
                     <OptionRow
                       key={option.value}
                       option={option}
-                      checked={draft[field.id]?.includes(option.value) ?? false}
+                      checked={
+                        activeValues[field.id]?.includes(option.value) ?? false
+                      }
                       onCheckedChange={(checked) => {
                         toggle(field, option.value, checked);
                       }}
@@ -319,26 +328,32 @@ function PhoneToolbar({
               </div>
             }
           >
-            <PhoneSheetAction
-              data-drawer-no-drag=""
-              variant="primary"
-              disabled={matches === 0}
-              onClick={() => {
-                if (onApply) {
-                  onApply({ filters: draft, sort: order, grouping: grouped });
-                } else {
-                  if (order !== undefined && order !== sort)
-                    onSortChange?.(order);
-                  if (draft !== filters) onFiltersChange?.(draft);
-                }
-              }}
-            >
-              {matches === undefined
-                ? t("ui.spaces.toolbar.showResults")
-                : matches > 0
-                  ? t("ui.spaces.toolbar.showMatchCount", { count: matches })
-                  : t("ui.spaces.toolbar.noMatches")}
-            </PhoneSheetAction>
+            {immediate ? (
+              <PhoneSheetAction data-drawer-no-drag="" variant="primary">
+                {t("ui.spaces.toolbar.done")}
+              </PhoneSheetAction>
+            ) : (
+              <PhoneSheetAction
+                data-drawer-no-drag=""
+                variant="primary"
+                disabled={matches === 0}
+                onClick={() => {
+                  if (onApply) {
+                    onApply({ filters: draft, sort: order, grouping: grouped });
+                  } else {
+                    if (order !== undefined && order !== sort)
+                      onSortChange?.(order);
+                    if (draft !== filters) onFiltersChange?.(draft);
+                  }
+                }}
+              >
+                {matches === undefined
+                  ? t("ui.spaces.toolbar.showResults")
+                  : matches > 0
+                    ? t("ui.spaces.toolbar.showMatchCount", { count: matches })
+                    : t("ui.spaces.toolbar.noMatches")}
+              </PhoneSheetAction>
+            )}
             {fields.length > 0 && (
               <Button
                 data-drawer-no-drag=""
@@ -346,6 +361,7 @@ function PhoneToolbar({
                 variant="ghost"
                 onClick={() => {
                   setDraft({});
+                  if (immediate) onFiltersChange?.({});
                 }}
               >
                 {t("ui.spaces.toolbar.clearAll")}
