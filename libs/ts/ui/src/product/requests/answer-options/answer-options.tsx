@@ -124,6 +124,8 @@ export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
   initialState?: AnswerOptionsInitialState;
   draft?: string;
   onDraftChange?: (text: string) => void;
+  /** Called instead of collapsing the write-in editor when cancelling a free-text question. */
+  onCancelEditor?: () => void;
   keepOpenOnPick?: boolean;
   alreadyAnswered?: { answer: string; time: string; picked?: string };
   labels?: Partial<AnswerOptionsLabels>;
@@ -189,6 +191,7 @@ export function AnswerOptions({
   initialState,
   draft,
   onDraftChange,
+  onCancelEditor,
   keepOpenOnPick = false,
   alreadyAnswered,
   onPick,
@@ -736,6 +739,10 @@ export function AnswerOptions({
                 <Button
                   variant="ghost"
                   onClick={() => {
+                    if (onCancelEditor) {
+                      onCancelEditor();
+                      return;
+                    }
                     restoreOptions(option);
                   }}
                 >

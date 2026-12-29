@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -164,7 +164,7 @@ impl UpdateReads {
             )
             .english()
         });
-        if !has_reason_rule(row) {
+        if !has_reason_rule(row, ready) {
             health.reason = match stated {
                 Some(update) if row.health.as_deref() == Some(update.health.as_str()) => {
                     health.stated.clone().unwrap_or_default()
@@ -215,15 +215,11 @@ fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
         .collect()
 }
 
-fn has_reason_rule(row: &space_goal::Model) -> bool {
+fn has_reason_rule(row: &space_goal::Model, ready: bool) -> bool {
     row.health_rules
         .as_ref()
         .and_then(|v| serde_json::from_value::<Vec<health::HealthRule>>(v.clone()).ok())
-        .is_some_and(|rules| {
-            rules
-                .iter()
-                .any(|r| Some(r.health().as_str()) == row.health.as_deref())
-        })
+        .is_some_and(|rules| health::reason_rule(&rules, row.health.as_deref(), ready).is_some())
 }
 
 fn period_words(period: &space_goal_period::Model) -> String {
@@ -421,7 +417,6 @@ async fn capture_reason(
         )
         .english());
     }
-    let terms = reads.terms.get(&row.id).ok_or(GoalError::NotFound)?;
     let rules: Vec<health::HealthRule> = row
         .health_rules
         .clone()
@@ -429,25 +424,23 @@ async fn capture_reason(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    if let Some(rule) = rules
-        .iter()
-        .find(|r| Some(r.health().as_str()) == row.health.as_deref())
-    {
-        if matches!(rule, health::HealthRule::Blocked) {
+    let inputs =
+        super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
+            .await?;
+    let contexts = super::health_reads::load(
+        (write.transaction(), write.state(), None),
+        from_ref(row),
+        &inputs,
+    )
+    .await?;
+    let context = contexts
+        .get(&row.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;
+    if let Some(index) = context.reason_index(&rules, row) {
+        if matches!(rules[index], health::HealthRule::Blocked) {
             return capture_block_reason(write, row).await;
         }
-        if matches!(rule, health::HealthRule::OverBudget) {
-            return budget_reason(write, row, terms).await;
-        }
-        let deadline = terms
-            .deadline
-            .as_deref()
-            .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
-        return Ok(rule.reason(
-            deadline,
-            write.state().read_time().date_naive(),
-            &super::change::goal_key(row),
-        ));
+        return Ok(context.reason(&rules[index]));
     }
     let pursuit = super::pursuit::latest_row(write, row.id)
         .await?
@@ -496,33 +489,13 @@ async fn capture_block_reason(
     .english())
 }
 
-async fn budget_reason(
-    write: &Write<'_>,
-    row: &space_goal::Model,
-    terms: &space_goal_terms::Model,
-) -> Result<String, GoalError> {
-    let (Some(budget), Some(unit)) = (terms.budget_amount, terms.budget_unit.as_ref()) else {
-        return Ok(String::new());
-    };
-    let totals = crate::repository::GoalSpendReportRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .totals(row.tenant_id, &[row.id])
-        .await?;
-    let total = totals
-        .into_iter()
-        .find(|(_, key, _)| key == &unit.to_lowercase())
-        .map_or(0.0, |(_, _, total)| total);
-    Ok(super::spend_words::over_budget_words(total, budget, unit))
-}
-
 pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<String, GoalError> {
     let zoned = Timestamp::from_millisecond(at.timestamp_millis())
         .map_err(anyhow::Error::from)?
         .to_zoned_datetime(TimeZone::get(zone).map_err(anyhow::Error::from)?);
     let offset = FixedOffset::east_opt(zoned.offset().seconds())
         .ok_or_else(|| anyhow::anyhow!("Invalid stored goal zone offset"))?;
-    Ok(format_month_day(at.with_timezone(&offset)))
+    Ok(at.with_timezone(&offset).format("%b %-d").to_string())
 }
 
 impl UpdateReads {

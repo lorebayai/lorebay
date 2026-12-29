@@ -41,7 +41,7 @@ export function TaskRequestPager({
   if (total <= 1) return null;
   const size = phone ? "md" : "sm";
   return (
-    <div
+    <span
       className={css.pager}
       role="group"
       aria-label={t("web.tasks.taskPage.waitingRequestsLabel")}
@@ -63,7 +63,7 @@ export function TaskRequestPager({
         label={t("web.tasks.taskPage.nextRequest")}
         onClick={onNext}
       />
-    </div>
+    </span>
   );
 }
 
@@ -133,7 +133,7 @@ export function TaskApprovalEvidence({
   );
 }
 
-function QuestionFallback({ ask }: { ask: Ask }) {
+export function QuestionFallback({ ask }: { ask: Ask }) {
   const t = useTranslations();
   if (!ask.fallback) return null;
   const fallback = ask.fallback;
@@ -151,16 +151,96 @@ function QuestionFallback({ ask }: { ask: Ask }) {
   );
 }
 
-export function TaskQuestionControls({
+/** Shared held/Undo/settled receipt for question answers, used in both the sheet and phone foot. */
+export function TaskQuestionAnswerStatus({
   view,
   ask,
+  undoRef,
+  receiptRef,
+  onUndoStart,
 }: {
   view: TaskView;
   ask: Ask;
+  undoRef?: React.RefObject<HTMLButtonElement | null>;
+  receiptRef?: React.RefObject<HTMLSpanElement | null>;
+  onUndoStart?: () => void;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const answer = view.answerRecord;
+  if (!answer) return null;
+  const busy = view.requestPending;
+  const responder = isAskForReader(ask, view.scene.viewer)
+    ? t("web.tasks.taskPage.you")
+    : ask.answerer || view.scene.viewer;
+  if (view.undoable && answer.due !== undefined) {
+    return (
+      <RequestRowHeld
+        variant="line"
+        verb={t("web.tasks.taskPage.answeredVerb")}
+        detail={answer.words}
+        until={answer.due}
+        // The count runs on while a cut-off Undo waits for the network.
+        paused={busy && !view.answerNote}
+        undoRef={undoRef}
+        onUndo={() => {
+          if (busy) return;
+          onUndoStart?.();
+          view.undo();
+        }}
+      />
+    );
+  }
+  const detail = format.list(
+    [responder, answer.date, answer.channel].filter((part): part is string =>
+      Boolean(part),
+    ),
+    "dot",
+  );
+  return (
+    <div className={css.answerReceipt}>
+      <span
+        ref={receiptRef}
+        role="status"
+        tabIndex={-1}
+        data-decision-receipt=""
+        title={detail}
+      >
+        {t("web.tasks.taskPage.answeredValue", {
+          answer: answer.words,
+        })}
+        <VisuallyHidden>{detail}</VisuallyHidden>
+      </span>
+    </div>
+  );
+}
+
+export function approvalReadKey(view: TaskView, ask: Ask): string {
+  const approval = ask.approval;
+  return readFirstKey(
+    "task-approval",
+    view.spaceId,
+    view.scene.id,
+    ask.id,
+    approval?.amount ?? "",
+    approval?.payee ?? "",
+    approval?.gate ?? "",
+    JSON.stringify(approval?.values ?? []),
+    JSON.stringify(approval?.preview ?? []),
+  );
+}
+
+export function TaskQuestionControls({
+  view,
+  ask,
+  onCloseSheet,
+}: {
+  view: TaskView;
+  ask: Ask;
+  onCloseSheet?: () => void;
 }) {
   const t = useTranslations();
   const singleKeys = useContext(FrameSingleKeys);
-  const format = useFormats();
   const answer = view.answerRecord;
   const actor = useTaskActor(ask.who);
   const receipt = useRef<HTMLSpanElement>(null);
@@ -185,9 +265,7 @@ export function TaskQuestionControls({
   }, [answer, view.undoable, view.requestError, view.requestPending]);
 
   const busy = view.requestPending;
-  const responder = isAskForReader(ask, view.scene.viewer)
-    ? t("web.tasks.taskPage.you")
-    : ask.answerer || view.scene.viewer;
+  const writeOnly = !ask.optionOnly && !(ask.options && ask.options.length > 0);
   const ownOption = {
     id: "own",
     label: t("web.tasks.taskPage.writeOwnAnswer"),
@@ -241,13 +319,14 @@ export function TaskQuestionControls({
             draft={ask.optionOnly ? undefined : (view.answerDraft ?? "")}
             keepOpenOnPick
             initialState={
-              !ask.optionOnly && view.answerDraft
+              !ask.optionOnly && (view.answerDraft || (view.phone && writeOnly))
                 ? { kind: "editor", option: ownOption }
                 : undefined
             }
             onDraftChange={(text) => {
               view.setRequestDraft(ask, text);
             }}
+            onCancelEditor={view.phone && writeOnly ? onCloseSheet : undefined}
             onPick={({ option, text }) => {
               if (busy) return;
               if (text !== undefined) {
@@ -259,48 +338,15 @@ export function TaskQuestionControls({
             }}
           />
         </div>
-        {answer &&
-          (view.undoable && answer.due !== undefined ? (
-            <RequestRowHeld
-              variant="line"
-              verb={t("web.tasks.taskPage.answeredVerb")}
-              detail={answer.words}
-              until={answer.due}
-              // The count runs on while a cut-off Undo waits for the network.
-              paused={busy && !view.answerNote}
-              undoRef={undoRef}
-              onUndo={() => {
-                if (busy) return;
-                shouldFocus.current = true;
-                view.undo();
-              }}
-            />
-          ) : (
-            <div className={css.answerReceipt}>
-              {(() => {
-                const detail = format.list(
-                  [responder, answer.date, answer.channel].filter(
-                    (part): part is string => Boolean(part),
-                  ),
-                  "dot",
-                );
-                return (
-                  <span
-                    ref={receipt}
-                    role="status"
-                    tabIndex={-1}
-                    data-decision-receipt=""
-                    title={detail}
-                  >
-                    {t("web.tasks.taskPage.answeredValue", {
-                      answer: answer.words,
-                    })}
-                    <VisuallyHidden>{detail}</VisuallyHidden>
-                  </span>
-                );
-              })()}
-            </div>
-          ))}
+        <TaskQuestionAnswerStatus
+          view={view}
+          ask={ask}
+          undoRef={undoRef}
+          receiptRef={receipt}
+          onUndoStart={() => {
+            shouldFocus.current = true;
+          }}
+        />
       </div>
     </div>
   );
@@ -359,23 +405,78 @@ export function ReadOnlyRequestDrafts({
   );
 }
 
-export function TaskApprovalControls({
-  view,
-  ask,
-}: {
-  view: TaskView;
-  ask: Ask;
-}) {
+/** Shared approval receipt markup with focus target and responder metadata. */
+export function ApprovalReceipt({ view, ask }: { view: TaskView; ask: Ask }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const { answerRecord } = view;
+  if (!answerRecord) return null;
+  const responder = isAskForReader(ask, view.scene.viewer)
+    ? t("web.tasks.taskPage.you")
+    : ask.answerer || view.scene.viewer;
   return (
-    <ScopedApproval key={view.approvalKey || ask.id} view={view} ask={ask} />
+    <div className={css.receiptBlock}>
+      <p
+        className={css.receiptLine}
+        role="status"
+        tabIndex={-1}
+        data-decision-receipt=""
+      >
+        {format.list(
+          [
+            answerRecord.words,
+            responder,
+            answerRecord.date,
+            answerRecord.channel,
+          ].filter((part): part is string => Boolean(part)),
+          "dot",
+        )}
+      </p>
+      {answerRecord.reason && (
+        <p className={css.receiptReason}>{answerRecord.reason}</p>
+      )}
+    </div>
   );
 }
 
-function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
+export function TaskApprovalControls({
+  view,
+  ask,
+  initialDeclining = false,
+  onCancelDecline,
+}: {
+  view: TaskView;
+  ask: Ask;
+  initialDeclining?: boolean;
+  onCancelDecline?: () => void;
+}) {
+  return (
+    <ScopedApproval
+      key={`${view.approvalKey || ask.id}:${initialDeclining ? "decline" : "ask"}`}
+      view={view}
+      ask={ask}
+      initialDeclining={initialDeclining}
+      onCancelDecline={onCancelDecline}
+    />
+  );
+}
+
+function ScopedApproval({
+  view,
+  ask,
+  initialDeclining = false,
+  onCancelDecline,
+}: {
+  view: TaskView;
+  ask: Ask;
+  initialDeclining?: boolean;
+  onCancelDecline?: () => void;
+}) {
   const tooSoon = usePressHold(ask.id);
   const t = useTranslations();
-  const format = useFormats();
-  const [picked, setDeclining] = useState<boolean>();
+  const [picked, setDeclining] = useState<boolean | undefined>(
+    initialDeclining ? true : undefined,
+  );
   const reason = view.approvalDraft ?? "";
   // A reason kept from before a reload opens the form again, without taking focus.
   const [reopened, setReopened] = useState(false);
@@ -391,21 +492,19 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
       : t("web.tasks.taskPage.declineApproval");
   const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
-  const responder = isAskForReader(ask, view.scene.viewer)
-    ? t("web.tasks.taskPage.you")
-    : ask.answerer || view.scene.viewer;
   const busy = view.requestPending;
-  const readKey = readFirstKey(
-    "task-approval",
-    view.spaceId,
-    view.scene.id,
-    ask.id,
-    approval.amount ?? "",
-    approval.payee ?? "",
-    approval.gate ?? "",
-    JSON.stringify(approval.values ?? []),
-    JSON.stringify(approval.preview ?? []),
-  );
+  const readKey = approvalReadKey(view, ask);
+  const cancelDecline = () => {
+    view.discardRequestDraft(ask.id);
+    if (onCancelDecline) {
+      onCancelDecline();
+      return;
+    }
+    setDeclining(false);
+    requestAnimationFrame(() => {
+      declineTrigger.current?.focus({ preventScroll: true });
+    });
+  };
 
   return (
     <div className={css.content}>
@@ -422,22 +521,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
         }
       />
       {answerRecord ? (
-        <div className={css.receiptBlock}>
-          <p className={css.receiptLine} role="status">
-            {format.list(
-              [
-                answerRecord.words,
-                responder,
-                answerRecord.date,
-                answerRecord.channel,
-              ].filter((part): part is string => Boolean(part)),
-              "dot",
-            )}
-          </p>
-          {answerRecord.reason && (
-            <p className={css.receiptReason}>{answerRecord.reason}</p>
-          )}
-        </div>
+        <ApprovalReceipt view={view} ask={ask} />
       ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
           className={css.form}
@@ -463,11 +547,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              view.discardRequestDraft(ask.id);
-              setDeclining(false);
-              requestAnimationFrame(() => {
-                declineTrigger.current?.focus({ preventScroll: true });
-              });
+              cancelDecline();
             }
           }}
         >
@@ -495,13 +575,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
               variant="ghost"
               size={view.buttonSize}
               disabled={!view.canDeclinePayment || busy}
-              onClick={() => {
-                view.discardRequestDraft(ask.id);
-                setDeclining(false);
-                requestAnimationFrame(() => {
-                  declineTrigger.current?.focus({ preventScroll: true });
-                });
-              }}
+              onClick={cancelDecline}
             >
               {t("web.tasks.taskPage.backAction")}
             </Button>

@@ -64,6 +64,8 @@ export interface ResultReaderProps {
   reading?: ReviewReading;
   /** Draws the Changes and Whole file switch above the text. */
   modeControl?: boolean;
+  /** Hides the "Read from the start" action inside a clipped phone preview. */
+  hideStartButton?: boolean;
   mode?: ReadingMode;
   onModeChange?: (mode: ReadingMode) => void;
   onWhenAppeared?: (blockId: string) => void;
@@ -270,6 +272,7 @@ export function ResultReader({
   documents,
   reading,
   modeControl = true,
+  hideStartButton = false,
   mode: controlledMode,
   onModeChange,
   onWhenAppeared,
@@ -414,7 +417,7 @@ export function ResultReader({
           {t("ui.tasks.resultReader.unchanged", { version: version - 1 })}
         </p>
       )}
-      {start && (
+      {start && !hideStartButton && (
         <div className={css.documentActions}>
           <Button
             size={phone ? "touch" : "lg"}
