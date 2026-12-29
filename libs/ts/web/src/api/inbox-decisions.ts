@@ -12,6 +12,12 @@ const namespace = z.object({ namespace: z.string().min(1) });
 const space = namespace.extend({ space: z.string().min(1) });
 const task = space.extend({ task: z.string().min(1), version });
 const proposal = space.extend({ proposal: id, hash: z.string() });
+const approvalEdit = z.strictObject({
+  path: z.string().optional(),
+  name: z.string().nullable().optional(),
+  summary: z.string().optional(),
+  content: z.string().optional(),
+});
 const goal = space.extend({ goal: id, request: id });
 const reason = z.string().optional();
 
@@ -124,7 +130,10 @@ export const targetWrites = {
       .strict()
       .refine((value) => (value.reason === "duplicate") === !!value.of),
   ),
-  approve_knowledge: write(proposalPath + "/approve", proposal.strict()),
+  approve_knowledge: write(
+    proposalPath + "/approve",
+    proposal.extend({ edit: approvalEdit.optional() }).strict(),
+  ),
   decline_knowledge: write(
     proposalPath + "/decline",
     proposal

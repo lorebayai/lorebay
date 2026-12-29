@@ -196,6 +196,9 @@ async fn resolve_namespace_request(
         namespace: ns.clone(),
         space: request.details.space,
     };
+    let link = lorebay_core::present_request_link(state, caller, link)
+        .await
+        .map_err(|error| ToolError::link_error(error.code(), error.into()))?;
     Ok(request_link_value(
         &state.settings().web_base,
         short_link.as_deref(),
@@ -236,6 +239,9 @@ async fn resolve_request(
         namespace: space_ref.namespace.clone(),
         space: request.details.space,
     };
+    let link = lorebay_core::present_request_link(state, caller, link)
+        .await
+        .map_err(|error| ToolError::link_error(error.code(), error.into()))?;
     Ok(request_link_value(
         &state.settings().web_base,
         short_link.as_deref(),

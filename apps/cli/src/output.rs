@@ -478,6 +478,13 @@ fn escape(text: &str, keep: &[char]) -> String {
         .collect()
 }
 
+pub(crate) fn notice_say(body: &Value) -> Option<&str> {
+    body.get("id")
+        .is_none()
+        .then(|| body["say"].as_str())
+        .flatten()
+}
+
 pub(crate) fn multiline(text: &str) -> String {
     escape(text, &['\n', '\t'])
 }
@@ -513,6 +520,9 @@ fn write_receipt(
 }
 
 fn waiting_receipt(body: &Value) -> String {
+    if notice_say(body).is_some() {
+        return receipt_value(&body["say"]);
+    }
     [
         (WAITING_ON, "Waiting on"),
         (DESTINATION, "Destination"),
@@ -564,7 +574,7 @@ fn receipt_value(value: &Value) -> String {
     )
 }
 
-fn write_removed_hints(body: &Value) -> Result<()> {
+pub(crate) fn write_removed_hints(body: &Value) -> Result<()> {
     let removed = body
         .get("removed_text")
         .and_then(Value::as_array)

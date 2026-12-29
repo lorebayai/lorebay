@@ -124,7 +124,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DeclineAgent
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes

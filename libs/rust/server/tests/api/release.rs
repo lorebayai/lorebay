@@ -18,7 +18,9 @@ use tokio::sync::Mutex;
 use tower::ServiceExt;
 
 use crate::auth_boundary::with_auth;
-use crate::helpers::{Fixture, sign_in, sign_in_config, users_file_builder, write_users_file};
+use crate::helpers::{
+    Fixture, sign_in, sign_in_config, users_file_builder, verbatim, write_users_file,
+};
 use crate::sign_in_cleanup::{approve_code, exchange_code, register_client, sign_in_session};
 
 pub(super) const CORE_SURFACES: &[&str] = &[
@@ -83,7 +85,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "web_uploads",
 ];
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments file_search personal_spaces";
-const REMOVED_FROM_ORG: &str = "was removed from Our organization";
+const REMOVED_FROM_ORG: &str = "was removed from the organization";
 
 #[tokio::test]
 async fn unreleased_surface_answers_not_released() {
@@ -343,7 +345,7 @@ async fn callback_router_with(
                     .exit_code(3_u8)
                     .build(),
             )
-            .detail("The callback signature is missing or invalid.")
+            .detail(verbatim("The callback signature is missing or invalid."))
             .build())
     });
     let calls = Arc::new(AtomicUsize::new(0));

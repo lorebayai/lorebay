@@ -29,6 +29,8 @@ auth-agent-sign-in-ended = This connection ended. Connect the tool again.
 auth-auth-unauthorized = Sign in to continue.
 auth-not-found-generic = It doesn't exist or you don't have access.
 auth-session-fresh-sign-in-required-recovery = This recovery ended. Ask for a new link.
+auth-sponsor-only-agent-disconnect = Only { $sponsor } or a Server admin can disconnect { $agent }.
+auth-sponsor-only-agent-disconnect-generic = Only their person or a Server admin can disconnect the agent.
 auth-tenant-slug-limit-username = You've changed your username { $max } times. Choose one you had before.
 auth-tenant-slug-taken-username = { $host }/{ $username } is taken. Try { $host }/{ $suggestion }.
 auth-validation-failed-agent-filter-all-cursor = Send `all=true` with `resolved_requests_cursor`.
@@ -39,6 +41,7 @@ auth-validation-failed-agent-filter-q-nul = Search text must not contain NUL byt
 auth-validation-failed-agent-filter-sort = Send `attention` or `name`.
 auth-validation-failed-agent-filter-status = Choose a valid status.
 auth-validation-failed-agent-filter-vendor = Choose a valid vendor.
+auth-validation-failed-agent-name-confusable = Choose a different agent name because this one looks like a person's name in this organization.
 auth-validation-failed-agent-name-hidden = An agent's name can't hold hidden characters or line breaks. Send it again without them.
 auth-validation-failed-agent-name-id-shape = An agent's name can't look like an ID. Choose another name.
 auth-validation-failed-agent-name-reserved = An agent can't be named Lorebay or after a person. Choose a name that says what this agent is for.
@@ -164,3 +167,10 @@ sign-in-email-unconfirmed = Confirm your email first.
 
 step-create-token = Confirm creating token { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-change-email = Confirm changing your email address from the Lorebay CLI on { $device }? Code { $code }
+session-start-lost-space = To work in another space, ask your person for its join prompt.
+session-start-join-first-space = This tool is connected, so ask your person for a space's join prompt and use it to join.
+departed-sponsor-no-access =
+    { $left ->
+        [yes] { $sponsor } left the organization, so { $agent } can't work there now.
+       *[no] { $sponsor } was removed from the organization, so { $agent } can't work there now.
+    }

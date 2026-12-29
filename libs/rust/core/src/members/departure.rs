@@ -870,10 +870,11 @@ pub(crate) async fn assign_owners(
     repository.insert_many(additions).await?;
     // Each promotion keeps its own record in promotion order.
     for (operation, space, person) in records {
-        write.record(
+        write.record_metadata(
             operation,
             tenant,
             vec![object_refs("person", person, Some(space))],
+            BTreeMap::from([("owner_succession".into(), serde_json::json!(true))]),
         );
     }
     Ok(())

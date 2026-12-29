@@ -1,3 +1,4 @@
+use crate::catch_up::shared_channel_state;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -410,6 +411,7 @@ async fn get_goal_counts_its_work_by_state() {
         let g1_list = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (100, None)).await.unwrap();
         let done_summary = g1_list.items.iter().find(|i| i.key == done.key).unwrap();
         assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "short_link": done.short_link, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
+        assert_shared_work_links(f, &req.request).await;
         assert_undoable_parity(f, &waiting, &req).await;
     }).await;
 }
@@ -514,8 +516,10 @@ async fn assert_undoable_parity(f: &Fixture, waiting: &CreatedTask, req: &AskedR
         .into_iter()
         .map(|r| r.expect_full().key.clone())
         .collect();
-    let goal_q_keys: Vec<_> = after.work.questions.into_iter().map(|q| q.key).collect();
-    assert_eq!(goal_q_keys, open_keys);
+    assert_eq!(after.work.questions.len(), open_keys.len());
+    for (question, key) in after.work.questions.iter().zip(open_keys) {
+        assert_eq!(question.expect_full().key, key);
+    }
 }
 
 #[tokio::test]
@@ -824,4 +828,24 @@ async fn change_task_refuses_unreadable_destination_goal() {
         );
     })
     .await;
+}
+
+async fn assert_shared_work_links(f: &Fixture, request: &lorebay_core::PersonRequest) {
+    let state = shared_channel_state(f);
+    let read = get_goal(&state, &f.agent, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    let notice = serde_json::to_value(&read.work.questions[0]).unwrap();
+    assert!(
+        notice["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&request.details.id)
+    );
+    let link = lorebay_core::read_request_link(&state, &f.agent, &request.details.id)
+        .await
+        .unwrap();
+    assert!(link.key.is_none());
+    let link = lorebay_core::request_link_value(&state.settings().web_base, None, link);
+    assert_eq!(link["address"], notice["address"]);
 }

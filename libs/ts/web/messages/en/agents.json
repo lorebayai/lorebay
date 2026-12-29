@@ -99,6 +99,7 @@
     "toolFilter": "Tool",
     "connectionFilter": "Connection",
     "connectionConnected": "Connected",
+    "connectedWithoutAgent": "{state, select, unused {Paste a space’s join prompt into {tool}, which is connected and unused.} other {Paste a space’s join prompt into {tool}, which is connected.}}",
     "connectionWaitingForOk": "Waiting for OK",
     "connectionUnused": "Unused",
     "connectionDisconnected": "Disconnected",

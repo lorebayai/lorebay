@@ -24,8 +24,9 @@ use crate::entity::{
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    KnowledgeName, NameRows, OutsideSpaces, SearchNames, SearchRow, SearchSpaces, SpaceRepository,
-    current_name, outside_space_ids, readable_spaces_subquery, visible_files_query,
+    AgentFileVersionRepository, KnowledgeName, NameRows, OutsideSpaces, SearchNames, SearchRow,
+    SearchSpaces, SpaceRepository, current_name, outside_space_ids, readable_spaces_subquery,
+    visible_files_query,
 };
 use crate::search_text::fold;
 use crate::{
@@ -553,6 +554,11 @@ impl<'a> Search<'a> {
             .scoped(visible_files_query(), columns, candidates)
             .all(self.handle.transaction())
             .await?;
+        let current = AgentFileVersionRepository::builder()
+            .connection(self.handle.transaction())
+            .build()
+            .current_for_files(&rows)
+            .await?;
         Ok(rows
             .iter()
             .map(|row| Record {
@@ -565,7 +571,9 @@ impl<'a> Search<'a> {
                 path: None,
                 name: file_display_name(row),
                 stored: current_name(row),
-                version: row.latest_version,
+                version: current
+                    .get(&row.id)
+                    .and_then(|version| version.version_number),
                 short_link: short_link(self.state.settings(), LinkKind::File, &row.link_token),
             })
             .collect())

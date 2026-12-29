@@ -1,5 +1,8 @@
 //! A finite goal's wait for its owner's confirmation, with or without an Achievement request.
 
+use crate::domain::request_reads::waiting_notice_parts;
+use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
+
 use crate::domain::person_request_list::request_wire_kind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
@@ -190,6 +193,7 @@ pub(super) struct StandingCheck {
     pub check: super::GoalCheck,
     /// The finding that sets the check's state, if one does.
     pub setter: Option<GoalFinding>,
+    pub evidence_version_id: Option<Uuid>,
     /// An agent's claim on a passed check, since its latest failure, such as `Quill says it passes`.
     pub corroboration: Option<String>,
 }
@@ -419,6 +423,9 @@ pub(super) async fn standing_checks_for(
         .into_iter()
         .zip(&rows)
         .map(|(check, row)| {
+            let evidence_version_id = board
+                .setter_of(row)?
+                .and_then(|finding| finding.evidence_version_id);
             let setter = board
                 .setter_of(row)?
                 .map(|finding| board.finding(finding, &names))
@@ -437,6 +444,7 @@ pub(super) async fn standing_checks_for(
                 check,
                 setter,
                 corroboration,
+                evidence_version_id,
             })
         })
         .collect()
@@ -469,7 +477,8 @@ pub(super) fn view(
     goal: &space_goal::Model,
     request: Option<&space_person_request::Model>,
     (names, reader): (&Names, &str),
-) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
+    (words, slug): (Option<&ServerWordsInput>, Option<&str>),
+) -> Result<(Option<GoalConfirmation>, Vec<RequestRead<GoalWaiting>>), GoalError> {
     let Some(request) = request.filter(|row| {
         row.status == "pending"
             || (goal.confirmation_state.is_none()
@@ -480,6 +489,9 @@ pub(super) fn view(
     }) else {
         return goal_view(goal, names, reader);
     };
+    if let Some(words) = words {
+        return Ok(notice_view(request, words, slug));
+    }
     let owner = words::person(names, goal.owner_person_id)?;
     if request.status == "pending" {
         // The owner's own agents read what their person reads.
@@ -497,7 +509,10 @@ pub(super) fn view(
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
         };
-        return Ok((Some(GoalConfirmation::Label { label }), vec![waiting]));
+        return Ok((
+            Some(GoalConfirmation::Label { label }),
+            vec![RequestRead::Full(waiting)],
+        ));
     }
     let Some((at, reason)) = request
         .decided_at
@@ -511,11 +526,30 @@ pub(super) fn view(
     Ok((Some(GoalConfirmation::NotYet { not_yet }), Vec::new()))
 }
 
+fn notice_view(
+    request: &space_person_request::Model,
+    words: &ServerWordsInput,
+    slug: Option<&str>,
+) -> (Option<GoalConfirmation>, Vec<RequestRead<GoalWaiting>>) {
+    if request.status != "pending" {
+        return (None, Vec::new());
+    }
+    let (say, address) = waiting_notice_parts(
+        (&request.id.to_string(), slug),
+        words,
+        PersonRequestStatus::Pending,
+    );
+    (
+        Some(GoalConfirmation::Label { label: say.clone() }),
+        vec![RequestRead::Waiting { say, address }],
+    )
+}
+
 fn goal_view(
     goal: &space_goal::Model,
     names: &Names,
     reader: &str,
-) -> Result<(Option<GoalConfirmation>, Vec<GoalWaiting>), GoalError> {
+) -> Result<(Option<GoalConfirmation>, Vec<RequestRead<GoalWaiting>>), GoalError> {
     let confirmation = match goal.confirmation_state.as_deref() {
         Some("waiting") => {
             let owner = words::person(names, goal.owner_person_id)?;

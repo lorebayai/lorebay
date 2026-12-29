@@ -1,4 +1,3 @@
-use super::helpers::RefuseRead;
 use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
@@ -45,11 +44,15 @@ use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 use zip::ZipArchive;
 
+use super::helpers::RefuseRead;
+use crate::agent_file_stores::uploaded_as;
+use crate::helpers::delete;
+
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, delete, org_member,
-    space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
+    Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid, target, uid,
+    with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
 
@@ -245,14 +248,14 @@ async fn space_export_includes_knowledge_request_decisions() {
 }
 
 #[tokio::test]
-async fn export_omits_address_of_deleted_untitled_link() {
+async fn export_omits_address_of_erased_untitled_link() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
         let state = fresh_state(store, Gates::default());
         let owner = browser(&store.fixture.person);
         let task = store.fixture.task("Cited notes").await;
         let address = "https://example.com/private-notes";
-        finish_with_link_as_evidence(&state, &store.fixture, &task, address).await;
+        finish_with_link_as_evidence(&state, store, &task, address).await;
 
         let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
         let content =
@@ -275,10 +278,11 @@ async fn export_omits_address_of_deleted_untitled_link() {
 
 async fn finish_with_link_as_evidence(
     state: &LibraryState,
-    fixture: &Fixture,
+    store: &StoreFixture,
     task: &CreatedTask,
     address: &str,
 ) {
+    let fixture = &store.fixture;
     let link = NewAgentFileLink::builder()
         .address(LinkAddress::try_from(address.to_owned()).unwrap())
         .build();
@@ -290,7 +294,7 @@ async fn finish_with_link_as_evidence(
     let checked = VerifiedItemInput::builder()
         .what("Checked the notes")
         .outcome(VerifiedAgentOutcome::Pass)
-        .evidence(Some(file.id))
+        .evidence(Some(file.id.clone()))
         .build();
     let draft = TaskResultDraft::builder()
         .headline(Some("Notes".to_owned()))
@@ -304,9 +308,13 @@ async fn finish_with_link_as_evidence(
         .run_write(async |write| finish_task(write, &fixture.agent, target(task), ending).await)
         .await
         .unwrap();
-    delete(state, &fixture.person, target(task), &file.key)
-        .await
-        .unwrap();
+    erase_scope(
+        store,
+        (ScopeKind::File, uid(&file.id)),
+        uid(&fixture.person.tenant_id),
+        Some(task.space_id),
+    )
+    .await;
 }
 
 async fn propose_knowledge_batch(state: &LibraryState, agent: &Caller) -> PersonRequest {
@@ -1051,6 +1059,37 @@ async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
         let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
         let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
         assert!(found.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_file_version_revokes_ready_export() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Exported report").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
+        let state = fresh_state(
+            store,
+            Gates {
+                personal_context_erasure: Some(f.personal_context_erasure.clone()),
+                ..Gates::default()
+            },
+        );
+        let export = build_export(store, &state, &f.person, ExportScope::Space(SPACE)).await;
+        delete(&state, &f.person, target(&task), &file.key)
+            .await
+            .unwrap();
+        let refused = read_export_content(
+            &state,
+            &store.streams,
+            &f.person,
+            &export.id.to_string(),
+            None,
+        )
+        .await;
+        assert!(matches!(refused, Err(ExportError::Voided { .. })));
     })
     .await;
 }

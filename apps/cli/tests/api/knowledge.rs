@@ -1,15 +1,17 @@
-use crate::helpers::done_body;
+use std::io::Write;
 
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::time::timeout;
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, active_knowledge_space, assert_cancelled, assert_changed_history,
-    assert_foreign_knowledge_id, assert_history_pages, assert_json_error, assert_knowledge_error,
-    assert_knowledge_prefix_pages, assert_restored_removal_version, assert_rollback_content,
-    assert_rollback_refusals, assert_success, confirm_deletion, create, create_entry,
-    knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args, pages,
-    piped_yes, request_key, rollback_second_version, run_list_hint, show_entry, space_path,
-    without_health_fields,
+    SECOND_USERNAME, Server, WAIT, active_knowledge_space, assert_cancelled,
+    assert_changed_history, assert_foreign_knowledge_id, assert_history_pages, assert_json_error,
+    assert_knowledge_error, assert_knowledge_prefix_pages, assert_restored_removal_version,
+    assert_rollback_content, assert_rollback_refusals, assert_success, confirm_deletion, create,
+    create_entry, done_body, knowledge_context, knowledge_json, knowledge_key, list_items,
+    next_command, output_args, pages, piped_yes, request_key, rollback_second_version,
+    run_list_hint, show_entry, space_path, terminal, without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -576,6 +578,12 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
     let human = String::from_utf8(folder.stdout).unwrap();
     assert!(human.contains("Guides (guides)") && human.contains("\\u{1b}[31m"));
     assert!(!human.contains('\u{1b}'));
+}
+
+#[tokio::test]
+async fn knowledge_approve_applies_edits_to_a_reviewed_proposal() {
+    let (server, space) = knowledge_context().await;
+    seed_cli_proposals(&server, &space, 1).await;
     let batch = server
         .run(&[
             "knowledge",
@@ -588,7 +596,9 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
         ])
         .await;
     assert_success(&batch);
-    let proposal = &list_items(&batch)[0]["proposals"][0];
+    let groups = list_items(&batch);
+    assert_eq!(groups[0]["request"]["key"], request_key(1));
+    let proposal = &groups[0]["proposals"][0];
     let id = proposal["id"].as_str().unwrap();
     let hash = proposal["change"]["hash"].as_str().unwrap();
     assert_success(
@@ -601,9 +611,14 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
                 &space,
                 "--hash",
                 hash,
+                "--content",
+                "Deployment checklist",
             ])
             .await,
     );
+    let entry = show_entry(&server, &space, "guides/deploy.md").await;
+    assert_eq!(entry["content"], "Deployment checklist");
+    assert_eq!(entry["provenance"]["edited_by"]["name"], server.username);
 }
 
 #[tokio::test]
@@ -741,4 +756,53 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
         .run(&["--json", "knowledge", "show", key, "--space", &space])
         .await;
     assert_json_error(&missing, 4, "not_found.generic");
+}
+
+#[tokio::test]
+async fn knowledge_erase_returns_not_found_when_previewed_entry_is_replaced() {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "Guide", "Summary", "Original").await;
+    let (mut child, mut input) = terminal(
+        &server,
+        &["--json", "knowledge", "erase", "Guide", "--space", &space],
+    );
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut preview = String::new();
+    let mut prompt = Vec::new();
+    timeout(WAIT, async {
+        stderr.read_line(&mut preview).await.unwrap();
+        stderr.read_until(b':', &mut prompt).await.unwrap();
+    })
+    .await
+    .expect("knowledge erase did not show its confirmation prompt");
+    assert!(preview.contains("can't be recalled"), "{preview}");
+    assert_eq!(prompt, b"Type the entry's name to erase it:");
+
+    let id = entry["id"].as_str().unwrap();
+    let erased = server
+        .run(&[
+            "knowledge",
+            "erase",
+            id,
+            "--space",
+            &space,
+            "--name",
+            "Guide",
+            "--yes",
+        ])
+        .await;
+    assert_success(&erased);
+    let replacement = create_entry(&server, &space, "Guide", "Summary", "Replacement").await;
+    input.write_all(b"Guide\n").unwrap();
+
+    let mut output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    stderr.read_to_end(&mut output.stderr).await.unwrap();
+    assert_json_error(&output, 4, "not_found.generic");
+    assert_eq!(
+        show_entry(&server, &space, "Guide").await["id"],
+        replacement["id"]
+    );
 }

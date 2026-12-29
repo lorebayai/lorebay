@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::auth_boundary::mounted_body;
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    users_file_builder, verbatim, write_users_file,
 };
 use crate::languages::{HOST, messages};
 use crate::listeners::{configure, request_headers, serve};
@@ -50,7 +50,7 @@ impl CallerPolicy for JoinPolicy {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.join_refused")
-                    .sentence("No joins here.")
+                    .sentence(verbatim("No joins here."))
                     .build(),
             )
         } else if join && call.new_agent && self.holds.load(Ordering::SeqCst) {

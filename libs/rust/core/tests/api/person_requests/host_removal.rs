@@ -158,11 +158,16 @@ async fn ownerless_space(fixture: &Fixture) -> anyhow::Result<()> {
         wait_for_events(&fixture.database, 2, |event| event.kind == "member.removed").await?;
     let removals = events.iter().filter(|event| event.kind == "member.removed");
     assert_eq!(removals.count(), 2);
-    let added = events.iter().filter(|event| {
-        event.kind == "member.added"
-            && (event.refs.record.as_ref())
-                .is_some_and(|record| record.id.to_string() == bob.person_id)
-    });
-    assert_eq!(added.count(), 1);
+    let added: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.added"
+                && (event.refs.record.as_ref())
+                    .is_some_and(|record| record.id.to_string() == bob.person_id)
+        })
+        .collect();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].metadata["role"], "owner");
+    assert_eq!(added[0].recipients, [bob.person_id.parse::<Uuid>()?]);
     Ok(())
 }
