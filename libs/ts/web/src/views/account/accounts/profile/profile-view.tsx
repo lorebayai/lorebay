@@ -332,7 +332,7 @@ function ProfileContent({
         name !== "delete" &&
         editable &&
         !editable.has(name)) ||
-      (active === name && name !== "photo" && name !== "delete")
+      (active === "zone" && name === "zone")
     )
       return null;
     return compact ? (
@@ -365,7 +365,7 @@ function ProfileContent({
   }
 
   function editor(field: ProfileField) {
-    if (field !== active) return null;
+    if (field !== "zone" || field !== active) return null;
     return (
       <ProfileEditor
         key={field}
@@ -387,6 +387,11 @@ function ProfileContent({
       />
     );
   }
+
+  const sheetField =
+    active === "name" || active === "username" || active === "email"
+      ? active
+      : undefined;
 
   const offer =
     !offline &&
@@ -626,6 +631,37 @@ function ProfileContent({
           )}
         </SettingsTray>
       </div>
+      <ConfirmDialogPresence
+        selection={sheetField}
+        presentation={compact ? "sheet" : "dialog"}
+      >
+        {(field, presence) => (
+          <ProfileEditor
+            key={field}
+            field={field}
+            presence={presence}
+            value={account[field]}
+            initialValue={props.initialDraft}
+            timeZones={props.timeZones}
+            deviceZone={props.deviceZone}
+            compact={compact}
+            save={save?.field === field ? save : undefined}
+            webBase={props.webBase}
+            hasTokens={hasTokens}
+            hasWebhooks={hasWebhooks}
+            confirmBoth={props.confirmBoth}
+            finalFocus={() =>
+              profile.current?.querySelector<HTMLElement>(
+                `[data-profile-edit="${field}"]`,
+              ) ?? null
+            }
+            onSave={(value) => {
+              if (!busy) props.onSaveField(field, value);
+            }}
+            onCancel={close}
+          />
+        )}
+      </ConfirmDialogPresence>
       <ConfirmDialogPresence
         selection={
           active === "delete" && canOpenDeletion ? deletion : undefined
