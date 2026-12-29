@@ -180,7 +180,6 @@ async fn clean_revision(
         clean_revise_changes(write, (proposal, entry), changes, number, sanitizer).await?;
     let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let limit = write.state().settings().core.texts.title;
-
     let rationale = rationale
         .map(|text| clean_rationale(caller, Some(text), sanitizer, &location, limit))
         .transpose()?

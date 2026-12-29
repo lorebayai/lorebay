@@ -317,10 +317,6 @@ pub(super) async fn check_rules_limit(
 
 const RULES_NOTICE: &str = "Agents read these first. Lorebay can't force an agent to follow them.";
 
-fn percent_chars(rules_limit: u64) -> u64 {
-    (rules_limit / 100).max(1)
-}
-
 fn listed_rule(
     row: KnowledgeRuleRow,
     settings: &crate::LibrarySettings,
@@ -341,7 +337,7 @@ fn listed_rule(
             row.derived_display_name.as_deref(),
         ),
         path: row.path,
-        share: characters.div_ceil(percent_chars(rules_limit)),
+        share: (characters * 100).div_ceil(rules_limit),
     })
 }
 
@@ -470,19 +466,18 @@ pub(super) async fn pass_pending_rule_parents(
 }
 
 fn admit(used: u64, characters: u64, rules_limit: u64) -> Result<(), KnowledgeError> {
-    let step = percent_chars(rules_limit);
     let remaining = rules_limit.saturating_sub(used);
     if characters > remaining {
         return Err(KnowledgeError::RulesLimitReached {
-            needed: characters.div_ceil(step),
-            left: remaining / step,
+            needed: (characters * 100).div_ceil(rules_limit),
+            left: remaining * 100 / rules_limit,
         });
     }
     Ok(())
 }
 
 pub(super) fn usage(count: u64, characters: u64, rules_limit: u64) -> RulesUsage {
-    let share = characters.div_ceil(percent_chars(rules_limit));
+    let share = (characters * 100).div_ceil(rules_limit);
     RulesUsage {
         count,
         share,

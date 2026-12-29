@@ -25,7 +25,11 @@ mod identification;
 
 #[tokio::test]
 async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
-    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let server = Server::configured(|config| {
+        config["audit"] = json!(true);
+        config["texts"]["rules"] = json!(10_099);
+    })
+    .await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let first = create(&server, &owner, "guides/rule", "First", &"界".repeat(8000)).await;
@@ -47,7 +51,7 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
         "every agent reads this at session start · Rules limit 0% → 70%"
     );
     assert_eq!(read(&server, &owner, &format!("{path}?r=1")).await, first);
-    let second = create(&server, &owner, "Second", "Second", &"x".repeat(3000)).await;
+    let second = create(&server, &owner, "Second", "Second", &"x".repeat(3099)).await;
     let second_path = by_key(second["key"].as_str().unwrap());
     assert_eq!(
         mark(&server, &owner, &second_path, true).await["rules_after"]["share"],
@@ -93,7 +97,7 @@ async fn assert_rule_pages(server: &Server, owner: &Value, first: &Value, second
     let next = list_page(server, owner, &path, &[("limit", "1"), ("cursor", cursor)]).await;
     assert_eq!(
         next["items"],
-        json!([{"id":second["id"],"key":second["key"],"short_link":second["short_link"],"path":second["path"],"name":second["name"],"share":30}])
+        json!([{"id":second["id"],"key":second["key"],"short_link":second["short_link"],"path":second["path"],"name":second["name"],"share":31}])
     );
     assert_eq!(next["usage"], page["usage"]);
     assert_eq!(next["notice"], page["notice"]);
@@ -144,7 +148,7 @@ async fn assert_rule_audit(server: &Server, owner: &Value) {
 }
 
 async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
-    let extra = create(server, owner, "Extra", "Extra", &"x".repeat(10_001)).await;
+    let extra = create(server, owner, "Extra", "Extra", &"x".repeat(10_100)).await;
     let extra_path = by_key(extra["key"].as_str().unwrap());
     for (target, method, input, needed) in [
         (
@@ -174,7 +178,7 @@ async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
         .await;
         assert_eq!(problem["exit_code"], 1);
         assert_eq!(problem["title"], "Rules limit reached");
-        let left = if needed == 101 { 0 } else { 70 };
+        let left = if needed == 101 { 0 } else { 69 };
         assert_eq!(
             problem["detail"],
             format!("This Rule needs {needed}% of the Rules limit; {left}% is left.")
