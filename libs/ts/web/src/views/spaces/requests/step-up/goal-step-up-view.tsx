@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -22,8 +23,7 @@ import {
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
-  useHearsLine,
-  useOpenerLine,
+  useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
 import css from "./step-up.module.css";
@@ -77,8 +77,7 @@ export function GoalStepUpView({
     ? claimedChecks(preview).length - matchedClaimPasses(preview, passes).length
     : 0;
   const disabled = !online || card.pending;
-  const opener = useOpenerLine(model.opener);
-  const hears = useHearsLine(model.hears);
+  const detailRows = useRequestFactRows(model.opener, model.hears);
   const resolution = model.resolution;
   const move = (target: "confirm" | "decline" | "continue" | "settled") => {
     pendingFocusRef.current = { changeId: model.requestId, target };
@@ -133,11 +132,8 @@ export function GoalStepUpView({
             </>
           )}
           <SheetDetails phone={phone} backLabel={t("web.stepUp.back")}>
-            {(opener || hears) && (
-              <>
-                {opener && <p>{opener}</p>}
-                {hears && <p dir="auto">{hears}</p>}
-              </>
+            {detailRows.length > 0 && (
+              <FactList variant="sheet" facts={detailRows} />
             )}
           </SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />

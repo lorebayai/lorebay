@@ -180,24 +180,41 @@ export function StepUpShell({
   );
 }
 
-/** Who receives the decision, for a sheet's Details. */
-export function useHearsLine(hears: StepUpShared["hears"]) {
+/** Labeled opener and recipient rows for a step-up sheet's Details. */
+export function useRequestFactRows(
+  opener: StepUpShared["opener"],
+  hears: StepUpShared["hears"],
+) {
   const t = useTranslations();
-  if (!hears) return undefined;
-  return hears.kind === "both"
-    ? t("web.stepUp.hearsBoth", {
-        agent: hears.agent,
-        person: hears.person,
-      })
-    : t("web.stepUp.hears", { name: hears.name });
-}
-
-/** Where a request was opened from, for a sheet's Details. */
-export function useOpenerLine(opener: StepUpShared["opener"]) {
-  const t = useTranslations();
-  if (!opener) return undefined;
-  if (opener.kind === "cli") return t("web.stepUp.openerCli");
-  return t("web.stepUp.openerTool", { tool: opener.name });
+  const rows = [];
+  if (opener) {
+    rows.push({
+      id: "opener",
+      label: t("web.stepUp.openedFromLabel"),
+      value: (
+        <bdi>
+          {opener.kind === "cli" ? t("web.stepUp.commandLine") : opener.name}
+        </bdi>
+      ),
+    });
+  }
+  if (hears) {
+    rows.push({
+      id: "hears",
+      label: t("web.stepUp.notifiedLabel"),
+      value: (
+        <bdi>
+          {hears.kind === "both"
+            ? t("web.stepUp.hearsBothValue", {
+                agent: hears.agent,
+                person: hears.person,
+              })
+            : hears.name}
+        </bdi>
+      ),
+    });
+  }
+  return rows;
 }
 
 /** The buttons that end a sheet: two share its width, one takes it all. */

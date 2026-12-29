@@ -1,29 +1,13 @@
 "use client";
 
-import { Button } from "@lorebay/ui/button";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogTitle,
-  DialogTrigger,
-} from "@lorebay/ui/dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { SheetBand } from "@lorebay/ui/sheet-band";
-import { ChevronRight } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
+import { SheetDetails } from "../../../../shell/sheet-details";
 import css from "./change-to-decide.module.css";
 
 export type ChangeAct = "new" | "change" | "rule" | "move" | "removal";
@@ -267,66 +251,6 @@ function Facts({
   );
 }
 
-/** A sheet's last row, for what a decision doesn't turn on. */
-export function SheetDetails({
-  label,
-  phone = false,
-  phoneLabel,
-  backLabel,
-  defaultOpen,
-  children,
-}: {
-  label?: string;
-  phone?: boolean;
-  phoneLabel?: string;
-  backLabel?: string;
-  defaultOpen?: boolean;
-  children?: ReactNode;
-}) {
-  const t = useTranslations();
-  if (!children) return null;
-  const triggerLabel = label ?? t("web.knowledge.seeDetails");
-  if (phone) {
-    const sheetTitle = phoneLabel ?? label ?? t("web.knowledge.whyAndDetails");
-    return (
-      <Dialog presentation="sheet">
-        <DialogTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="sm"
-              trailingIcon={ChevronRight}
-              className={css.phoneDetails}
-            />
-          }
-        >
-          {sheetTitle}
-        </DialogTrigger>
-        <DialogBackdrop />
-        <DialogContent layout="divided">
-          <DialogTitle>{sheetTitle}</DialogTitle>
-          <DialogBody>
-            <div className={css.details}>{children}</div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose render={<Button variant="secondary" size="touch" />}>
-              {backLabel ?? t("web.knowledge.back")}
-            </DialogClose>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-  return (
-    <Disclosure defaultOpen={defaultOpen}>
-      <DisclosureTrigger>{triggerLabel}</DisclosureTrigger>
-      <DisclosurePanel>
-        <div className={css.details}>{children}</div>
-      </DisclosurePanel>
-    </Disclosure>
-  );
-}
-
 /** One change as a person decides it: everything an approval does stands above Details. */
 export function ChangeToDecide({
   context,
@@ -404,10 +328,10 @@ export function ChangeToDecide({
     </>
   );
   const detailsBody = (details || sheet?.details) && (
-    <div className={css.details}>
+    <>
       {details}
       {sheet?.details}
-    </div>
+    </>
   );
   const phoneSheet = Boolean(
     sheet?.phone && (sheet.why || quote || detailsBody),

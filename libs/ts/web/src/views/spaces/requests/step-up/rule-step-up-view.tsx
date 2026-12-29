@@ -41,8 +41,7 @@ import {
   StepUpShell,
   StepUpRefusal,
   StepUpPassword,
-  useHearsLine,
-  useOpenerLine,
+  useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
 import css from "./step-up.module.css";
@@ -107,15 +106,28 @@ export function RuleStepUpView({
     );
   const askerName = model.asker.name;
   const headingId = `${idBase}-heading`;
-  const opener = useOpenerLine(model.opener);
-  const hears = useHearsLine(model.hears);
-  const eligibleCount =
+  const sharedRows = useRequestFactRows(model.opener, model.hears);
+  const openActions =
     model.status === "pending"
       ? model.changes.filter(
-          (change) =>
-            change.kind === "open" && change.canApprove && !change.outdated,
-        ).length
-      : 0;
+          (change): change is RuleStepUpOpenChange =>
+            change.kind === "open" && (change.canApprove || change.canDecline),
+        )
+      : [];
+  const activeFormIds = openActions
+    .filter((change) => {
+      const card = cards[change.id] ?? initialCardState;
+      return (
+        card.mode === "declining" ||
+        (card.mode === "confirming" && change.canApprove && !change.outdated)
+      );
+    })
+    .map((change) => change.id);
+  const eligibleCount = openActions.filter(
+    (change) => change.canApprove && !change.outdated,
+  ).length;
+  const solePrimaryFormId =
+    activeFormIds.length === 1 ? activeFormIds[0] : undefined;
   const requestFacts = [
     ...(model.age
       ? [
@@ -145,14 +157,9 @@ export function RuleStepUpView({
         </>
       ),
     },
+    ...sharedRows,
   ];
-  const openerDetails = (
-    <>
-      <FactList variant="sheet" facts={requestFacts} />
-      {opener && <p>{opener}</p>}
-      {hears && <p dir="auto">{hears}</p>}
-    </>
-  );
+  const openerDetails = <FactList variant="sheet" facts={requestFacts} />;
   const single = model.changes.length === 1 ? model.changes[0] : undefined;
 
   function actFor({ proposal }: RuleStepUpOpenChange) {
@@ -405,6 +412,9 @@ export function RuleStepUpView({
                   }}
                   phone={phone}
                   actionSize="page-action"
+                  submitVariant={
+                    solePrimaryFormId === change.id ? "primary" : "secondary"
+                  }
                   footer={SheetActions}
                   focused={{ disabled }}
                   disabled={disabled}
@@ -462,7 +472,9 @@ export function RuleStepUpView({
                   <ReadFirstButton
                     textKey={readKey}
                     type="submit"
-                    variant="primary"
+                    variant={
+                      solePrimaryFormId === change.id ? "primary" : "secondary"
+                    }
                     size="page-action"
                     loading={card.pending}
                     disabled={disabled}
@@ -493,7 +505,11 @@ export function RuleStepUpView({
                   <ReadFirstButton
                     textKey={readKey}
                     type="button"
-                    variant={eligibleCount === 1 ? "primary" : "secondary"}
+                    variant={
+                      activeFormIds.length === 0 && eligibleCount === 1
+                        ? "primary"
+                        : "secondary"
+                    }
                     size="page-action"
                     loading={card.pending}
                     disabled={disabled}

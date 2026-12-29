@@ -1107,7 +1107,9 @@ export function KnowledgeProposal({
         title: !before ? undefined : rawFacts.title,
         rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
       }
-    : rawFacts;
+    : listedRuleSheet && !before
+      ? { ...rawFacts, title: undefined }
+      : rawFacts;
   const stackedRuleDiff = Boolean(listedRuleSheet && before && entry && body);
   const isRename = Boolean(before && entry && before.name !== entry.name);
   const ruleSheetHeading = listedRuleSheet

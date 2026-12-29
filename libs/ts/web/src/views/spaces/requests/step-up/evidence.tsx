@@ -4,14 +4,8 @@ import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPip } from "@lorebay/ui/check-pips";
-import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DiffView } from "@lorebay/ui/diff-view";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { FactList } from "@lorebay/ui/fact-list";
 import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
@@ -19,7 +13,7 @@ import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId, type ReactNode } from "react";
-import { SheetDetails as SharedSheetDetails } from "../../knowledge/review/change-to-decide";
+import { SheetDetails as SharedSheetDetails } from "../../../../shell/sheet-details";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
