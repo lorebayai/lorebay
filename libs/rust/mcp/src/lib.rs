@@ -36,6 +36,7 @@ use lorebay_types::{Released, Surface};
 use arguments::Arguments;
 use error::{ToolError, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
+use request_card::ReadMode;
 
 pub use address::verify_call;
 pub use capacity::*;
@@ -148,6 +149,7 @@ impl ServerHandler for McpServer {
             return Ok(ToolError::feature_unsupported(surface).into_result().into());
         }
         mark_private_response(tool.definition.name.as_ref(), &context);
+        let read_mode = ReadMode::for_call(&request.name, &context.meta);
         let skip_arrivals = matches!(
             tool.definition.name.as_ref(),
             "join_space" | "join_org" | "list_arrivals"
@@ -161,18 +163,16 @@ impl ServerHandler for McpServer {
         } else {
             catalog::tool_target(tool, request.arguments.as_ref())
         };
-        let explicit_agent = if skip_part5 {
-            None
-        } else {
-            request
-                .arguments
-                .as_ref()
-                .and_then(|args| args.get("agent_id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
+        let explicit_agent = request
+            .arguments
+            .as_ref()
+            .filter(|_| !skip_part5)
+            .and_then(|args| args.get("agent_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let call_context = (&context, &mut target, read_mode);
         let mut result = match self
-            .run_with_timeout(tool, &mut caller, request, (&context, &mut target))
+            .run_with_timeout(tool, &mut caller, request, call_context)
             .await
         {
             Ok(result) => result,
@@ -180,6 +180,9 @@ impl ServerHandler for McpServer {
         };
         if tool_origin(tool) != ToolOrigin::HostExtension {
             times::convert_result(&mut result);
+        }
+        if read_mode == ReadMode::Card {
+            return Ok(result.into());
         }
         let result = self
             .attach_tool_extras(
@@ -302,9 +305,10 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        (context, target): (
+        (context, target, read_mode): (
             &RequestContext<RoleServer>,
             &mut Option<catalog::OwnedCallTarget>,
+            ReadMode,
         ),
     ) -> Result<CallToolResult, CallToolResult> {
         let offer_hint = context
@@ -318,7 +322,10 @@ impl McpServer {
             .and_then(|args| args.get("operation"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        match self.run(tool, caller, request, (target, offer_hint)).await {
+        match self
+            .run(tool, caller, request, (target, offer_hint, read_mode))
+            .await
+        {
             Ok(result) => Ok(result),
             Err(error) => {
                 let error = error.with_space_settings_guidance(settings_operation.as_deref());
@@ -481,9 +488,10 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        (target, offer_hint): (
+        (target, offer_hint, read_mode): (
             &mut Option<catalog::OwnedCallTarget>,
             Option<&TaskPluginOfferHint>,
+            ReadMode,
         ),
     ) -> Result<CallToolResult, ToolError> {
         let named = self.tools.unknown_fields_named();
@@ -501,19 +509,25 @@ impl McpServer {
                 .selected_caller(caller, &request, (agent, session))
                 .await?;
         }
-        if !matches!(
-            request.name.as_ref(),
-            "get_session_start" | "join_space" | "join_org"
-        ) {
+        if read_mode == ReadMode::Ordinary
+            && !matches!(
+                request.name.as_ref(),
+                "get_session_start" | "join_space" | "join_org"
+            )
+        {
             lorebay_core::record_agent_call(&self.state, caller)
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
         }
         let origin = tool_origin(tool);
-        let notice = self.departure_notice(caller, &request, origin).await?;
+        let notice = if read_mode == ReadMode::Ordinary {
+            self.departure_notice(caller, &request, origin).await?
+        } else {
+            None
+        };
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
         let mut result = self
-            .run_selected(tool, caller, request, (target, offer_hint))
+            .run_selected(tool, caller, request, (target, offer_hint, read_mode))
             .await;
         if session.is_none()
             && origin == ToolOrigin::ServerBuiltIn
@@ -683,9 +697,10 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &Caller,
         request: CallToolRequestParams,
-        (target, offer_hint): (
+        (target, offer_hint, read_mode): (
             &mut Option<catalog::OwnedCallTarget>,
             Option<&TaskPluginOfferHint>,
+            ReadMode,
         ),
     ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
@@ -713,7 +728,7 @@ impl McpServer {
                     &self.state,
                     (&self.streams, offer_hint),
                     caller,
-                    (*name, target),
+                    (*name, target, read_mode),
                     arguments,
                 )
                 .await
