@@ -866,7 +866,7 @@ async fn assert_action_refused_unchanged(
 
 #[tokio::test]
 async fn remove_member_passes_requests_to_named_person() {
-    let (server, alice, _bob, _) = setup_team_with_people(&[("carol", "contributor")]).await;
+    let (server, alice, bob, _) = setup_team_with_people(&[("carol", "contributor")]).await;
     let agent = authorize_for(&server, &alice, "Asker").await;
     let alice_id = person_id(&server, &alice, "alice").await;
     let bob_id = person_id(&server, &alice, "bob").await;
@@ -877,6 +877,7 @@ async fn remove_member_passes_requests_to_named_person() {
     let req_id = asked["id"].as_str().unwrap().to_owned();
     let req_key = asked["key"].as_str().unwrap().to_owned();
     let offer_id = offer_task_to(&server, &agent, &space_id, &bob_id).await;
+    let achievement_id = pass_goal_for_member(&server, &bob, &agent).await;
 
     body(
         request(
@@ -898,6 +899,14 @@ async fn remove_member_passes_requests_to_named_person() {
         (&req_id, &req_key, &offer_id),
     )
     .await;
+    let ach_after = list_page(
+        &server,
+        &alice,
+        &format!("{}/{achievement_id}", requests_path()),
+        &[],
+    )
+    .await;
+    assert_eq!(ach_after["waits_on"]["id"], alice_id);
     let second = ask_question(&server, &agent, &carol_id, "Unnamed removal?").await;
     body(
         request(
@@ -939,6 +948,50 @@ async fn offer_task_to(server: &Server, agent: &Value, _space_id: &str, to: &str
     assert_eq!(offer_res.status(), StatusCode::CREATED);
     let offer: Value = offer_res.json().await.unwrap();
     offer["id"].as_str().unwrap().to_owned()
+}
+
+async fn pass_goal_for_member(server: &Server, owner: &Value, agent: &Value) -> String {
+    let goal = body(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{}/goals", namespace_space_path("team")),
+            json!({
+                "title": "Confirmable goal",
+                "outcome": "Ready for confirmation",
+                "checks": [{"wording": "Passed"}],
+                "due": "2099-12-31"
+            }),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    call(server, agent, "pursue_goal", json!({"goal_id": goal["id"]})).await;
+    let findings_res = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/goals/{}/checks/C-1/findings",
+            namespace_space_path("team"),
+            goal["key"].as_str().unwrap()
+        ),
+        json!({"verdict": "pass", "evidence": "https://ci.example.com/runs/1", "wording_version": 1}),
+    )
+    .await;
+    assert_eq!(findings_res.status(), StatusCode::CREATED);
+    let waiting = list_page(server, owner, &requests_path(), &[("status", "pending")]).await;
+    waiting["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "achievement")
+        .expect("achievement request")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn assert_named_removal_effect(

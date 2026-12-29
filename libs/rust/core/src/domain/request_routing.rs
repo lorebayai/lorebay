@@ -359,7 +359,7 @@ async fn run_passing_batch(
         let hold = ctx.holds.remove(&row.id);
         let own_routing = matches!(
             row.kind.as_str(),
-            "agent_join" | "goal_proposal" | "goal_change"
+            "agent_join" | "goal_proposal" | "goal_change" | "achievement"
         ) || row.operation.is_some();
         if let (Some(lead), Some(recipient)) = (named_lead, preferred)
             && !own_routing
