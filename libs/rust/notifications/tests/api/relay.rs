@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
-use lorebay_core::{ActorChannel, ActorKind, Event, LogHandler, RecordRef};
+use lorebay_core::{
+    ActorChannel, ActorKind, ChangeConsumer, Event, EventWake, LogConsumerJob, LogHandler,
+    RecordRef, applied_position,
+};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -12,6 +15,7 @@ use lorebay_notifications::{
     NotificationFacts, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob,
     RenderedEmail, TypeRegistry, list_deliveries,
 };
+use lorebay_types::SystemClock;
 use url::Url;
 use uuid::Uuid;
 
@@ -326,19 +330,41 @@ async fn acknowledged_goal_sends_copy_with_not_me_link() -> Result<()> {
     with_database(async |db| {
         let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
         let mut relay = RelayScenario::new(at, "UTC")?;
-        relay.consumer = email_consumer(
+        let consumer = Arc::new(email_consumer(
             lorebay_notifications::core_types(),
             relay.directory.clone(),
             Arc::new(InProcessLiveBus::new(100)),
             relay.clock.clone(),
             vec![EmailClass::Transactional],
-        )?;
+        )?);
         relay
             .directory
             .addresses
             .insert(ACCOUNT, TEST_ADDRESS.into());
+        db.register(consumer.clone()).await?;
         let event = acknowledgment_event(&mut relay, at)?;
-        relay.apply(db, &[event]).await?;
+        seed_tenant_people(
+            db,
+            event.tenant_id.context("missing tenant")?,
+            &event.recipients,
+        )
+        .await?;
+        let appended = append_positioned(&db.database, &[event]).await?;
+        let log_job = LogConsumerJob::new(
+            consumer.clone(),
+            EventWake::default(),
+            Arc::new(SystemClock),
+        )?;
+        let log_jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(log_job)]).await?;
+        let reached = until(async || {
+            Ok(applied_position(db.database.connection(), consumer.name())
+                .await?
+                .is_some_and(|position| position >= appended[0].position)
+                .then_some(()))
+        })
+        .await;
+        log_jobs.stop().await;
+        reached?;
         relay.tick(db, at, ACCOUNT, 1).await?;
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
