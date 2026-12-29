@@ -30,7 +30,7 @@ pub(crate) async fn tick(state: &LibraryState) {
         }
     }
 }
-async fn current(state: &LibraryState, caller: &Caller, key: &str) -> Goal {
+pub(super) async fn current(state: &LibraryState, caller: &Caller, key: &str) -> Goal {
     get_goal(state, caller, SPACE, key, None)
         .await
         .unwrap()
@@ -230,7 +230,7 @@ async fn set_rules_goal(f: &Fixture, state: &LibraryState, due: &str, cadence: &
         .unwrap();
 }
 
-fn has_reason(goal: &Goal, text: &str) -> bool {
+pub(super) fn has_reason(goal: &Goal, text: &str) -> bool {
     goal.health.reason.contains(text) || goal.health.fired.iter().any(|r| r.reason.contains(text))
 }
 

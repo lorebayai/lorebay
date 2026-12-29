@@ -46,8 +46,8 @@ use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::{
-    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository,
+    GoalPursuitRepository, GoalRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, SpaceRepository, SpaceSlugRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
@@ -157,7 +157,7 @@ impl AskControlOperation {
 pub struct AskedRequest {
     pub request: PersonRequest,
     pub say: Option<String>,
-    /// The request's web address, given with `say`.
+    /// The web address returned with the request.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
@@ -279,7 +279,7 @@ pub async fn ask_question(
     .await
 }
 
-/// Opens a non-blocking question for the current sponsor of a quiet task.
+/// Opens a non-blocking question for the sponsor of a working or failed task.
 pub async fn ask_task_sponsor(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -297,9 +297,57 @@ pub async fn ask_task_sponsor(
         caller,
         space,
         input,
-        (WriteOperation::AskSponsor, expected),
+        (
+            WriteOperation::AskSponsor,
+            Some(AskRecipient::TaskSponsor(expected)),
+        ),
     )
     .await
+}
+
+/// Opens a question for the sponsor of an agent pursuing or holding work under the goal.
+pub async fn ask_goal_sponsor(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    goal: &str,
+    (agent, words): (&str, String),
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.person()?;
+    let mut asked = write_question(
+        write,
+        caller,
+        space,
+        AskQuestion::builder().question(words).build(),
+        (
+            WriteOperation::AskSponsor,
+            Some(AskRecipient::GoalSponsor { goal, agent }),
+        ),
+    )
+    .await?;
+    let target = asked
+        .request
+        .details
+        .target
+        .as_ref()
+        .ok_or(PersonRequestError::NotFound)?;
+    let goal = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&target.id)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    asked.address = Some(
+        space_goal_destination(
+            write.transaction(),
+            &write.state().settings().web_base,
+            &caller.tenant_id,
+            goal.space_id,
+            goal.number,
+        )
+        .await?,
+    );
+    Ok(asked)
 }
 
 /// Offers a task to another active contributor or above, putting down the caller's claim first.
@@ -1368,8 +1416,9 @@ async fn carry_kind(
 }
 
 enum AskRecipient<'a> {
+    GoalSponsor { goal: &'a str, agent: &'a str },
     Named(Option<&'a str>),
-    QuietSponsor(Option<(Uuid, Uuid)>),
+    TaskSponsor(Option<(Uuid, Uuid)>),
 }
 
 async fn open_ask(
@@ -1388,14 +1437,22 @@ async fn open_ask(
 > {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let (named, expected) = match to {
-        AskRecipient::Named(to) => (
-            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?),
-            None,
-        ),
-        AskRecipient::QuietSponsor(expected) => (None, expected),
+    let named = match to {
+        AskRecipient::Named(to) => {
+            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?)
+        }
+        _ => None,
     };
-    let (goal, task) = if let Some(task) = task {
+    let (goal, task) = if let AskRecipient::GoalSponsor { goal, .. } = to {
+        let goal = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(authorized.space.id, goal)
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        super::goals::hold_after_close(write, &[goal.id]).await?;
+        (Some(goal), None)
+    } else if let Some(task) = task {
         lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
         (None, None)
@@ -1406,41 +1463,113 @@ async fn open_ask(
         SpaceEntry::Target(authorized.role),
     )
     .await?;
-    let recipient = if let Some(person) = named {
-        person
-    } else {
-        let task = task.as_ref().ok_or(TaskAccessError::NotFound)?;
-        let sponsor = quiet_sponsor(task, caller, expected)?;
-        resolve_recipient(write.transaction(), caller, &space_id, Some(&sponsor)).await?
+    let recipient = match to {
+        AskRecipient::Named(_) => named.ok_or(PersonRequestError::NotFound)?,
+        AskRecipient::TaskSponsor(expected) => {
+            let task = task.as_ref().ok_or(TaskAccessError::NotFound)?;
+            task_sponsor(write, caller, task, expected).await?
+        }
+        AskRecipient::GoalSponsor { agent, .. } => {
+            goal_sponsor(
+                write,
+                caller,
+                goal.as_ref().ok_or(PersonRequestError::NotFound)?,
+                agent,
+            )
+            .await?
+        }
     };
     Ok((authorized, recipient, goal, task))
 }
 
-fn quiet_sponsor(
-    task: &space_task::Model,
+async fn task_sponsor(
+    write: &Write<'_>,
     caller: &Caller,
+    task: &space_task::Model,
     expected: Option<(Uuid, Uuid)>,
-) -> Result<String, TaskAccessError> {
-    if task.state != "working" || !task.quiet {
+) -> Result<Uuid, PersonRequestError> {
+    if !matches!(task.state.as_str(), "working" | "failed") {
         return Err(TaskAccessError::StateRefused(message!(
             messages,
-            "task-sponsor-not-quiet"
-        )));
+            "task-sponsor-state-invalid"
+        ))
+        .into());
     }
     if task.agent_id.is_none()
         || expected
             .is_some_and(|(person, agent)| task.person_id != person || task.agent_id != Some(agent))
     {
-        return Err(TaskAccessError::StateRefused(message!(
-            messages,
-            "task-sponsor-unavailable"
-        )));
+        return Err(
+            TaskAccessError::StateRefused(message!(messages, "task-sponsor-unavailable")).into(),
+        );
     }
-    let sponsor = task.person_id.to_string();
-    if sponsor == caller.person_id() {
-        return Err(TaskAccessError::PermissionRequired);
+    sponsor_recipient(write, caller, task.space_id, task.person_id).await
+}
+
+async fn sponsor_recipient(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: Uuid,
+    sponsor: Uuid,
+) -> Result<Uuid, PersonRequestError> {
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(&caller.tenant_id, &space.to_string())
+        .await?;
+    if !members
+        .iter()
+        .any(|m| m.account_id == sponsor && m.role != "viewer")
+    {
+        return Err(
+            TaskAccessError::StateRefused(message!(messages, "task-sponsor-unavailable")).into(),
+        );
+    }
+    if sponsor.to_string() == caller.person_id() {
+        return Err(TaskAccessError::PermissionRequired.into());
     }
     Ok(sponsor)
+}
+
+async fn goal_sponsor(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    agent: &str,
+) -> Result<Uuid, PersonRequestError> {
+    let unavailable = || {
+        invalid(
+            "agent",
+            message!(messages, "core-validation-failed-goal-sponsor-agent"),
+        )
+    };
+    let agent = stored_id(agent).ok_or_else(unavailable)?;
+    let member = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_agent(goal.space_id, agent)
+        .await?
+        .filter(|m| m.state == "active" && m.role != "viewer")
+        .ok_or_else(unavailable)?;
+    let pursuing = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for(&[goal.id])
+        .await?
+        .iter()
+        .any(|p| p.agent_id == agent && p.ended_at.is_none());
+    if !pursuing
+        && !TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .open_under_goal(goal.id)
+            .await?
+            .iter()
+            .any(|t| t.holder == Some(agent) && matches!(t.state.as_str(), "working" | "waiting"))
+    {
+        return Err(unavailable());
+    }
+    sponsor_recipient(write, caller, goal.space_id, member.account_id).await
 }
 
 async fn lock_ask_task_and_goal(
@@ -1487,19 +1616,26 @@ async fn opening(
     (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
-    let (authorized, recipient, _, mut task) = open_ask(write, caller, space, (to, task)).await?;
+    let (authorized, recipient, goal, mut task) =
+        open_ask(write, caller, space, (to, task)).await?;
     let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
     let (number, link_token) = next_identifiers(write, &space_id).await?;
-    let row = new_request(
+    let mut row = new_request(
         caller,
         (Some(authorized.space.id), Some(number), link_token),
         (kind, task.as_ref()),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
+    if task.is_none()
+        && let Some(goal) = goal
+    {
+        row.goal_id = Some(goal.id);
+        row.target_version = goal.terms_version;
+    }
     Ok((row, task))
 }
 
@@ -1771,7 +1907,7 @@ async fn persist_ask(
         &mut request,
     )
     .await?;
-    if row.from_task_id.is_some() {
+    if row.from_task_id.is_some() || row.goal_id.is_some() {
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     Ok(AskedRequest {
@@ -1818,13 +1954,13 @@ async fn write_question(
     caller: &Caller,
     space: &str,
     input: AskQuestion,
-    (operation, expected): (WriteOperation, Option<(Uuid, Uuid)>),
+    (operation, recipient): (WriteOperation, Option<AskRecipient<'_>>),
 ) -> Result<AskedRequest, PersonRequestError> {
     write
         .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
     let (to, field) = if operation == WriteOperation::AskSponsor {
-        (AskRecipient::QuietSponsor(expected), "words")
+        (recipient.ok_or(PersonRequestError::NotFound)?, "words")
     } else {
         (AskRecipient::Named(input.to.as_deref()), "question")
     };

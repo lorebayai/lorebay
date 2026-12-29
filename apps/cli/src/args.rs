@@ -269,6 +269,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Ask the sponsor of an agent working on a goal.
+    AskSponsor {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        words: String,
+    },
     /// Read a goal's compact bearings.
     Bearings(GoalReference),
     /// Record the goal mode running toward a goal you pursue.

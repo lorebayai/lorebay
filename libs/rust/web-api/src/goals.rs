@@ -143,9 +143,9 @@ pub(crate) struct NamespacePath {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalPath {
     /// The containing space, with its current slug.
-    space: String,
+    pub(crate) space: String,
     /// The goal record at the selected terms version.
-    goal: String,
+    pub(crate) goal: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]

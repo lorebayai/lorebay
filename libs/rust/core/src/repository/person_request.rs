@@ -191,7 +191,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_task::Column::GoalId.eq(goal_id))
             .and_where(space_task::Column::State.is_in(["planned", "working", "waiting"]))
             .to_owned();
-        let query = questions_on_tasks(task_ids);
+        let query = requests_on_goals(task_ids, &[goal_id]).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -199,22 +199,17 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn on_goal_tasks(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+    pub async fn on_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let tasks = Query::select()
             .column(space_task::Column::Id)
             .from(space_task::Entity)
             .and_where(space_task::Column::TenantId.eq(tenant))
             .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
             .to_owned();
-        Entity::find()
-            .filter(Column::FromTaskId.in_subquery(tasks))
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
+        requests_on_goals(tasks, goals).all(self.connection).await
     }
 
-    pub async fn open_questions_on_tasks(
+    pub async fn open_questions_on_goals(
         &self,
         tenant: Uuid,
         goals: &[Uuid],
@@ -226,7 +221,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_task::Column::TenantId.eq(tenant))
             .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
             .to_owned();
-        let query = questions_on_tasks(tasks);
+        let query = requests_on_goals(tasks, goals).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -1571,10 +1566,17 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn questions_on_tasks(tasks: SelectStatement) -> sea_orm::Select<Entity> {
+fn requests_on_goals(tasks: SelectStatement, goals: &[Uuid]) -> sea_orm::Select<Entity> {
     Entity::find()
-        .filter(Column::Kind.eq("question"))
-        .filter(Column::FromTaskId.in_subquery(tasks))
+        .filter(
+            Condition::any()
+                .add(Column::FromTaskId.in_subquery(tasks))
+                .add(
+                    Condition::all()
+                        .add(Column::FromTaskId.is_null())
+                        .add(Column::GoalId.is_in(goals.iter().copied())),
+                ),
+        )
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
 }
