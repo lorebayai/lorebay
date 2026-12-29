@@ -11,8 +11,14 @@ pub fn tool_base_name(name: &str) -> &str {
         .map_or(name, |(base, _)| base)
 }
 
-/// The tool to name beside an agent: none when the agent is already named after it.
+/// The tool to name beside an agent: none when the agent is already named after it,
+/// with or without its person, as in `Dana's Codex`.
 pub fn tool_beside<'a>(agent: &str, vendor: &'a str) -> Option<&'a str> {
-    (!vendor.trim().is_empty() && agent != vendor && agent != tool_base_name(vendor))
+    let named_after = |tool: &str| {
+        agent
+            .strip_suffix(tool)
+            .is_some_and(|person| person.is_empty() || person.ends_with("'s "))
+    };
+    (!vendor.trim().is_empty() && !named_after(vendor) && !named_after(tool_base_name(vendor)))
         .then_some(vendor)
 }

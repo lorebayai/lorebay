@@ -68,6 +68,8 @@ async fn goals_answer_the_same_through_web_api_and_mcp() {
     assert_eq!(refused["errors"][0]["field"], "cursor");
     assert_eq!(refused["detail"], "Send a cursor this list returned.");
     let by_key = call_error(&server, &agent, "get_goal", json!({"goal_id":"G-1"})).await;
+    assert_eq!(by_key["code"], "validation.failed");
+    assert_eq!(by_key["errors"][0]["field"], "goal_id");
     let said = by_key["errors"][0]["detail"].as_str().unwrap();
     assert!(
         said.contains("a goal's key") && said.contains("list_goals"),

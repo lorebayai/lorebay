@@ -164,7 +164,7 @@ fn matches_origin(uri: &str, origins: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::tool_base_name;
+    use super::{tool_base_name, tool_beside};
 
     #[test]
     fn tool_base_name_ignores_one_bracketed_part_at_end() {
@@ -179,6 +179,19 @@ mod tests {
             ("(beta) Tool (x)", "(beta) Tool"),
         ] {
             assert_eq!(tool_base_name(name), base, "{name}");
+        }
+    }
+
+    #[test]
+    fn tool_beside_is_none_when_agent_is_named_after_its_tool() {
+        for (agent, vendor, beside) in [
+            ("Claude Code", "Claude Code (lorebay-acme)", None),
+            ("Dana's Claude Code", "Claude Code", None),
+            ("Dana's Claude Code", "Claude Code (lorebay-acme)", None),
+            ("Dana's research", "Codex", Some("Codex")),
+            ("Not Codex", "Codex", Some("Codex")),
+        ] {
+            assert_eq!(tool_beside(agent, vendor), beside, "{agent}, {vendor}");
         }
     }
 }
