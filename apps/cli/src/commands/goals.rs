@@ -147,10 +147,7 @@ async fn run_existing(
             target,
             reason,
             yes,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            drop_goal(&space, &goal, &reason, yes, mode).await
-        }
+        } => drop_named(store, &target, &reason, yes, mode).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -176,6 +173,17 @@ async fn run_existing(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn drop_named(
+    store: &Store,
+    target: &GoalReference,
+    reason: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    drop_goal(&space, &goal, reason, yes, mode).await
 }
 
 async fn not_yet_named(
