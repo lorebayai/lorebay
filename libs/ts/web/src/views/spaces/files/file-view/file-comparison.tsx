@@ -63,6 +63,16 @@ export function DeletedFileComparison({
   );
 }
 
+export function hasRenderedComparison(file: FileViewRecord) {
+  const comparison = file.comparison;
+  return (
+    file.kindCode === "markdown" &&
+    !!comparison?.difference &&
+    /^[+-] /mu.test(comparison.difference) &&
+    !comparison.sides.some(({ hiddenRuns }) => hiddenRuns)
+  );
+}
+
 export function FileComparisonControls({
   versions,
   pair,
@@ -155,9 +165,8 @@ export function FileComparisonContent({
   const t = useTranslations();
   const { difference, unavailable, largest, sides } = file.comparison;
   const texts = difference === null ? undefined : splitDifference(difference);
-  const hidden = sides.some(({ hiddenRuns }) => hiddenRuns);
   const identical = texts && !texts.changed;
-  const literal = file.kindCode !== "markdown" || source;
+  const literal = source || !hasRenderedComparison(file);
   return (
     <div className={css.comparison}>
       {sides.map(({ number, hiddenRuns }) =>
@@ -199,42 +208,36 @@ export function FileComparisonContent({
         </div>
       ) : (
         <>
-          {identical && (
-            <p>
-              {t("web.files.fileView.compareIdentical", {
-                from: sides[0]?.number ?? "",
-                to: sides[1]?.number ?? "",
-              })}
-            </p>
+          {identical && <p>{t("web.files.fileView.compareIdentical")}</p>}
+          {literal ? (
+            <div className={css.compareSource}>
+              {(["before", "after"] as const).map((side) => (
+                <section
+                  key={side}
+                  aria-label={t(
+                    side === "before"
+                      ? "web.files.fileView.compareFrom"
+                      : "web.files.fileView.compareTo",
+                  )}
+                >
+                  <PlainTextDiff
+                    marked={texts.rows}
+                    side={side}
+                    dir={dir}
+                    csv={file.kindCode === "csv"}
+                  />
+                </section>
+              ))}
+            </div>
+          ) : (
+            <DiffView
+              path={file.filename}
+              title={file.title}
+              surface="embedded"
+              header="legend"
+              changes={[{ byline: null, body: texts }]}
+            />
           )}
-          {(!identical || hidden || source) &&
-            (literal ? (
-              <div className={css.compareSource}>
-                {sides.map(({ number }, index) => (
-                  <section key={number}>
-                    <h2>
-                      {t("web.files.fileView.fileVersion", { version: number })}
-                    </h2>
-                    <PlainTextDiff
-                      marked={texts.rows}
-                      side={index === 0 ? "before" : "after"}
-                      dir={dir}
-                      csv={file.kindCode === "csv"}
-                    />
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <DiffView
-                path={file.filename}
-                title={file.title}
-                surface="embedded"
-                header={identical ? "none" : "legend"}
-                discloseInvisible
-                context={hidden ? "full" : "folded"}
-                changes={[{ byline: null, body: texts }]}
-              />
-            ))}
         </>
       )}
     </div>

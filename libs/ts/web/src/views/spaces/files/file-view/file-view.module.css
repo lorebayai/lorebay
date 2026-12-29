@@ -69,8 +69,7 @@
   display: grid;
   gap: var(--space-xs);
 }
-.rail > section h2,
-.compareSource h2 {
+.rail > section h2 {
   margin: 0 0 var(--space-xs);
   font: var(--type-headline-sm);
 }
@@ -89,28 +88,6 @@
 }
 .versionMeasurements {
   white-space: nowrap;
-}
-.phoneVersion {
-  --fold-row-control-height: var(--space-target-touch);
-
-  padding-inline: var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
-}
-.phoneVersion:last-child {
-  border-block-end: 0;
-}
-.phoneVersion[data-selected] {
-  background: var(--color-primary-subtle);
-}
-.phoneVersionDetails {
-  display: grid;
-  gap: var(--space-xs);
-  padding-block-end: var(--space-xs);
-}
-.phoneVersionActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
 }
 .evidence {
   container: goal / inline-size;
@@ -511,7 +488,7 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
-  font: var(--type-mono-md);
+  font: var(--code-block-typography);
   font-size: 0.875rem;
   line-height: 1.5;
 }

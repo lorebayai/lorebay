@@ -9,6 +9,8 @@ import {
   type FileComparison,
 } from "../../api/files";
 import { readTask } from "../../api/tasks";
+import { isReleased } from "../../capabilities";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { browserRead } from "./browser-read";
@@ -25,15 +27,18 @@ const query = z.object({
 export async function readFileView(input: z.output<typeof query>) {
   const { compare, v, ...target } = input;
   const [from, to] = compare?.split("..") ?? [];
-  const pair = from && to && from !== to ? { from, to } : undefined;
+  const previews =
+    !compare || isReleased("previews", await readReleasedSurfaces());
+  const pair = previews && from && to && from !== to ? { from, to } : undefined;
   const read = (v?: string) => call(getSpaceFile, { ...target, v });
   let { file, notKept } = await readFileVersion(
     read,
-    pair ? undefined : (from ?? v),
+    pair || !previews ? undefined : (from ?? v),
   );
   let comparison: FileComparison | undefined;
   let missingPair: string | undefined;
-  const ignoredPair = "link" in file && file.link ? compare : undefined;
+  const ignoredPair =
+    !previews || ("link" in file && file.link) ? compare : undefined;
   if (pair && compare && !ignoredPair) {
     const live = "id" in file ? file : undefined;
     if (
@@ -70,7 +75,7 @@ export async function readFileView(input: z.output<typeof query>) {
     }
   }
   if ("tombstone" in file)
-    return { kind: "erased", ...file, missingPair } as const;
+    return { kind: "erased", ...file, missingPair, ignoredPair } as const;
   const task = file.task?.task_id;
   const scope = { namespace: target.namespace, space: file.space.id };
   const [siblings, restorable] = task

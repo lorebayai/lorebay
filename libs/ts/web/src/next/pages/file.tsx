@@ -52,7 +52,11 @@ async function readFileRoute(
       v,
     });
   let { file } = await readFileVersion(read, selection.v);
-  if ("tombstone" in file && selection.compare) {
+  if (
+    "tombstone" in file &&
+    selection.compare &&
+    isReleased("previews", page.navigation.released)
+  ) {
     const [from, to] = selection.compare.split("..");
     ({ file } = await readFileVersion(read, to));
     if ("tombstone" in file) ({ file } = await readFileVersion(read, from));

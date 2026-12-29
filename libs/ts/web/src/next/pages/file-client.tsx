@@ -64,7 +64,6 @@ import {
   connectionMissingKey,
   isBrowserOffline,
   newIdempotencyKey,
-  noAnswerKey,
   refusalText,
 } from "../../shell/action-result";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
@@ -211,7 +210,7 @@ export function FileUnavailable({
   webBase: string;
   layout: "page" | "panel";
   version?: string;
-  tombstone?: string | string[];
+  tombstone?: string;
   retry?: () => void;
 }) {
   const t = useTranslations();
@@ -225,11 +224,7 @@ export function FileUnavailable({
           ? t("web.files.fileClient.fileVersion", { version })
           : t("web.files.fileClient.fileUnavailable")
       }
-      detail={
-        Array.isArray(tombstone)
-          ? tombstone
-          : [tombstone ?? t("web.files.fileClient.readError")]
-      }
+      detail={[tombstone ?? t("web.files.fileClient.readError")]}
       home={
         retry && (
           <Button onClick={retry}>{t("web.files.fileView.tryAgain")}</Button>
@@ -307,17 +302,12 @@ export function FileClient({
   const detail = useFreshRead(
     active ? url.href : undefined,
     `${String(readAt)}:${String(readRevision)}`,
-    async (signal): Promise<Awaited<ReturnType<typeof readFileView>>> => {
-      const response = await fetch(url, { signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Couldn’t read this file.");
-      return (await response.json()) as Awaited<
-        ReturnType<typeof readFileView>
-      >;
-    },
+    (signal) => readFileDetail(url, signal),
   );
   const missingPair =
     detail && "missingPair" in detail ? detail.missingPair : undefined;
-  const ignoredPair = detail?.kind === "open" ? detail.ignoredPair : undefined;
+  const ignoredPair =
+    detail && "ignoredPair" in detail ? detail.ignoredPair : undefined;
   const missingVersion = detail?.kind === "open" ? detail.notKept : undefined;
   const asked = missingPair ?? missingVersion;
   const discard = ignoredPair ?? asked;
@@ -413,10 +403,11 @@ export function FileClient({
   );
 }
 
-type RestoreAttempt = { id: string; key?: string; refreshOnDismiss?: boolean };
-
-// Next remounts the file route when its version selector changes.
-const unansweredRestores = new Map<string, RestoreAttempt>();
+async function readFileDetail(url: URL, signal?: AbortSignal) {
+  const response = await fetch(url, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("Couldn’t read this file.");
+  return (await response.json()) as Awaited<ReturnType<typeof readFileView>>;
+}
 
 function FileDetailView({
   scene,
@@ -497,19 +488,17 @@ function FileDetailView({
       : undefined;
 
   const [dialog, setDialog] = useState<FileDialog>();
-  const offer = useRef<RestoreAttempt>(undefined);
-  const restoreKey = (version: number) =>
-    JSON.stringify([reader, namespaceId, scene.spaceId, file.id, version]);
+  const dialogId = useRef<string | undefined>(undefined);
   function changeDialog(next?: FileDialog) {
-    const refreshOnDismiss = !next && offer.current?.refreshOnDismiss;
-    const previous =
-      next?.action.kind === "restore"
-        ? unansweredRestores.get(restoreKey(next.action.version))
-        : undefined;
-    offer.current = previous ?? (next && { id: next.offerId });
-    setDialog(next && previous ? { ...next, offerId: previous.id } : next);
-    if (refreshOnDismiss) refresh();
+    dialogId.current = next?.offerId;
+    setDialog(next);
   }
+  useEffect(
+    () => () => {
+      dialogId.current = undefined;
+    },
+    [],
+  );
 
   const record: FileViewRecord = {
     id: file.id,
@@ -667,12 +656,6 @@ function FileDetailView({
     (space.role === "owner" || space.role === "admin");
   const currentPair =
     comparison && ([comparison.from.number, comparison.to.number] as const);
-  // A refresh can advance the latest version under the same file address.
-  const currentDialog =
-    dialog?.action.kind === "restore"
-      ? { ...dialog, selectedVersion: file.version ?? dialog.selectedVersion }
-      : dialog;
-
   return (
     <>
       {missing && (
@@ -768,7 +751,7 @@ function FileDetailView({
           if (inPanel) router.replace(target, { scroll: false });
           else window.location.assign(target);
         }}
-        dialog={currentDialog}
+        dialog={dialog}
         onDialog={changeDialog}
         onRetry={refresh}
         onBack={() => {
@@ -785,14 +768,12 @@ function FileDetailView({
               }
         }
         onAction={async (_file, action, _words, subject) => {
-          const attempt = offer.current;
           if (
             action.kind !== "restore" ||
             !mayRestore ||
             offline ||
             isBrowserOffline() ||
-            !attempt ||
-            attempt.id !== dialog?.offerId ||
+            !dialog ||
             subject.recordId !== file.id ||
             subject.namespaceId !== namespaceId ||
             subject.spaceId !== scene.spaceId ||
@@ -800,58 +781,83 @@ function FileDetailView({
             subject.version !== action.version
           )
             return refusedAction(t);
+          const { offerId } = dialog;
           const address = window.location.href;
-          const key = restoreKey(subject.version);
-          const idempotencyKey = (attempt.key ??= newIdempotencyKey());
-          unansweredRestores.set(key, attempt);
-          const forgetAttempt = () => {
+          function showLatest(version?: number) {
             if (
-              unansweredRestores.get(key) === attempt &&
-              attempt.key === idempotencyKey
+              dialogId.current !== offerId ||
+              window.location.href !== address
             )
-              unansweredRestores.delete(key);
-          };
+              return;
+            changeDialog();
+            const target = fileVersionHref(recordHref, version);
+            if (new URL(target, webBase).href === address) refresh();
+            else router.replace(target, { scroll: false });
+          }
           const result = await restoreFileVersionAction({
             namespace: namespaceId,
             space: scene.spaceId,
             file: file.id,
             viewer: reader,
             version: subject.version,
-            idempotencyKey,
+            idempotencyKey: newIdempotencyKey(),
           }).catch(() => undefined);
-          if (
-            result?.ok &&
-            result.value.id === file.id &&
-            result.value.namespace_id === namespaceId &&
-            result.value.space_id === scene.spaceId &&
-            result.value.restored_from_version === subject.version
-          ) {
-            forgetAttempt();
-            if (offer.current === attempt && window.location.href === address) {
-              changeDialog();
-              if (new URL(recordHref, webBase).href === address) refresh();
-              else router.replace(recordHref, { scroll: false });
-            }
+          if (result?.ok) {
+            showLatest();
             return;
           }
           if (
             !result ||
-            result.ok ||
             result.code === "unavailable" ||
             result.code === "idempotency.in_progress"
-          )
-            return {
-              kind: "unknown",
-              message:
-                result && !result.ok
-                  ? (refusalText(t, result) ?? t(noAnswerKey))
-                  : t(noAnswerKey),
-            };
-          forgetAttempt();
-          if (attempt.key === idempotencyKey) attempt.key = undefined;
-          attempt.refreshOnDismiss =
-            result.code === "file.version_deleted" ||
-            result.code === "task.state_invalid";
+          ) {
+            const message = t("web.files.fileView.restoreUnanswered");
+            async function check(): Promise<FileActionResult> {
+              const url = new URL(
+                `${webBase.replace(/\/+$/u, "")}/web/file-detail`,
+              );
+              url.search = new URLSearchParams({
+                namespace: namespaceId,
+                space: scene.spaceId,
+                file: file.id,
+              }).toString();
+              const detail = await readFileDetail(url).catch(() => undefined);
+              if (!detail)
+                return {
+                  kind: "failed",
+                  message: t("web.files.fileView.restoreReadFailed"),
+                  check,
+                };
+              if (detail.kind !== "open") {
+                showLatest();
+                return;
+              }
+              const previous = file.versions[0]?.number ?? 0;
+              const restored = detail.file.versions.find(
+                (entry) =>
+                  entry.number > previous &&
+                  "restored_from_version" in entry &&
+                  entry.restored_from_version === subject.version,
+              );
+              if (restored) {
+                showLatest(
+                  restored.number === detail.file.version
+                    ? undefined
+                    : restored.number,
+                );
+                return;
+              }
+              const source = detail.file.versions.find(
+                ({ number }) => number === subject.version,
+              );
+              return {
+                kind: "unknown",
+                message,
+                blocked: !detail.restorable || !source || "tombstone" in source,
+              };
+            }
+            return { kind: "unknown", message, check };
+          }
           const parts = [
             refusalText(t, result) ??
               t("web.files.fileClient.unavailableAction"),
@@ -860,7 +866,9 @@ function FileDetailView({
           return {
             kind: "refused",
             message: parts.filter(Boolean).join(" "),
-            blocked: attempt.refreshOnDismiss,
+            blocked:
+              result.code === "file.version_deleted" ||
+              result.code === "task.state_invalid",
             limit:
               "limit" in result && result.limit
                 ? { ...result.limit, figure: format.size(result.limit.stop) }
