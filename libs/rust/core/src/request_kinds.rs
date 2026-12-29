@@ -58,7 +58,7 @@ pub trait HostRequestKind: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<Option<KindDetails>>> {
         ready(Ok(None)).boxed()
     }
-    /// Fresh sign-in required for an approval; takes no locks and runs only on Approve.
+    /// Fresh sign-in required for an approval; takes no locks, runs only on Approve, and makes `Idempotency-Key` required (422 `validation.failed`) at every `sign_in.fresh_for` when `Some`.
     /// A `step` no registered catalog words fails the approval with an internal error when a challenge is issued (such as a stale sign-in with `sign_in.fresh_for` at `0s`).
     fn approval_fresh_sign_in<'a>(
         &'a self,
