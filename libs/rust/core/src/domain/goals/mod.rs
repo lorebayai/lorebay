@@ -69,7 +69,7 @@ pub use rounds::{add_round, read_round};
 pub(super) use spend::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE};
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
 pub(in crate::domain) use spend::{SpendSource, record_task_spend};
-pub(super) use spend_words::amount as spend_amount;
+pub use spend_words::amount as spend_amount;
 pub use verifying::join_goal;
 pub(super) use words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, plan_dropped_reason,
@@ -82,6 +82,12 @@ pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
 mod change;
+mod chapters;
+mod history;
+pub use history::{
+    GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
+    get_goal_history,
+};
 mod change_proposal;
 mod check_state;
 mod confirm;
@@ -99,6 +105,7 @@ mod not_me;
 mod not_me_change;
 mod not_me_proposal;
 mod periods;
+pub(in crate::domain) use periods::hold_after_close;
 mod plan;
 mod plan_input;
 mod proposal;
