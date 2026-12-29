@@ -92,10 +92,6 @@ function searchParams({ q, agent, person, state, own, group }: TasksQuery) {
 
 function listAddress(query: TasksQuery): TasksListAddress {
   const selected = (value: string | undefined) => (value ? [value] : []);
-  const preset =
-    query.state === "canceled" && query.group === "done"
-      ? "canceled"
-      : query.group && viewGroup(query.group);
   return {
     mode: "list",
     groupBy: "status",
@@ -106,31 +102,22 @@ function listAddress(query: TasksQuery): TasksListAddress {
       sponsor: selected(query.person),
       status: selected(query.state),
       mine: selected(query.own ? "1" : undefined),
-      group: selected(preset),
+      group: selected(query.group && viewGroup(query.group)),
     },
   };
 }
 
-function queryFromAddress(next: TasksListAddress, previous: TasksQuery) {
+function queryFromAddress(next: TasksListAddress) {
   const { agent, sponsor, status, mine, group } = next.filters;
   const person = sponsor?.at(-1);
   const state = status?.at(-1);
-  const chosenGroup = group?.at(-1);
-  const isCanceled = chosenGroup === "canceled";
-  const clearedCanceled =
-    previous.group === "done" &&
-    previous.state === "canceled" &&
-    !isCanceled &&
-    state === "canceled";
   return tasksQuery({
     q: next.query,
     agent: agent?.at(-1),
     person,
-    state: isCanceled ? "canceled" : clearedCanceled ? undefined : state,
+    state,
     own: mine?.includes("1") ? "1" : undefined,
-    group: isCanceled
-      ? "done"
-      : taskGroupNames.find((key) => viewGroup(key) === chosenGroup),
+    group: taskGroupNames.find((key) => viewGroup(key) === group?.at(-1)),
   });
 }
 
@@ -281,7 +268,7 @@ export function TasksClient({
     if (draft !== searchDraft.value)
       setSearchDraft({ ...searchDraft, value: draft });
     const keyword = keywordCharacter.test(draft) ? draft : "";
-    const updated = queryFromAddress({ ...next, query: keyword }, optimistic);
+    const updated = queryFromAddress({ ...next, query: keyword });
     const search = searchParams(updated).toString();
     if (search === searchParams(optimistic).toString()) return;
     clearKeptRecord();
