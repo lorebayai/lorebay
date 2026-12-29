@@ -6,7 +6,6 @@ import { Card } from "@lorebay/ui/card";
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import type { Translate } from "@lorebay/ui/messages";
-import { personLabel } from "@lorebay/ui/person-label";
 import { StatusLabel, type StatusState } from "@lorebay/ui/status-label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import { taskActorKey } from "../tasks-list/tasks-list-model";
@@ -456,11 +455,7 @@ export function Shelves({
                         }}
                       />
                       <span className={shelves.sponsor}>
-                        <Face name={sponsor} size="sm" />{" "}
-                        {personLabel(t, {
-                          name: sponsor,
-                          former: lead.sponsorFormer,
-                        })}
+                        <Face name={sponsor} size="sm" /> {sponsor}
                       </span>
                       <span>
                         {shelfRackStatus(

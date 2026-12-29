@@ -309,23 +309,6 @@ function withConnectCard(
   return [...rest.slice(0, at), card, ...rest.slice(at)];
 }
 
-/** The card keeps to one column: moving to the other would close its open steps. */
-function withCardLane(...args: Parameters<typeof widgetLanes>) {
-  const [items, ...rest] = args;
-  const lanes = widgetLanes(
-    items.filter(({ id }) => id !== connectSlot),
-    ...rest,
-  );
-  const [left = [], right = []] = lanes.columns;
-  return {
-    ...lanes,
-    columns: [
-      items.filter((item) => item.id === connectSlot || left.includes(item)),
-      right,
-    ],
-  };
-}
-
 function frontWaiting(items: readonly LayoutItem[]) {
   if (items[0]?.kind === "waiting") return items;
   const first =
@@ -431,7 +414,8 @@ function arrangement(
     );
   }
   if (phone) return <div className={css.stack}>{items.map(slot)}</div>;
-  const { columns, tracks } = withCardLane(items, template, quiet, viewer);
+  // Include Connect when distributing cards so neither column sits empty.
+  const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
   // The first column stays mounted as items come and go, so what is open there stays open.
   const paired = columns.every((column) => column.length > 0);
   return (
