@@ -2391,8 +2391,8 @@ pub async fn view_knowledge(
         .connection(write.transaction())
         .build()
         .upsert(
-            (locked.proposal.tenant_id, locked.proposal.id, person_id),
-            &hash,
+            (locked.proposal.tenant_id, person_id),
+            &[(locked.proposal.id, &hash)],
             now,
         )
         .await?;

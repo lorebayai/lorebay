@@ -18,31 +18,41 @@ pub(crate) struct KnowledgeProposalViewRepository<'a, C> {
 impl<C: ConnectionTrait> KnowledgeProposalViewRepository<'_, C> {
     pub async fn upsert(
         &self,
-        (tenant_id, proposal_id, person_id): (Uuid, Uuid, Uuid),
-        proposal_hash: &str,
+        (tenant_id, person_id): (Uuid, Uuid),
+        views: &[(Uuid, &str)],
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let model = view::ActiveModel {
-            id: Set(primary_key()),
-            tenant_id: Set(tenant_id),
-            proposal_id: Set(proposal_id),
-            person_id: Set(person_id),
-            proposal_hash: Set(proposal_hash.to_owned()),
-            created_at: Set(now),
-            updated_at: Set(now),
-        };
-        view::Entity::insert(model)
-            .on_conflict(
-                OnConflict::columns([
-                    view::Column::TenantId,
-                    view::Column::ProposalId,
-                    view::Column::PersonId,
-                ])
-                .update_columns([view::Column::ProposalHash, view::Column::UpdatedAt])
-                .to_owned(),
-            )
-            .exec_without_returning(self.connection)
-            .await?;
+        let mut unique = HashMap::with_capacity(views.len());
+        for (proposal_id, proposal_hash) in views {
+            unique.insert(*proposal_id, *proposal_hash);
+        }
+        let deduped: Vec<(Uuid, &str)> = unique.into_iter().collect();
+        for chunk in deduped.chunks(super::RESULT_BATCH) {
+            let models: Vec<view::ActiveModel> = chunk
+                .iter()
+                .map(|(proposal_id, proposal_hash)| view::ActiveModel {
+                    id: Set(primary_key()),
+                    tenant_id: Set(tenant_id),
+                    proposal_id: Set(*proposal_id),
+                    person_id: Set(person_id),
+                    proposal_hash: Set((*proposal_hash).to_owned()),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                })
+                .collect();
+            view::Entity::insert_many(models)
+                .on_conflict(
+                    OnConflict::columns([
+                        view::Column::TenantId,
+                        view::Column::ProposalId,
+                        view::Column::PersonId,
+                    ])
+                    .update_columns([view::Column::ProposalHash, view::Column::UpdatedAt])
+                    .to_owned(),
+                )
+                .exec_without_returning(self.connection)
+                .await?;
+        }
         Ok(())
     }
 

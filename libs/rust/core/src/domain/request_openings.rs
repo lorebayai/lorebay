@@ -130,26 +130,27 @@ async fn record_proposal_views(
         .children(&[row.id])
         .await?;
     let now = stored_time(write.now_millis()?)?;
-    let view_repo = KnowledgeProposalViewRepository::builder()
-        .connection(write.transaction())
-        .build();
+    let mut views = Vec::new();
     let mut upserted = HashSet::new();
-    for (child, entry) in children {
-        let Some(entry) = entry else {
+    for (child, entry) in &children {
+        let Some(entry) = entry.as_ref() else {
             continue;
         };
         let Some(hash) = candidates.get(&child.id) else {
             continue;
         };
-        let seen = held_edit::seen(&child, Some(caller), Some(&entry));
-        if !proposal_viewable(role, person_id, &seen, &entry, row.reverses_decision) {
+        let seen = held_edit::seen(child, Some(caller), Some(entry));
+        if !proposal_viewable(role, person_id, &seen, entry, row.reverses_decision) {
             continue;
         }
-        view_repo
-            .upsert((row.tenant_id, child.id, person_id), hash, now)
-            .await?;
+        views.push((child.id, hash.as_str()));
         upserted.insert(child.id);
     }
+    KnowledgeProposalViewRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .upsert((row.tenant_id, person_id), &views, now)
+        .await?;
     write.finish_without_record();
     Ok(upserted)
 }
