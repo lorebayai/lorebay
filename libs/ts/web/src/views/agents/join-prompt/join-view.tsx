@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -14,7 +15,11 @@ import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { Spinner } from "@lorebay/ui/spinner";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { Disclosure, DisclosurePanel, DisclosureTrigger } from "@lorebay/ui/disclosure";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { FactList } from "@lorebay/ui/fact-list";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
@@ -238,7 +243,7 @@ function SpacePicker({
   );
 }
 
-function toolDetail(t: ReturnType<typeof useTranslations>, id: string) {
+function toolDetail(t: Translate, id: string) {
   switch (id) {
     case "claude-app":
       return t("web.connectAi.join.toolDetailClaude");
@@ -600,7 +605,7 @@ function JoinPrompt({
         selectionRef={field}
         text={text}
         label={t("web.connectAi.join.copyPromptForAgent")}
-        successLabel={t("web.connectAi.join.copied")}
+        copiedLabel={t("web.connectAi.join.copied")}
         size={phone ? "touch" : "lg"}
         variant={primary ? "primary" : "secondary"}
         disabled={offline || !text}
@@ -1262,7 +1267,6 @@ export function WaitingStatus({
 /** A tool that's connected: the prompt to paste, and the way back to its message. */
 function ConnectedBlock({
   label,
-  code,
   messageTool,
   ...props
 }: JoinFlowProps & {

@@ -1032,7 +1032,11 @@ export function KnowledgeProposal({
   const showsNewText =
     !before ||
     (change.text_changed && !body && !spacing.length) ||
-    (eligibleRuleSheet && !body && !spacing.length && !tooLarge && Boolean(entry));
+    (eligibleRuleSheet &&
+      !body &&
+      !spacing.length &&
+      !tooLarge &&
+      Boolean(entry));
   const showsRemovalBody =
     eligibleRuleSheet &&
     !entry &&
@@ -1087,7 +1091,7 @@ export function KnowledgeProposal({
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
-    newRuleShown: Boolean((kindLine && isNewRule) || eligibleRuleSheet),
+    newRuleShown: Boolean(kindLine && isNewRule) || eligibleRuleSheet,
   });
   const movedFolder = eligibleRuleSheet ? rawFacts.goesIn : undefined;
   const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
@@ -1098,19 +1102,18 @@ export function KnowledgeProposal({
         ...rawFacts,
         goesIn: undefined,
         effects: undefined,
-        rule:
-          rawFacts.rule === "changes" ? undefined : rawFacts.rule,
+        rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
       }
     : rawFacts;
   const stackedRuleDiff = Boolean(eligibleRuleSheet && before && body);
-  const ruleSheetHeading = eligibleRuleSheet ? (
-    ruleSheet?.heading ??
-    ((entry?.name ?? before?.name) ? (
-      <p dir="auto">
-        <strong>{entry?.name ?? before?.name}</strong>
-      </p>
-    ) : undefined)
-  ) : undefined;
+  const ruleSheetHeading = eligibleRuleSheet
+    ? (ruleSheet?.heading ??
+      ((entry?.name ?? before?.name) ? (
+        <p dir="auto">
+          <strong>{entry?.name ?? before?.name}</strong>
+        </p>
+      ) : undefined))
+    : undefined;
   const sheetLabels = eligibleRuleSheet ? sheetDetailLabels(t) : undefined;
   const isRule = Boolean(proposal.rule_change || entry?.rule);
   const soleDecidable = !decidable || decidable === proposal.id;
@@ -1161,7 +1164,9 @@ export function KnowledgeProposal({
                                   {
                                     id: "about",
                                     label: sheetLabels?.about ?? "",
-                                    value: <span dir="auto">{movedSummary}</span>,
+                                    value: (
+                                      <span dir="auto">{movedSummary}</span>
+                                    ),
                                   },
                                 ]
                               : []),
@@ -1170,12 +1175,14 @@ export function KnowledgeProposal({
                                   {
                                     id: "folder",
                                     label: sheetLabels?.folder ?? "",
-                                    value: <span dir="auto">{movedFolder}</span>,
+                                    value: (
+                                      <span dir="auto">{movedFolder}</span>
+                                    ),
                                   },
                                 ]
                               : []),
                             ...movedEffects.map((effect, index) => ({
-                              id: `effect-${index}`,
+                              id: `effect-${String(index)}`,
                               label: "",
                               value: <span dir="auto">{effect}</span>,
                             })),

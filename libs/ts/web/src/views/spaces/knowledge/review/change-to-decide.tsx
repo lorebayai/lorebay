@@ -267,11 +267,14 @@ export function ChangeToDecide({
       {sheet?.details}
     </div>
   );
-  const phoneSheet = Boolean(sheet?.phone && (sheet.why || quote || detailsBody));
+  const phoneSheet = Boolean(
+    sheet?.phone && (sheet.why || quote || detailsBody),
+  );
   const triggerLabel =
     sheet?.disclosureLabel ??
     (sheet ? t("web.knowledge.seeDetails") : t("web.knowledge.details"));
-  const phoneTriggerLabel = sheet?.phoneLabel ?? t("web.knowledge.whyAndDetails");
+  const phoneTriggerLabel =
+    sheet?.phoneLabel ?? t("web.knowledge.whyAndDetails");
   return (
     <div className={css.change}>
       {context && <p className={css.context}>{context}</p>}

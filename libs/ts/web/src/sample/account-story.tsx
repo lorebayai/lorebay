@@ -394,7 +394,7 @@ export function DeletedStory({ state }: Args) {
     };
     const organizations =
       outcome === "many-orgs"
-        ? storyOrganizations.slice(0, 2).map((org) => org.name)
+        ? [world.org.name, world.worstCase.org.name]
         : outcome === "no-orgs"
           ? []
           : [world.org.name];
