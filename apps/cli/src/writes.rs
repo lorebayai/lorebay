@@ -44,7 +44,15 @@ impl WriteKey {
     ) -> Result<Self> {
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, input_digest)?;
-        write.lock_users(store)?;
+        let users = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(write.users_path(store))?;
+        users.lock_shared()?;
+        write.users = Some(Arc::new(users));
         Ok(write)
     }
 
@@ -119,13 +127,13 @@ impl WriteKey {
         })
     }
 
-    /// Acquires this command line's unanswered write key and target together.
+    /// Copies this command line's unanswered write key and target together without locking it.
     pub async fn saved_with_target(
         store: &Store,
         sign_in: &SignIn,
     ) -> Result<Option<(Self, WriteTarget)>> {
         let _lock = store.lock().await?;
-        let found = store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
             let command = command_arguments();
             let found = state.and_then(|state| {
                 let pending = state.pending.iter().find(|pending| {
@@ -133,29 +141,11 @@ impl WriteKey {
                         && pending.kept_space == sign_in.kept_space
                         && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
                 })?;
-                Some((pending.key, pending.write_target.clone()?))
+                let write = Self::builder().sign_in(sign_in.id).key(pending.key).build();
+                Some((write, pending.write_target.clone()?))
             });
             Ok((false, found))
-        })?;
-        let Some((key, target)) = found else {
-            return Ok(None);
-        };
-        let mut write = Self::builder().sign_in(sign_in.id).key(key).build();
-        write.lock_users(store)?;
-        Ok(Some((write, target)))
-    }
-
-    fn lock_users(&mut self, store: &Store) -> Result<()> {
-        let users = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(self.users_path(store))?;
-        users.lock_shared()?;
-        self.users = Some(Arc::new(users));
-        Ok(())
+        })
     }
 
     pub async fn begin_private(

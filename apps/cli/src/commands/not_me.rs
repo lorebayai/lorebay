@@ -7,8 +7,7 @@ use crate::addressing::{Space, resolve_sign_in};
 use crate::agent_shell;
 use crate::args::OutputMode;
 use crate::constants::{
-    CLI_NOTHING_TO_TAKE_BACK, CONNECTION_EXIT, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP,
-    VALIDATION_FAILED,
+    CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP, VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -134,16 +133,10 @@ async fn retry_task(
     (write, bound): (WriteKey, WriteTarget),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let Some(preview) = bound.preview.as_ref() else {
-        write.finish(&session.store, CONNECTION_EXIT).await?;
-        return Err(invalid_response());
-    };
+    let preview = bound.preview.as_ref().ok_or_else(invalid_response)?;
     let label = bound.label.as_deref().unwrap_or("the task");
     let named = format!("verdict {} on {label}", bound.id);
-    if let Err(error) = confirm_list(json!(preview), (mode, yes), "", ("Take back", &named)) {
-        write.finish(&session.store, CONNECTION_EXIT).await?;
-        return Err(error);
-    }
+    confirm_list(json!(preview), (mode, yes), "", ("Take back", &named))?;
     send_with_key(session, &write, &bound).await
 }
 

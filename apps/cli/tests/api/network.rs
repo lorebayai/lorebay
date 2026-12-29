@@ -321,6 +321,7 @@ const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
 pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
+pub(super) const DROP_TASK_NOT_ME: u8 = 76;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -512,6 +513,9 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
     }
+    if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
+        return Ok(());
+    }
     let response = upstream(&state.upstream, &request, &body).await?;
     let response = if device {
         device_response(&state, response)
@@ -555,10 +559,15 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         || (headers.starts_with("POST ")
             && headers.contains("/personal-context")
             && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
-        || (headers.starts_with("POST ")
-            && path.contains("/tasks/")
-            && path.contains("/not-me")
-            && take_fault(&state.fault, LOSE_TASK_NOT_ME))
+        || (is_task_not_me_write(headers) && take_fault(&state.fault, LOSE_TASK_NOT_ME))
+}
+
+fn is_task_not_me_write(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    headers.starts_with("POST ")
+        && headers.contains("idempotency-key:")
+        && path.contains("/tasks/")
+        && path.contains("/not-me")
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {

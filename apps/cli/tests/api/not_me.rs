@@ -13,7 +13,7 @@ use crate::helpers::{
     create_task, knowledge_context, result_page, show_entry, show_person_request, space_path, team,
     terminal, terminal_answer,
 };
-use crate::network::{LOSE_TASK_NOT_ME, Proxy};
+use crate::network::{DROP_TASK_NOT_ME, LOSE_TASK_NOT_ME, Proxy};
 
 /// A space where Harbor asks and Juno records its person's words.
 struct Team<'a> {
@@ -371,6 +371,38 @@ async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
             .unwrap()
             .success()
     );
+}
+
+#[tokio::test]
+async fn task_not_me_rejected_overlap_retry_shows_new_preview() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    let t = Team::new(&proxy.server, space).await;
+    let (tid, key, vid) = t
+        .delivered_verdict("Stale overlap", &t.juno, "return")
+        .await;
+    let args = task_args(&key, Some(&t.space), &vid, &[]);
+    proxy.fault.store(DROP_TASK_NOT_ME, Ordering::SeqCst);
+    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
+    assert_eq!(lost.status.code(), Some(8));
+
+    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
+    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
+    t.post(&t.harbor, &format!("tasks/{tid}/claim"), json!({}))
+        .await;
+    let fresh = t.preview(&key, &vid).await;
+    first_keys.write_all(b"y\n").unwrap();
+    let code = timeout(WAIT, first.wait()).await.unwrap().unwrap().code();
+    assert_eq!(code, Some(1));
+    second_keys.write_all(b"n\n").unwrap();
+    let code = timeout(WAIT, second.wait()).await.unwrap().unwrap().code();
+    assert_eq!(code, Some(2));
+
+    let next = proxy.server.run(&args).await;
+    assert_eq!(next.status.code(), Some(2));
+    assert_stderr_lines(&next.stderr, &fresh, &[CANCEL_LINE]);
+    assert!(!t.voided(&key, &vid).await);
 }
 
 const CANCEL_LINE: &str = "This needs confirming. Run it again with --yes.";
