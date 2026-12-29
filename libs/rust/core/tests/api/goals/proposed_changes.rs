@@ -9,6 +9,7 @@ use lorebay_core::{
 use lorebay_types::Secret;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
 
 use super::pursuit::at;
@@ -97,6 +98,10 @@ async fn change_preview_keeps_update_derived_health() {
         let clock = super::health::clock();
         let state = f.state_with(Gates {
             clock: Some(clock.clone()),
+            task_timers: Some(lorebay_core::TaskSettings {
+                goal_silent_after: Duration::from_secs(30 * 24 * 3600),
+                ..Default::default()
+            }),
             ..Gates::default()
         });
         let mut terms = input();
