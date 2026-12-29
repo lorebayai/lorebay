@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
-use super::agent_waiting::waiting_words_input;
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -2840,15 +2840,11 @@ async fn complete_read(
         });
     }
     if !read.suggestions.is_empty()
-        && state
-            .request_audience(tx, caller)
-            .await
-            .map_err(|error| {
-                error
-                    .downcast::<CallerError>()
-                    .map_or_else(TaskError::Internal, TaskError::Caller)
-            })?
-            == RequestAudience::SharedChannel
+        && state.request_audience(tx, caller).await.map_err(|error| {
+            error
+                .downcast::<CallerError>()
+                .map_or_else(TaskError::Internal, TaskError::Caller)
+        })? == RequestAudience::SharedChannel
     {
         let words = waiting_words_input(state.settings(), tx, caller, "")
             .await

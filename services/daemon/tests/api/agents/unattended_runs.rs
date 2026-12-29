@@ -725,6 +725,34 @@ async fn unattended_audience_arrivals_conceal_request_details() {
     )
     .await;
     let items = arrived["items"].as_array().unwrap();
+    assert_concealed_suggestion(&sponsor, &tokens, &arrived, &task).await;
+    let item = items.iter().find(|item| item["kind"] == "request").unwrap();
+    assert!(
+        item["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/requests/{}", proposal["key"].as_str().unwrap()))
+    );
+    assert!(
+        item["words"]
+            .as_str()
+            .unwrap()
+            .starts_with("A request is waiting"),
+        "{arrived}"
+    );
+    for field in ["key", "title", "request_kind", "waits_on", "short_link"] {
+        assert!(item.get(field).is_none(), "{arrived}");
+    }
+    sponsor.server.stop().await;
+}
+
+async fn assert_concealed_suggestion(
+    sponsor: &Sponsor,
+    tokens: &Value,
+    arrived: &Value,
+    task: &Value,
+) {
+    let items = arrived["items"].as_array().unwrap();
     let suggestion = items
         .iter()
         .find(|item| item["kind"] == "suggestion")
@@ -754,7 +782,7 @@ async fn unattended_audience_arrivals_conceal_request_details() {
         namespace_space_path("team"),
         task["key"].as_str().unwrap()
     );
-    let read_run = list_page(&sponsor.server, &tokens, &task_path, &[]).await;
+    let read_run = list_page(&sponsor.server, tokens, &task_path, &[]).await;
     let concealed = &read_run["suggestions"][0];
     assert!(
         concealed["say"]
@@ -779,24 +807,6 @@ async fn unattended_audience_arrivals_conceal_request_details() {
         1,
         "{read_alice}"
     );
-    let item = items.iter().find(|item| item["kind"] == "request").unwrap();
-    assert!(
-        item["address"]
-            .as_str()
-            .unwrap()
-            .ends_with(&format!("/requests/{}", proposal["key"].as_str().unwrap()))
-    );
-    assert!(
-        item["words"]
-            .as_str()
-            .unwrap()
-            .starts_with("A request is waiting"),
-        "{arrived}"
-    );
-    for field in ["key", "title", "request_kind", "waits_on", "short_link"] {
-        assert!(item.get(field).is_none(), "{arrived}");
-    }
-    sponsor.server.stop().await;
 }
 
 #[tokio::test]

@@ -1241,4 +1241,8 @@ async fn assert_bounded_stop_reason(fixture: &helpers::Fixture) {
     assert!(reason.contains('…'), "{reason}");
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "suggestion scenario setup and outcome assertions must fail the test"
+)]
 mod suggestions;

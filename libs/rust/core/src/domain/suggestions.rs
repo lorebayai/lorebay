@@ -21,7 +21,10 @@ use super::suggestion_anchors::{
 };
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget};
-use crate::entity::{space, space_member_suggestion as suggestion, space_task};
+use crate::entity::{
+    space, space_member_suggestion as suggestion, space_member_suggestion_anchor as anchor,
+    space_task,
+};
 use crate::operation::object_refs;
 use crate::repository::{
     AgentActivityRepository, MemberSuggestionAnchorRepository, MemberSuggestionRepository,
@@ -202,10 +205,7 @@ pub async fn suggest_task(
     Ok(sent)
 }
 
-fn suggestion_words(
-    mut words: String,
-    limit: usize,
-) -> Result<(String, Vec<String>), TaskError> {
+fn suggestion_words(mut words: String, limit: usize) -> Result<(String, Vec<String>), TaskError> {
     let mut sanitizer = crate::TextSanitizer::new();
     sanitizer.clean(&mut words, "suggestion");
     if words.trim().is_empty() || words.chars().count() > limit {
@@ -326,52 +326,9 @@ pub(super) async fn hydrate_suggestions(
     let task_map: HashMap<Uuid, &space_task::Model> =
         tasks.iter().map(|task| (task.id, *task)).collect();
     let tenant_id = rows[0].tenant_id;
-    let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
-    let anchors = MemberSuggestionAnchorRepository::builder()
-        .connection(tx)
-        .build()
-        .for_suggestions(&ids)
-        .await?;
-    let anchored_task_ids: BTreeSet<_> = {
-        let anchored_ids: BTreeSet<_> = anchors.iter().map(|anchor| anchor.suggestion_id).collect();
-        rows.iter()
-            .filter(|row| anchored_ids.contains(&row.id))
-            .map(|row| row.task_id)
-            .collect()
-    };
-    let anchored_tasks: Vec<_> = anchored_task_ids
-        .iter()
-        .filter_map(|id| task_map.get(id).copied())
-        .collect();
-    let records_by_task = if anchored_tasks.is_empty() {
-        HashMap::new()
-    } else {
-        anchor_records_for_tasks(tx, tenant_id, &anchored_tasks).await?
-    };
-    let authors: Vec<_> = rows
-        .iter()
-        .map(|row| row.author_person_id.to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let names = people_names(tx, &caller.tenant_id, &authors).await?;
-    let space_ids: Vec<_> = rows
-        .iter()
-        .map(|row| row.space_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let agents = agent_names(tx, &space_ids).await?;
-    let last_calls = AgentActivityRepository::builder()
-        .connection(tx)
-        .build()
-        .last_calls(
-            tenant_id,
-            rows.iter()
-                .filter_map(|row| row.recipient_agent_id)
-                .collect(),
-        )
-        .await?;
+    let (anchors, records_by_task) =
+        load_suggestion_anchors(tx, tenant_id, &task_map, &rows).await?;
+    let (names, agents, last_calls) = load_suggestion_actors(tx, caller, tenant_id, &rows).await?;
     rows.into_iter()
         .filter_map(|row| {
             let task = task_map.get(&row.task_id).copied()?;
@@ -401,6 +358,79 @@ pub(super) async fn hydrate_suggestions(
             ))
         })
         .collect()
+}
+
+type LoadedSuggestionActors = (
+    HashMap<String, String>,
+    HashMap<Uuid, String>,
+    HashMap<Uuid, DateTimeWithTimeZone>,
+);
+
+async fn load_suggestion_actors(
+    tx: &impl ConnectionTrait,
+    caller: &Caller,
+    tenant_id: Uuid,
+    rows: &[suggestion::Model],
+) -> Result<LoadedSuggestionActors, DbErr> {
+    let authors: Vec<_> = rows
+        .iter()
+        .map(|row| row.author_person_id.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let names = people_names(tx, &caller.tenant_id, &authors).await?;
+    let space_ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let agents = agent_names(tx, &space_ids).await?;
+    let last_calls = AgentActivityRepository::builder()
+        .connection(tx)
+        .build()
+        .last_calls(
+            tenant_id,
+            rows.iter()
+                .filter_map(|row| row.recipient_agent_id)
+                .collect(),
+        )
+        .await?;
+    Ok((names, agents, last_calls))
+}
+
+type LoadedSuggestionAnchors = (
+    Vec<anchor::Model>,
+    HashMap<Uuid, Vec<super::suggestion_anchors::AnchorRecord>>,
+);
+
+async fn load_suggestion_anchors(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    task_map: &HashMap<Uuid, &space_task::Model>,
+    rows: &[suggestion::Model],
+) -> Result<LoadedSuggestionAnchors, DbErr> {
+    let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    let anchors = MemberSuggestionAnchorRepository::builder()
+        .connection(tx)
+        .build()
+        .for_suggestions(&ids)
+        .await?;
+    let anchored_ids: BTreeSet<_> = anchors.iter().map(|anchor| anchor.suggestion_id).collect();
+    let anchored_tasks: Vec<_> = rows
+        .iter()
+        .filter(|row| anchored_ids.contains(&row.id))
+        .map(|row| row.task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| task_map.get(&id).copied())
+        .collect();
+    let records_by_task = if anchored_tasks.is_empty() {
+        HashMap::new()
+    } else {
+        anchor_records_for_tasks(tx, tenant_id, &anchored_tasks).await?
+    };
+    Ok((anchors, records_by_task))
 }
 
 fn waiting_words(

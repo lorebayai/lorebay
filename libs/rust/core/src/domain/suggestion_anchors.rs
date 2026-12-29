@@ -166,10 +166,34 @@ async fn add_result_records(
             (task.id, current)
         })
         .collect();
+    let context = ResultSectionContext {
+        result_meta: &result_meta,
+        current_versions: &current_versions,
+        ids: &ids,
+    };
+    add_result_section_records(tx, context, records).await
+}
+
+struct ResultSectionContext<'a> {
+    result_meta: &'a HashMap<Uuid, (Uuid, i64)>,
+    current_versions: &'a HashMap<Uuid, Option<i64>>,
+    ids: &'a [Uuid],
+}
+
+async fn add_result_section_records(
+    tx: &impl ConnectionTrait,
+    context: ResultSectionContext<'_>,
+    records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
+) -> Result<(), DbErr> {
+    let ResultSectionContext {
+        result_meta,
+        current_versions,
+        ids,
+    } = context;
     let decisions = TaskResultDecisionRepository::builder()
         .connection(tx)
         .build()
-        .for_results(&ids)
+        .for_results(ids)
         .await?;
     for row in decisions {
         let Some(&(task_id, version)) = result_meta.get(&row.task_result_id) else {
@@ -189,7 +213,7 @@ async fn add_result_records(
     let verified = TaskVerifiedItemRepository::builder()
         .connection(tx)
         .build()
-        .for_results(&ids)
+        .for_results(ids)
         .await?;
     for row in verified {
         let Some(&(task_id, version)) = result_meta.get(&row.task_result_id) else {

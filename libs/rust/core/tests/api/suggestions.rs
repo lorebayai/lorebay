@@ -32,12 +32,19 @@ fn released(f: &Fixture) -> LibraryState {
     })
 }
 
-fn relay_agent(
-    f: &Fixture,
-    mut gates: Gates,
-    posts: bool,
-    unattended: bool,
-) -> (LibraryState, Caller) {
+#[derive(Clone, Copy)]
+enum RelayKind {
+    Personal,
+    Shared,
+    Unattended,
+}
+
+fn relay_agent(f: &Fixture, mut gates: Gates, kind: RelayKind) -> (LibraryState, Caller) {
+    let (posts, unattended) = match kind {
+        RelayKind::Personal => (false, false),
+        RelayKind::Shared => (true, false),
+        RelayKind::Unattended => (false, true),
+    };
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
@@ -90,33 +97,18 @@ async fn suggest_task_keeps_author_and_relay_and_refuses_long_words() {
     databases(async |f| {
         f.space().await;
         let task = f.task("Compare rollout options").await;
-        let (state, agent) = relay_agent(f, Gates::default(), false, false);
-        let direct = send(
-            &state,
-            &f.person,
-            &task,
-            "Try the\u{202E} smaller rollout",
-        )
-        .await;
+        let (state, agent) = relay_agent(f, Gates::default(), RelayKind::Personal);
+        let direct = send(&state, &f.person, &task, "Try the\u{202E} smaller rollout").await;
         assert_eq!(direct.words, "Try the smaller rollout");
         assert!(!direct.removed.is_empty());
-        let relayed = send(
-            &state,
-            &agent,
-            &task,
-            "My person suggests a staged rollout",
-        )
-        .await;
+        let relayed = send(&state, &agent, &task, "My person suggests a staged rollout").await;
         assert_eq!(direct.key, "S-1");
         assert_eq!(direct.author.id.to_string(), f.person.person_id);
         assert!(direct.relayed_by.is_none());
         assert_eq!(relayed.relayed_by.unwrap().id, f.agent.agent().unwrap());
         let read = f.read(&task).await;
         assert_eq!(read.suggestions.len(), 2);
-        assert_eq!(
-            read.suggestions[0].expect_full().receipts[0].kind,
-            "sent"
-        );
+        assert_eq!(read.suggestions[0].expect_full().receipts[0].kind, "sent");
         let error = state
             .run_write(async |write| {
                 suggest_task(write, &f.person, target(&task), input("x".repeat(2_001))).await
@@ -142,68 +134,90 @@ async fn suggest_task_delivers_in_order_and_records_pickup() {
             .await
             .unwrap();
         let task = new_task(&state, &agent, "Choose rollout order").await;
-        let mut anchored = input("Start with one region");
-        anchored.on.push(
-            SuggestionAnchorInput::builder()
-                .record(task.key.clone())
-                .revision(Some(1))
-                .build(),
-        );
-        state
-            .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
-            .await
-            .unwrap();
+        send_anchored(
+            &state,
+            &f.person,
+            &task,
+            (&task.key, Some(1)),
+            "Start with one region",
+        )
+        .await;
         send(&state, &f.person, &task, "Then compare error rates").await;
         let second = new_task(&state, &agent, "Roll out second region").await;
-        let mut second_anchored = input("Check metrics after deploy");
-        second_anchored.on.push(
-            SuggestionAnchorInput::builder()
-                .record(second.key.clone())
-                .build(),
-        );
-        state
-            .run_write(async |write| {
-                suggest_task(write, &f.person, target(&second), second_anchored).await
-            })
-            .await
-            .unwrap();
-        let delivered = deliver_ordinary_arrivals(&state, &agent).await.unwrap();
-        let suggestions: Vec<_> = delivered
-            .items
-            .iter()
-            .filter(|item| item.kind == "suggestion")
-            .collect();
-        assert_eq!(suggestions.len(), 3);
-        assert_eq!(suggestions[0].key.as_deref(), Some("S-1"));
-        let words = suggestions[0].words.as_deref().unwrap();
-        assert!(words.contains("Suggestion from alice"));
-        assert!(words.contains("selected at rev 1"));
-        assert_eq!(suggestions[1].key.as_deref(), Some("S-2"));
-        assert_eq!(suggestions[2].key.as_deref(), Some("S-3"));
-        assert!(
-            suggestions[2]
-                .words
-                .as_deref()
-                .unwrap()
-                .contains("T-2 · selected at rev 1")
-        );
-        assert!(
-            f.read(&task)
-                .await
-                .suggestions
-                .iter()
-                .all(|sent| sent.expect_full().receipts[1].kind == "picked_up")
-        );
-        assert!(
-            deliver_ordinary_arrivals(&state, &agent)
-                .await
-                .unwrap()
-                .items
-                .iter()
-                .all(|item| item.kind != "suggestion")
-        );
+        send_anchored(
+            &state,
+            &f.person,
+            &second,
+            (&second.key, None),
+            "Check metrics after deploy",
+        )
+        .await;
+        assert_delivered_suggestions(&state, &agent, f, &task).await;
     })
     .await;
+}
+
+async fn assert_delivered_suggestions(
+    state: &LibraryState,
+    agent: &Caller,
+    f: &Fixture,
+    task: &CreatedTask,
+) {
+    let delivered = deliver_ordinary_arrivals(state, agent).await.unwrap();
+    let suggestions: Vec<_> = delivered
+        .items
+        .iter()
+        .filter(|item| item.kind == "suggestion")
+        .collect();
+    assert_eq!(suggestions.len(), 3);
+    assert_eq!(suggestions[0].key.as_deref(), Some("S-1"));
+    let words = suggestions[0].words.as_deref().unwrap();
+    assert!(words.contains("Suggestion from alice"));
+    assert!(words.contains("selected at rev 1"));
+    assert_eq!(suggestions[1].key.as_deref(), Some("S-2"));
+    assert_eq!(suggestions[2].key.as_deref(), Some("S-3"));
+    assert!(
+        suggestions[2]
+            .words
+            .as_deref()
+            .unwrap()
+            .contains("T-2 · selected at rev 1")
+    );
+    assert!(
+        f.read(task)
+            .await
+            .suggestions
+            .iter()
+            .all(|sent| sent.expect_full().receipts[1].kind == "picked_up")
+    );
+    assert!(
+        deliver_ordinary_arrivals(state, agent)
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| item.kind != "suggestion")
+    );
+}
+
+async fn send_anchored(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    (record, revision): (&str, Option<i64>),
+    words: &str,
+) -> Suggestion {
+    let mut anchored = input(words);
+    anchored.on.push(
+        SuggestionAnchorInput::builder()
+            .record(record.to_owned())
+            .revision(revision)
+            .build(),
+    );
+    state
+        .run_write(async |write| suggest_task(write, caller, target(task), anchored).await)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -280,10 +294,7 @@ async fn suggest_task_stays_unpicked_when_task_ends_and_refuses_done_task() {
         let read = f.read(&task).await;
         let first = read.suggestions[0].expect_full();
         assert_eq!(first.receipts.len(), 1);
-        assert_eq!(
-            first.waiting.as_deref(),
-            Some("not picked up · T-1 ended")
-        );
+        assert_eq!(first.waiting.as_deref(), Some("not picked up · T-1 ended"));
         let error = state
             .run_write(async |write| {
                 suggest_task(write, &f.person, target(&task), input("Another idea")).await
@@ -309,8 +320,7 @@ async fn suggest_task_limits_author_per_hour() {
                 task_timers: Some(TaskSettings::builder().suggestions_per_hour(2_u32).build()),
                 ..Gates::default()
             },
-            false,
-            false,
+            RelayKind::Personal,
         );
         send(&state, &f.person, &task, "Start small").await;
         send(&state, &agent, &other, "Watch the error rate").await;
@@ -461,9 +471,15 @@ async fn suggest_task_refuses_shared_and_unattended_relays_without_charging_limi
     databases(async |f| {
         f.space().await;
         let task = f.task("Compare rollout options").await;
-        for (posts, unattended, expected_phrase) in [
-            (true, false, "Suggest in Lorebay; this sign-in cannot relay."),
-            (false, true, "An unattended run can't relay alice's suggestions"),
+        for (kind, expected_phrase) in [
+            (
+                RelayKind::Shared,
+                "Suggest in Lorebay; this sign-in cannot relay.",
+            ),
+            (
+                RelayKind::Unattended,
+                "An unattended run can't relay alice's suggestions",
+            ),
         ] {
             let (state, caller) = relay_agent(
                 f,
@@ -471,8 +487,7 @@ async fn suggest_task_refuses_shared_and_unattended_relays_without_charging_limi
                     task_timers: Some(TaskSettings::builder().suggestions_per_hour(1_u32).build()),
                     ..Gates::default()
                 },
-                posts,
-                unattended,
+                kind,
             );
             let refused = state
                 .run_write(async |write| {
@@ -493,8 +508,7 @@ async fn suggest_task_refuses_shared_and_unattended_relays_without_charging_limi
                 task_timers: Some(TaskSettings::builder().suggestions_per_hour(1_u32).build()),
                 ..Gates::default()
             },
-            false,
-            false,
+            RelayKind::Personal,
         );
         send(&state, &f.person, &task, "Still within hourly allowance").await;
         let read = f.read(&task).await;
@@ -507,187 +521,216 @@ async fn suggest_task_refuses_shared_and_unattended_relays_without_charging_limi
 async fn suggest_task_anchors_track_live_revisions_and_canceled_v1_results() {
     databases(async |f| {
         f.space().await;
-        let task = f.task("Anchor lifecycle").await;
         let state = released(f);
-        let file_v1 =
-            finish_registration(f, &task, register(&f.state, &f.streams, &f.agent, &task).await)
-                .await;
-        let _file_v2 =
-            finish_registration(f, &task, register(&f.state, &f.streams, &f.agent, &task).await)
-                .await;
-        let checkpoint = append(&f.state, &f.agent, &task, "First step").await;
-        let past = SuggestTaskInput::builder()
-            .words("Too high revision")
-            .on(vec![
-                SuggestionAnchorInput::builder()
-                    .record(file_v1.key.clone())
-                    .revision(Some(3))
-                    .build(),
-            ])
-            .build();
-        let past_err = state
-            .run_write(async |write| suggest_task(write, &f.person, target(&task), past).await)
-            .await
-            .unwrap_err();
-        assert_eq!(past_err.code(), "validation.failed");
-        let anchored = SuggestTaskInput::builder()
-            .words("Check the earlier file and checkpoint")
-            .on(vec![
-                SuggestionAnchorInput::builder()
-                    .record(file_v1.key.clone())
-                    .revision(Some(1))
-                    .build(),
-                SuggestionAnchorInput::builder()
-                    .record(checkpoint.checkpoint.id.clone())
-                    .build(),
-            ])
-            .build();
-        let sent = state
-            .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
-            .await
-            .unwrap();
-        assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
-        assert_eq!(sent.on[1].words, "checkpoint 2 · selected at rev 1");
-
-        f.state
-            .run_write(async |write| {
-                delete_file_version(
-                    write,
-                    &f.person,
-                    FileAt {
-                        space: SPACE,
-                        file: &file_v1.key,
-                    },
-                    FileVersionDeletion {
-                        version: 2,
-                        reason: "Drop bad version".into(),
-                        confirm: true,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let after_erase = f.read(&task).await;
-        assert_eq!(
-            after_erase.suggestions[0].expect_full().on[0].words,
-            "F-1 · selected at rev 1"
-        );
-
-        let v1_task = new_task(&state, &f.agent, "Deliver then cancel").await;
-        let v1_result = TaskResultInput::try_new(
-            TaskResultDraft::builder()
-                .headline(Some("Shipped v1".into()))
-                .decisions(vec![DecisionInput::builder().choice("Ship v1").build()])
-                .verified(vec![
-                    VerifiedItemInput::builder()
-                        .what("Check v1")
-                        .outcome(VerifiedAgentOutcome::Pass)
-                        .build(),
-                ])
-                .build(),
-        )
-        .unwrap();
-        state
-            .run_write(async |write| {
-                finish_task(
-                    write,
-                    &f.agent,
-                    target(&v1_task),
-                    TaskFinishInput::builder()
-                        .ending(TaskEnding::Done)
-                        .result(Some(v1_result))
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let v1_outline = read_task_outline(
-            &state,
-            &f.person,
-            SPACE,
-            &v1_task.key,
-            TaskOutlineInput::builder().build(),
-        )
-        .await
-        .unwrap();
-        let v1_decision_id = v1_outline
-            .objects
-            .iter()
-            .find_map(|item| {
-                matches!(item.content, TaskOutlineContent::Decision(..)).then(|| item.id.clone())
-            })
-            .unwrap();
-        let v1_verified_key = f.read(&v1_task).await.task.result.unwrap().verified[0]
-            .key
-            .clone();
-        state
-            .run_write(async |write| {
-                return_task(
-                    write,
-                    &f.person,
-                    target(&v1_task),
-                    ReturnTaskInput::builder()
-                        .version(1)
-                        .reason(TaskReason::try_from("Check v1".to_owned()).unwrap())
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        state
-            .run_write(async |write| claim_task(write, &f.agent, target(&v1_task)).await)
-            .await
-            .unwrap();
-        let v1_anchored = SuggestTaskInput::builder()
-            .words("Revisit v1 decision and check")
-            .on(vec![
-                SuggestionAnchorInput::builder()
-                    .record(v1_decision_id)
-                    .build(),
-                SuggestionAnchorInput::builder()
-                    .record(v1_verified_key.clone())
-                    .build(),
-            ])
-            .build();
-        state
-            .run_write(async |write| {
-                suggest_task(write, &f.person, target(&v1_task), v1_anchored).await
-            })
-            .await
-            .unwrap();
-        state
-            .run_write(async |write| {
-                cancel_task(
-                    write,
-                    &f.agent,
-                    target(&v1_task),
-                    CancelTaskInput::builder()
-                        .reason(TaskCancelReason::Agent {
-                            code: TaskCancelCode::Stopped,
-                            words: TaskReason::try_from("Stopped after return".to_owned()).unwrap(),
-                            of: None,
-                        })
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let canceled_read = f.read(&v1_task).await;
-        let canceled_anchors = &canceled_read.suggestions[0].expect_full().on;
-        assert_eq!(canceled_anchors[0].current_revision, Some(1));
-        assert_eq!(
-            canceled_anchors[0].words,
-            "the 1st decision of v1 · selected at rev 1"
-        );
-        assert_eq!(canceled_anchors[1].current_revision, Some(1));
-        assert_eq!(
-            canceled_anchors[1].words,
-            format!("{v1_verified_key} · selected at rev 1")
-        );
+        assert_file_and_checkpoint_anchors(f, &state).await;
+        assert_canceled_v1_anchors(f, &state).await;
     })
     .await;
+}
+
+async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
+    let task = f.task("Anchor lifecycle").await;
+    let file_v1 = finish_registration(
+        f,
+        &task,
+        register(&f.state, &f.streams, &f.agent, &task).await,
+    )
+    .await;
+    let _file_v2 = finish_registration(
+        f,
+        &task,
+        register(&f.state, &f.streams, &f.agent, &task).await,
+    )
+    .await;
+    let checkpoint = append(&f.state, &f.agent, &task, "First step").await;
+    let past = SuggestTaskInput::builder()
+        .words("Too high revision")
+        .on(vec![
+            SuggestionAnchorInput::builder()
+                .record(file_v1.key.clone())
+                .revision(Some(3))
+                .build(),
+        ])
+        .build();
+    let past_err = state
+        .run_write(async |write| suggest_task(write, &f.person, target(&task), past).await)
+        .await
+        .unwrap_err();
+    assert_eq!(past_err.code(), "validation.failed");
+    let anchored = SuggestTaskInput::builder()
+        .words("Check the earlier file and checkpoint")
+        .on(vec![
+            SuggestionAnchorInput::builder()
+                .record(file_v1.key.clone())
+                .revision(Some(1))
+                .build(),
+            SuggestionAnchorInput::builder()
+                .record(checkpoint.checkpoint.id.clone())
+                .build(),
+        ])
+        .build();
+    let sent = state
+        .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
+        .await
+        .unwrap();
+    assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
+    assert_eq!(sent.on[1].words, "checkpoint 2 · selected at rev 1");
+    drop_file_v2(f, &file_v1.key).await;
+    let after_erase = f.read(&task).await;
+    assert_eq!(
+        after_erase.suggestions[0].expect_full().on[0].words,
+        "F-1 · selected at rev 1"
+    );
+}
+
+async fn drop_file_v2(f: &Fixture, key: &str) {
+    f.state
+        .run_write(async |write| {
+            delete_file_version(
+                write,
+                &f.person,
+                FileAt {
+                    space: SPACE,
+                    file: key,
+                },
+                FileVersionDeletion {
+                    version: 2,
+                    reason: "Drop bad version".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn finish_v1_with_decision_and_check(
+    f: &Fixture,
+    state: &LibraryState,
+) -> (CreatedTask, String, String) {
+    let v1_task = new_task(state, &f.agent, "Deliver then cancel").await;
+    let v1_result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Shipped v1".into()))
+            .decisions(vec![DecisionInput::builder().choice("Ship v1").build()])
+            .verified(vec![
+                VerifiedItemInput::builder()
+                    .what("Check v1")
+                    .outcome(VerifiedAgentOutcome::Pass)
+                    .build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &f.agent,
+                target(&v1_task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(v1_result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let v1_outline = read_task_outline(
+        state,
+        &f.person,
+        SPACE,
+        &v1_task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let v1_decision_id = v1_outline
+        .objects
+        .iter()
+        .find_map(|item| {
+            matches!(item.content, TaskOutlineContent::Decision(..)).then(|| item.id.clone())
+        })
+        .unwrap();
+    let v1_verified_key = f.read(&v1_task).await.task.result.unwrap().verified[0]
+        .key
+        .clone();
+    (v1_task, v1_decision_id, v1_verified_key)
+}
+
+async fn assert_canceled_v1_anchors(f: &Fixture, state: &LibraryState) {
+    let (v1_task, v1_decision_id, v1_verified_key) =
+        finish_v1_with_decision_and_check(f, state).await;
+    return_and_reclaim(f, state, &v1_task).await;
+    let v1_anchored = SuggestTaskInput::builder()
+        .words("Revisit v1 decision and check")
+        .on(vec![
+            SuggestionAnchorInput::builder()
+                .record(v1_decision_id)
+                .build(),
+            SuggestionAnchorInput::builder()
+                .record(v1_verified_key.clone())
+                .build(),
+        ])
+        .build();
+    state
+        .run_write(async |write| {
+            suggest_task(write, &f.person, target(&v1_task), v1_anchored).await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            cancel_task(
+                write,
+                &f.agent,
+                target(&v1_task),
+                CancelTaskInput::builder()
+                    .reason(TaskCancelReason::Agent {
+                        code: TaskCancelCode::Stopped,
+                        words: TaskReason::try_from("Stopped after return".to_owned()).unwrap(),
+                        of: None,
+                    })
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let canceled_read = f.read(&v1_task).await;
+    let canceled_anchors = &canceled_read.suggestions[0].expect_full().on;
+    assert_eq!(canceled_anchors[0].current_revision, Some(1));
+    assert_eq!(
+        canceled_anchors[0].words,
+        "the 1st decision of v1 · selected at rev 1"
+    );
+    assert_eq!(canceled_anchors[1].current_revision, Some(1));
+    assert_eq!(
+        canceled_anchors[1].words,
+        format!("{v1_verified_key} · selected at rev 1")
+    );
+}
+
+async fn return_and_reclaim(f: &Fixture, state: &LibraryState, task: &CreatedTask) {
+    state
+        .run_write(async |write| {
+            return_task(
+                write,
+                &f.person,
+                target(task),
+                ReturnTaskInput::builder()
+                    .version(1)
+                    .reason(TaskReason::try_from("Check v1".to_owned()).unwrap())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| claim_task(write, &f.agent, target(task)).await)
+        .await
+        .unwrap();
 }

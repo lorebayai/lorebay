@@ -276,37 +276,39 @@ pub(super) async fn relay_gate_at(
         return Ok(Some(sign_in));
     }
     if !sign_in.unattended {
-        if act == RelayAct::SuggestTask {
-            let link = refusal_destination((state, tx), caller, target).await?;
-            let mut detail = "Suggest in Lorebay; this sign-in cannot relay.".to_owned();
-            if let Some(link) = link {
-                detail.push_str(&format!(" Open in Lorebay: {link}"));
-            }
-            return Err(PersonRequestError::RelayNotAllowed(agent_only(detail)));
-        }
-        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
+        return Err(if act == RelayAct::SuggestTask {
+            suggest_shared_refusal((state, tx), caller, target).await?
+        } else {
+            shared_relay_refusal((state, tx), caller, target.request()).await?
+        });
     }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
-    let detail = if act == RelayAct::SuggestTask {
-        format!(
-            "{} An unattended run can't relay {}'s suggestions, so {} {}{}.",
-            words.prefix,
-            words.person,
-            words.person,
-            act.does(target),
-            words.at()
-        )
+    let kind = if act == RelayAct::SuggestTask {
+        "suggestions"
     } else {
-        format!(
-            "{} An unattended run can't relay {}'s decisions, so {} {}{}.",
-            words.prefix,
-            words.person,
-            words.person,
-            act.does(target),
-            words.at()
-        )
+        "decisions"
     };
-    Err(PersonRequestError::RelayNotAllowed(agent_only(detail)))
+    Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
+        "{} An unattended run can't relay {}'s {kind}, so {} {}{}.",
+        words.prefix,
+        words.person,
+        words.person,
+        act.does(target),
+        words.at()
+    ))))
+}
+
+async fn suggest_shared_refusal(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    target: RelayTarget<'_>,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let link = refusal_destination((state, tx), caller, target).await?;
+    let mut detail = "Suggest in Lorebay; this sign-in cannot relay.".to_owned();
+    if let Some(link) = link {
+        detail.push_str(&format!(" Open in Lorebay: {link}"));
+    }
+    Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
 pub(super) async fn shared_relay_refusal(
