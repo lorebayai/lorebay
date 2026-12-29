@@ -424,6 +424,11 @@ pub const REQUEST_HELD: EventKind = EventKind {
     name: "request.held",
     version: 1,
 };
+/// A held answer could not be sent; it reaches its holder alone.
+pub const REQUEST_ANSWER_NOT_SENT: EventKind = EventKind {
+    name: "request.answer_not_sent",
+    version: 1,
+};
 /// The holder undid a counting Not me; it reaches no one else.
 pub const REQUEST_HOLD_TAKEN_BACK: EventKind = EventKind {
     name: "request.hold_taken_back",
@@ -650,6 +655,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
     REQUEST_HELD,
@@ -1827,6 +1833,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
         kind,
         GOAL_DROPPED
             | GOAL_REOPENED
+            | REQUEST_ANSWER_NOT_SENT
             | REQUEST_CREATED
             | REQUEST_DECISION_VOIDED
             | REQUEST_REMINDER_DUE
