@@ -380,14 +380,13 @@ pub async fn rotate_signing_key(
             }
             Err(error) => return Err(error).context("could not rotate token-signing key"),
         }
-        sleep(ROTATION_RETRY_WAIT).await;
+        sleep(settings.key_rotation_retry).await;
     }
 }
 
 // Every server loads a key before any server signs with it.
 const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
 const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
-const ROTATION_RETRY_WAIT: Duration = Duration::from_millis(200);
 const SUCCESSOR_KEY_LEN: usize = 32;
 const SUCCESSOR_NONCE_LEN: usize = 12;
 const SUCCESSOR_TAG_LEN: usize = 16;

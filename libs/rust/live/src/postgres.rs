@@ -42,6 +42,12 @@ impl PostgresLiveBus {
         self
     }
 
+    /// Sets how many outbox hints one drain step reads and sends.
+    pub fn with_outbox_batch(mut self, batch: u64) -> Self {
+        self.drains.batch = batch;
+        self
+    }
+
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(database: Database, url: Secret<String>, queued_changes: usize) -> Self {
         Self {
@@ -112,14 +118,17 @@ const LISTENER_STOPPED: &str = "PostgreSQL live listener stopped; create a new P
 
 struct DrainPace {
     every: Duration,
+    batch: u64,
     last_claim: Arc<AsyncMutex<Option<Instant>>>,
     pending: Mutex<Vec<DrainRequest>>,
 }
 
 impl Default for DrainPace {
     fn default() -> Self {
+        let settings = Settings::default();
         Self {
-            every: Settings::default().outbox_drain,
+            every: settings.outbox_drain,
+            batch: settings.outbox_batch,
             last_claim: Arc::default(),
             pending: Mutex::default(),
         }
@@ -162,10 +171,11 @@ impl DrainPace {
         let Some(cutoff) = requests.iter().map(|request| request.cutoff).max() else {
             return;
         };
+        let batch = self.batch;
         // A started claim owns the pace through commit and handoff even if its caller is cancelled.
         tokio::spawn(async move {
             *guard = Some(Instant::now());
-            let outcome = claim_page(&database, cutoff).await;
+            let outcome = claim_page(&database, cutoff, batch).await;
             for request in requests {
                 request.finish(&outcome);
             }
@@ -256,10 +266,11 @@ impl Drop for ListenerTask {
 async fn claim_page(
     database: &Database,
     cutoff: DateTime<Utc>,
+    batch: u64,
 ) -> Result<Option<DateTime<Utc>>, WriteError<DbErr>> {
     database
         .write(async |transaction| {
-            let hints = take_rows(transaction, cutoff).await?;
+            let hints = take_rows(transaction, cutoff, batch).await?;
             if !hints.is_empty() {
                 // NOTIFY is delivered at commit, so a rolled-back drain publishes nothing and a row is published once.
                 notify(transaction, &pack(hints)).await?;

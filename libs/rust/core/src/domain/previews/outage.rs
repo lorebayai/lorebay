@@ -5,15 +5,33 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 /// Up while `paused_until` is empty, down while it is ahead, and due for one try once it has passed.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Outage {
+    pause: Duration,
+    warning_gap: Duration,
     paused_until: Option<Instant>,
     warned_at: Option<Instant>,
     /// Goes up with every "down", so an earlier try can't end the pause a later one set.
     epoch: u64,
 }
 
+impl Default for Outage {
+    fn default() -> Self {
+        Self::new(DEFAULT_PAUSE, DEFAULT_WARNING_GAP)
+    }
+}
+
 impl Outage {
+    pub(super) fn new(pause: Duration, warning_gap: Duration) -> Self {
+        Self {
+            pause,
+            warning_gap,
+            paused_until: None,
+            warned_at: None,
+            epoch: 0,
+        }
+    }
+
     pub(super) fn paused(&self, now: Instant) -> bool {
         self.paused_until.is_some_and(|until| now < until)
     }
@@ -23,15 +41,15 @@ impl Outage {
         if self.paused_until.is_none_or(|until| now < until) {
             return None;
         }
-        self.paused_until = Some(now + PAUSE);
+        self.paused_until = Some(now + self.pause);
         Some(self.epoch)
     }
 
     /// Starts the pause again; true when a warning is due.
     pub(super) fn down(&mut self, now: Instant) -> bool {
-        self.paused_until = Some(now + PAUSE);
+        self.paused_until = Some(now + self.pause);
         self.epoch += 1;
-        let warn = self.warned_at.is_none_or(|at| now - at >= WARNING_GAP);
+        let warn = self.warned_at.is_none_or(|at| now - at >= self.warning_gap);
         if warn {
             self.warned_at = Some(now);
         }
@@ -46,9 +64,9 @@ impl Outage {
     }
 }
 
-// Outlasts an attempt, so two first tries don't overlap, and ends before the job just tried is due again.
-const PAUSE: Duration = Duration::from_secs(55);
-const WARNING_GAP: Duration = Duration::from_secs(60);
+// Defaults outlast an attempt, so two first tries don't overlap, and end before the job just tried is due again.
+const DEFAULT_PAUSE: Duration = Duration::from_secs(55);
+const DEFAULT_WARNING_GAP: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {

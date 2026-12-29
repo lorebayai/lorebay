@@ -69,17 +69,19 @@ impl Job for PreviewDispatchJob {
         Box::pin(async move {
             // Dropping the set, as a restarted job does, aborts its attempts.
             let attempts = Arc::new(Mutex::new(JoinSet::new()));
-            let outage = Arc::new(Mutex::new(Outage::default()));
             let (tick_context, tick_attempts) = (context.clone(), attempts.clone());
             let library = context
                 .parts()
                 .get::<LibraryState>()
                 .context("Core state is missing")?;
-            let result = every(
-                context,
-                library.settings().core.paces.preview_claim,
-                async move || tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await,
-            )
+            let paces = library.settings().core.paces;
+            let outage = Arc::new(Mutex::new(Outage::new(
+                paces.preview_outage_pause,
+                paces.preview_warning_gap,
+            )));
+            let result = every(context, paces.preview_claim, async move || {
+                tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
+            })
             .await;
             attempts.lock().await.shutdown().await;
             result
@@ -107,7 +109,6 @@ impl From<StorageError> for AttemptFailure {
 }
 
 const CLAIM: Duration = Duration::from_secs(60);
-const DOWN_WAIT: Duration = Duration::from_secs(60);
 
 enum Claimed {
     Attempt(render_job::Model, Uuid, Location, Secret<String>),
@@ -433,7 +434,11 @@ impl Attempt {
             AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
             AttemptFailure::SourceTooLarge => (true, Reason::SourceTooLarge),
-            AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
+            AttemptFailure::Unreached(_) => {
+                return self
+                    .hand_back(self.state.settings().core.paces.preview_down_wait)
+                    .await;
+            }
         };
         let failing = Failing::Attempt {
             id: self.id,

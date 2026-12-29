@@ -64,14 +64,16 @@ pub struct ReloadConfig {
     pub at_most_every: Option<DurationText>,
 }
 
-/// The pace keys in the server capacity tables.
+/// The pace and batch keys in the server capacity tables.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
     pub outbox_check: Option<DurationText>,
+    pub outbox_age: Option<DurationText>,
     pub outbox_drain: Option<DurationText>,
     pub bus_reconnect: Option<DurationText>,
     pub local_drain: Option<DurationText>,
+    pub outbox_batch: Option<i64>,
 }
 
 /// The `live` section's checked numbers.
@@ -80,12 +82,16 @@ pub struct CapacityConfig {
 pub struct Settings {
     #[builder(default = Duration::from_secs(1))]
     pub outbox_check: Duration,
+    #[builder(default = Duration::from_secs(1))]
+    pub outbox_age: Duration,
     #[builder(default = Duration::from_millis(100))]
     pub outbox_drain: Duration,
     #[builder(default = Duration::from_secs(1))]
     pub bus_reconnect: Duration,
     #[builder(default = Duration::from_millis(20))]
     pub local_drain: Duration,
+    #[builder(default = 500)]
+    pub outbox_batch: u64,
     #[builder(default = Replay::default())]
     pub replay: Replay,
     #[builder(default = Duration::from_secs(30))]
@@ -269,14 +275,21 @@ impl AdvancedConfig {
 }
 
 impl CapacityConfig {
-    /// Checks the pace keys in the server capacity tables.
+    /// Checks the pace and batch keys in the server capacity tables.
     pub fn check_paces(&self, group: &mut Group<'_>, settings: &mut Settings) {
-        group.group("advanced").group("paces").durations([
+        let mut advanced = group.group("advanced");
+        advanced.group("paces").durations([
             (
                 "outbox_check",
                 self.outbox_check.as_ref(),
                 &mut settings.outbox_check,
                 Duration::from_millis(100)..=Duration::from_secs(2),
+            ),
+            (
+                "outbox_age",
+                self.outbox_age.as_ref(),
+                &mut settings.outbox_age,
+                Duration::from_millis(100)..=Duration::from_secs(60),
             ),
             (
                 "outbox_drain",
@@ -297,6 +310,12 @@ impl CapacityConfig {
                 Duration::from_millis(1)..=Duration::from_secs(1),
             ),
         ]);
+        advanced.group("batches").counts([(
+            "live_outbox",
+            self.outbox_batch,
+            &mut settings.outbox_batch,
+            10..=1000,
+        )]);
     }
 }
 

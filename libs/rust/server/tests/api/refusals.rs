@@ -325,6 +325,67 @@ fn load_refuses_wrong_text_lengths_and_skips_org_name_when_name_limit_fails() {
     );
 }
 
+#[test]
+fn load_refuses_out_of_range_remaining_capacity_settings_together() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("capacity.json");
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "capacity": {"advanced": {
+                "searches_at_once": 0,
+                "paces": {
+                    "preview_down_wait": "0s",
+                    "preview_outage_pause": "2h",
+                    "preview_warning_gap": "0s",
+                    "preview_backfill": "30s",
+                    "outbox_age": "50ms",
+                    "key_rotation_retry": "1ms",
+                    "search_wait": "50ms"
+                },
+                "batches": {
+                    "preview_backfill": 0,
+                    "live_outbox": 5,
+                    "digest_page": 5,
+                    "export_index": 0,
+                    "deletion_journal_page": 1001,
+                    "notification_clean_up": 5,
+                    "previous_email_clean_up": 5
+                }
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "capacity.advanced.searches_at_once is 0. Allowed: 1 to 64.",
+        "capacity.advanced.paces.preview_down_wait is \"0s\". Allowed: 1s to 1h.",
+        "capacity.advanced.paces.preview_outage_pause is \"2h\". Allowed: 1s to 1h.",
+        "capacity.advanced.paces.preview_warning_gap is \"0s\". Allowed: 1s to 1h.",
+        "capacity.advanced.paces.preview_backfill is \"30s\". Allowed: 1m to 7d.",
+        "capacity.advanced.paces.outbox_age is \"50ms\". Allowed: 100ms to 1m.",
+        "capacity.advanced.paces.key_rotation_retry is \"1ms\". Allowed: 10ms to 10s.",
+        "capacity.advanced.paces.search_wait is \"50ms\". Allowed: 100ms to 1m.",
+        "capacity.advanced.batches.preview_backfill is 0. Allowed: 1 to 1000.",
+        "capacity.advanced.batches.live_outbox is 5. Allowed: 10 to 1000.",
+        "capacity.advanced.batches.digest_page is 5. Allowed: 10 to 1000.",
+        "capacity.advanced.batches.export_index is 0. Allowed: 1 to 1000.",
+        "capacity.advanced.batches.deletion_journal_page is 1001. Allowed: 1 to 1000.",
+        "capacity.advanced.batches.notification_clean_up is 5. Allowed: 10 to 1000.",
+        "capacity.advanced.batches.previous_email_clean_up is 5. Allowed: 10 to 1000.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+}
+
 fn assert_text_defaults_match_explicit_configuration() {
     let explicit: lorebay_core::TextsConfig = serde_json::from_value(json!({
         "title":200, "note":20000, "knowledge_entry":50000, "rules":10000,

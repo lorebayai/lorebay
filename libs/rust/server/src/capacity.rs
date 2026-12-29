@@ -53,6 +53,8 @@ pub struct AdvancedCapacity {
     pub orphans: OrphansCapacity,
     /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
     pub account_changes_at_once: Option<i64>,
+    /// Searches one process runs side by side, 1 to 64; 2 by default.
+    pub searches_at_once: Option<i64>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
     /// The unknown arguments an MCP refusal names, 1 to 100; 16 by default.
@@ -199,10 +201,20 @@ pub struct PacesCapacity {
     pub preview_claim: Option<DurationText>,
     /// `100ms` to `1m`; `1s` by default.
     pub preview_retry: Option<DurationText>,
+    /// `1s` to `1h`; `1m` by default, before retrying a preview whose renderer couldn't be reached.
+    pub preview_down_wait: Option<DurationText>,
+    /// `1s` to `1h`; `55s` by default, pause in claiming rich previews while the renderer is down.
+    pub preview_outage_pause: Option<DurationText>,
+    /// `1s` to `1h`; `1m` by default, least time between warnings that the renderer is down.
+    pub preview_warning_gap: Option<DurationText>,
+    /// `1m` to `7d`; `24h` by default, between passes that make missing previews.
+    pub preview_backfill: Option<DurationText>,
     /// `1s` to `1h`; `30s` by default, between unreachable Office extract attempts.
     pub extract_retry: Option<DurationText>,
     /// `50ms` to `2s`; `500ms` by default, between Office upload report checks.
     pub office_report_poll: Option<DurationText>,
+    /// `100ms` to `1m`; `2s` by default, longest wait for a search slot.
+    pub search_wait: Option<DurationText>,
     /// `50ms` to `2s`; `500ms` by default.
     pub event_poll: Option<DurationText>,
     /// `10ms` to `1s`; `100ms` by default.
@@ -227,6 +239,8 @@ pub struct PacesCapacity {
     pub restart_longest: Option<DurationText>,
     /// `100ms` to `2s`; `1s` by default.
     pub outbox_check: Option<DurationText>,
+    /// `100ms` to `1m`; `1s` by default, age at which an unsent live hint is picked up.
+    pub outbox_age: Option<DurationText>,
     /// `10ms` to `1s`; `100ms` by default.
     pub outbox_drain: Option<DurationText>,
     /// `100ms` to `30s`; `1s` by default.
@@ -243,6 +257,8 @@ pub struct PacesCapacity {
     pub purge: Option<DurationText>,
     /// `10ms` to `10s`; `100ms` by default.
     pub journal_retry: Option<DurationText>,
+    /// `10ms` to `10s`; `200ms` by default, between signing-key rotation tries.
+    pub key_rotation_retry: Option<DurationText>,
     /// `100ms` to `1m`; `1s` by default.
     pub key_cache_sweep: Option<DurationText>,
     /// `10ms` to `5s`; `100ms` by default.
@@ -258,16 +274,24 @@ pub struct BatchesCapacity {
     pub lapse: Option<i64>,
     /// 1 to 1,000; 100 by default.
     pub export: Option<i64>,
+    /// 1 to 1,000; 200 by default, rows of an export's index written at a time.
+    pub export_index: Option<i64>,
+    /// 1 to 1,000; 100 by default, versions read per preview backfill page.
+    pub preview_backfill: Option<i64>,
     /// 1 to 1,000; 100 by default.
     pub events: Option<i64>,
     /// 25 to 1,000; 128 by default.
     pub feed: Option<i64>,
     /// 1 to 1,000; 100 by default.
     pub accounts: Option<i64>,
+    /// 10 to 1,000; 250 by default, previous email addresses read per clean-up step.
+    pub previous_email_clean_up: Option<i64>,
     /// Rows per deletion step, 10 to 1,000; 250 by default. Space rows take four times this, at most 1,000.
     pub purge_step: Option<i64>,
     /// 1 to 1,000; 100 by default.
     pub deletion_journal: Option<i64>,
+    /// 1 to 1,000; 32 by default, entries listed per S3 deletion journal page.
+    pub deletion_journal_page: Option<i64>,
     /// 100 to 10,000; 10,000 by default.
     pub deletion_split: Option<i64>,
     /// 10 to 10,000; 1,000 by default.
@@ -278,6 +302,12 @@ pub struct BatchesCapacity {
     pub fan_out: Option<i64>,
     /// 10 to 1,000; 100 by default.
     pub inbox_scan: Option<i64>,
+    /// 10 to 1,000; 500 by default, people read per digest planning page.
+    pub digest_page: Option<i64>,
+    /// 10 to 1,000; 250 by default, notifications read per clean-up step.
+    pub notification_clean_up: Option<i64>,
+    /// 10 to 1,000; 500 by default, live hints sent per outbox batch.
+    pub live_outbox: Option<i64>,
     /// 10 to 1,000; 100 by default.
     pub audit_export: Option<i64>,
 
@@ -317,20 +347,24 @@ impl Capacity {
             emails_batch: self.advanced.batches.emails,
             fan_out: self.advanced.batches.fan_out,
             inbox_scan: self.advanced.batches.inbox_scan,
+            digest_page: self.advanced.batches.digest_page,
+            notification_clean_up_batch: self.advanced.batches.notification_clean_up,
             email_claim: paces.email_claim.clone(),
             digest_plan: paces.digest_plan.clone(),
             relay_copy: paces.relay_copy.clone(),
         }
     }
 
-    /// The pace keys live reads.
+    /// The pace and batch keys live reads.
     pub(crate) fn live(&self) -> lorebay_live::CapacityConfig {
         let paces = &self.advanced.paces;
         lorebay_live::CapacityConfig {
             outbox_check: paces.outbox_check.clone(),
+            outbox_age: paces.outbox_age.clone(),
             outbox_drain: paces.outbox_drain.clone(),
             bus_reconnect: paces.bus_reconnect.clone(),
             local_drain: paces.local_drain.clone(),
+            outbox_batch: self.advanced.batches.live_outbox,
         }
     }
 
@@ -372,8 +406,10 @@ impl Capacity {
     pub(crate) fn auth(&self) -> lorebay_auth::CapacityConfig {
         lorebay_auth::CapacityConfig::builder()
             .accounts_batch(self.advanced.batches.accounts)
+            .previous_email_clean_up_batch(self.advanced.batches.previous_email_clean_up)
             .device_code_tries(self.advanced.tries.device_code)
             .key_rotation_tries(self.advanced.tries.key_rotation)
+            .key_rotation_retry(self.advanced.paces.key_rotation_retry.clone())
             .account_changes(self.advanced.paces.account_changes.clone())
             .sign_in_clean_up(self.advanced.paces.sign_in_clean_up.clone())
             .account_changes_at_once(self.advanced.account_changes_at_once)
@@ -386,6 +422,7 @@ impl Capacity {
         lorebay_storage::CapacityConfig::builder()
             .purge_step(self.advanced.batches.purge_step)
             .deletion_journal(self.advanced.batches.deletion_journal)
+            .deletion_journal_page(self.advanced.batches.deletion_journal_page)
             .deletion_split(self.advanced.batches.deletion_split)
             .deletion_chunks(self.advanced.batches.deletion_chunks)
             .journal_tries(self.advanced.tries.journal)
@@ -423,8 +460,10 @@ impl Capacity {
         lorebay_core::CapacityConfig::builder()
             .lapse_batch(self.advanced.batches.lapse)
             .export_batch(self.advanced.batches.export)
+            .export_index_batch(self.advanced.batches.export_index)
             .events_batch(self.advanced.batches.events)
             .feed_batch(self.advanced.batches.feed)
+            .preview_backfill_batch(self.advanced.batches.preview_backfill)
             .preview_tries(self.advanced.tries.preview)
             .write_tries(self.advanced.tries.write)
             .new_name_tries(self.advanced.tries.new_name)
@@ -439,13 +478,19 @@ impl Capacity {
             .export_retry(self.advanced.paces.export_retry.clone())
             .preview_claim(self.advanced.paces.preview_claim.clone())
             .preview_retry(self.advanced.paces.preview_retry.clone())
+            .preview_down_wait(self.advanced.paces.preview_down_wait.clone())
+            .preview_outage_pause(self.advanced.paces.preview_outage_pause.clone())
+            .preview_warning_gap(self.advanced.paces.preview_warning_gap.clone())
+            .preview_backfill(self.advanced.paces.preview_backfill.clone())
             .extract_retry(self.advanced.paces.extract_retry.clone())
             .office_report_poll(self.advanced.paces.office_report_poll.clone())
+            .search_wait(self.advanced.paces.search_wait.clone())
             .event_poll(self.advanced.paces.event_poll.clone())
             .event_wake(self.advanced.paces.event_wake.clone())
             .event_wake_window(self.advanced.paces.event_wake_window.clone())
             .event_retry(self.advanced.paces.event_retry.clone())
             .previews_at_once(self.previews_at_once)
+            .searches_at_once(self.advanced.searches_at_once)
             .exports_at_once(self.advanced.exports_at_once)
             .filter_ids(self.advanced.filter_ids)
             .build()

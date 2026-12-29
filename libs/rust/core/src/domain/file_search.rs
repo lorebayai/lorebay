@@ -19,7 +19,7 @@ use super::key::{ItemRef, KeyKind, format_key, parse_key};
 use super::knowledge_snippet::matching_snippet;
 use super::live::{ReadRecord, readable_live_goals, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::search::{QUERY_MAX_CHARS, QUERY_MAX_WORDS, SLOT_WAIT, typos::Typed};
+use super::search::{QUERY_MAX_CHARS, QUERY_MAX_WORDS, typos::Typed};
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::{FileVisibility, file_summary};
 use super::stored::wire_time;
@@ -147,10 +147,13 @@ pub async fn search_space_files(
         .validate(state.settings().core.pages.largest)
         .map_err(AgentFileError::from)?;
     let words = Words::new(&query.q)?;
-    let slot = timeout(SLOT_WAIT, state.search_slots.clone().acquire_owned())
-        .await
-        .map_err(|_| SearchError::Busy)?
-        .map_err(anyhow::Error::from)?;
+    let slot = timeout(
+        state.settings().core.paces.search_wait,
+        state.search_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| SearchError::Busy)?
+    .map_err(anyhow::Error::from)?;
     state
         .run_read(
             caller,

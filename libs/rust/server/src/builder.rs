@@ -840,13 +840,14 @@ impl ServerBuilder {
             ProcessRole::Serve
         };
         jobs.push(Arc::new(EventWakeJob::new(wake.clone(), role)));
+        let live = self
+            .parts
+            .get::<lorebay_live::Settings>()
+            .context("missing live Settings")?;
         jobs.push(Arc::new(
-            LiveOutboxJob::new(bus.clone()).with_check(
-                self.parts
-                    .get::<lorebay_live::Settings>()
-                    .context("missing live Settings")?
-                    .outbox_check,
-            ),
+            LiveOutboxJob::new(bus.clone())
+                .with_check(live.outbox_check)
+                .with_age(live.outbox_age),
         ));
         self.parts
             .insert(EventLog::new(consumers.clone(), wake.clone()));

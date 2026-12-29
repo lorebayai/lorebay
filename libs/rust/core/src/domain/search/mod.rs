@@ -1,8 +1,6 @@
 mod read;
 pub(super) mod typos;
 
-use std::time::Duration;
-
 use lorebay_messages::{Message, Value, message};
 use lorebay_problem::Problem;
 use sea_orm::DbErr;
@@ -27,7 +25,6 @@ use crate::{
 
 pub(super) const QUERY_MAX_CHARS: usize = 200;
 pub(super) const QUERY_MAX_WORDS: usize = 10;
-pub(super) const SLOT_WAIT: Duration = Duration::from_secs(2);
 
 /// What a search asks for.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -183,10 +180,13 @@ pub async fn search_records(
         .take(QUERY_MAX_WORDS)
         .collect::<Vec<_>>();
     // Taken before the read, so waiting searches hold no connection.
-    let slot = timeout(SLOT_WAIT, state.search_slots.clone().acquire_owned())
-        .await
-        .map_err(|_| SearchError::Busy)?
-        .map_err(anyhow::Error::from)?;
+    let slot = timeout(
+        state.settings().core.paces.search_wait,
+        state.search_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| SearchError::Busy)?
+    .map_err(anyhow::Error::from)?;
     let space = query.space.as_deref();
     let (mut found, names, current, sees_open) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {

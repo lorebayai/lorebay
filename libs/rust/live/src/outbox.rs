@@ -22,13 +22,14 @@ use uuid::Uuid;
 
 use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 
-/// The minimum age of rows recovered by the outbox job.
+/// The default minimum age of rows recovered by the outbox job (`capacity.advanced.paces.outbox_age`).
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
 /// Drains outbox rows a stopped writer left, at the configured cadence, on every work process.
 pub struct LiveOutboxJob {
     bus: Arc<dyn LiveBus>,
     check: Duration,
+    age: Duration,
 }
 
 impl LiveOutboxJob {
@@ -38,10 +39,18 @@ impl LiveOutboxJob {
         self
     }
 
+    /// Sets how old an abandoned outbox row must be before the job picks it up.
+    pub fn with_age(mut self, age: Duration) -> Self {
+        self.age = age;
+        self
+    }
+
     pub fn new(bus: Arc<dyn LiveBus>) -> Self {
+        let settings = crate::Settings::default();
         Self {
             bus,
-            check: crate::Settings::default().outbox_check,
+            check: settings.outbox_check,
+            age: settings.outbox_age,
         }
     }
 }
@@ -70,20 +79,21 @@ impl Job for LiveOutboxJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let bus = self.bus.clone();
+        let age = self.age;
         Box::pin(every(context, self.check, async move || {
-            drain_tick(&bus, &tick_context).await
+            drain_tick(&bus, &tick_context, age).await
         }))
     }
 }
 
-async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext) -> Result<()> {
+async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext, age: Duration) -> Result<()> {
     let timed_out = context
         .step(async {
-            let cutoff = drain_cutoff(OUTBOX_AGE)?;
+            let cutoff = drain_cutoff(age)?;
             if !has_rows(context.database().connection(), cutoff).await? {
                 return Ok(false);
             }
-            match bus.drain(context.database(), OUTBOX_AGE).await {
+            match bus.drain(context.database(), age).await {
                 Ok(()) => Ok(false),
                 Err(error) if is_database_timeout(error.as_ref()) => {
                     warn!(%error, "live outbox drain timed out");
@@ -97,7 +107,7 @@ async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext) -> Result<()> 
         tokio::select! {
             biased;
             () = context.stopped() => {}
-            () = sleep(OUTBOX_AGE * 3) => {}
+            () = sleep(age * 3) => {}
         }
     }
     Ok(())
@@ -161,11 +171,12 @@ pub(crate) async fn oldest_row(
 pub(crate) async fn take_rows(
     transaction: &DatabaseTransaction,
     older_than: DateTime<Utc>,
+    batch: u64,
 ) -> Result<Vec<Hint>, DbErr> {
     let mut query = eligible_rows(older_than)
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
-        .limit(OUTBOX_BATCH);
+        .limit(batch);
     if transaction.get_database_backend() == DbBackend::Postgres {
         query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
@@ -210,8 +221,6 @@ pub(crate) async fn write_hints(
         .await?;
     Ok(())
 }
-
-const OUTBOX_BATCH: u64 = 500;
 
 fn eligible_rows(older_than: DateTime<Utc>) -> Select<Entity> {
     Entity::find().filter(Column::CreatedAt.lte(older_than.fixed_offset()))

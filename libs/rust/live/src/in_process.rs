@@ -24,6 +24,7 @@ pub struct InProcessLiveBus {
     sender: broadcast::Sender<LiveMessage>,
     draining: Arc<Mutex<()>>,
     drain_retry: Duration,
+    outbox_batch: u64,
 }
 
 impl InProcessLiveBus {
@@ -33,12 +34,20 @@ impl InProcessLiveBus {
         self
     }
 
+    /// Sets how many outbox hints one drain step reads and sends.
+    pub fn with_outbox_batch(mut self, batch: u64) -> Self {
+        self.outbox_batch = batch;
+        self
+    }
+
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(queued_changes: usize) -> Self {
+        let settings = Settings::default();
         Self {
             sender: broadcast::channel(bus_capacity(queued_changes)).0,
             draining: Arc::default(),
-            drain_retry: Settings::default().local_drain,
+            drain_retry: settings.local_drain,
+            outbox_batch: settings.outbox_batch,
         }
     }
 }
@@ -71,10 +80,11 @@ impl LiveBus for InProcessLiveBus {
                 }
                 let database = database.clone();
                 let sender = self.sender.clone();
+                let batch = self.outbox_batch;
                 // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
                 let progress = tokio::spawn(async move {
                     let _draining = draining;
-                    handoff_batch(&database, &sender, cutoff).await
+                    handoff_batch(&database, &sender, cutoff, batch).await
                 })
                 .await??;
 
@@ -115,7 +125,9 @@ pub fn default_live_bus(
 ) -> Result<Arc<dyn LiveBus>> {
     match config.bus {
         LiveBusBackend::InProcess => Ok(Arc::new(
-            InProcessLiveBus::new(settings.queued_changes).with_drain_retry(settings.local_drain),
+            InProcessLiveBus::new(settings.queued_changes)
+                .with_drain_retry(settings.local_drain)
+                .with_outbox_batch(settings.outbox_batch),
         )),
         LiveBusBackend::Postgres => postgres_bus(database, database_url, settings),
     }
@@ -130,7 +142,8 @@ fn postgres_bus(
     let url = url.ok_or_else(|| anyhow::anyhow!("live.bus = postgres requires database_url"))?;
     Ok(Arc::new(
         crate::PostgresLiveBus::new(database, url, settings.queued_changes)
-            .with_paces(settings.outbox_drain, settings.bus_reconnect),
+            .with_paces(settings.outbox_drain, settings.bus_reconnect)
+            .with_outbox_batch(settings.outbox_batch),
     ))
 }
 
@@ -181,9 +194,10 @@ async fn handoff_batch(
     database: &Database,
     sender: &broadcast::Sender<LiveMessage>,
     cutoff: DateTime<Utc>,
+    batch: u64,
 ) -> Result<DrainProgress> {
     let batch = database
-        .write(async |transaction| claim_batch(transaction, cutoff).await)
+        .write(async |transaction| claim_batch(transaction, cutoff, batch).await)
         .await?;
     Ok(match batch {
         DrainBatch::Complete => DrainProgress::Complete,
@@ -198,8 +212,9 @@ async fn handoff_batch(
 async fn claim_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<Utc>,
+    batch: u64,
 ) -> Result<DrainBatch, DbErr> {
-    let hints = take_rows(transaction, cutoff).await?;
+    let hints = take_rows(transaction, cutoff, batch).await?;
     if !hints.is_empty() {
         return Ok(DrainBatch::Hints(hints));
     }
