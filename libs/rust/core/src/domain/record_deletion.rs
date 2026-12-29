@@ -12,7 +12,6 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_files::replay_file_deletion;
 use super::tasks::replay_task_deletion;
 use crate::repository::{PinLockRepository, lock_comments};
 use crate::{Entitlements, Write};
@@ -22,7 +21,6 @@ const PART: &str = "core.record_deletion";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum DeletedRecord {
-    File { task_id: Uuid, person_id: Uuid },
     Task,
 }
 
@@ -69,7 +67,6 @@ impl RecordDeletion {
             return Ok(());
         };
         let kind = match self.target {
-            DeletedRecord::File { .. } => ScopeKind::File,
             DeletedRecord::Task => ScopeKind::Record,
         };
         let erasure = Erasure::builder()
@@ -97,7 +94,6 @@ impl RecordDeletion {
         entitlements: &dyn Entitlements,
     ) -> anyhow::Result<()> {
         let task_id = match self.target {
-            DeletedRecord::File { task_id, .. } => task_id,
             DeletedRecord::Task => self.id,
         };
         // Replay may run after the space has been erased, so it only takes an existing pin lock.
@@ -106,20 +102,17 @@ impl RecordDeletion {
             .await?;
         lock_comments(tx, self.tenant_id, task_id).await?;
         match self.target {
-            DeletedRecord::File { person_id, .. } => {
-                replay_file_deletion(tx, entitlements, self, task_id, person_id).await?
-            }
             DeletedRecord::Task => replay_task_deletion(tx, entitlements, self).await?,
         }
         Ok(())
     }
 }
 
-/// Registers journal replay for file and task deletions.
+/// Registers journal replay for task deletions.
 pub fn record_deletion_purge_functions(
     entitlements: Arc<dyn Entitlements>,
 ) -> Vec<Arc<dyn PurgeFunction>> {
-    [ScopeKind::File, ScopeKind::Record]
+    [ScopeKind::Record]
         .into_iter()
         .map(|kind| {
             Arc::new(RecordDeletionReplay {

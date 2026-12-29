@@ -61,6 +61,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub plan_agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
+    pub concealed: bool,
     pub zone: TimeZone,
 }
 
@@ -721,7 +722,7 @@ pub(super) fn format_pursuit_released(
     ))
 }
 
-fn format_goal_notice(
+pub(super) fn format_goal_notice(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
     kind: &'static str,
@@ -757,6 +758,7 @@ fn format_goal_notice(
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
         };
@@ -804,6 +806,20 @@ fn private_goal_notice_words(
                 .and_then(|id| lookups.pursuits.get(&id))
                 .is_some_and(|pursuit| pursuit.ended_at.is_some());
             reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
+        "goal_answered" => {
+            let request = lookups.requests.get(&row.request_id?)?;
+            if request.status == "pending" {
+                format!(
+                    "{actor} took back the answer on {goal_key}; it is blocked again: {}",
+                    request.prompt.as_deref().unwrap_or_default()
+                )
+            } else {
+                format!(
+                    "{actor} answered on {goal_key}: {}",
+                    request.resolution_text.as_deref()?
+                )
+            }
         }
         "goal_not_yet" => {
             let reason = match row.request_id {
@@ -918,14 +934,14 @@ pub(super) fn format_readable_request(
     row: &agent_arrival::Model,
     projected: PersonRequestListItem,
     words_input: &ServerWordsInput,
-    audience: RequestAudience,
+    (audience, concealed): (RequestAudience, bool),
 ) -> ArrivalItem {
     let shared = audience == RequestAudience::SharedChannel;
     let key = (!shared).then(|| projected.key.clone()).flatten();
     let request_kind = (!shared).then(|| projected.kind.clone());
     let title = (!shared).then(|| projected.verb.clone());
     let request_id = projected.id.clone();
-    let (waiting, line) = worded_request(projected, words_input, shared);
+    let (waiting, line) = worded_request(projected, words_input, (shared, concealed));
     ArrivalItem::builder()
         .id(row.id.to_string())
         .kind("request")
@@ -1265,6 +1281,12 @@ fn request_web_address(
         return Some(inbox_with_request(&inbox, request.id));
     };
     let slug = lookups.space_slugs.get(&space_id)?;
+    let id = request.id.to_string();
+    let key = if lookups.concealed {
+        Some(id.as_str())
+    } else {
+        key
+    };
     Some(match key {
         Some(key) => format!(
             "{}/requests/{}",
@@ -1545,6 +1567,7 @@ mod tests {
             plan_agents: &plan_agents,
             words_input: &words_input,
             audience: RequestAudience::SharedChannel,
+            concealed: false,
             zone: TimeZone::UTC,
         };
         format_goal_ready(&row, &lookups)

@@ -41,13 +41,9 @@ use crate::repository::{
 use crate::{
     ActorChannel, AgentIdentity, ApprovalValue, CallContext, CallTarget, Caller, CallerError,
     HeldJoin, HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
-    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
-    WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
-    require_live_tenant,
+    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceRole, Write, WriteOperation,
+    fold_letters, lock_tenant_for_write, messages, person_by_id, read_role, require_live_tenant,
 };
-
-/// Longest agent name, in characters.
-pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum AgentMembershipError {
@@ -253,6 +249,13 @@ pub async fn space_for_join(
         .by_join_code(require_stored_id(&caller.tenant_id)?, code)
         .await?
         .ok_or(AgentMembershipError::InvalidCode)?;
+    if found.state == "archived"
+        && read_role(transaction, caller.person_id(), &found.id.to_string())
+            .await?
+            .is_none()
+    {
+        return Err(AgentMembershipError::InvalidCode);
+    }
     let existing = if let Some(agent) = &caller.agent {
         MemberRepository::builder()
             .connection(transaction)
@@ -262,6 +265,19 @@ pub async fn space_for_join(
     } else {
         None
     };
+    if found.state == "archived" {
+        let space = if let Some(member) = existing
+            .as_ref()
+            .filter(|member| member.account_id.to_string() == caller.person_id())
+        {
+            departure_space_name(transaction, member)
+                .await?
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        return Err(SpaceAccessError::Archived { space }.into());
+    }
     let name = caller.agent.as_ref().map_or(name, |agent| &agent.name);
     sponsor_standing(transaction, caller, &found, existing.as_ref(), name).await?;
     Ok(found.id.to_string())
@@ -515,7 +531,6 @@ pub async fn admit_named_agent(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     check_join_target(write, caller, &input.code, &input.agent.name, None).await?;
     let found = space_for_join(write.transaction(), caller, &input.code, &input.agent.name).await?;
     let agent = require_stored_id(&input.agent.id)?;
@@ -604,20 +619,6 @@ async fn finish_new_admission(
         format!("{name} was added to {shown} as {}.", role.label())
     });
     Ok(admitted)
-}
-
-pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
-    if name.chars().count() > AGENT_NAME_MAX_CHARS {
-        let field = "agent_name";
-        return Err(SpaceInputError::TooManyChars(
-            field,
-            crate::OverLimit {
-                actual: name.chars().count(),
-                limit: AGENT_NAME_MAX_CHARS,
-            },
-        ));
-    }
-    Ok(())
 }
 
 async fn add_joining_sponsor(
@@ -791,7 +792,6 @@ pub async fn rename_agent_memberships(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await

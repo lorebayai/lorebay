@@ -661,7 +661,7 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     fixture.space().await;
     for (name, summary, content) in [
         ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
-        ("Other", "BUILD AxxB/ \u{00E4}", "Body"),
+        ("Other", "BUILD \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
         ("Curly", "Doctor\u{2019}s", "See the \u{201C}note\u{201D}."),
         ("Next", "Notes", "Doctor's \"note\" here."),
@@ -672,10 +672,9 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     }
     for (keyword, expected) in [
         ("build", vec!["K-1", "K-2", "K-3"]),
-        ("a%_b\\", vec!["K-1"]),
-        ("%", vec!["K-1"]),
-        ("_", vec!["K-1"]),
-        ("\\", vec!["K-1"]),
+        ("%", vec![]),
+        ("_", vec![]),
+        ("\\", vec![]),
         ("\u{00C4}", vec!["K-1", "K-2"]),
         ("\u{00E4}", vec!["K-1", "K-2"]),
         ("\u{200B}", vec![]),
@@ -761,6 +760,25 @@ async fn change(
         return Err(anyhow::anyhow!("expected direct knowledge entry").into());
     };
     Ok(written.entry)
+}
+
+#[tokio::test]
+async fn move_to_current_path_omits_redirect_notice() {
+    with_sqlite(async |fixture, _| assert_same_path_move(fixture).await).await;
+    with_postgres(assert_same_path_move).await;
+}
+
+async fn assert_same_path_move(fixture: &Fixture) {
+    fixture.space().await;
+    let (state, person) = (&fixture.state, &fixture.person);
+    create(state, person, "guide", "Guide", "# Guide")
+        .await
+        .unwrap();
+    create(state, person, "index", "Index", "[Guide](entry:guide)")
+        .await
+        .unwrap();
+    let unchanged = rename_entry(state, person, "guide", 1).await.unwrap();
+    assert!(unchanged.effect.is_none());
 }
 
 #[tokio::test]

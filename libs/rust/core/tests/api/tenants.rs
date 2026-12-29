@@ -2142,8 +2142,7 @@ async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
 
 async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Result<()> {
     use lorebay_core::{
-        AgentMembershipError, SpaceAccessError, agent_join_code, check_join_target,
-        get_space_join_prompt,
+        AgentMembershipError, SpaceAccessError, check_join_target, get_space_join_prompt,
     };
     let (state, owner) = (&fixture.state, &fixture.person);
     assert!(matches!(
@@ -2154,9 +2153,7 @@ async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Resul
     ));
     let tx = fixture.database.begin().await?;
     let id = resolve_space(&tx, owner, SPACE).await?.id;
-    let archived = agent_join_code(&tx, &owner.tenant_id, &id).await?;
     tx.commit().await?;
-    assert_ne!(archived, original);
     let caller = &fixture.agent;
     let run = async |code: &str| {
         state
@@ -2170,10 +2167,6 @@ async fn check_archive_codes(fixture: &Fixture, original: &str) -> anyhow::Resul
     };
     assert!(matches!(
         run(original).await,
-        Err(AgentMembershipError::InvalidCode)
-    ));
-    assert!(matches!(
-        run(&archived).await,
         Err(AgentMembershipError::Space(
             SpaceAccessError::Archived { .. }
         ))

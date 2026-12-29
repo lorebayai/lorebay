@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::Context;
 use lorebay_messages::message;
-use lorebay_types::{Reference, Secret, is_id_shaped};
+use lorebay_types::{LINK_CEILING, Reference, Secret, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -200,6 +200,17 @@ pub async fn verify_task(
         .begin_operation(caller, WriteOperation::VerifyTask, target.into())
         .await??;
     let task = check_task(write.access(), caller, target.check(TaskAction::Verify)).await?;
+    if let Some(evidence) = &validated.evidence {
+        crate::check_bytes(
+            evidence.as_str(),
+            write.state().settings().core.texts.link_address,
+        )
+        .map_err(|over| TaskError::Validation {
+            field: "evidence",
+            code: "too_long",
+            detail: AgentFileTextError::TooManyBytes(over).message(),
+        })?;
+    }
     let mut result = record_verified_outcome(write, caller, &task, item_key, validated).await?;
     let slots = verified_slots([&mut result.item]).collect();
     let (state, tx) = (write.state(), write.transaction());
@@ -222,7 +233,7 @@ pub async fn resolve_verified_item_id(
             target.into(),
             async |handle| {
                 let task = check_task(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     target.check(TaskAction::Verify),
                 )
@@ -745,6 +756,7 @@ fn resolve_outcome_evidence(
             .evidence
             .as_ref()
             .and_then(|raw| LinkAddress::try_from(raw.clone()).ok())
+            .filter(|link| link.as_str().len() <= LINK_CEILING as usize)
             .map(String::from);
     }
     None

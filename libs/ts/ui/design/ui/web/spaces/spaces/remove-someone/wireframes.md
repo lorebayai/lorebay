@@ -4,7 +4,11 @@ The Remove someone screen's text wireframes, one state per heading. [Spaces scre
 
 ## Remove someone from a space
 
-Removing Miles Carter from Crew launch shows what happens to Harbor, his goals and the requests waiting on him. His goals and requests pass to the lead who removes him unless the lead picks someone else.
+Removing Miles Carter from Crew launch opens the question sheet: title
+"Remove Miles Carter?", one sentence about losing access to Crew launch, up to
+three fact rows (agent leaving this space, canceled tasks, passing work) and
+the closed "See what changes" disclosure holding the per-agent, goal and
+request details. Buttons are Cancel and Remove.
 
 Stories in Storybook
 
@@ -13,7 +17,9 @@ Stories in Storybook
 
 ## Remove someone, picking who takes the work
 
-The lead can pick who takes the work. The removing lead holds a goal until the person picked accepts its Ownership request.
+When leaving a space, recipient pickers sit inside "See what changes" and the
+preview refreshes with the chosen recipients before Leave can confirm. Goal
+transfers apply immediately when Leave succeeds.
 
 Stories in Storybook
 
@@ -23,7 +29,10 @@ Stories in Storybook
 
 ## Make someone a Viewer
 
-A lead chooses Viewer in the person’s record, then confirms the consequences. Access and assignments change on confirmation.
+A lead chooses Viewer in the person's record, then confirms in the question
+sheet ("Make ‹name› a Viewer?", Cancel and Make Viewer). Choosing Viewer for a
+person or an agent previews the real work counts with `confirm: false` before
+confirmation; access and assignments change on confirmation.
 
 Stories in Storybook
 
@@ -32,9 +41,10 @@ Stories in Storybook
 
 ## Remove someone, on a phone
 
-The confirmation fills the screen with what stops and who takes over. The
-same recipient pickers open as phone sheets, and the actions stack at the
-foot, the main action first.
+Removal, leaving and Viewer confirmations open as bottom sheets with a short
+summary of losses and handoffs in the sentence, stacked 48px actions (main on
+top), and "See what changes" under the buttons opening a "What changes" view
+with Back. Recipient pickers open as phone sheets.
 
 Stories in Storybook
 

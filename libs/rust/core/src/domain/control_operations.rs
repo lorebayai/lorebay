@@ -16,6 +16,7 @@ use super::agent_members::renew_join_code;
 use super::agent_only;
 use super::change_reading::{ChangeReading, change_holds, closing};
 use super::control_agents::RemoveAgent;
+use super::control_files::DeleteFile;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
@@ -30,8 +31,8 @@ use super::space_access::{
 use super::space_archive::ArchiveControl;
 use super::space_layout::require_lead;
 use super::spaces::{
-    CHANGE_ROLES, SpaceAdders, SpaceChangeArguments, SpaceChanges, SpaceError, SpaceVisibility,
-    apply_space_changes, lock_space, planned_change,
+    CHANGE_ROLES, SpaceAdders, SpaceChangeArguments, SpaceChanges, SpaceError, SpaceInputError,
+    SpaceVisibility, apply_space_changes, lock_space, planned_change,
 };
 use super::stored::stored_id;
 use crate::entity::{space, space_person_request};
@@ -42,7 +43,7 @@ use crate::repository::{
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState,
     PersonAddVia, PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write, WriteOperation,
-    WriteSubject, space_of_target,
+    WriteSubject, check_changed, space_of_target,
 };
 
 /// An operation an agent only asks for, which its person's approval makes.
@@ -288,10 +289,10 @@ impl ControlOperation for ChangeSpace {
 
     fn resolve<'a>(
         &'a self,
-        _write: &'a Write<'_>,
+        write: &'a Write<'_>,
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
-        ready(resolve_space_change(ask)).boxed()
+        resolve_space_change(write, ask).boxed()
     }
 
     fn reading<'a>(
@@ -339,8 +340,11 @@ impl ControlOperation for ChangeSpace {
     }
 }
 
-fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonRequestError> {
-    let mut arguments: SpaceChangeArguments = parse(ask.arguments)?;
+async fn resolve_space_change(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<ResolvedAsk, PersonRequestError> {
+    let mut arguments: SpaceChangeArguments = parse(ask.arguments.clone())?;
     let mut removed = TextSanitizer::new();
     if let Some(name) = &mut arguments.name {
         removed.clean(name, "the new name");
@@ -352,6 +356,22 @@ fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonReques
     changes
         .refuse_in_namespace(ask.tenant_kind)
         .map_err(SpaceError::from)?;
+    let space_id = ask.space()?;
+    let space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let texts = &write.state().settings().core.texts;
+    if let Some(name) = &arguments.name {
+        check_changed(name, Some(&space.name), texts.name)
+            .map_err(|over| SpaceError::from(SpaceInputError::TooManyChars("name", over)))?;
+    }
+    if let Some(Some(about)) = &arguments.about {
+        check_changed(about, space.about.as_deref(), texts.about)
+            .map_err(|over| SpaceError::from(SpaceInputError::TooManyChars("about", over)))?;
+    }
     Ok(ResolvedAsk::builder()
         .prompt(change_space_prompt(ask.space_name))
         .values(space_preview(&arguments))
@@ -460,6 +480,7 @@ impl Default for ControlOperations {
     fn default() -> Self {
         Self(vec![
             Arc::new(ChangeSpace),
+            Arc::new(DeleteFile),
             Arc::new(super::control_knowledge::EraseKnowledge),
             Arc::new(RotateJoinCode),
             Arc::new(MemberChange::Add),

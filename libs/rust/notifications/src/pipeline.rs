@@ -44,6 +44,7 @@ pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// never a generic `fix`, `new-type` or `email`: git merges identical added lines into
 /// one, which would put two changes under one raise. Insert at the sorted place, not the end.
 const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
+    "account-export-inbox",
     "comment-mention-updates-and-quotes",
     "comment-text-removal-by-owners",
     "digest-title-and-email-logo",
@@ -54,6 +55,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
     "goal-ready-to-confirm-updates",
+    "held-answer-not-sent-updates",
     "knowledge-proposal-ended-on-removal",
     "knowledge-review-wait-and-redo",
     "named-agents-apart-from-tool-connections",
@@ -65,6 +67,8 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "resolved-request-reply-updates-and-email",
     "setup-links-through-confirm-links",
     "space-archived-updates",
+    "space-owner-addition-and-succession-updates",
+    "space-owner-promotion-updates",
     "space-task-knowledge-agent-and-token-moments",
     "sponsor-result-verdicts",
     "sponsor-reused-credential-sign-in-ends",

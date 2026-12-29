@@ -446,6 +446,36 @@ async fn add_space_member_fails_when_caller_is_contributor() {
 }
 
 #[tokio::test]
+async fn agent_viewer_preview_counts_work_without_canceling_it() {
+    let (server, owner) = setup().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
+    let agent_id = named_agent_id(&server, &agent).await;
+    let task = tasks::create(&server, &agent, "team", "Viewer work").await;
+    let response = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &format!("{}/{agent_id}", members_path()),
+        json!({"role":"viewer", "sponsor":"bob", "confirm":false}),
+    )
+    .await;
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["preview"][0]["tasks_canceled"], 1);
+    assert_eq!(
+        tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+        "working"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;

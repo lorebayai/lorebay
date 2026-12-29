@@ -43,7 +43,7 @@ core-validation-failed-as-of-position = Send the `as_of` from the position.
 core-validation-failed-as-of-time = Provide a valid time.
 core-validation-failed-batch-filter = Expected a request key or ID.
 core-validation-failed-blank-field = { $field } must contain text without NUL bytes.
-core-validation-failed-control-operation = Ask for change_space, rotate_join_code, add_member, change_member, remove_member, leave_space or archive_space here.
+core-validation-failed-control-operation = Ask for change_space, rotate_join_code, add_member, change_member, remove_member, leave_space archive_space or delete_file here.
 core-validation-failed-decision-id = Provide a decision UUID.
 core-validation-failed-decline-text = Provide nonempty text without NUL bytes.
 core-validation-failed-distinct-options = Option labels must be distinct.
@@ -114,6 +114,7 @@ person-request-not-found = Request not found
 request-already-decided = Request is already decided
     .title = Already decided
 request-already-decided-at = Nothing new was recorded. { $request } was already { $decision ->
+    [answer_goal] answered
     [answer_request] answered
     [approve_request] approved
     [accept_task] accepted
@@ -141,6 +142,7 @@ request-approval-unapprovable = Nobody can approve { $request } now: this Loreba
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
     [accept_task] acceptance
+    [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
     [approve_request] approval
@@ -290,6 +292,8 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
+
 request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
@@ -299,3 +303,11 @@ request-relayed-answer-quote = Relayed words “{ $quote }”
 task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
+
+request-agent-departure-label = Effects
+request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+request-agent-departure-tasks = Tasks canceled
+request-agent-departure-planned = Planned tasks returned
+request-agent-departure-requests = Requests withdrawn
+request-agent-departure-goals = Goals released
+request-agent-departure-key = { $key } in { $space }

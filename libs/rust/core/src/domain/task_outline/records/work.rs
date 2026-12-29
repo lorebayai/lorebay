@@ -143,7 +143,18 @@ impl OutlineRead<'_> {
                 add_link(records, header, id, at, summary);
                 continue;
             }
-            for version in by_file.remove(&file.id).into_iter().flatten() {
+            let versions = by_file.remove(&file.id).unwrap_or_default();
+            let current = versions
+                .iter()
+                .filter(|version| {
+                    FileVisibility::tombstone_at(&file, Some(version), &covered).is_none()
+                })
+                .filter_map(|version| version.version_number)
+                .max();
+            let mut file = file;
+            // Shelf placement follows the newest kept version; numbering stays on the stored parent.
+            file.latest_version = current;
+            for version in versions {
                 self.push_file_version(
                     (records, header),
                     (&file, version),

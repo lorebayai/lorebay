@@ -126,7 +126,7 @@ pub struct ReviewTaskResult {
     pub review: TaskReviewState,
     pub review_words: String,
     pub review_reason: Option<String>,
-    pub request: Option<PersonRequest>,
+    pub request: Option<crate::RequestRead<PersonRequest>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
@@ -177,7 +177,7 @@ pub async fn review_task(
         .await??;
     prelock_review_space(write, caller, target).await?;
     let task = check_task(write.access(), caller, target.check(TaskAction::Review)).await?;
-    ensure_no_open_result(write.transaction(), caller, &task).await?;
+    ensure_no_open_result(write, caller, &task).await?;
     ensure_result_unreviewed(write.transaction(), &caller.tenant_id, &task).await?;
     let now = write.now_millis()?;
     let (outcome, reviewer_note) = ask_task_review(
@@ -224,6 +224,15 @@ pub async fn read_review_outcome(
                     )
                     .await
                     .map_err(anyhow::Error::from)?;
+                    let words = super::request_reads::task_request_words(
+                        (state, handle.transaction()),
+                        caller,
+                    )
+                    .await?;
+                    let request = match &words {
+                        Some(words) => super::request_reads::waiting_read(&request.details, words),
+                        None => request.into(),
+                    };
                     let review_words = open_review_words(handle.transaction(), &task).await?;
                     return Ok(review_task_result(
                         settings,
@@ -561,10 +570,11 @@ async fn review_answers_shared_channel(
 }
 
 async fn ensure_no_open_result(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     task: &space_task::Model,
 ) -> Result<(), TaskError> {
+    let transaction = write.transaction();
     let Some(existing) = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -574,6 +584,16 @@ async fn ensure_no_open_result(
         return Ok(());
     };
     let task_key = Value::Text(format_key(KeyKind::Task, task.number));
+    if super::request_reads::conceals_request_details(write.state(), transaction, caller)
+        .await
+        .map_err(|error| {
+            error
+                .downcast::<crate::CallerError>()
+                .map_or_else(TaskError::Internal, TaskError::Caller)
+        })?
+    {
+        return Err(concealed_review_open(write, caller, task_key, &existing).await?);
+    }
     let request_key = Value::Text(format_key(
         KeyKind::Request,
         existing
@@ -602,6 +622,28 @@ async fn ensure_no_open_result(
         ),
     };
     Err(TaskError::ReviewOpen(detail))
+}
+
+async fn concealed_review_open(
+    write: &Write<'_>,
+    caller: &Caller,
+    task_key: Value,
+    existing: &space_person_request::Model,
+) -> Result<TaskError, TaskError> {
+    let addresses = super::request_reads::request_id_addresses(
+        write.transaction(),
+        &write.state().settings().web_base,
+        &caller.tenant_id,
+        &[(existing.id, existing.space_id)],
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(TaskError::ReviewOpen(message!(
+        messages,
+        "task-review-open-unassigned",
+        task = task_key,
+        request = Value::Text(addresses[0].clone())
+    )))
 }
 
 async fn ensure_result_unreviewed(
@@ -898,7 +940,7 @@ async fn build_review_result(
                 task,
                 (review_words, None),
                 reviewer_note,
-                Some((projected, request.id, address)),
+                Some((projected.into(), request.id, address)),
             );
             result.say = say;
             Ok(result)
@@ -918,7 +960,7 @@ fn review_task_result(
     task: &space_task::Model,
     (review_words, review_reason): (String, Option<String>),
     reviewer_note: Option<String>,
-    request: Option<(PersonRequest, Uuid, Option<String>)>,
+    request: Option<(crate::RequestRead<PersonRequest>, Uuid, Option<String>)>,
 ) -> ReviewTaskResult {
     let (request, request_id, address) = match request {
         Some((request, id, address)) => (Some(request), Some(id), address),

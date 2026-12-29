@@ -10,7 +10,7 @@ use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_st
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake, FactName,
     NewTenant, OrgRole, Position as EventPosition, RecordRef, Refs, TARGET_PUBLIC_ID, TaskTarget,
-    TenantKind, delete_agent_file, delete_task, keep_moment_facts, read_events,
+    TenantKind, delete_task, keep_moment_facts, read_events,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_jobs::ProcessRole;
@@ -95,7 +95,6 @@ pub struct ExpectedEvents {
     pub shared_slug: String,
     pub shared_knowledge_key: String,
     pub alice_task: Value,
-    pub direct_file_task: Value,
     pub uploaded_file: Value,
     pub direct_file: Value,
     pub created_request: Value,
@@ -790,33 +789,18 @@ pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id
     task_scope
 }
 
-pub async fn delete_agent_file_in_host(
-    world: &AuditedWorld,
-    space_slug: &str,
-    task_id: &str,
-    file_key: &str,
-) {
-    let options =
-        DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
-    let db = Database::connect(&options).await.unwrap();
-    let library = seed_library(&world.fixture, &db).await.unwrap();
-    let caller = host_alice_caller(world);
-    library
-        .run_write(async |write| {
-            delete_agent_file(
-                write,
-                &caller,
-                TaskTarget {
-                    path_space: Some(space_slug),
-                    task_id,
-                },
-                file_key,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let _ = db.connection().clone().close().await;
+pub async fn delete_file_version_in_host(world: &AuditedWorld, space_slug: &str, file_key: &str) {
+    json_call(
+        world.internal,
+        (
+            "DELETE",
+            &format!("/v1/namespaces/team/spaces/{space_slug}/files/{file_key}/versions/1"),
+        ),
+        &world.alice,
+        json!({"reason":"No longer needed", "confirm":true}),
+        200,
+    )
+    .await;
 }
 
 pub async fn erase_scope_in_host(
@@ -846,17 +830,6 @@ pub async fn erase_scope_in_host(
     .await
     .unwrap();
     let _ = db.connection().clone().close().await;
-}
-
-fn host_alice_caller(world: &AuditedWorld) -> Caller {
-    Caller::builder()
-        .tenant_id(world.tenant_id.clone())
-        .person_id(world.alice_id.clone())
-        .agent(None)
-        .agent_sign_in_id(None)
-        .tenant_kind(TenantKind::Org)
-        .org_role(Some(OrgRole::Admin))
-        .build()
 }
 
 pub async fn restart_with_accounts(world: &mut AuditedWorld) {

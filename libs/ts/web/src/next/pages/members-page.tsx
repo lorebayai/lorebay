@@ -85,12 +85,12 @@ export async function MembersPageView({
             membersPageSize,
           )
         : readPeoplePage(namespace.slug, query, membersPageSize),
-      canReadRegistry
-        ? readSponsoredAgents(namespace.slug).catch((error: unknown) => {
-            endSessionOnRefusal(error, address);
-            return new Map<string, SponsoredAgent[]>();
-          })
-        : Promise.resolve(new Map<string, SponsoredAgent[]>()),
+      readSponsoredAgents(namespace.id, canReadRegistry).catch(
+        (error: unknown) => {
+          endSessionOnRefusal(error, address);
+          return new Map<string, SponsoredAgent[]>();
+        },
+      ),
     ]);
 
     const resumeParam =

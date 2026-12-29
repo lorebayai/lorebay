@@ -1194,7 +1194,7 @@ async fn poll_office_extract_once(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -1437,6 +1437,7 @@ async fn persist_completed_file(
             .map(i64::try_from)
             .transpose()
             .map_err(|_| StorageError::Corrupt)?);
+        row.text_visibility_verified = Set(extracted.visibility_verified.then_some(true));
     }
     row.version_number = Set(Some(number));
     row.state = Set(Some(state.as_str().to_owned()));
@@ -1448,7 +1449,7 @@ async fn persist_completed_file(
     let versions = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build();
-    if let Some(previous) = parent.latest_version {
+    if let Some((_, previous)) = versions.latest_live_version(parent.id).await? {
         versions.supersede_latest(parent.id, previous).await?;
     }
     let row = versions.update(row).await?;
@@ -1777,7 +1778,18 @@ pub(super) async fn resolve_file_version(
     if parent.link_address.is_some() && selected.is_none() {
         return Ok(None);
     }
+    let current = if selected.is_none() {
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_live_version(parent.id)
+            .await?
+            .map(|(_, number)| number)
+    } else {
+        None
+    };
     let number = selected
+        .or(current)
         .or(parent.latest_version)
         .filter(|number| *number > 0)
         .ok_or(AgentFileError::NotFound)?;
@@ -1802,8 +1814,11 @@ pub(super) async fn erased_version(
     let Some((tombstone_code, erased_at)) = version_erasure(tx, row).await? else {
         return Ok(None);
     };
-    let by = load_remover_name(tx, row.tenant_id, row.removed_by).await?;
-    let tombstone_values = erased_values_with_by(Some(number), erased_at, by.as_deref());
+    let by = load_remover_name(tx, row.tenant_id, row.deleted_by.or(row.removed_by)).await?;
+    let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by.as_deref());
+    if let Some(reason) = &row.delete_reason {
+        tombstone_values.insert("reason".into(), Value::String(reason.clone()));
+    }
     Ok(Some(ErasedFileVersion {
         number,
         tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
@@ -1815,9 +1830,9 @@ pub(super) async fn erased_version(
 async fn load_remover_name<C: ConnectionTrait>(
     db: &C,
     tenant: Uuid,
-    removed_by: Option<Uuid>,
+    actor: Option<Uuid>,
 ) -> Result<Option<String>, DbErr> {
-    let Some(id) = removed_by else {
+    let Some(id) = actor else {
         return Ok(None);
     };
     let key = id.to_string();
@@ -1857,13 +1872,7 @@ pub async fn resolve_path_target(
             "get_file",
             CallTarget::Space(at.space),
             async |handle| {
-                let file = path_file(
-                    handle,
-                    caller,
-                    at.space,
-                    ItemRef::parse(KeyKind::File, at.file),
-                )
-                .await?;
+                let file = space_file_at(handle, caller, at).await?;
                 Ok((file.space_id.to_string(), file.id.to_string()))
             },
         )
@@ -2263,6 +2272,45 @@ async fn purge_origins(
         .collect())
 }
 
+async fn lock_purge_versions(
+    tx: &DatabaseTransaction,
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    request: &PurgeRequest<'_>,
+    keys: &[PurgeKey],
+) -> Result<(Vec<file::Model>, Vec<version::Model>), StorageError> {
+    let target_ids: BTreeSet<Uuid> = keys
+        .iter()
+        .filter_map(|key| match key.cursor {
+            FileCursor::Version(id) => Some(id),
+            FileCursor::File(_) => None,
+        })
+        .collect();
+    let mut lock_ids: Vec<Uuid> = target_ids.iter().copied().collect();
+    let parent_ids: BTreeSet<_> = keys.iter().map(|key| key.file).collect();
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let parents = files
+        .lock_by_ids_asc(&parent_ids.iter().copied().collect::<Vec<_>>())
+        .await
+        .map_err(storage_db)?;
+    if request.scope.kind == ScopeKind::Version
+        && let Some(file_id) = parent_ids.iter().next().copied()
+        && let Some((next_id, _)) = versions
+            .latest_live_version_excluding(file_id, &lock_ids)
+            .await
+            .map_err(storage_db)?
+    {
+        lock_ids.push(next_id);
+    }
+    let rows = versions
+        .lock_ids(lock_ids)
+        .await
+        .map_err(storage_db)?
+        .into_iter()
+        .filter(|row| target_ids.contains(&row.id))
+        .collect();
+    Ok((parents, rows))
+}
+
 async fn purge_versions(
     tx: &DatabaseTransaction,
     request: &PurgeRequest<'_>,
@@ -2270,21 +2318,8 @@ async fn purge_versions(
     rule: FilePurgeRule,
     settlement: &StorageSettlement<'_>,
 ) -> Result<usize, StorageError> {
-    let ids = keys
-        .iter()
-        .filter_map(|key| match key.cursor {
-            FileCursor::Version(id) => Some(id),
-            FileCursor::File(_) => None,
-        })
-        .collect();
-    let parent_ids: BTreeSet<_> = keys.iter().map(|key| key.file).collect();
-    let files = AgentFileRepository::builder().connection(tx).build();
-    let parents = files
-        .lock_by_ids_asc(&parent_ids.into_iter().collect::<Vec<_>>())
-        .await
-        .map_err(storage_db)?;
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
+    let (parents, rows) = lock_purge_versions(tx, &versions, request, keys).await?;
     check_version_owners(keys, &parents, &rows)?;
     let now = purge_time(tx).await?;
     let mut erased_at = now;
@@ -2294,7 +2329,7 @@ async fn purge_versions(
         && row.erased_at.is_none()
     {
         let Some(at) =
-            prepare_version_scrub(tx, &files, (parent, row), (rule, *request.scope), now).await?
+            prepare_version_scrub(tx, (parent, row), (rule, *request.scope), now).await?
         else {
             return Ok(0);
         };
@@ -2310,7 +2345,13 @@ async fn purge_versions(
             .map_err(storage_db)?;
         return Ok(keys.len());
     }
+    let file_id = rows.first().map(|row| row.file_id);
     finish_version_purge(&versions, rows, erased_at, rule.cause).await?;
+    if let Some(file_id) = file_id {
+        refresh_current_version(tx, file_id)
+            .await
+            .map_err(storage_db)?;
+    }
     Ok(keys.len())
 }
 
@@ -2384,7 +2425,6 @@ fn check_version_owners(
 
 async fn prepare_version_scrub(
     tx: &DatabaseTransaction,
-    files: &AgentFileRepository<'_, DatabaseTransaction>,
     (parent, row): (file::Model, &version::Model),
     (rule, target): (FilePurgeRule, Scope),
     now: DateTime<FixedOffset>,
@@ -2400,14 +2440,6 @@ async fn prepare_version_scrub(
     .await?;
     if remaining.is_some() {
         return Ok(None);
-    }
-    if parent.latest_version == row.version_number {
-        let mut active = parent.into_active_model();
-        active.agent_id = Set(None);
-        active.summary = Set(None);
-        active.role = Set(None);
-        active.completed_at = Set(None);
-        files.update(active).await.map_err(storage_db)?;
     }
     Ok(Some(at))
 }
@@ -2749,7 +2781,7 @@ async fn read_report_store(
             store_target(report.at.as_ref(), report.store),
             async |handle| {
                 let (task, parent, row) = checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     report.at.as_ref(),
                     report.store,
@@ -2790,7 +2822,7 @@ async fn read_store(
             store_target(at.as_ref(), store),
             async |handle| {
                 checked_store(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     at.as_ref(),
                     store,
@@ -2893,7 +2925,7 @@ async fn check_goal_store(
     let handle = access.handle();
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(handle.transaction(), &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((None, parent, row))
@@ -2940,7 +2972,7 @@ async fn check_task_store(
     let completing = matches!(check, StoreCheck::Complete);
     let (parent, row) = lock_store(handle, parent, candidate, completing).await?;
     check_scopes(tx, &row).await?;
-    if let OperationAccess::Read(_) = access {
+    if let OperationAccess::Read(_) | OperationAccess::TaskRead(..) = access {
         preflight_store_hold(handle, &row).await?;
     }
     Ok((task, parent, row))
@@ -2961,9 +2993,11 @@ async fn lock_store(
     };
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let row = if lock && completing && candidate.completed_at.is_none() {
-        versions
-            .lock_for_completion(&candidate, parent.latest_version)
+        let previous = versions
+            .latest_live_version(parent.id)
             .await?
+            .map(|(_, number)| number);
+        versions.lock_for_completion(&candidate, previous).await?
     } else {
         versions.by_id(candidate.id, lock).await?
     }
@@ -4265,6 +4299,65 @@ pub(super) async fn collect_stream(
             Ok(all)
         })
         .await?)
+}
+
+/// Copies the newest kept version onto its already-locked parent after a scrub.
+pub(super) async fn refresh_current_version(
+    tx: &DatabaseTransaction,
+    file: Uuid,
+) -> Result<(), DbErr> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let current = match versions.latest_live_version(file).await? {
+        Some((id, _)) => versions.by_id(id, false).await?,
+        None => None,
+    };
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let parent = files
+        .by_id(file)
+        .await?
+        .ok_or_else(|| DbErr::Type("Missing file".into()))?;
+    let current = match current {
+        Some(row) => Some(restore_current_version_state(tx, &versions, &parent, row).await?),
+        None => None,
+    };
+    let mut active = parent.into_active_model();
+    active.agent_id = Set(current
+        .as_ref()
+        .and_then(|row| row.agent_id.or(row.restored_agent_id)));
+    active.summary = Set(current.as_ref().and_then(|row| row.summary.clone()));
+    active.role = Set(current.as_ref().and_then(|row| row.role.clone()));
+    active.completed_at = Set(current.and_then(|row| row.completed_at));
+    files.update(active).await?;
+    Ok(())
+}
+
+async fn restore_current_version_state(
+    tx: &DatabaseTransaction,
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    parent: &file::Model,
+    row: version::Model,
+) -> Result<version::Model, DbErr> {
+    if row.state.as_deref() != Some(FileVersionState::Superseded.as_str()) {
+        return Ok(row);
+    }
+    let state = match parent.task_id {
+        Some(task_id) => {
+            let task = TaskRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id(&task_id.to_string())
+                .await?;
+            if task.is_some_and(|task| task.state == super::TaskState::Done.as_str()) {
+                FileVersionState::Final
+            } else {
+                FileVersionState::Draft
+            }
+        }
+        None => FileVersionState::Final,
+    };
+    let mut active = row.into_active_model();
+    active.state = Set(Some(state.as_str().to_owned()));
+    versions.update(active).await
 }
 
 pub(in crate::domain) fn new_multipart_json() -> Result<Value, AgentFileError> {

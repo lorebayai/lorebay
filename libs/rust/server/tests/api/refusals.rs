@@ -279,3 +279,71 @@ fn assert_office_paces(file: &Path, database_url: &str) {
         assert!(checked.contains(&(format!("capacity.advanced.paces.{key}"), value.to_owned())));
     }
 }
+
+#[test]
+fn load_refuses_wrong_text_lengths_and_skips_org_name_when_name_limit_fails() {
+    assert_text_defaults_match_explicit_configuration();
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("texts.json");
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "texts": {"knowledge_entry": 600_000, "advanced": {"reason": 10}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file.clone()))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    assert!(
+        message.contains("texts.knowledge_entry is 600000. Allowed: 20 to 100000.")
+            && message.contains("texts.advanced.reason is 10. Allowed: 200 to 100000."),
+        "{message}"
+    );
+    fs::write(
+        &file,
+        json!({
+            "database_url": "sqlite::memory:",
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"name": "Long org name", "bootstrap": false},
+            "texts": {"advanced": {"name": 5}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    assert!(
+        message.contains("texts.advanced.name is 5. Allowed: 20 to 500.")
+            && !message.contains("org.name"),
+        "{message}"
+    );
+}
+
+fn assert_text_defaults_match_explicit_configuration() {
+    let explicit: lorebay_core::TextsConfig = serde_json::from_value(json!({
+        "title":200, "note":20000, "knowledge_entry":50000, "rules":10000,
+        "advanced": {
+            "name":100, "about":120, "summary":500, "reason":2000, "brief":4000,
+            "comment":5000, "personal_context":2000, "knowledge_path":200,
+            "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32
+        }
+    }))
+    .unwrap();
+    let mut checks = Checks::new(Vec::new());
+    let a = lorebay_core::TextsConfig::default()
+        .check(&mut checks.root().group("texts"))
+        .0;
+    let b = explicit.check(&mut checks.root().group("texts")).0;
+    checks.finish().unwrap();
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    assert_eq!(
+        format!("{a:?}"),
+        format!("{:?}", lorebay_core::TextSettings::default())
+    );
+}

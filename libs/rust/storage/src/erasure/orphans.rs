@@ -100,10 +100,12 @@ impl OrphanScan {
         objects: Vec<BlobObject>,
         prefix: &str,
     ) -> Result<(), StorageError> {
+        let marks = self.root.marks_prefix();
         let aged: Vec<_> = objects
             .into_iter()
             .filter(|object| {
                 object.location.starts_with(prefix)
+                    && !object.location.starts_with(&marks)
                     && self
                         .clock
                         .now()

@@ -381,6 +381,8 @@
       const replies = new Map();
       /** @type {RequestLookup | undefined} */
       let requestLookup;
+      /** @type {Record<string, unknown> | undefined} */
+      let originalArguments;
       /** @type {RequestSnapshot | undefined} */
       let snapshot;
       /** @type {Record<string, unknown> | undefined} */
@@ -913,6 +915,9 @@
         if (originalToolFinished) return;
 
         switch (method) {
+          case "ui/notifications/tool-input":
+            originalArguments = object(object(params)?.arguments);
+            break;
           case "ui/notifications/tool-result": {
             originalToolFinished = true;
             snapshot = requestSnapshot(params);
@@ -928,14 +933,23 @@
       }
 
       function showRequest() {
-        if (requestLookup && object(hostCapabilities?.serverTools)) {
-          void refresh(requestLookup);
+        if (
+          requestLookup &&
+          originalArguments &&
+          object(hostCapabilities?.serverTools)
+        ) {
+          const { agent_id, session_id } = originalArguments;
+          void refresh({
+            ...requestLookup,
+            ...(agent_id !== undefined && { agent_id }),
+            ...(session_id !== undefined && { session_id }),
+          });
         } else {
           settle();
         }
       }
 
-      /** @param {RequestLookup} lookup */
+      /** @param {RequestLookup & { agent_id?: unknown, session_id?: unknown }} lookup */
       async function refresh(lookup) {
         const generation = ++refreshGeneration;
         let refreshed;
@@ -943,6 +957,7 @@
           refreshed = requestSnapshot(
             await rpc("tools/call", {
               name: "get_request",
+              _meta: { "lorebay/request-card-read": true },
               arguments: lookup,
             }),
           );

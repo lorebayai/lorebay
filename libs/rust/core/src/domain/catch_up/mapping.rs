@@ -32,6 +32,8 @@ const IGNORED: &[&str] = &[
     "file.uploaded",
     "file.version_deleted",
     "file_version.preview_changed",
+    "goal.blocked",
+    "goal.unblocked",
     "goal.not_yet",
     "goal.ready_to_confirm",
     "goal.update_missed",
@@ -63,6 +65,7 @@ const IGNORED: &[&str] = &[
     "pin.moved",
     "pin.removed",
     "round.added",
+    "request.answer_not_sent",
     "request.held",
     "request.hold_taken_back",
     "request.opened",
@@ -129,6 +132,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "request.decision_voided" => ("answers", "decision_voided"),
         "knowledge.written" => ("knowledge", "knowledge_written"),
         "knowledge.edited" => ("knowledge", "knowledge_edited"),
+        "knowledge.moved" => ("knowledge", "knowledge_moved"),
         "knowledge.removed" => ("knowledge", "knowledge_removed"),
         "knowledge.restored" => ("knowledge", "knowledge_restored"),
         "knowledge.rule_changed" => ("knowledge", "knowledge_rule_changed"),
@@ -587,7 +591,9 @@ fn outermost(
     let request = event.refs.record.as_ref()?.kind == "request";
     let kind = event.metadata.get("kind").and_then(Value::as_str);
     Some(
-        if event.kind == "finding.added" || (request && kind == Some("achievement")) {
+        if event.kind == "finding.added"
+            || (request && matches!(kind, Some("achievement" | "blocked_goal")))
+        {
             (Some("goal".into()), Some(goal?))
         } else if request && kind == Some("result") {
             (Some("task".into()), Some(task?))
@@ -694,6 +700,7 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
         "kind" => json!(input.as_str().filter(|value| matches!(
             *value,
             "achievement"
+                | "blocked_goal"
                 | "approval"
                 | "proposal"
                 | "question"

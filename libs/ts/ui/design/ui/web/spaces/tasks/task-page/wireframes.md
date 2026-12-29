@@ -154,9 +154,43 @@ The task menu opens as a phone sheet holding History, copy link, cancel and ever
 
 Story: Phone · the task menu.
 
+## Returned · relayed verdict
+
+The verdict shows the recording agent and the person's quoted words. That person can choose **Not me** beside the verdict. A confirmation shows every consequence from the server and offers **Take it back** and **Cancel**. When the consequences change, the confirmation shows the new words and asks again. After confirmation the task leaves Returned when the surviving verdict permits it.
+
+## Returned · relayed verdict on a phone
+
+The same action opens a bottom sheet with the consequences in one wrapping block. **Take it back** sits above **Cancel**.
+
+## Accepted · relayed verdict without a request
+
+Taking back an acceptance on a direct delivery leaves the result without that verdict and the version picker shows its refreshed state.
+
+## Accepted · relayed verdict without a request on a phone
+
+The version picker and the **Not me** sheet show the same state and consequences as on a computer.
+
+## Earlier relayed verdict
+
+In Details, **Earlier verdicts** gives each eligible verdict its own **Not me**. Taking back an earlier acceptance leaves the standing return and its action in place. Taking back the return can reopen the result review.
+
+## Earlier relayed verdict on a phone
+
+Details and the confirmation each open in a bottom sheet. Cancel returns to the verdict in Details.
+
+## Taken-back verdicts seen by another reader
+
+Earlier verdicts retain their quoted words and the record of who took them back, even when the task has only one result version. Only the person whose agent recorded the verdict receives the action.
+
+## Taken-back verdicts seen by another reader on a phone
+
+The Details sheet shows the same history with the quotes and take-back marks.
+
 ## Versions
 
 The version switcher sits at the end of the files row on a computer, after Changes | Whole file and before Compare. It is named `Version N` and opens a popover of version rows newest first. Each row is bold `Version N` over `attempt N · review state · date`, with a check on the row on screen. Moving to an earlier version shows a neutral notice above the result, `Reading version 1 · version 2 is the latest`, with a ghost `Back to version 2`; Check this stays available only on the latest version.
+
+If the selected result cannot be read, the task title and version picker stay available with the read error and **Try again**.
 
 Story: Versions.
 
@@ -210,7 +244,7 @@ Story: Decline a duplicate.
 
 ## Someone else decided
 
-If another reviewer already decided the same result version, submitting a competing verdict closes the losing form and displays the server’s naming sentence beside the task status across page and panel updates.
+If another reviewer already decided the same result version, submitting a competing verdict closes the losing form and, across page and panel updates, says under the status line that nothing new was recorded. The status line names who decided and how; until it does, the server’s naming sentence shows there instead.
 
 Story: Someone else decided.
 

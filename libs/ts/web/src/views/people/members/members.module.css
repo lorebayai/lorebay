@@ -203,6 +203,20 @@ a.row:active:not([aria-current]) {
   inline-size: 6rem;
 }
 
+.loadingPreview {
+  display: grid;
+  gap: var(--space-2xs);
+  inline-size: 100%;
+}
+
+.loadingPreview > :nth-child(2) {
+  inline-size: 82%;
+}
+
+.loadingPreview > :nth-child(3) {
+  inline-size: 60%;
+}
+
 .pane {
   display: grid;
   align-content: start;
@@ -392,7 +406,6 @@ a.row:active:not([aria-current]) {
     --row-column-gap: var(--space-2xs);
   }
 
-  .agentTiles,
   .loadingAgents {
     display: none;
   }

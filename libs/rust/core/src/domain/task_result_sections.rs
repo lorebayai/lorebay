@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::file_scopes;
-use super::agent_files::file_person_names;
+use super::agent_files::{file_display_name, file_person_names};
 use super::agent_names::agent_names_for_reader;
 use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
@@ -969,7 +969,7 @@ async fn load_done_deliverables<C: ConnectionTrait>(
                 .and_then(|number| versions.get(&(file_id, number)));
             let tombstone = FileVisibility::tombstone_at(&file, version, &covered);
             if tombstone.is_some() || (file.link_address.is_none() && version.is_none()) {
-                covered_deliverable(&row, tombstone)?
+                covered_deliverable(&row, tombstone, (&file, version, &people))?
             } else {
                 note_file(result_id, file.id, version.map(|row| row.id));
                 let mut summary =
@@ -1058,17 +1058,38 @@ async fn snapshot_tombstones<'a>(
 fn covered_deliverable(
     row: &space_task_result_deliverable::Model,
     tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
+    (file, version_row, people): (
+        &space_agent_file::Model,
+        Option<&space_agent_file_version::Model>,
+        &HashMap<String, String>,
+    ),
 ) -> Result<ResultDeliverable, TaskError> {
     let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
     let version = row
         .file_version_number
         .and_then(|number| u64::try_from(number).ok())
         .filter(|number| *number > 0);
-    let values = erased_values(version, erased_at);
+    let mut values = erased_values(version, erased_at);
+    let name = if code == FILE_GONE_DELETED {
+        if let Some(row) = version_row {
+            if let Some(by_id) = row.deleted_by {
+                values.insert("by_id".into(), Value::String(by_id.to_string()));
+                if let Some(by) = people.get(&by_id.to_string()) {
+                    values.insert("by".into(), Value::String(by.clone()));
+                }
+            }
+            if let Some(reason) = &row.delete_reason {
+                values.insert("reason".into(), Value::String(reason.clone()));
+            }
+        }
+        file_display_name(file)
+    } else {
+        "File".to_owned()
+    };
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         short_link: None,
-        name: "File".to_owned(),
+        name,
         role: TombstoneDeliverableRole::from_db(&row.role)?,
         tombstone: gone_line(code, &values).english(),
         tombstone_code: code.to_owned(),
@@ -1165,7 +1186,8 @@ async fn row_tombstone<C: ConnectionTrait>(
         if tombstone.is_none() && (file.link_address.is_some() || version.is_some()) {
             return Ok(None);
         }
-        covered_deliverable(&row, tombstone)?
+        let people = file_person_names(connection, tenant_id, &files, versions.values()).await?;
+        covered_deliverable(&row, tombstone, (file, version, &people))?
     } else {
         let by_people = load_deliverable_people(connection, tenant_id, from_ref(&row)).await?;
         tombstone_deliverable(row, &by_people)?

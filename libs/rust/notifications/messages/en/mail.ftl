@@ -56,6 +56,7 @@ notifications-why-relay = You're receiving this email because it's a copy of wha
 
 # Account security notices.
 notifications-account-email-changed = Your Lorebay email address changed
+notifications-account-exported = The server's operator exported a copy of your account. Reason: { $reason }
 notifications-account-new-sign-in = New sign-in to your Lorebay account
 notifications-account-passkey-added = A passkey was added to your Lorebay account
 notifications-account-passkey-removed = A passkey was removed from your Lorebay account
@@ -147,6 +148,8 @@ notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }
 notifications-space-viewer-by = You were made a Viewer of { $space } by { $actor }
+notifications-space-owner = You were made an Owner of { $space }
+notifications-space-owner-by = You were made an Owner of { $space } by { $actor }
 notifications-space-joined-by-reach = { $actor } joined { $space } as an Owner through reach into every space
 notifications-goal-passed-left = { $person } left { $space }: { $goal } passed to you
 notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
@@ -481,6 +484,13 @@ notifications-answer-subject-target-words = { $kind ->
 notifications-answer-context = This request is in { $place }.
 notifications-answer-context-target = This request is on { $title } in { $place }.
 notifications-answer-context-keyed = This request is on { $key } { $title } in { $place }.
+notifications-answer-not-sent = Your answer to { $request } wasn't sent: { $reason ->
+        [withdrawn] the request was withdrawn
+        [task_ended] its task was canceled or deleted
+        [space_archived] the space was archived
+        [removed] you were removed from the space
+       *[no_longer_allowed] you can no longer answer in the space
+    }.
 
 # Requests waiting on the reader, gathered in one mail or counted on one.
 notifications-batched-subject = More from { $agent } are waiting
@@ -548,6 +558,7 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
         [dismiss_question] dismissal
@@ -574,6 +585,7 @@ notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
         [dismiss_question] dismissal

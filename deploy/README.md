@@ -35,11 +35,44 @@ remove the username, restart, add it back and restart.
 Both guides keep a SQLite database in the data directory, which must be on a
 local filesystem. A crash of `lorebayd` can't lose saved writes or corrupt it,
 but a sudden power loss can lose the latest saved writes. Back up the data
-directory only while `lorebayd` is stopped: the latest writes can be in
-`lorebay.sqlite3-wal`, so a backup needs that file with the database. To
-restore, stop `lorebayd`, remove the old `lorebay.sqlite3-wal` and
-`lorebay.sqlite3-shm` files, replace the data directory's contents with the
-whole backup, then start `lorebayd`.
+directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
+`lorebay.sqlite3-wal` together. See [SQLite's WAL documentation](https://sqlite.org/wal.html#the_wal_file).
+
+### Restore a database
+
+1. Stop all Lorebay processes that use the installation. On native installs,
+   run `systemctl stop lorebay-web lorebay`. On Compose, run
+   `docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop`.
+2. Set the current SQLite files aside together, including any `-wal` and
+   `-shm` files. Restore `lorebay.sqlite3` and its matching WAL, if any, from
+   the backup. Preserve the current blob store, including its restore marks,
+   and keep the key files needed to read it. If you must restore the whole
+   directory, keep a separate copy of any surviving blobs, marks, and keys.
+   Set the restored SQLite files' owner to `lorebay` on a native install or
+   UID `65532` on Compose, and make them writable by that user.
+3. Run the hold command for your installation against the restored database.
+   Do this even if you restored the entire data directory. Keep the services
+   stopped until the command prints a hold ID.
+
+   **Native installation**
+
+   ```bash
+   cd /opt/lorebay
+   runuser -u lorebay -- /opt/lorebay/lorebayd restore hold --config /etc/lorebay/lorebayd.json
+   ```
+
+   **Docker Compose installation**
+
+   ```bash
+   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd \
+     restore hold --config /etc/lorebay/lorebayd.json
+   ```
+
+4. Start the services in the hold. Health probes pass and application requests
+   return `503 server.restored`. Use `restore status` with the same configuration
+   to inspect the hold. It persists across restarts and this build has no release command.
+
+### Maintenance
 
 The shared [nginx policy](common/nginx.conf.in),
 [certificate replacement script](common/replace-certificate.py) and
