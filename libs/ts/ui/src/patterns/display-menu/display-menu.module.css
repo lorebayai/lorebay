@@ -71,7 +71,7 @@
   padding-inline-start: calc(var(--menu-item-padding) + var(--space-md));
 }
 
-.sheetDone {
+.sheetDone.sheetDone {
   flex: none;
   color: var(--color-primary);
 }

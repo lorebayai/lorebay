@@ -2,7 +2,6 @@
 
 import { useTranslations } from "#translator";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
-import { EmptyState } from "@lorebay/ui/empty-state";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import {
@@ -287,9 +286,7 @@ function formatLeftMonth(
     return t("web.spaceManage.members.leftInMonth", { month: leftMonth });
   }
   if (!leftAt) {
-    return fallback
-      ? t("web.spaceManage.members.leftInMonth", { month: fallback })
-      : t("web.spaceManage.members.former");
+    return fallback ?? t("web.spaceManage.members.former");
   }
   const date = new Date(leftAt);
   if (Number.isNaN(date.getTime())) {
@@ -832,6 +829,7 @@ function Roster({
       changed={displayChanged}
       onReset={handleDisplayReset}
       triggerLabel={t("web.spaceManage.members.display")}
+      className={showToolbar && !phone ? css.toolbarDisplay : undefined}
     />
   );
 
@@ -1312,22 +1310,18 @@ function Roster({
           }}
         />
       ) : (
-        <EmptyState
+        <PageListState
           title={t("web.spaceManage.members.noAgentsTitle")}
-          description={t("web.spaceManage.members.noAgentsLine")}
+          line={t("web.spaceManage.members.noAgentsLine")}
           action={
-            canAddAgent ? (
-              <Button
-                variant="primary"
-                size={phone ? "touch" : "sm"}
-                leadingIcon={Plus}
-                onClick={() => {
-                  onAddAgent?.();
-                }}
-              >
-                {t("web.spaceManage.members.addAgent")}
-              </Button>
-            ) : undefined
+            canAddAgent
+              ? {
+                  label: t("web.spaceManage.members.addAgent"),
+                  onClick: () => {
+                    onAddAgent?.();
+                  },
+                }
+              : undefined
           }
         />
       )}

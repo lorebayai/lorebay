@@ -120,7 +120,7 @@ export const AgentStates: Story = {
             mark={<Agent name={failedTask.agent} harness="Cursor" tint={3} />}
             name={failedTask.agent}
             end="Failed"
-            tone="risk"
+            tone="off"
             onOpen={() => {}}
           />
         )}

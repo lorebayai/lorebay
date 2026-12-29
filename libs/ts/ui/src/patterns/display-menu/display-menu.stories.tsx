@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { DisplayMenu, type DisplayFact } from "./display-menu";
 
 const meta = {
@@ -122,13 +122,11 @@ export const Open: Story = {
   render: () => <InteractiveDisplayMenu defaultOpen />,
   async play({ canvasElement }) {
     const body = within(canvasElement.ownerDocument.body);
-    await expect(
-      await body.findByRole("menu", { name: "Display" }),
-    ).toBeVisible();
+    const menu = await body.findByRole("menu", { name: "Display" });
+    await waitFor(() => expect(menu).toBeVisible());
     await userEvent.click(body.getByRole("menuitem", { name: /Sort/u }));
-    await expect(
-      await body.findByRole("menuitemradio", { name: "Role" }),
-    ).toBeVisible();
+    const radio = await body.findByRole("menuitemradio", { name: "Role" });
+    await waitFor(() => expect(radio).toBeVisible());
   },
 };
 

@@ -435,7 +435,7 @@ function agentSpaceState(
     return {
       kind: "failed",
       label: spaceAgentStatusLabel(t, "failed"),
-      tone: "risk",
+      tone: "off",
     };
   }
   if (listed.status === "blocked" && listed.status_task?.space.id === spaceId) {

@@ -1655,7 +1655,7 @@ function MembersScenario({
         return {
           ...agent,
           href,
-          spaceState: { kind: "failed", label: "Failed", tone: "risk" },
+          spaceState: { kind: "failed", label: "Failed", tone: "off" },
           workTitle: agent.task?.title,
         };
       }
@@ -1686,6 +1686,12 @@ function MembersScenario({
     };
     const baseRows = servedRows.map((person) => ({
       ...person,
+      ...(person.left && !person.leftMonth && !person.leftAt
+        ? {
+            leftMonth:
+              person.left.split(" ")[0] === "Nov" ? "November" : person.left,
+          }
+        : {}),
       agents: person.agents.map(enrichAgent),
       formerAgents: person.formerAgents?.map(enrichAgent),
     }));
