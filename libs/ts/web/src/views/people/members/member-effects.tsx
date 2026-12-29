@@ -647,6 +647,21 @@ export function MemberEffects({
 
   const summaryParts: string[] = [];
   if (baseAccess) summaryParts.push(baseAccess);
+  if (
+    !refusedWithoutPreview &&
+    impact.access !== undefined &&
+    totals.agents.length > 0
+  ) {
+    summaryParts.push(
+      totals.agents.length === 1 && singleAgent
+        ? t("web.people.memberEffects.agentLosesAccessToo", {
+            agent: isolate(t, singleAgent.agent.name),
+          })
+        : t("web.people.memberEffects.agentsLoseAccessToo", {
+            count: totals.agents.length,
+          }),
+    );
+  }
   if (!refusedWithoutPreview && phone) {
     const phoneOutcome = phoneOutcomeSentence(
       t,

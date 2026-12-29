@@ -67,6 +67,8 @@
     "losesAccessPhone": "{name} loses access now.",
     "losesAccessWithAgentPhone": "{name} and {agent} lose access now.",
     "losesAccessWithAgentsPhone": "{name} and {count, plural, one {# agent} other {# agents}} lose access now.",
+    "agentLosesAccessToo": "{agent} loses access too.",
+    "agentsLoseAccessToo": "{count, plural, one {# agent loses access too.} other {# agents lose access too.}}",
     "canceledSummary": "{count, plural, one {# open task} other {# open tasks}}",
     "withdrawnCount": "{count, plural, one {# request} other {# requests}}",
     "unassignedRequestsCount": "{count, plural, one {# request} other {# requests}}",
