@@ -836,7 +836,9 @@ export function TaskClient({
         tab={tab}
         onTabChange={setTab}
         initialDetails={
-          detailsDecision?.earlier && detailsDecision.id === notMeTarget?.id
+          phone &&
+          detailsDecision?.earlier &&
+          detailsDecision.id === notMeTarget?.id
         }
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
