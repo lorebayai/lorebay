@@ -35,7 +35,7 @@ pub(super) async fn records(
     chapters: &[Chapter],
     objects: &mut Objects,
     mut header: Option<&mut GoalOutlineHeader>,
-) -> Result<(), GoalError> {
+) -> Result<Vec<space_task::Model>, GoalError> {
     let c = &read.cursor;
     let rows = TaskRepository::builder()
         .connection(c.handle.transaction())
@@ -62,24 +62,33 @@ pub(super) async fn records(
         }
     }
     update_results(read, objects, &rows).await?;
-    tasks(read, chapters, objects, &rows).await?;
+    tasks(read, chapters, objects, &rows, None).await?;
     results(read, chapters, objects, &rows).await?;
-    requests(read, chapters, objects, header, &rows).await
+    requests(read, chapters, objects, header, &rows).await?;
+    Ok(rows)
 }
 
-async fn tasks(
+pub(super) async fn tasks(
     read: &Read<'_>,
     chapters: &[Chapter],
     objects: &mut Objects,
     rows: &[space_task::Model],
+    changed: Option<&BTreeSet<Uuid>>,
 ) -> Result<(), GoalError> {
-    let Some(live) = chapters.iter().find(|c| c.end.is_none()) else {
+    let Some(live) = chapters
+        .iter()
+        .find(|c| c.end.is_none())
+        .or_else(|| changed.and_then(|_| chapters.last()))
+    else {
         return Ok(());
     };
     let c = &read.cursor;
     let rows = rows
         .iter()
-        .filter(|t| matches!(t.state.as_str(), "planned" | "working" | "waiting"))
+        .filter(|t| match changed {
+            Some(ids) => ids.contains(&t.id),
+            None => matches!(t.state.as_str(), "planned" | "working" | "waiting"),
+        })
         .cloned()
         .collect::<Vec<_>>();
     let times = rows

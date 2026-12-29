@@ -1,9 +1,9 @@
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, GoalError, GoalHealthValue, GoalOutlineContent as Content,
+    AskQuestion, CancelTaskInput, GoalError, GoalHealthValue, GoalOutlineContent as Content,
     GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    RequestAnswer, TaskChanges, TaskGoalChange, answer_request, ask_question, change_task,
-    get_goal_outline as outline,
+    RequestAnswer, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState,
+    answer_request, ask_question, cancel_task, change_task, get_goal_outline as outline,
 };
 use serde_json::json;
 
@@ -337,6 +337,59 @@ async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
                 assert_eq!(delta.is_err(), affected.contains(&goal), "{delta:?}");
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_return_a_task_that_was_canceled() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        let task = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            &parent.key,
+            "Planned work",
+            None,
+        )
+        .await
+        .unwrap();
+        let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let cancel = CancelTaskInput::builder()
+            .reason(TaskCancelReason::Person(
+                TaskReason::try_from("No longer needed".to_owned()).unwrap(),
+            ))
+            .confirm(true)
+            .build();
+        t.state
+            .run_write(async |w| cancel_task(w, &f.person, target(&task), cancel).await)
+            .await
+            .unwrap();
+        let delta = outline(
+            &t.state,
+            &f.person,
+            at("G-1"),
+            Input::builder().since(Some(Text(before.revision))).build(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            delta
+                .objects
+                .iter()
+                .any(|o| matches!(&o.content, Content::Task(summary)
+                if summary.task_id.expose() == task.task_id.expose() && summary.state == TaskState::Canceled))
+        );
+        let full = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        assert!(!full.objects.iter().any(
+            |o| matches!(&o.content, Content::Task(summary) if summary.task_id.expose() == task.task_id.expose())
+        ));
     })
     .await;
 }

@@ -234,7 +234,7 @@ async fn page(read: &Read<'_>, query: Query<'_>) -> Result<GoalOutline, GoalErro
     .await?;
     let (mut objects, mut headings) = records::load(read, &chapters, &records).await?;
     let mut header = header(read, query.chapter).await?;
-    work::records(read, &chapters, &mut objects, header.as_mut()).await?;
+    let tasks = work::records(read, &chapters, &mut objects, header.as_mut()).await?;
     for (number, heading) in &mut headings {
         heading.count = objects.keys().filter(|key| key.0 == *number).count();
     }
@@ -243,7 +243,7 @@ async fn page(read: &Read<'_>, query: Query<'_>) -> Result<GoalOutline, GoalErro
             read,
             &walk,
             base,
-            (&chapters, &records),
+            (&chapters, &records, &tasks),
             (&mut objects, &mut headings),
         )
         .await?;

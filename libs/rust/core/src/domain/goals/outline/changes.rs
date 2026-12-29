@@ -11,6 +11,7 @@ use crate::domain::task_outline::changes::{
     OUTSIDE_OUTLINE, event_task, load_events, request_id, reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
+use crate::entity::space_task;
 use crate::events::{Event, Position, backfill_position, outline_event_id};
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 
@@ -152,7 +153,7 @@ pub(super) async fn select(
     read: &Read<'_>,
     walk: &Walk,
     base: &Revision,
-    (chapters, records): (&[Chapter], &Records),
+    (chapters, records, tasks): (&[Chapter], &Records, &[space_task::Model]),
     (objects, headings): (&mut Objects, &mut BTreeMap<i64, GoalOutlineChapter>),
 ) -> Result<(), GoalError> {
     validate(read, walk, base).await?;
@@ -189,6 +190,7 @@ pub(super) async fn select(
             })
             .map(|r| r.id),
     );
+    super::work::tasks(read, chapters, objects, tasks, Some(&changes.tasks)).await?;
     changes.filter(chapters, objects, headings);
     Ok(())
 }
