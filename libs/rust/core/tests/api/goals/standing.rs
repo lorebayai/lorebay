@@ -409,3 +409,28 @@ async fn converting_keeps_finite_health_history_and_captures_the_conversion_peri
     })
     .await;
 }
+
+#[tokio::test]
+async fn dropping_after_due_settles_a_closed_standing_period() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, pass()).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        drop_key(&state, &f.person, "G-1").await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(goal.standing.unwrap().periods[0].result, "held");
+        let history = super::history::history(&state, &f.person, None).await;
+        assert!(
+            history
+                .items
+                .iter()
+                .flat_map(|c| &c.events)
+                .any(|e| e.kind == "period_ended")
+        );
+    })
+    .await;
+}

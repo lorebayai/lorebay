@@ -303,15 +303,21 @@ pub(super) fn next_boundary(
 }
 
 pub(super) async fn end(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     row: &space_goal::Model,
     (ending, person): (&super::finish::Ending, Uuid),
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
+    let periods = ending_periods(write, row).await?;
+    for period in periods
+        .iter()
+        .filter(|p| p.outcome.as_deref() == Some("closed") && p.due_at <= now)
+    {
+        finish_result(write, row, period).await?;
+    }
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
-    let periods = ending_periods(write, row).await?;
     let returned_reason = matches!(ending, super::finish::Ending::ReturnedToProposed).then(|| {
         message!(
             messages,
