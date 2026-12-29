@@ -123,7 +123,7 @@ pub struct ProposalWordItem {
     pub target: ProposalWordTarget,
     pub difference: Vec<String>,
     /// Whether the Knowledge proposal deletes a Rule entry or removes its Rule mark.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removes_rule: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
