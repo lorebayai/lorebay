@@ -989,10 +989,10 @@ export function useTask(
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" || draft.wasReadOnly || !canDeclinePayment) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
-        : ask?.id === id)
+        : ask?.id === id && (canDeclinePayment || paymentAccepted))
         ? [{ id, ...draft }]
         : [],
   );
