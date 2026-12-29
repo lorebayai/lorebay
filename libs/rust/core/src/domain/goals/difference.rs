@@ -4,6 +4,19 @@ use super::change::{Draft, text_words};
 use crate::entity::{space_goal_term_check, space_goal_terms};
 use crate::messages;
 
+#[derive(PartialEq, Eq)]
+enum Part<'a> {
+    Inferred(&'a str),
+    Quoted(&'a str, Option<&'a str>),
+}
+
+#[derive(Clone, Copy)]
+enum PartStyle {
+    Explicit,
+    Plain,
+    WithAuthor,
+}
+
 #[derive(Clone, Copy)]
 enum Tag {
     Easier,
@@ -56,25 +69,26 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
 
 fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<String> {
     let mut lines = Vec::new();
+    changed(
+        &mut lines,
+        &label("title"),
+        (&a.title, &b.title),
+        Tag::Neutral,
+    );
     for (field, before, after) in [
-        (label("title"), a.title.clone(), b.title.clone()),
-        (
-            label("outcome"),
-            attributed_words(Some(&a.outcome)),
-            attributed_words(Some(&b.outcome)),
-        ),
+        (label("outcome"), Some(&a.outcome), Some(&b.outcome)),
         (
             label("constraints"),
-            attributed_words(a.constraints.as_ref()),
-            attributed_words(b.constraints.as_ref()),
+            a.constraints.as_ref(),
+            b.constraints.as_ref(),
         ),
         (
             label("budget_words"),
-            attributed_words(a.budget_words.as_ref()),
-            attributed_words(b.budget_words.as_ref()),
+            a.budget_words.as_ref(),
+            b.budget_words.as_ref(),
         ),
     ] {
-        changed(&mut lines, &field, (&before, &after), Tag::Neutral);
+        changed_attributed(&mut lines, &field, (before, after), Tag::Neutral);
     }
     changed(
         &mut lines,
@@ -144,21 +158,19 @@ fn check_lines(
     key: &str,
     (a, b): (&space_goal_term_check::Model, &space_goal_term_check::Model),
 ) {
-    changed(
+    changed_attributed(
         lines,
         key,
-        (
-            &attributed_words(Some(&a.wording)),
-            &attributed_words(Some(&b.wording)),
-        ),
+        (Some(&a.wording), Some(&b.wording)),
         Tag::Reworded,
     );
+    changed_attributed(
+        lines,
+        &format!("{key} {}", label("evidence")),
+        (a.evidence_needed.as_ref(), b.evidence_needed.as_ref()),
+        Tag::Neutral,
+    );
     for (field, before, after) in [
-        (
-            "evidence",
-            attributed_words(a.evidence_needed.as_ref()),
-            attributed_words(b.evidence_needed.as_ref()),
-        ),
         ("kind", a.kind.clone(), b.kind.clone()),
         (
             "decider",
@@ -240,35 +252,106 @@ fn words(value: Option<&serde_json::Value>) -> String {
     value.and_then(|v| text_words(v).ok()).unwrap_or_default()
 }
 
-fn attributed_words(value: Option<&serde_json::Value>) -> String {
+fn parts(value: Option<&serde_json::Value>) -> Vec<Part<'_>> {
     value
         .and_then(|v| v["parts"].as_array())
         .into_iter()
         .flatten()
-        .map(
-            |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
-                (Some(quoted), _) => quoted.to_owned(),
-                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
-                _ => String::new(),
-            },
-        )
+        .filter_map(|part| {
+            if let Some(quoted) = part["quoted"].as_str() {
+                Some(Part::Quoted(quoted, part["by"].as_str()))
+            } else {
+                part["inferred"].as_str().map(Part::Inferred)
+            }
+        })
         .collect()
+}
+
+fn attributed_words(value: Option<&serde_json::Value>) -> String {
+    format_parts(&parts(value), PartStyle::Plain)
+}
+
+fn format_parts(parts: &[Part<'_>], style: PartStyle) -> String {
+    parts
+        .iter()
+        .map(|part| match part {
+            Part::Inferred(text) => format!("[inferred: {text}]"),
+            Part::Quoted(text, by) => match style {
+                PartStyle::Explicit => format!("[quoted: {text}]"),
+                PartStyle::Plain => (*text).to_owned(),
+                PartStyle::WithAuthor => match by {
+                    Some(id) => format!("{text} [quoted by {id}]"),
+                    None => format!("{text} [quoted]"),
+                },
+            },
+        })
+        .collect()
+}
+
+fn same_kind_and_text(before: &[Part<'_>], after: &[Part<'_>]) -> bool {
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(a, b)| match (a, b) {
+            (Part::Inferred(x), Part::Inferred(y)) => x == y,
+            (Part::Quoted(x, _), Part::Quoted(y, _)) => x == y,
+            _ => false,
+        })
+}
+
+fn changed_attributed(
+    lines: &mut Vec<String>,
+    field: &str,
+    (before, after): (Option<&serde_json::Value>, Option<&serde_json::Value>),
+    tag: Tag,
+) {
+    let before_parts = parts(before);
+    let after_parts = parts(after);
+    if before_parts == after_parts {
+        return;
+    }
+    let plain_before = format_parts(&before_parts, PartStyle::Plain);
+    let plain_after = format_parts(&after_parts, PartStyle::Plain);
+    let (rendered_before, rendered_after) = if plain_before == plain_after {
+        let style = if same_kind_and_text(&before_parts, &after_parts) {
+            PartStyle::WithAuthor
+        } else {
+            PartStyle::Explicit
+        };
+        (
+            format_parts(&before_parts, style),
+            format_parts(&after_parts, style),
+        )
+    } else {
+        (plain_before, plain_after)
+    };
+    let effective_tag = if words(before) == words(after) {
+        Tag::Neutral
+    } else {
+        tag
+    };
+    lines.push(difference_line(
+        field,
+        &rendered_before,
+        &rendered_after,
+        effective_tag,
+    ));
 }
 
 fn changed(lines: &mut Vec<String>, field: &str, (before, after): (&str, &str), tag: Tag) {
     if before != after {
-        lines.push(
-            message!(
-                messages,
-                "goal-change-difference",
-                field = Value::Text(field.into()),
-                before = Value::Text(before.into()),
-                after = Value::Text(after.into()),
-                tag = Value::Text(tag_words(tag))
-            )
-            .english(),
-        );
+        lines.push(difference_line(field, before, after, tag));
     }
+}
+
+fn difference_line(field: &str, before: &str, after: &str, tag: Tag) -> String {
+    message!(
+        messages,
+        "goal-change-difference",
+        field = Value::Text(field.into()),
+        before = Value::Text(before.into()),
+        after = Value::Text(after.into()),
+        tag = Value::Text(tag_words(tag))
+    )
+    .english()
 }
 
 fn tag_words(tag: Tag) -> String {
@@ -322,7 +405,7 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
 
-    use super::{space_goal_terms, terms_lines};
+    use super::{check_lines, space_goal_term_check, space_goal_terms, terms_lines};
 
     fn terms(deadline: Option<&str>, budget: Option<(f64, &str)>) -> space_goal_terms::Model {
         let now = DateTime::UNIX_EPOCH.fixed_offset();
@@ -392,6 +475,72 @@ mod tests {
         assert_eq!(
             terms_lines(&quoted, &inferred),
             vec!["Outcome: Ship a release → Ship[inferred:  soon]"]
+        );
+    }
+
+    #[test]
+    fn distinguishes_literal_markers_and_quoted_authors() {
+        let mut literal = terms(None, None);
+        literal.outcome = json!({"parts":[{"quoted":"[inferred: Launch]","by":"alice"}]});
+        let mut inferred = terms(None, None);
+        inferred.outcome = json!({"parts":[{"inferred":"Launch"}]});
+        assert_eq!(
+            terms_lines(&literal, &inferred),
+            vec!["Outcome: [quoted: [inferred: Launch]] → [inferred: Launch]"]
+        );
+
+        let mut alice = terms(None, None);
+        alice.outcome = json!({"parts":[{"quoted":"Launch","by":"alice"}]});
+        let mut bob = terms(None, None);
+        bob.outcome = json!({"parts":[{"quoted":"Launch","by":"bob"}]});
+        assert_eq!(
+            terms_lines(&alice, &bob),
+            vec!["Outcome: Launch [quoted by alice] → Launch [quoted by bob]"]
+        );
+    }
+
+    #[test]
+    fn check_attribution_only_edit_does_not_warn_as_reworded() {
+        let make = |wording| space_goal_term_check::Model {
+            goal_id: Uuid::nil(),
+            version: 1,
+            check_id: Uuid::nil(),
+            tenant_id: Uuid::nil(),
+            position: 0,
+            wording,
+            wording_version: 1,
+            evidence_needed: None,
+            kind: "pass_fail".into(),
+            target_name: None,
+            target_unit: None,
+            target_direction: None,
+            target_baseline: None,
+            target_value: None,
+            decider_person_id: None,
+        };
+        let mut lines = Vec::new();
+        check_lines(
+            &mut lines,
+            "C-1",
+            (
+                &make(json!({"parts":[{"quoted":"Ready"}]})),
+                &make(json!({"parts":[{"inferred":"Ready"}]})),
+            ),
+        );
+        assert_eq!(lines, vec!["C-1: Ready → [inferred: Ready]"]);
+
+        lines.clear();
+        check_lines(
+            &mut lines,
+            "C-1",
+            (
+                &make(json!({"parts":[{"quoted":"Ready"}]})),
+                &make(json!({"parts":[{"quoted":"Ready to ship"}]})),
+            ),
+        );
+        assert_eq!(
+            lines,
+            vec!["C-1: Ready → Ready to ship · reworded · review it as making it easier"]
         );
     }
 }

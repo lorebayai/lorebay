@@ -966,7 +966,17 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
         let proposal = &detail["words"]["proposals"][0];
         let reset = proposal["goal"]["terms"]["checks"][0]["reset"].as_str().unwrap_or("");
         assert!(reset.contains("on version 1"), "{proposal}");
-        assert!(proposal["effects"].as_array().unwrap().iter().any(|e| e.as_str() == Some(reset)), "{proposal}");
+        assert!(
+            proposal["effects"].as_array().unwrap().iter().any(|e| {
+                e.as_str().is_some_and(|text| {
+                    text.starts_with("C-1: ")
+                        && text.contains("passed")
+                        && text.contains("not_checked")
+                        && text.contains(reset)
+                })
+            }),
+            "{proposal}"
+        );
     })
     .await;
 }

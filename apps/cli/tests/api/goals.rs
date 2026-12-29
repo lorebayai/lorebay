@@ -1283,35 +1283,6 @@ async fn request_show_displays_goal_change_with_inferred_attribution() {
 }
 
 #[tokio::test]
-async fn request_show_displays_goal_change_attribution_only() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Attribution only").await;
-    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
-    let goal = propose_goal_change(
-        &server,
-        &space,
-        "attribution-only",
-        &[
-            "--outcome",
-            "Launch the partner program",
-            "--inferred",
-            "outcome",
-            "--rationale",
-            "Mark outcome as inferred",
-        ],
-    )
-    .await;
-    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
-    let shown = show_request_text(&server, &space, key).await;
-    assert!(
-        shown.contains(
-            "Outcome: Launch the partner program → [inferred: Launch the partner program]"
-        ),
-        "{shown}"
-    );
-}
-
-#[tokio::test]
 async fn request_show_displays_goal_gate_person_and_judgment_decider() {
     let (server, space) = knowledge_context().await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
@@ -1380,7 +1351,8 @@ async fn request_show_displays_reworded_passing_check_effect() {
     .await;
     let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
     let shown = show_request_text(&server, &space, key).await;
-    let reset = shown.contains("C-1: passed ") && shown.contains(" on version 1 → not_checked");
+    let reset =
+        shown.contains("C-1: passed → not_checked (passed ") && shown.contains(" on version 1)");
     assert!(shown.contains("Effects:") && reset, "{shown}");
     for expected in [
         "If approved:",

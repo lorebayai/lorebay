@@ -84,6 +84,58 @@ pub(super) async fn run(
     }
 }
 
+pub(super) fn gate_lines(body: &Value) -> Vec<String> {
+    body["terms"]["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, gate)| {
+            format!(
+                "{}. {} · asks {}",
+                index + 1,
+                attributed_text(&gate["wording"]),
+                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+            )
+        })
+        .collect()
+}
+
+pub(super) fn health_line(health: &Value) -> String {
+    match health["health"].as_str() {
+        Some(name) => format!(
+            "{}: {}",
+            state_words(name),
+            display_value(&health["reason"])
+        ),
+        None => display_value(&health["reason"]),
+    }
+}
+
+pub(super) fn check_lines(terms: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    for check in terms["checks"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{} · {} · {} · wording version {}",
+            display_value(&check["key"]),
+            attributed_text(&check["wording"]),
+            display_value(&check["state_line"]),
+            display_value(&check["wording_version"])
+        ));
+        for finding in check["findings"].as_array().into_iter().flatten() {
+            let file = &finding["evidence"]["file"];
+            if file.is_object() {
+                let shown = file["removed"]
+                    .as_str()
+                    .or_else(|| file["name"].as_str())
+                    .unwrap_or_default();
+                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
+            }
+        }
+    }
+    lines
+}
+
 async fn run_existing(
     command: GoalCommand,
     store: &Store,
@@ -1144,23 +1196,6 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     line
 }
 
-pub(super) fn gate_lines(body: &Value) -> Vec<String> {
-    body["terms"]["gates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(index, gate)| {
-            format!(
-                "{}. {} · asks {}",
-                index + 1,
-                attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
-            )
-        })
-        .collect()
-}
-
 async fn member_pages(space: &Space) -> Result<Vec<Value>> {
     let listing = Listing::builder()
         .path(space.path(&[MEMBERS])?)
@@ -1515,17 +1550,6 @@ fn goal_field(item: &Value, field: &str) -> String {
     }
 }
 
-pub(super) fn health_line(health: &Value) -> String {
-    match health["health"].as_str() {
-        Some(name) => format!(
-            "{}: {}",
-            state_words(name),
-            display_value(&health["reason"])
-        ),
-        None => display_value(&health["reason"]),
-    }
-}
-
 fn state_words(state: &str) -> String {
     let text = state.replace('_', " ");
     let mut chars = text.chars();
@@ -1563,30 +1587,6 @@ pub(super) fn attributed_text(value: &Value) -> String {
         )
         .collect::<Vec<_>>()
         .join("")
-}
-
-pub(super) fn check_lines(terms: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
-    for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
-            "{} · {} · {} · wording version {}",
-            display_value(&check["key"]),
-            attributed_text(&check["wording"]),
-            display_value(&check["state_line"]),
-            display_value(&check["wording_version"])
-        ));
-        for finding in check["findings"].as_array().into_iter().flatten() {
-            let file = &finding["evidence"]["file"];
-            if file.is_object() {
-                let shown = file["removed"]
-                    .as_str()
-                    .or_else(|| file["name"].as_str())
-                    .unwrap_or_default();
-                lines.push(format!("  {} ({shown})", display_value(&file["key"])));
-            }
-        }
-    }
-    lines
 }
 
 pub(super) fn goal_lines(body: &Value) -> Vec<String> {
