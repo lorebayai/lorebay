@@ -3,10 +3,10 @@ use std::sync::Arc;
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
     GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
-    NewPlanItem, NewPlanRevision, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskReason, TaskTarget, add_finding, add_spend_report, answer_goal, block_goal, change_goal,
-    claim_task, confirm_goal, finish_task, get_goal_history, make_goal_standing, revise_plan,
-    set_goal,
+    NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskReason, TaskTarget, add_finding, add_spend_report, answer_goal,
+    block_goal, change_goal, claim_task, confirm_goal, finish_task, get_goal_history,
+    make_goal_standing, revise_plan, set_goal, withdraw_person_request,
 };
 
 use super::findings::{fail, pass};
@@ -15,6 +15,7 @@ use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::updates::{report, send};
 use super::{databases, input};
 use crate::helpers::{Fixture, SPACE, target};
+use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
@@ -811,6 +812,66 @@ async fn standing_health_history_ignores_post_due_updates_and_missing_outcomes()
         );
         assert!(
             goal.health.history[0].reason.starts_with("Update due"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_keeps_waiter_name_when_block_withdrawn_after_due_time() {
+    databases(async |f| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600),
+        ));
+        let state = f.state_with(crate::helpers::Gates {
+            clock: Some(clock.clone()),
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            ..crate::helpers::Gates::default()
+        });
+        let mut input = input();
+        input.due.clear();
+        input.period = Some("day".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let block = GoalBlock {
+            on: f.person.person_id().into(),
+            needs: "Vendor login".into(),
+        };
+        let blocked = state
+            .run_write(async |w| block_goal(w, &f.agent, at("G-1"), block.clone()).await)
+            .await
+            .unwrap();
+        let id = blocked.waiting[0].expect_full().request.id;
+        clock.advance(48 * 3600);
+        state
+            .run_write(async |w| {
+                withdraw_person_request(w, &f.agent, PersonRequestTarget::Id(&id.to_string()), None)
+                    .await
+            })
+            .await
+            .unwrap();
+        clock.advance(25 * 3600);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::BlockedGoal),
+            "{:?}",
+            goal.health.history[0]
+        );
+        assert!(
+            !goal.health.history[0].reason.contains("Waiting on :"),
+            "{}",
+            goal.health.history[0].reason
+        );
+        assert!(
+            goal.health.history[0].reason.contains("Vendor login"),
             "{}",
             goal.health.history[0].reason
         );

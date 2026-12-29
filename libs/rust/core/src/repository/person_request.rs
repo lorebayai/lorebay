@@ -31,9 +31,10 @@ use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    space_agent_approval, space_hold as hold, space_knowledge as entry,
+    event, space_agent_approval, space_hold as hold, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_request_attachment_span as span, space_task,
 };
+use crate::events::REQUEST_WITHDRAWN;
 use crate::search_text::folded_text;
 
 /// Whose requests outside any space end with them.
@@ -211,6 +212,33 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
+    }
+
+    pub async fn withdrawn_waiter(&self, block: &Model) -> Result<Option<Uuid>, DbErr> {
+        let mut query = event::Entity::find()
+            .filter(event::Column::TenantId.eq(block.tenant_id))
+            .filter(event::Column::Kind.eq(REQUEST_WITHDRAWN.name))
+            .filter(event::Column::OccurredAt.gte(block.created_at))
+            .order_by_desc(event::Column::Seq);
+        if let Some(space) = block.space_id {
+            query = query.filter(event::Column::SpaceId.eq(space));
+        }
+        let target = block.id.to_string();
+        for row in query.all(self.connection).await? {
+            let record_id = row
+                .refs
+                .get("record")
+                .and_then(|record| record.get("id"))
+                .and_then(Value::as_str);
+            if record_id == Some(target.as_str()) {
+                return Ok(row
+                    .metadata
+                    .get("waits_on_before")
+                    .and_then(Value::as_str)
+                    .and_then(|id| Uuid::parse_str(id).ok()));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn open_for_goals(

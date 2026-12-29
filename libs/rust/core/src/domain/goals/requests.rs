@@ -238,17 +238,19 @@ pub(super) async fn block_reason_at(
     row: &space_goal::Model,
     at: DateTime<Utc>,
 ) -> Result<String, GoalError> {
-    let block = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
+    let repo = PersonRequestRepository::builder().connection(tx).build();
+    let block = repo
         .open_blocks_at(&[row.id], at)
         .await?
         .into_iter()
         .next()
         .ok_or(GoalError::NotFound)?;
-    let on = block
-        .waits_on
-        .or(block.decided_by.filter(|_| block.status == "resolved"));
+    let on = match block.waits_on {
+        Some(id) => Some(id),
+        None if block.status == "resolved" => block.decided_by,
+        None if block.status == "withdrawn" => repo.withdrawn_waiter(&block).await?,
+        None => None,
+    };
     let person = match on {
         Some(id) => {
             let names =
