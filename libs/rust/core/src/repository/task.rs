@@ -1095,16 +1095,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         QuerySelect::query(&mut filtered)
             .from_clear()
             .from_subquery(classified, Entity);
-        let (query, skip) = apply_exact_key(filtered, ctx.exact_key, group.after.map(|p| p.number));
-        let after = group.after.filter(|_| !skip);
         if matches!(
             group.group,
             WebTaskGroup::WaitingOnYou | WebTaskGroup::NeedsALook
         ) {
             return self
-                .list_web_ranked(query, (&ctx, group.group), after, group.limit)
+                .list_web_ranked(filtered, (&ctx, group.group), group.after, group.limit)
                 .await;
         }
+        let (query, skip) = apply_exact_key(filtered, ctx.exact_key, group.after.map(|p| p.number));
+        let after = group.after.filter(|_| !skip);
         let by_time = after.and_then(|p| p.time.map(|time| (time, p.number)));
         let rows = match group.group {
             WebTaskGroup::Planned => planned_order(query, after.map(|p| (p.agent, p.number))),
@@ -1151,6 +1151,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         QuerySelect::query(&mut outer)
             .from_clear()
             .from_subquery(ranked, Entity);
+        let (mut outer, skip) = apply_exact_key(outer, ctx.exact_key, after.map(|p| p.number));
+        let after = after.filter(|_| !skip);
         if let Some(a) = after
             && let Some(time) = a.time
         {
