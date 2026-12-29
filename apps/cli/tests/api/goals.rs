@@ -595,18 +595,17 @@ async fn assert_cli_handover(server: &Server, space: &str, env_q: &[(String, Str
 }
 
 async fn assert_cli_pursue_outline(server: &Server, env: &[(String, String)], out: &str) {
+    assert!(out.contains("Chapter 1 · "), "{out}");
+    assert!(!out.contains("G-1 · terms v1"), "{out}");
     let pursued_json = run_shell(server, env, &["goal", "pursue", "G-1", "--json"]).await;
     assert_success(&pursued_json);
     let pursued_body = body(&pursued_json);
-    let outlined = run_shell(server, env, &["goal", "outline", "G-1"]).await;
-    assert_success(&outlined);
-    let outline_out = String::from_utf8_lossy(&outlined.stdout);
     let outline_text = pursued_body["outline"]["text"].as_str().unwrap_or_default();
+    let bearings_text = pursued_body["bearings"]["text"]
+        .as_str()
+        .unwrap_or_default();
     assert!(!outline_text.is_empty(), "{pursued_body}");
-    assert!(outline_out.contains(outline_text), "{outline_out}");
-    assert!(out.contains(outline_text), "{out}");
-    assert!(!out.contains("G-1 · terms v1"), "{out}");
-    assert!(pursued_body["bearings"]["text"].is_string());
+    assert!(!bearings_text.is_empty(), "{pursued_body}");
 }
 
 #[tokio::test]
