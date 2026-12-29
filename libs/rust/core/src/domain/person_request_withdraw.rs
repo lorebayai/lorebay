@@ -33,8 +33,8 @@ use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    PersonRequestRepository, TaskRepository,
+    AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    MemberRepository, PersonRequestRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, StoredReason,
@@ -396,6 +396,11 @@ async fn finish_person_request_withdrawal(
     if kind != REQUEST_REVISED {
         refs.extend(super::task_leases::reconcile_request(write, parent).await?);
     }
+    if parent.kind == "blocked_goal"
+        && let Some(goal) = parent.goal_id
+    {
+        super::goals::refresh_reopened_many(write, &[goal]).await?;
+    }
     let metadata = if kind == REQUEST_RESOLVED {
         let mut metadata = request_event_metadata(parent, kind, false);
         metadata.extend(decision.map(|id| ("decision".into(), json!(id))));
@@ -681,6 +686,16 @@ async fn withdrawal_parent(
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
     let locked_spaces = lock_attached_join_spaces(write, &observed).await?;
+    if let Some(goal) = observed.goal_id {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_in_space(
+                observed.space_id.ok_or(PersonRequestError::NotFound)?,
+                &goal.to_string(),
+            )
+            .await?;
+    }
     if let Some(task) = observed.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())

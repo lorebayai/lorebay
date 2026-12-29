@@ -273,6 +273,17 @@ pub(crate) struct FeedList {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Answer a blocked goal as its named person.
+    Answer {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long)]
+        answer: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
@@ -290,6 +301,15 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         goal_mode: String,
+    },
+    /// Block a goal you pursue on a named person.
+    Block {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        on: String,
+        #[arg(long)]
+        needs: String,
     },
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),

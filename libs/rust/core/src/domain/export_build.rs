@@ -2447,7 +2447,7 @@ fn request_data(
     }
     if matches!(
         row.kind.as_str(),
-        "achievement" | "goal_proposal" | "goal_change" | "result"
+        "achievement" | "blocked_goal" | "goal_proposal" | "goal_change" | "result"
     ) {
         data["target_version"] = json!(row.target_version);
     }
