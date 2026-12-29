@@ -167,6 +167,8 @@ typography:
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
+  task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
+  task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
@@ -312,12 +314,14 @@ page's question, never a row of numbers.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
   serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on
-  questions, approvals or sheets (arrow or handle instead); foot buttons sit above it. Path shows
-  only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
+  questions, approvals, results to check or sheets (arrow or handle instead); foot buttons sit above
+  it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
-  and phone fields). Widths: 640px one thing (task, goal), settings and Search (not a dialog);
-  880px lists of people, agents, spaces or records; 1080px Home and Overview; full width Tasks,
-  Goals, Files and Knowledge (reading prose ≤680px); 400px side panel always over the page. List
+  and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
+  a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
+  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records;
+  1080px Home and Overview; full width Tasks, Goals, Files and Knowledge (reading prose ≤680px);
+  400px side panel always over the page. List
   rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
@@ -566,7 +570,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   switcher. On phones inside a space, the top bar shows the space name with
   switcher, search and ⋯, followed by Overview, Goals, Tasks and More (what
   More opens becomes the fourth tab), with no title under a tab; the bottom bar
-  appears on every tab page and never on a question, approval or sheet. A
+  appears on every tab page and never on a question, approval, result to check
+  or sheet. A
   single-object phone page shows an arrow, 22px serif title and ⋯ (Knowledge
   keeps its colored head). The path appears above the title only one level
   deeper than the menu (`‹ Tasks`); none inside Knowledge. Settings uses the
@@ -577,7 +582,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
   | Page | Width |
   | --- | --- |
-  | One thing (task, goal) and settings | 640px |
+  | One thing (goal, or task below 1000px) and settings | 640px |
+  | Task page from 1000px (740px + 64px + 304px) | 1108px |
   | List of people, agents, spaces or records | 880px |
   | Home and Space Overview | 1080px |
   | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
@@ -1686,10 +1692,12 @@ here.
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
-- **DetailPage.** One centered 640px column for tasks and goals, with no facts
-  column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
-  Put title, state and what waits first, then closed sections with counts
-  ("Activity 24") and "Details" for keys, exact times and provenance.
+- **DetailPage.** One centered 640px column for goals and tasks below 1000px
+  (from 1000px, task pages pair a 740px main column with a 304px side column
+  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
+  workspace with prose ≤680px). Put title, state and what waits first, then
+  closed sections with counts ("Activity 24") and "Details" for keys, exact
+  times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
   1000px of page width via container query; 1280px viewports keep 640px). On
   phones, a single `← <Title>` head line opens pages above the bottom tabs.
@@ -3296,10 +3304,20 @@ components:
   settings-layout-page: {width: 640px}
   settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
+  page-column-task: {width: 640px}
+  page-column-task-result: {width: 680px}
+  page-column-task-wide: {width: 1108px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
   page-column-link: {width: 53rem}
   page-column-editor: {width: 48rem}
+  task-phone-header: {height: 56px}
+  task-phone-progress: {width: 240px, height: 8px}
+  task-phone-mark-lg: {size: 44px, rounded: 11px, typography: "600 1.0625rem/1 var(--font-instrument-sans)"}
+  task-phone-mark-xl: {size: 56px, rounded: 16px, typography: "600 1.375rem/1 var(--font-instrument-sans)"}
+  task-phone-badge-sm: {size: 14px, rounded: 5px}
+  task-phone-badge-lg: {size: 22px, rounded: 6px}
+  task-phone-badge-xl: {size: 26px, rounded: 9px}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
   settings-phone-row: {height: 56px}

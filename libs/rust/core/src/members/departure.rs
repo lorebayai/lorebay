@@ -531,7 +531,7 @@ pub async fn preview_person_departure(
     .await?;
     let affected = affected_space_ids(&listed, &handoffs, &owned_goals);
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
-    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
+    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &handoffs, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
     let (passing_goals, private_goals, space_owners, private_space_owners) =
@@ -910,6 +910,7 @@ async fn departure_space_names(
 fn render_withdrawals(
     sponsored: &mut SponsoredDeparturePreview,
     requests: &[space_person_request::Model],
+    handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
     visible: &BTreeMap<Uuid, String>,
 ) -> Vec<SpaceWithdrawnRequestsPreview> {
     let mut withdrawals = BTreeMap::<Option<Uuid>, u64>::new();
@@ -919,6 +920,17 @@ fn render_withdrawals(
             sponsored.private_work.requests_withdrawn += 1;
         } else {
             *withdrawals.entry(request.space_id).or_default() += 1;
+        }
+    }
+    for (&id, counts) in handoffs {
+        if counts.withdrawn == 0 {
+            continue;
+        }
+        if !visible.contains_key(&id) {
+            sponsored.private_spaces.insert(id);
+            sponsored.private_work.requests_withdrawn += counts.withdrawn;
+        } else {
+            *withdrawals.entry(Some(id)).or_default() += counts.withdrawn;
         }
     }
     withdrawals
@@ -982,10 +994,14 @@ async fn render_handoffs(
     let mut visible = Vec::new();
     let mut private = PrivateRequestsPreview::default();
     for (id, counts) in handoffs {
+        let passing = counts.assigned.values().sum::<u64>();
+        if passing == 0 && counts.unassigned == 0 {
+            continue;
+        }
         if let Some(name) = names.get(&id) {
             visible.push((name, id, counts));
         } else {
-            private.count += counts.assigned.values().sum::<u64>();
+            private.count += passing;
             private.unassigned += counts.unassigned;
             private.spaces += 1;
         }

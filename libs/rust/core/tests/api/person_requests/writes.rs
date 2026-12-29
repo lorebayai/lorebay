@@ -1,32 +1,31 @@
 use crate::goals;
-use crate::request_reads::RequestReadExt;
 use chrono::{TimeDelta, Timelike, Utc};
 use lorebay_core::{
-    ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
+    AgentIdentity, ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
     DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
-    KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry, NewSpace, PageOptions,
-    PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction, PersonRequestContent,
-    PersonRequestError, PersonRequestFilters, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceChanges,
-    SpaceMemberError, SpaceRole, SpaceRoleCapInput, SubmittedPersonRequest, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint,
-    add_person, add_space_member, approve_person_request, ask_question, cancel_task,
-    change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
-    change_space, change_space_role_cap, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_space_as_owner_in, create_task, delete_knowledge_entry,
-    delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
-    list_person_requests, list_request_revisions, move_knowledge_entry, person_by_id, plan_task,
-    read_events, read_knowledge_entry, read_person_request, read_role, read_task,
-    record_session_start_floor, reject_person_request, remove_person, remove_space_member,
-    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
-    submit_person_requests, withdraw_person_request,
+    KnowledgeWriteOutcome, LibraryState, NewCheckpoint, NewKnowledgeEntry, NewSpace, OfferTask,
+    PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
+    PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
+    ProposalRevisionsTarget, RemovalConfirmation, RevisedPersonRequest, SpaceAccessError,
+    SpaceChanges, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility,
+    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskSettings, TaskTitle, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    change_lapsed_claims, change_person, change_person_grants, change_space, change_space_role_cap,
+    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_space_as_owner_in, create_task, delete_knowledge_entry, delete_task,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    list_person_requests, list_request_revisions, move_knowledge_entry, offer_task, person_by_id,
+    plan_task, preview_person_departure, read_events, read_knowledge_entry, read_person_request,
+    read_role, read_task, record_session_start_floor, reject_person_request, remove_person,
+    remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
-use lorebay_core::{
-    PrivateGoalsPreview, RemovalConfirmation, SpaceVisibility, preview_person_departure, set_goal,
-};
+use lorebay_core::{PrivateGoalsPreview, set_goal};
 use lorebay_http::PageSizes;
+use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
@@ -44,6 +43,7 @@ use super::super::helpers::{
     complete, page, put, register, target, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
+use crate::request_reads::RequestReadExt;
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
@@ -1224,7 +1224,7 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     assert_departure_owner_preview(
         fixture,
         &bob,
-        (&open.id, &carol.person_id),
+        (&open.id, &carol),
         &visible_goal.id.to_string(),
     )
     .await?;
@@ -1265,6 +1265,52 @@ async fn cap_member_role(
     Ok(())
 }
 
+async fn add_withdrawn_offer_space(
+    state: &LibraryState,
+    owner: &Caller,
+    name: &str,
+    to: &Caller,
+) -> anyhow::Result<String> {
+    let space = create_space_as_owner(
+        state,
+        owner,
+        NewSpace::new(name.into(), None)?.with_visibility(SpaceVisibility::Private),
+    )
+    .await?;
+    add_space_member(
+        state,
+        owner,
+        &space.id,
+        to.person_id(),
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let agent = Caller {
+        account_id: None,
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Planner".into(),
+        }),
+        ..owner.clone()
+    };
+    state
+        .run_write(async |write| admit_agent(write, &agent, &space.slug).await)
+        .await?;
+    let title = TaskTitle::try_from("Hand over".to_owned())?;
+    let task = state
+        .run_write(async |write| create_task(write, &agent, &space.slug, title).await)
+        .await?;
+    let input = OfferTask::builder()
+        .task_id(Secret::from(task.task_id.expose().to_owned()))
+        .to(to.person_id().to_owned())
+        .note(None)
+        .build();
+    state
+        .run_write(async |write| offer_task(write, &agent, &space.slug, input).await)
+        .await?;
+    Ok(space.id)
+}
+
 async fn assert_departure_roles(
     fixture: &Fixture,
     expected: &[(&str, &str, SpaceRole)],
@@ -1280,9 +1326,14 @@ async fn assert_departure_roles(
 async fn assert_departure_owner_preview(
     fixture: &Fixture,
     departing: &Caller,
-    (space_id, owner_id): (&str, &str),
+    (space_id, owner): (&str, &Caller),
     visible_goal_id: &str,
 ) -> anyhow::Result<()> {
+    let visible_offer_space =
+        add_withdrawn_offer_space(&fixture.state, &fixture.person, "Shared work", departing)
+            .await?;
+    let unseen_offer_space =
+        add_withdrawn_offer_space(&fixture.state, owner, "Hidden work", departing).await?;
     let tx = fixture.database.begin().await?;
     let preview =
         preview_person_departure(&fixture.state, &tx, &fixture.person, &departing.person_id)
@@ -1295,13 +1346,13 @@ async fn assert_departure_owner_preview(
         (space_id, "Launch")
     );
     assert_eq!(named.owners.len(), 1);
-    assert_eq!(named.owners[0].id, owner_id);
+    assert_eq!(named.owners[0].id, owner.person_id);
     assert!(!named.private);
     assert!(!named.gains_access);
     assert!(named.gaining_owner_ids.is_empty());
     assert_eq!(preview.passing_goals.len(), 1);
     assert_eq!(preview.passing_goals[0].goal_id, visible_goal_id);
-    assert_eq!(preview.passing_goals[0].recipient.id, owner_id);
+    assert_eq!(preview.passing_goals[0].recipient.id, owner.person_id);
     assert_eq!(
         preview.private_goals,
         Some(PrivateGoalsPreview {
@@ -1311,6 +1362,24 @@ async fn assert_departure_owner_preview(
     );
     let hidden = preview.private_space_owners.unwrap();
     assert_eq!((hidden.spaces, hidden.yours), (2, 1));
+    assert!(preview.private_requests.is_none());
+    let private_work = preview.private_work.as_ref().unwrap();
+    assert_eq!(
+        (private_work.spaces, private_work.requests_withdrawn),
+        (1, 1)
+    );
+    assert_eq!(preview.withdrawn_requests.len(), 1);
+    assert_eq!(
+        preview.withdrawn_requests[0].space_id.as_deref(),
+        Some(visible_offer_space.as_str())
+    );
+    assert_eq!(preview.withdrawn_requests[0].count, 1);
+    assert!(
+        preview
+            .withdrawn_requests
+            .iter()
+            .all(|row| row.space_id.as_deref() != Some(unseen_offer_space.as_str()))
+    );
     Ok(())
 }
 

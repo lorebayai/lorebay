@@ -3654,6 +3654,62 @@ pub(super) async fn waiting_holding_for(
     Ok(waiting_holding)
 }
 
+pub(super) async fn open_requests_for_web_tasks(
+    handle: OperationHandle<'_>,
+    records: &[task::Model],
+    db_now: chrono::DateTime<chrono::Utc>,
+    prefer_reader: Option<Uuid>,
+) -> Result<HashMap<Uuid, space_person_request::Model>, TaskError> {
+    let open_ids: Vec<_> = records
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.state.as_str(),
+                "planned" | "working" | "waiting" | "failed"
+            )
+        })
+        .map(|row| row.id)
+        .collect();
+    if open_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .effective_open_for_tasks_with_waits_on(&open_ids, db_now)
+        .await?;
+    let mut picked: HashMap<Uuid, space_person_request::Model> = HashMap::new();
+    for row in rows {
+        let Some(task_id) = row.from_task_id else {
+            continue;
+        };
+        let replace = match picked.get(&task_id) {
+            None => true,
+            Some(current) => web_request_precedes(&row, current, prefer_reader),
+        };
+        if replace {
+            picked.insert(task_id, row);
+        }
+    }
+    Ok(picked)
+}
+
+fn web_request_precedes(
+    candidate: &space_person_request::Model,
+    current: &space_person_request::Model,
+    prefer_reader: Option<Uuid>,
+) -> bool {
+    let is_mine = |row: &space_person_request::Model| {
+        prefer_reader.is_some() && row.waits_on == prefer_reader
+    };
+    let key =
+        |row: &space_person_request::Model| (!is_mine(row), !row.blocking, row.created_at, row.id);
+    if is_mine(candidate) && is_mine(current) {
+        return (candidate.created_at, candidate.id) < (current.created_at, current.id);
+    }
+    key(candidate) < key(current)
+}
+
 pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
