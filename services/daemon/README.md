@@ -17,7 +17,6 @@ lorebayd rotate-signing-key --config /path/to/lorebayd.json
 lorebayd restore hold --config /path/to/lorebayd.json
 lorebayd restore status --config /path/to/lorebayd.json
 ```
-
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
 optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
 migrations under one lock; earlier schemas refuse, and an empty database with
