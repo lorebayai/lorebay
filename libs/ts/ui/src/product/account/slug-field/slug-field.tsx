@@ -31,6 +31,8 @@ export type SlugSaveResult = { status: "saved" } | SlugConflict;
 type SlugFieldParts = {
   inputId: string;
   field: ReactNode;
+  status: ReactNode;
+  availableSlug?: string;
   save: ReactNode;
 };
 
@@ -39,6 +41,7 @@ export interface SlugFieldProps {
   defaultValue: string;
   /** An optional unsaved draft to restore at mount. */
   defaultDraft?: string;
+  onDraftChange?: (slug: string) => void;
   variant?: "inline" | "split";
   label: string;
   /** The server address before the slug, including its trailing slash. */
@@ -56,6 +59,8 @@ export interface SlugFieldProps {
     options: { signal: AbortSignal },
   ) => SlugSaveResult | Promise<SlugSaveResult>;
   className?: string;
+  /** Places feedback in the status part when the caller lays out the field and status separately. */
+  statusOutsideField?: boolean;
   renderLayout?: (parts: SlugFieldParts) => ReactNode;
 }
 
@@ -84,10 +89,10 @@ function feedback(
   slug: string,
   prefix: string,
   addressOwner: string | undefined,
-  hasSuggestions: boolean,
+  compact: boolean,
 ) {
   const address = () => (
-    <LtrValue className={styles.mono}>
+    <LtrValue className={compact ? undefined : styles.mono}>
       {prefix}
       {slug}
     </LtrValue>
@@ -114,12 +119,7 @@ function feedback(
     case "taken":
       return {
         icon: CircleX,
-        text: t.rich(
-          hasSuggestions
-            ? "ui.account.slugField.takenSuggestions"
-            : "ui.account.slugField.taken",
-          { slug: slugValue },
-        ),
+        text: t.rich("ui.account.slugField.taken", { address }),
       };
     case "reserved":
       return {
@@ -150,6 +150,7 @@ function feedback(
 export function SlugField({
   defaultValue,
   defaultDraft,
+  onDraftChange,
   variant = "inline",
   label,
   prefix,
@@ -158,6 +159,7 @@ export function SlugField({
   checkAvailability,
   onSave,
   className,
+  statusOutsideField,
   renderLayout,
 }: SlugFieldProps) {
   const t = useTranslations();
@@ -191,6 +193,7 @@ export function SlugField({
   const canSave = !saving && (status === "free" || status === "save-error");
 
   function changeDraft(slug: string, verified?: true) {
+    if (slug !== latestDraft.current.slug) onDraftChange?.(slug);
     const next = { slug, verified };
     latestDraft.current = next;
     setDraft(next);
@@ -312,8 +315,14 @@ export function SlugField({
     }
   }
 
-  const restoreInputFocus = () =>
-    inputRef.current?.focus({ preventScroll: true });
+  function restoreInputFocus() {
+    const input = inputRef.current;
+    const target =
+      statusOutsideField && !input?.checkVisibility()
+        ? input?.closest("details")?.querySelector("summary")
+        : input;
+    target?.focus({ preventScroll: true });
+  }
   const suggestions =
     result?.status === "taken" || result?.status === "reserved"
       ? [...new Set(result.suggestions ?? [])]
@@ -328,12 +337,78 @@ export function SlugField({
         ? [result.suggestion]
         : [];
   const message = result
-    ? feedback(t, result, slug, prefix, addressOwner, suggestions.length > 0)
+    ? feedback(
+        t,
+        result,
+        slug,
+        prefix,
+        addressOwner,
+        Boolean(statusOutsideField),
+      )
     : undefined;
+  const shortStatus =
+    statusOutsideField && (status === "free" || status === "taken");
   const fixedPrefix = (
     <span className={styles.prefix} dir="ltr" aria-hidden="true">
       {prefix}
     </span>
+  );
+  const statusLine = (
+    <>
+      <p
+        className={styles.message}
+        id={statusId}
+        role="status"
+        data-mark={shortStatus ? status : undefined}
+      >
+        {status === "checking" && statusOutsideField && <Spinner />}
+        {shortStatus ? (
+          <span className={styles.statusMark} aria-hidden="true" />
+        ) : (
+          message?.icon && (
+            <Icon icon={message.icon} className={styles.messageIcon} />
+          )
+        )}
+        {message && <span dir="auto">{message.text}</span>}
+      </p>
+      {suggestions.length > 0 && (
+        <div className={styles.suggestions}>
+          {suggestions.map((suggestion) => (
+            <Button
+              key={suggestion}
+              className={styles.suggestion}
+              size="sm"
+              title={suggestion}
+              onClick={() => {
+                restoreInputFocus();
+                changeDraft(suggestion, true);
+              }}
+            >
+              {t.rich("ui.account.slugField.useSuggestion", {
+                value: () => (
+                  <span className={styles.mono} dir="ltr">
+                    {suggestion}
+                  </span>
+                ),
+              })}
+            </Button>
+          ))}
+        </div>
+      )}
+      {status === "check-error" && (
+        <div className={styles.suggestions}>
+          <Button
+            size="sm"
+            onClick={() => {
+              restoreInputFocus();
+              changeDraft(slug);
+            }}
+          >
+            {t("ui.account.slugField.tryAgain")}
+          </Button>
+        </div>
+      )}
+    </>
   );
   const field = (
     <div
@@ -365,57 +440,11 @@ export function SlugField({
             status === "taken" || status === "reserved" || status === "invalid"
           }
         />
-        {status === "checking" && <Spinner className={styles.checkSpinner} />}
-      </label>
-      <p className={styles.message} id={statusId} role="status">
-        {message?.icon && (
-          <Icon icon={message.icon} className={styles.messageIcon} />
+        {status === "checking" && !statusOutsideField && (
+          <Spinner className={styles.checkSpinner} />
         )}
-        {message && <span dir="auto">{message.text}</span>}
-      </p>
-      {suggestions.length > 0 && (
-        <div className={styles.suggestions}>
-          {suggestions.map((suggestion) => (
-            <Button
-              key={suggestion}
-              className={styles.suggestion}
-              size="sm"
-              title={suggestion}
-              onClick={() => {
-                restoreInputFocus();
-                changeDraft(suggestion, true);
-              }}
-            >
-              {status === "invalid" || status === "reserved" ? (
-                t.rich("ui.account.slugField.useSuggestion", {
-                  value: () => (
-                    <span className={styles.mono} dir="ltr">
-                      {suggestion}
-                    </span>
-                  ),
-                })
-              ) : (
-                <span className={styles.mono} dir="ltr">
-                  {suggestion}
-                </span>
-              )}
-            </Button>
-          ))}
-        </div>
-      )}
-      {status === "check-error" && (
-        <div className={styles.suggestions}>
-          <Button
-            size="sm"
-            onClick={() => {
-              restoreInputFocus();
-              changeDraft(slug);
-            }}
-          >
-            {t("ui.account.slugField.tryAgain")}
-          </Button>
-        </div>
-      )}
+      </label>
+      {(!renderLayout || !statusOutsideField) && statusLine}
       <p className={styles.hint} id={hintId}>
         {hint}
       </p>
@@ -445,7 +474,13 @@ export function SlugField({
     </Button>
   ) : null;
   return renderLayout ? (
-    renderLayout({ inputId, field, save: saveButton })
+    renderLayout({
+      inputId,
+      field,
+      status: statusOutsideField ? statusLine : null,
+      availableSlug: status === "free" ? slug : undefined,
+      save: saveButton,
+    })
   ) : (
     <>
       {field}

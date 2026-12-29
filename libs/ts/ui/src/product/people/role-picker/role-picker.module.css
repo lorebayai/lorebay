@@ -367,52 +367,57 @@
   overflow-wrap: anywhere;
 }
 
-.inviteChoices {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
+.roleBadge {
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
 }
 
-.inviteLabel {
-  font: var(--type-label-sm);
-}
-
-.inviteActions {
+.inviteRole.inviteRole,
+.inviteFact {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
   gap: var(--space-xs);
 }
 
+.inviteRole > :first-child {
+  flex: 1;
+}
+
+.inviteRoleLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+}
+
+.invalidAddress.invalidAddress {
+  color: var(--color-danger);
+  background: var(--color-danger-subtle);
+}
+
+.inviteActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.inviteNotice,
 .inviteWhy {
-  margin-inline-end: auto;
+  grid-column: 1 / -1;
+}
+
+.inviteWhy {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.send {
-  min-width: var(--role-picker-send-width);
-}
-
-@container (width <= 440px) {
-  .inviteActions > button {
-    flex: 1 1 auto;
-  }
 }
 
 .invite[data-variant="phone"] .inviteActions {
   position: sticky;
   z-index: 1;
   inset-block-end: 0;
-  flex-direction: column-reverse;
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   padding-block-start: var(--space-sm);
   background: var(--color-surface-raised);
-}
-
-.invite[data-variant="phone"] .inviteWhy {
-  margin: 0;
-  text-align: center;
 }

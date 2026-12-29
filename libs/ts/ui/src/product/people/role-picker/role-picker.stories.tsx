@@ -211,9 +211,11 @@ export const WorstCase: Story = {
 function InviteExample({
   initial = "jo@rowanfield.example",
   sending: initiallySending = false,
+  phone = false,
 }: {
   initial?: string;
   sending?: boolean;
+  phone?: boolean;
 }) {
   const [emails, setEmails] = useState(initial);
   const [role, setRole] = useState("member");
@@ -242,6 +244,8 @@ function InviteExample({
       <div className={styles.inviteSurface} ref={form}>
         <InvitePeopleForm
           organization={organization}
+          mode={phone ? "invite" : "add"}
+          variant={phone ? "phone" : "desktop"}
           emails={emails}
           onEmailsChange={setEmails}
           roles={coreRoles}
@@ -277,6 +281,29 @@ export const InviteMultiple: Story = {
   ),
 };
 export const InviteSending: Story = { render: () => <InviteExample sending /> };
+export const InviteOnAPhone: Story = {
+  globals: { viewport: { value: "phone" } },
+  render: () => <InviteExample initial="" phone />,
+  play: async ({ canvas, userEvent }) => {
+    const emails = canvas.getByRole("textbox", { name: "Emails" });
+    await userEvent.click(emails);
+    await userEvent.paste(
+      "jo@rowanfield.example; JO@rowanfield.example; wrong",
+    );
+    await userEvent.keyboard("{Enter}");
+    const send = canvas.getByRole("button", { name: "Send 1 invitation" });
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await expect(canvas.getByText("One address isn't right.")).toBeVisible();
+    const invalid = canvas.getByText("wrong", { selector: "bdi" });
+    const remove = invalid.parentElement?.querySelector(
+      '[data-slot="token-input-token-remove"]',
+    );
+    if (!remove)
+      throw new Error("Missing remove control on the marked address");
+    await userEvent.click(remove);
+    await expect(send).toBeEnabled();
+  },
+};
 
 function PhoneExample({ serverRole = false }: { serverRole?: boolean }) {
   const roles = serverRole ? serverRoles : coreRoles;

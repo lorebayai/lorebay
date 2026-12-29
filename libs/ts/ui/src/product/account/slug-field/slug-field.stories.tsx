@@ -219,6 +219,34 @@ export const Unchanged: Story = {
 export const Taken: Story = {
   render: () => <Organization {...callbacks} defaultDraft="rowanfield-co" />,
 };
+export const AddressStatus: Story = {
+  render: (args) => (
+    <SlugField
+      {...args}
+      defaultValue=""
+      defaultDraft={world.org.slug}
+      statusOutsideField
+      renderLayout={({ field, status, save }) => (
+        <>
+          {status}
+          <details>
+            <summary>Address</summary>
+            {field}
+          </details>
+          {save}
+        </>
+      )}
+    />
+  ),
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByText(/is available/u)).toBeVisible();
+    const input = canvas.getByLabelText(/Address/u, { selector: "input" });
+    await expect(input).not.toBeVisible();
+    await userEvent.click(canvas.getByText("Address", { selector: "summary" }));
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue(world.org.slug);
+  },
+};
 export const Reserved: Story = {
   render: () => <Organization {...callbacks} defaultDraft="inbox" />,
 };
