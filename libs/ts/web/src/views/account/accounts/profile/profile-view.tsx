@@ -522,9 +522,10 @@ function ProfileContent({
                         {canMenuZone && (
                           <MenuItem
                             value="zone"
+                            disabled={blocked}
                             label={`${fieldLabels.zone}, ${timeZoneLabel(account.zone)}`}
                             onSelect={() => {
-                              props.onPanelChange("zone");
+                              if (!blocked) props.onPanelChange("zone");
                             }}
                           >
                             <span className={styles.menuZoneItem}>
@@ -550,13 +551,14 @@ function ProfileContent({
                         {canMenuDelete && (
                           <MenuItem
                             value="delete"
+                            disabled={blocked}
                             label={t(
                               deletionRefusal
                                 ? "web.account.profile.delete.inspectAction"
                                 : "web.account.profile.deleteRow.action",
                             )}
                             onSelect={() => {
-                              props.onPanelChange("delete");
+                              if (!blocked) props.onPanelChange("delete");
                             }}
                           >
                             {t(
