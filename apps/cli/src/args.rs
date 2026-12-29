@@ -1869,12 +1869,12 @@ pub(crate) enum PersonCommand {
         #[arg(long, value_enum, help = "New org role")]
         role: Option<OrgRole>,
     },
-    /// List one page of usernames.
+    /// List one page of names and usernames.
     List(Page),
     /// Remove a person from the org after showing what that changes.
     #[command(group(ArgGroup::new("removed").required(true).args(["person", "id"])))]
     Remove {
-        #[arg(help = "The person's name or ID")]
+        #[arg(help = "The person's username, display name or ID")]
         person: Option<String>,
         #[arg(long, value_name = "UUID", help = "The person's ID")]
         id: Option<String>,
