@@ -471,6 +471,9 @@ export function ActivityRow({
         : time.label
       : undefined,
   ].filter(Boolean) as string[];
+  const phoneContext = held
+    ? [t("web.catchUp.inbox.openToUndo")]
+    : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
   const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(context.length || rowState);
   const words = (
@@ -534,16 +537,13 @@ export function ActivityRow({
           </span>
         </span>
       ) : phone ? (
-        (held || phoneExtra.length > 0) && (
+        phoneContext.length > 0 && (
           <span className={css.activityContext} aria-hidden="true">
             <span
               className={css.activitySpace}
               data-wraps={held ? true : undefined}
             >
-              <DotValues
-                values={held ? [t("web.catchUp.inbox.openToUndo")] : phoneExtra}
-                leads
-              />
+              <DotValues values={phoneContext} leads />
             </span>
           </span>
         )
