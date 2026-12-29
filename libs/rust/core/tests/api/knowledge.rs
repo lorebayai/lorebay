@@ -663,6 +663,8 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
         ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
         ("Other", "BUILD \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
+        ("Curly", "Doctor\u{2019}s", "See the \u{201C}note\u{201D}."),
+        ("Next", "Notes", "Doctor's \"note\" here."),
     ] {
         create(&fixture.state, &fixture.person, name, summary, content)
             .await
@@ -676,6 +678,10 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
         ("\u{00C4}", vec!["K-1", "K-2"]),
         ("\u{00E4}", vec!["K-1", "K-2"]),
         ("\u{200B}", vec![]),
+        ("doctor's", vec!["K-4", "K-5"]),
+        ("doctor\u{2019}s", vec!["K-4", "K-5"]),
+        ("\"note\"", vec!["K-3", "K-4", "K-5"]),
+        ("\u{201C}note\u{201D}", vec!["K-3", "K-4", "K-5"]),
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
