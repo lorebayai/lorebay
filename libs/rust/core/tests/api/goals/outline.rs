@@ -309,42 +309,41 @@ async fn outline_changes_return_only_pursuit_end_at_same_timestamp() {
 }
 
 #[tokio::test]
-async fn outline_changes_refresh_chapters_after_missed_period() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
-            .await
-            .unwrap();
-        t.clock.advance(9 * 24 * 3600);
-        send_round(&t.state, &t.quill, "G-1", round_input("After grace"))
-            .await
-            .unwrap();
-        tick(&t.state).await;
-        let delta = outline(
-            &t.state,
-            &t.sam,
-            at("G-1"),
-            Input::builder().since(Some(Text(before.revision))).build(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            delta
-                .chapters
-                .iter()
-                .map(|c| c.heading.number)
-                .collect::<Vec<_>>(),
-            vec![1, 2]
-        );
-        assert!(
-            delta
-                .objects
-                .iter()
-                .any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_)))
-        );
-    })
-    .await;
+async fn outline_changes_refresh_records_when_chapter_closes() {
+    for missed in [false, true] {
+        databases(async |f| {
+            let t = team(f).await;
+            start(f, &t, vec![pass_fail("Ready")]).await;
+            let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+            finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
+            let question: AskQuestion = serde_json::from_value(json!({
+                "to": t.sam.person_id(), "question": "Which region?", "task_id": parent.task_id.expose()
+            })).unwrap();
+            t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
+            let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Request(_))));
+            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Result { .. })));
+            if missed {
+                t.clock.advance(9 * 24 * 3600);
+                send_round(&t.state, &t.quill, "G-1", round_input("After grace")).await.unwrap();
+                tick(&t.state).await;
+            } else {
+                send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
+            }
+            let delta = outline(
+                &t.state, &t.sam, at("G-1"),
+                Input::builder().since(Some(Text(before.revision))).build(),
+            ).await.unwrap();
+            assert_eq!(delta.chapters.iter().map(|c| c.heading.number).collect::<Vec<_>>(), vec![1, 2]);
+            let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            for object in full.objects.iter().filter(|o| o.chapter == 1) {
+                assert!(delta.objects.iter().any(|o| format!("{o:?}") == format!("{object:?}")), "missing {object:?}");
+            }
+            if missed {
+                assert!(delta.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_))));
+            }
+        }).await;
+    }
 }
 
 #[tokio::test]
