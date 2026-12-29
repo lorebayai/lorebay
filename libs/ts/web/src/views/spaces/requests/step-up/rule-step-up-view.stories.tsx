@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -419,9 +419,11 @@ export const MovedRule: Story = {
     await expect(canvas.getByText("policies/crew-plan-claims")).toBeVisible();
     await expect(canvas.getByText("pricing/crew-plan-claims")).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "See details" }));
-    await expect(
-      canvas.getByText("Moves to Pricing (1), after Annual billing"),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        canvas.getByText("Moves to Pricing (1), after Annual billing"),
+      ).toBeVisible(),
+    );
   },
 };
 
@@ -430,7 +432,7 @@ export const UnchangedSummary: Story = {
   async play({ canvasElement, userEvent }) {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "See details" }));
-    await expect(canvas.getByText("About")).toBeVisible();
+    await waitFor(() => expect(canvas.getByText("About")).toBeVisible());
     await expect(
       canvas.getByText("What an agent may claim about Crew."),
     ).toBeVisible();
