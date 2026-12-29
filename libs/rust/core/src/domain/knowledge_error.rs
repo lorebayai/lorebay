@@ -61,6 +61,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     OwnVersionMark,
     #[error("{}", self.message().english())]
+    ProposalOpen { proposal: String },
+    #[error("{}", self.message().english())]
     RelayNotAllowed(Message),
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
@@ -79,7 +81,8 @@ impl KnowledgeError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::EraseConfirm(_) => message!(messages, "knowledge-erase-confirm"),
+            Self::EraseConfirm(preview) => preview.confirm_message(),
+            Self::ProposalOpen { proposal } => proposal_open_message(proposal),
             Self::ConfirmMismatch => message!(messages, "knowledge-confirm-mismatch"),
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
@@ -141,6 +144,7 @@ impl KnowledgeError {
             Self::Input(_) => "request.invalid_body",
             Self::EraseConfirm(_) => "validation.failed",
             Self::ConfirmMismatch => "knowledge.confirm_mismatch",
+            Self::ProposalOpen { .. } => "knowledge.proposal_open",
             Self::InvalidCursor
             | Self::InvalidFilter
             | Self::InvalidHealthFlag
@@ -159,4 +163,12 @@ impl KnowledgeError {
             Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",
         }
     }
+}
+
+fn proposal_open_message(proposal: &str) -> Message {
+    message!(
+        messages,
+        "knowledge-proposal-open",
+        proposal = Value::Text(proposal.to_owned())
+    )
 }

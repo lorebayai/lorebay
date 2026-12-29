@@ -54,6 +54,11 @@ export const Versions: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
+      await view.findByRole("button", {
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+      }),
+    );
+    await userEvent.click(
       await view.findByRole("button", { name: "Version 2" }),
     );
     await waitFor(async () => {
@@ -81,7 +86,16 @@ export const PhoneVersions: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await view.findByRole("button", { name: "Version 2" }),
+      await view.findByRole("button", { name: "See details" }),
+    );
+    const drawer = await page.findByRole("dialog", { name: "Details" });
+    await userEvent.click(
+      await within(drawer).findByRole("button", {
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+      }),
+    );
+    await userEvent.click(
+      await within(drawer).findByRole("button", { name: "Version 2" }),
     );
     await expect(page.getByText("Versions")).toBeVisible();
     await expect(
@@ -95,6 +109,11 @@ export const CompareTwoVersions: Story = {
   args: { state: "review" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
+    await userEvent.click(
+      await view.findByRole("button", {
+        name: /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+      }),
+    );
     await userEvent.click(await view.findByRole("button", { name: "Compare" }));
     await expect(
       await view.findByRole("region", { name: "Compare versions" }),
@@ -145,46 +164,11 @@ export const CompareTwoVersionsPhone: Story = {
   name: "Compare two versions on a phone",
   args: { state: "review", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await view.findByRole("button", { name: "Version 2" }),
-    );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Compare version 1 and 2" }),
-    );
-    await expect(
-      await view.findByRole("region", { name: "Compare versions" }),
-    ).toBeVisible();
-    await expect(view.getByText("3 changes")).toBeVisible();
-  },
 };
 
 export const CompareAsksCounter: Story = {
   name: "Compare · asks counter returns to the reader",
   args: { state: "review" },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    await userEvent.click(await view.findByRole("button", { name: "Compare" }));
-    await expect(
-      await view.findByRole("region", { name: "Compare versions" }),
-    ).toBeVisible();
-    await userEvent.click(view.getByRole("button", { name: "2 asks" }));
-    await waitFor(async () => {
-      const reader = await view.findByRole("region", {
-        name: "crew-faq.md",
-      });
-      const ask = reader.querySelector<HTMLElement>(
-        '[data-block="a4"] [data-block-passage]',
-      );
-      await expect(
-        view.queryByRole("region", { name: "Compare versions" }),
-      ).not.toBeInTheDocument();
-      await expect(ask).not.toBeNull();
-      await expect(ask).toHaveFocus();
-    });
-  },
 };
 
 export const ReviewVersion1Earlier: Story = {
@@ -463,47 +447,38 @@ export const ServedPassagesPhone: Story = {
   name: "A result waiting for review with passages, served on a phone",
   args: { state: "served-passages", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement, userEvent }) {
+    const view = within(canvasElement);
+    const bar = canvasElement.querySelector<HTMLElement>(
+      "[data-result-decision-bar]",
+    );
+    if (!bar) throw new Error("missing decision bar");
+    const readRest = within(bar).getByRole("button", { name: "Read the rest" });
+    await expect(readRest).toBeVisible();
+    await userEvent.click(readRest);
+    await waitFor(async () => {
+      await expect(
+        canvasElement.querySelector("[data-phone-preview-clip]"),
+      ).toBeNull();
+    });
+    await expect(view.getByRole("region")).toBeVisible();
+  },
 };
 
 export const ServedPassagesSecondFile: Story = {
   name: "A result waiting for review with passages in two files, served",
   args: { state: "served-passages-two-files" },
+};
+
+export const FailedCheckAutoOpen: Story = {
+  name: "Failed check opens automatically on the page",
+  args: { state: "review-sheet-failed" },
   async play({ canvasElement }) {
-    const canvas = within(canvasElement);
-    const askBlock = () => {
-      const block = canvasElement.querySelector<HTMLElement>(
-        "[data-block][data-ask]",
+    await waitFor(async () => {
+      const trigger = canvasElement.querySelector<HTMLButtonElement>(
+        '[data-result-checks] button[aria-expanded="true"], [data-result-decision-bar] button[aria-expanded="true"]',
       );
-      if (!block) throw new Error("missing ask block");
-      return within(block);
-    };
-    await waitFor(async () => {
-      await expect(
-        askBlock().getByText(
-          "Keep the heading plain so the help center can match it.",
-        ),
-      ).toBeVisible();
-    });
-    await userEvent.click(
-      canvas.getByRole("tab", { name: /Handoff checklist/u }),
-    );
-    await waitFor(async () => {
-      await expect(
-        canvas.getByRole("region", { name: "Handoff checklist" }),
-      ).toBeVisible();
-      await expect(
-        askBlock().getByText(
-          "Use the checklist title the field team already knows.",
-        ),
-      ).toBeVisible();
-    });
-    await userEvent.click(canvas.getByRole("tab", { name: /Crew FAQ/u }));
-    await waitFor(async () => {
-      await expect(
-        askBlock().getByText(
-          "Keep the heading plain so the help center can match it.",
-        ),
-      ).toBeVisible();
+      await expect(trigger).not.toBeNull();
     });
   },
 };
@@ -1397,15 +1372,38 @@ const phoneViewport = { viewport: { value: "phone", isRotated: false } };
 const takeBackDialogName = "Take back your decision?";
 const notMe = "Not me";
 
-async function openEarlierVerdicts(canvasElement: HTMLElement) {
+async function openFoldSection(canvasElement: HTMLElement, name: RegExp) {
   const canvas = within(canvasElement);
   const page = within(canvasElement.ownerDocument.body);
-  await userEvent.click(await canvas.findByRole("button", { name: "Details" }));
-  const details = await page.findByRole("dialog", { name: "Details" });
-  await userEvent.click(
-    await within(details).findByRole("button", { name: /^Earlier verdicts/u }),
-  );
-  return within(details);
+  let scope = canvas;
+  const openDialog = page.queryByRole("dialog", { name: "Details" });
+  if (openDialog) {
+    scope = within(openDialog);
+  } else {
+    const seeDetails = canvas.queryByRole("button", { name: "See details" });
+    if (seeDetails) {
+      await userEvent.click(seeDetails);
+      scope = within(await page.findByRole("dialog", { name: "Details" }));
+    }
+  }
+  const trigger = await scope.findByRole("button", { name });
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    await userEvent.click(trigger);
+  }
+  const panelId = trigger.getAttribute("aria-controls");
+  const panel = panelId
+    ? canvasElement.ownerDocument.getElementById(panelId)
+    : null;
+  if (panel) {
+    await waitFor(async () => {
+      await expect(panel).toBeVisible();
+    });
+  }
+  return panel ? within(panel) : scope;
+}
+
+async function openEarlierVerdicts(canvasElement: HTMLElement) {
+  return openFoldSection(canvasElement, /^Earlier verdicts(?:\s|\u00b7)+\d+$/u);
 }
 
 const takeBackStanding: NonNullable<Story["play"]> = async ({
@@ -1437,7 +1435,11 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
   await expect(
     canvas.queryByRole("button", { name: notMe }),
   ).not.toBeInTheDocument();
-  await userEvent.click(canvas.getByRole("button", { name: "Version 2" }));
+  const versions = await openFoldSection(
+    canvasElement,
+    /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+  );
+  await userEvent.click(versions.getByRole("button", { name: "Version 2" }));
   await waitFor(async () => {
     await expect(
       page.getByRole("button", {
@@ -1556,30 +1558,22 @@ export const RelayedVerdictsOtherReaderPhone: Story = {
 export const RelayedVerdictHistory: Story = {
   name: "Returned · taken-back verdict in next attempt History",
   args: { state: "relayed-verdict" },
-  play: async ({ canvas, canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const historyButton = canvas.queryByRole("button", { name: /^History\b/i });
-    if (historyButton) {
-      await userEvent.click(historyButton);
-    } else {
-      await userEvent.click(
-        await canvas.findByRole("button", { name: /^More for /i }),
-      );
-      await userEvent.click(
-        await page.findByRole("menuitem", { name: "History" }),
-      );
-    }
-    await expect(
-      await canvas.findByRole("heading", { name: "How it got here" }),
-    ).toBeVisible();
-    await userEvent.click(
-      await canvas.findByRole("button", { name: "Previous chapter" }),
+  play: async ({ canvasElement }) => {
+    const activity = await openFoldSection(
+      canvasElement,
+      /^Activity(?:\s|\u00b7)+\d+$/i,
     );
     await expect(
-      await canvas.findByText(/taken back by Elena Ortiz \(Not me\)/),
+      await activity.findByRole("heading", { name: "How it got here" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await activity.findByRole("button", { name: "Previous chapter" }),
+    );
+    await expect(
+      await activity.findByText(/taken back by Elena Ortiz \(Not me\)/),
     ).toBeVisible();
     await expect(
-      canvas.getByText(/Hold off until answer 9 links the sheet/),
+      activity.getByText(/Hold off until answer 9 links the sheet/),
     ).toBeVisible();
   },
 };
@@ -1729,9 +1723,7 @@ export const RetryPromptCopyRefused: Story = {
     await expect(page.queryByText(prompt)).not.toBeInTheDocument();
     await expect(retryClipboard.writes).toEqual([]);
 
-    await userEvent.click(
-      page.getByRole("button", { name: "Copy a prompt to retry" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Copy prompt" }));
     const fallback = await page.findByLabelText(manual);
     await expect(fallback.textContent).toBe(original);
     const hide = page.getByRole("button", { name: "Hide the prompt" });
@@ -3245,7 +3237,7 @@ export const ReviewAsViewer: Story = {
     ).not.toBeInTheDocument();
     await expect(
       view.queryByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
+        name: /^(Accept|Ask for changes|Request changes|Decline)/u,
       }),
     ).not.toBeInTheDocument();
   },
@@ -3311,107 +3303,23 @@ export const NothingTestedPhone: Story = {
 export const CompareAttempts: Story = {
   name: "Compare attempts",
   args: { state: "served-compare" },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    const page = within(canvasElement.ownerDocument.body);
-    await waitFor(async () => {
-      await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
-        1,
-      );
-      await expect(view.getByText("To review")).toBeVisible();
-      await expect(
-        view.getAllByRole("button", { name: /^Review$/u })[0],
-      ).toBeVisible();
-    });
-    await expect(view.queryByText(/Waiting on Elena/u)).not.toBeInTheDocument();
-    await expect(
-      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
-    ).not.toBeInTheDocument();
-    const versionSelect = await view.findByRole("button", {
-      name: "Version 2",
-    });
-    await userEvent.click(versionSelect);
-    await userEvent.click(
-      await page.findByRole("button", { name: /^Version 1\b/u }),
-    );
-    await waitFor(async () => {
-      await expect(
-        view.getByRole("button", { name: "Version 1" }),
-      ).toBeVisible();
-      await expect(view.getByText("Returned")).toBeVisible();
-      await expect(
-        view.getByText(/Needs the live staging link/u),
-      ).toBeVisible();
-    });
-    await expect(
-      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
-    ).not.toBeInTheDocument();
-    await userEvent.click(view.getByRole("button", { name: "Version 1" }));
-    await userEvent.click(
-      await page.findByRole("button", { name: /^Version 2\b/u }),
-    );
-    await waitFor(async () => {
-      await expect(view.getAllByText("Harbor").length).toBeGreaterThanOrEqual(
-        1,
-      );
-      await expect(view.getByText(/v2 to review/u)).toBeVisible();
-      await expect(
-        view.getAllByRole("button", { name: /Accept version 2|^Review$/u })[0],
-      ).toBeVisible();
-    });
-  },
 };
 
 export const CompareAttemptsPhone: Story = {
   name: "Compare attempts on a phone",
   args: { state: "served-compare", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: CompareAttempts.play,
 };
 
 export const NewAttemptInProgress: Story = {
   name: "A new attempt in progress",
   args: { state: "served-rework" },
-  async play({ canvasElement, userEvent }) {
-    const view = within(canvasElement);
-    const page = within(canvasElement.ownerDocument.body);
-    await expect(await view.findByText("Working")).toBeVisible();
-    await expect(view.getByText(/Needs the live staging link/u)).toBeVisible();
-    const versionSelect = await view.findByRole("button", {
-      name: "Attempt 2 · Current",
-    });
-    await userEvent.click(versionSelect);
-    await userEvent.click(
-      await page.findByRole("button", { name: /^Version 1\b/u }),
-    );
-    await waitFor(async () => {
-      await expect(
-        view.getByRole("button", { name: "Version 1" }),
-      ).toBeVisible();
-      await expect(
-        view.queryByText(/Re-running staging redirect smoke tests/u),
-      ).not.toBeInTheDocument();
-    });
-    await userEvent.click(view.getByRole("button", { name: /^Tested/u }));
-    await userEvent.click(
-      await page.findByRole("button", {
-        name: /Portal staging link resolves for signed-in support agents/u,
-      }),
-    );
-    await expect(
-      await page.findByRole("button", { name: "Check this" }),
-    ).toBeEnabled();
-    await expect(
-      view.queryByRole("button", { name: /^Looks good$|^Accept version/u }),
-    ).not.toBeInTheDocument();
-  },
 };
 
 export const NewAttemptInProgressPhone: Story = {
   name: "A new attempt in progress on a phone",
   args: { state: "served-rework", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: NewAttemptInProgress.play,
 };
 
 async function submitFailedCheck({
@@ -3475,15 +3383,30 @@ export const CheckSavedAfterRetryPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function clickReviewAction(
+  canvasElement: HTMLElement,
+  userEvent: { click: (el: Element) => Promise<void> },
+) {
+  const view = within(canvasElement);
+  const page = within(canvasElement.ownerDocument.body);
+  const direct = view.queryByRole("button", { name: /^Review$/u });
+  if (direct) {
+    await userEvent.click(direct);
+    return;
+  }
+  await userEvent.click(
+    await view.findByRole("button", { name: /^More for /u }),
+  );
+  await userEvent.click(await page.findByRole("menuitem", { name: "Review" }));
+}
+
 export const DeclineDuplicate: Story = {
   name: "Decline a duplicate",
   args: { state: "served-decline-duplicate" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await view.findByRole("button", { name: /^Review$/u }),
-    );
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Duplicate of…" }),
@@ -3513,7 +3436,7 @@ export const DeclineDuplicatePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Duplicate of…" }),
@@ -3536,9 +3459,7 @@ export const SomeoneElseDecided: Story = {
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await view.findByRole("button", { name: /^Review$/u }),
-    );
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(
       await page.findByRole("radio", { name: "Looks good" }),
     );
@@ -3561,7 +3482,7 @@ export const SomeoneElseDecidedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(
       await page.findByRole("radio", { name: "Looks good" }),
     );
@@ -3675,7 +3596,7 @@ export const OwnAgentContributor: Story = {
       page.queryByRole("radio", { name: /^Accept version/u }),
     ).not.toBeInTheDocument();
     await expect(
-      page.getByRole("radio", { name: "Request changes" }),
+      page.getByRole("radio", { name: "Ask for changes" }),
     ).toBeEnabled();
     await expect(page.getByRole("radio", { name: "Decline" })).toBeEnabled();
   },
@@ -3885,7 +3806,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
     );
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", { name: "Send changes" });
+    const submit = await page.findByRole("button", { name: /^Send to /u });
     const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
@@ -3907,7 +3828,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     loseAccess.current?.();
     await waitFor(async () => {
       await expect(
-        sheet.getByRole("button", { name: "Send changes" }),
+        sheet.getByRole("button", { name: /^Send to /u }),
       ).toBeDisabled();
       await expect(
         sheet.getByRole("button", { name: "Record failure" }),

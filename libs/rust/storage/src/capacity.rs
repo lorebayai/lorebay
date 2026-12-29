@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 pub struct CapacityConfig {
     pub purge_step: Option<i64>,
     pub deletion_journal: Option<i64>,
+    pub deletion_journal_page: Option<i64>,
     pub deletion_split: Option<i64>,
     pub deletion_chunks: Option<i64>,
 
@@ -43,6 +44,8 @@ pub struct Settings {
     pub purge_step: u64,
     #[builder(default = 100)]
     pub deletion_journal: u64,
+    #[builder(default = 32)]
+    pub deletion_journal_page: i32,
     #[builder(default = 10000)]
     pub deletion_split: u64,
     #[builder(default = 1000)]
@@ -236,6 +239,15 @@ impl CapacityConfig {
                 100..=10000,
             ),
         ]);
+        settings.deletion_journal_page = advanced
+            .group("batches")
+            .count(
+                "deletion_journal_page",
+                self.deletion_journal_page,
+                settings.deletion_journal_page,
+                1..=1000,
+            )
+            .value;
         advanced.group("batches").counts([(
             "deletion_chunks",
             self.deletion_chunks,

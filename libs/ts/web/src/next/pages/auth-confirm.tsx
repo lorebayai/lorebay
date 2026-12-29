@@ -72,6 +72,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       <NewPasswordClient
         action={recoveryLinkAction.bind(null, code.data)}
         passwordRule={host.passwordRule?.(locale).sentence}
+        signInHref={signInHref}
         recovery={{
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: true,
@@ -86,11 +87,8 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
-        newLinkHref={
-          kind.data === "recovery"
-            ? forgotPassword
-            : releasedEntryAddress("sign_in", released)
-        }
+        newLinkHref={kind.data === "recovery" ? forgotPassword : signInHref}
+        signInHref={kind.data === "recovery" ? signInHref : undefined}
       />,
     );
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));

@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{InboxTask, ProposalFacts};
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
+use lorebay_storage::restore_released_at;
 use url::Url;
 use uuid::Uuid;
 
@@ -125,6 +126,8 @@ impl DeliveryWorker {
                     .await?
                     .unwrap_or(floor);
                 let start = restarted.map_or(start, |at| start.max(at.fixed_offset()));
+                let released = restore_released_at(tx).await?;
+                let start = released.map_or(start, |at| start.max(at));
                 let owned = rows.freeze_digest_start(row, start, now).await?;
                 Ok::<_, sea_orm::DbErr>(owned.then_some(start))
             })

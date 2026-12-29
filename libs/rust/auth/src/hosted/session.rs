@@ -4,6 +4,7 @@ use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
+use lorebay_storage::restore_released_at;
 use lorebay_types::{Secret, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -108,6 +109,7 @@ pub(crate) async fn start_hosted_session(
         .await?
         .ok_or(HostedSessionError::Unauthorized)?;
     let now = DateTime::<Utc>::from(state.clock.now());
+    refuse_before_release(state, token.signed_in_at).await?;
     let (Some(session_key), Some(method)) = (&token.session_key, &token.method) else {
         return Err(HostedSessionError::SessionEnded);
     };
@@ -122,7 +124,30 @@ pub(crate) async fn start_hosted_session(
     {
         return Ok(recorded);
     }
+    let session_key = session_key.clone();
+    let method = method.clone();
+    finish_first_use(state, token, (session_key, method, now), (device, input)).await
+}
 
+// Refuse pre-release outside sign-ins before looking up or creating any account.
+async fn refuse_before_release(
+    state: &AuthState,
+    signed_in_at: Option<DateTime<Utc>>,
+) -> Result<(), HostedSessionError> {
+    if let Some(released_at) = restore_released_at(state.database.connection()).await?
+        && signed_in_at.is_none_or(|at| at <= released_at.to_utc())
+    {
+        return Err(HostedSessionError::SessionEnded);
+    }
+    Ok(())
+}
+
+async fn finish_first_use(
+    state: &AuthState,
+    token: OutsideToken,
+    (session_key, method, now): (String, String, DateTime<Utc>),
+    (device, input): (&DeviceHeaders<'_>, HostedSessionInput<'_>),
+) -> Result<HostedSession, HostedSessionError> {
     let Some(signed_in_at) = first_use_time(&state.settings, token.signed_in_at, now)? else {
         return Err(HostedSessionError::SessionEnded);
     };
@@ -131,10 +156,9 @@ pub(crate) async fn start_hosted_session(
         .recovery_expires_at
         .map(|deadline| recovery_proof(state, &token, deadline, now))
         .transpose()?;
-    let session_key = session_key.clone();
     let method = recovery
         .as_ref()
-        .map_or_else(|| method.clone(), |_| RECOVERY_METHOD.to_owned());
+        .map_or(method, |_| RECOVERY_METHOD.to_owned());
     let outside = OutsideAccount::builder()
         .issuer(token.issuer)
         .subject(token.subject)

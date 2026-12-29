@@ -20,11 +20,6 @@ import {
   MenuTrigger,
 } from "../../primitives/menu";
 import { RadioGroup, RadioOption } from "../../primitives/radio-group";
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from "../../primitives/segmented-control";
 import { SwitchRow } from "../../primitives/switch";
 import { cx } from "../../styles/cx";
 import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
@@ -318,26 +313,30 @@ export function DisplayMenu({
       </MenuTrigger>
       <MenuContent align="end" aria-label={title} className={styles.content}>
         {showViews && views && (
-          <div className={styles.viewSection}>
-            <span className={styles.sectionLabel}>
+          <MenuGroup className={styles.viewSection}>
+            <MenuGroupLabel className={styles.sectionLabel}>
               {t("ui.patterns.displayMenu.view")}
-            </span>
-            <SegmentedControl
-              aria-label={t("ui.patterns.displayMenu.view")}
+            </MenuGroupLabel>
+            <MenuRadioGroup
+              name="display-view"
               value={views.value}
               onValueChange={(value) => {
-                if (typeof value === "string") views.onChange(value);
+                views.onChange(value);
               }}
               className={styles.viewControl}
             >
-              <SegmentedControlIndicator />
               {views.options.map((option) => (
-                <SegmentedControlItem key={option.id} value={option.id}>
+                <MenuRadioItem
+                  key={option.id}
+                  value={option.id}
+                  closeOnSelect={false}
+                  className={styles.viewOption}
+                >
                   {optionText(option)}
-                </SegmentedControlItem>
+                </MenuRadioItem>
               ))}
-            </SegmentedControl>
-          </div>
+            </MenuRadioGroup>
+          </MenuGroup>
         )}
         {showViews && (showGroups || showSorts || showFacts || changed) && (
           <MenuSeparator />

@@ -193,6 +193,8 @@ export interface Host {
   readonly secondStepCodeRules?: (locale: string) => {
     readonly authenticator: string;
     readonly backup: string;
+    /** Opt into the six-cell digit input only when the account store enforces exactly six digits. */
+    readonly authenticatorFormat?: "six-digits";
   };
   /** The org roles the role picker lists, in order, worded in `locale`. */
   readonly roles: (locale: string) => readonly HostRole[];

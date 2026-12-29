@@ -200,7 +200,7 @@ async fn create_email_change_table(manager: &SchemaManager<'_>) -> Result<(), Db
         .await
 }
 
-const PERSON_SIGN_IN_END_REASONS: [&str; 8] = [
+const PERSON_SIGN_IN_END_REASONS: [&str; 9] = [
     "signed_out",
     "signed_out_elsewhere",
     "recovered",
@@ -209,6 +209,7 @@ const PERSON_SIGN_IN_END_REASONS: [&str; 8] = [
     "removed",
     "expired",
     "reset",
+    "restored",
 ];
 
 fn person_sign_in() -> TableCreateStatement {
@@ -636,6 +637,7 @@ fn add_session_checks(table: &mut TableCreateStatement) {
                     "password_changed",
                     "recovered",
                     "reset",
+                    "restored",
                     "identity_unlinked",
                     "passkey_removed",
                     "second_step",

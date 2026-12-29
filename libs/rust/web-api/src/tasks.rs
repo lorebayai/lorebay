@@ -1075,6 +1075,10 @@ pub(crate) struct TaskSummaryResponse {
     waiting_request: Option<RequestRead<TaskWaitingRequestResponse>>,
     person: String,
     person_id: String,
+    /// Present only when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    person_former: bool,
     #[schema(required = true)]
     agent_id: Option<String>,
     agent_name: Option<String>,
@@ -1273,10 +1277,6 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
-    /// Present only when the task's person has left or was removed from the tenant.
-    #[builder(default = false)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    person_former: bool,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,
     #[schema(required = true)]
@@ -2311,6 +2311,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .waiting_request(task.waiting_request.map(|request| request.map(Into::into)))
             .person(task.person)
             .person_id(task.person_id)
+            .person_former(task.person_former)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
             .agent_vendor(agent_vendor)
@@ -2587,7 +2588,6 @@ impl TryFrom<TaskRead> for TaskResponse {
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
             .summary(SpaceTaskSummaryResponse::try_from(summary)?)
-            .person_former(task.person_former)
             .files(api_items(read.files)?)
             .outline(
                 page.map(TaskOutlineIncludeResponse::Page)

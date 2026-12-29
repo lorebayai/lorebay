@@ -137,6 +137,7 @@ export function NewPasswordClient({
         <ExpiredEmailLinkView
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
+          signInHref={signInHref}
         />
       );
   }

@@ -33,6 +33,22 @@ impl crate::ExportError {
             Self::Expired => lorebay_problem::EXPORT_EXPIRED,
             Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
             Self::Voided { .. } => lorebay_problem::EXPORT_VOIDED,
+            Self::VoidedSpaceDeleted => {
+                let mut problem = refusal(
+                    lorebay_problem::EXPORT_VOIDED.code,
+                    lorebay_problem::EXPORT_VOIDED.status,
+                    lorebay_problem::EXPORT_VOIDED.title,
+                    lorebay_problem::EXPORT_VOIDED.exit_code,
+                    self.message(),
+                );
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "cause".into(),
+                    json!("space_deleted"),
+                )])) {
+                    problem.members = members;
+                }
+                return Some(problem);
+            }
             Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
             Self::NotFound
             | Self::Tenant(TenantError::NotFound)

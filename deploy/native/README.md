@@ -50,7 +50,7 @@ write on files or ancestors). `--release-url` picks an HTTPS mirror. Repeats do
 nothing; changes fail. nginx installs if absent without upgrades. Restart
 `lorebay-web` after patching Node.js.
 
-Follow the [database restore procedure](../README.md#restore-a-database) before starting from a backup.
+Follow the [database restore procedure](../restore.md) before starting from a backup.
 
 Use an empty root-owned data directory or a missing path on a writable local
 filesystem outside `/tmp` and `/var/tmp`. Every existing ancestor must be

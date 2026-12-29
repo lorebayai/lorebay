@@ -27,7 +27,14 @@ export interface ProposalWithdrawal {
   isoDate?: string;
 }
 
+export interface ProposalErasure {
+  name?: string;
+  date: string;
+  isoDate: string;
+}
+
 export interface ReviewChange {
+  erasure?: ProposalErasure;
   id: string;
   title: string;
   entryId: string;
@@ -134,11 +141,7 @@ export interface ReviewProposal {
   };
   erasedAt?: string;
   /** Who erased the proposal's text, rationale and difference, and when; its decision record stays. */
-  erasure?: {
-    name: string;
-    date: string;
-    isoDate: string;
-  };
+  erasure?: ProposalErasure;
   /** Withdrawal details when the request or every proposal in it was withdrawn. */
   withdrawal?: ProposalWithdrawal;
 }
@@ -374,7 +377,9 @@ export function proposalDecisions(
   return Object.fromEntries(
     proposal.changes.map((change) => [
       change.id,
-      proposal.erasure ? decisions[change.id] : decisionFor(change, decisions),
+      proposal.erasure || change.erasure
+        ? decisions[change.id]
+        : decisionFor(change, decisions),
     ]),
   );
 }
