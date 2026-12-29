@@ -2861,11 +2861,13 @@ async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
 
 #[tokio::test]
 async fn feed_names_move_and_hides_removed_or_erased_entry() {
-    with_postgres(check_moved_knowledge).await;
-    with_sqlite(async |fixture, _| check_moved_knowledge(fixture).await).await;
+    for erase_entry in [false, true] {
+        with_postgres(async |fixture| check_moved_knowledge(fixture, erase_entry).await).await;
+        with_sqlite(async |fixture, _| check_moved_knowledge(fixture, erase_entry).await).await;
+    }
 }
 
-async fn check_moved_knowledge(fixture: &Fixture) {
+async fn check_moved_knowledge(fixture: &Fixture, erase_entry: bool) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
     let id = create_moved_guide(fixture).await;
@@ -2882,6 +2884,18 @@ async fn check_moved_knowledge(fixture: &Fixture) {
     assert_eq!(line.text, "Moved Guide");
     assert_eq!(line.records[0].path.as_deref(), Some("docs/guide"));
     assert!(line.records[0].short_link.is_some());
+    if erase_entry {
+        let scope = ErasureScope {
+            kind: ScopeKind::Record,
+            id: moved.refs.record.as_ref().unwrap().id,
+        };
+        mark(fixture, &moved, scope, ErasureCause::Erasure).await;
+        let feed = read_feed_json(&fixture.state, &fixture.person).await;
+        for hidden in ["Moved", "Guide", "docs/guide"] {
+            assert!(!feed.contains(hidden), "{feed}");
+        }
+        return;
+    }
     fixture
         .state
         .run_write(async |write| {
@@ -2898,12 +2912,6 @@ async fn check_moved_knowledge(fixture: &Fixture) {
     assert_moved_entry_hidden(&fixture.state, &fixture.person).await;
     let shared = shared_channel_state(fixture);
     assert_moved_entry_hidden(&shared, &fixture.agent).await;
-    let scope = ErasureScope {
-        kind: ScopeKind::Version,
-        id: version(&moved),
-    };
-    mark(fixture, &moved, scope, ErasureCause::Erasure).await;
-    assert_moved_entry_hidden(&fixture.state, &fixture.person).await;
 }
 
 async fn create_moved_guide(fixture: &Fixture) -> String {
