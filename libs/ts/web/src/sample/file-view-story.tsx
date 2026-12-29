@@ -107,7 +107,7 @@ import {
 function comparisonFiles(state: string): FileViewRecord[] {
   const files = fileFixtures(state);
   const first = requiredFixture(files[0], "file view");
-  if (state === "restored-list") {
+  if (state === "restored-list" || state === "restore-deleted-latest") {
     const earlier = requiredFixture(
       first.versions.find(({ number }) => number === 1),
       first.title,
@@ -125,6 +125,14 @@ function comparisonFiles(state: string): FileViewRecord[] {
             verdict: undefined,
             verified: undefined,
             checkIds: undefined,
+            deleted:
+              state === "restore-deleted-latest"
+                ? {
+                    by: sharedFrame.viewer.name,
+                    date: "Nov 25",
+                    reason: "Removed an outdated handout",
+                  }
+                : undefined,
           },
           ...first.versions,
         ],
@@ -133,9 +141,14 @@ function comparisonFiles(state: string): FileViewRecord[] {
     ];
   }
   if (
-    !["compare", "compare-csv", "compare-large", "compare-deleted"].includes(
-      state,
-    )
+    ![
+      "compare",
+      "compare-csv",
+      "compare-large",
+      "compare-deleted",
+      "compare-identical",
+      "compare-hidden-syntax",
+    ].includes(state)
   )
     return files;
   const csv = state === "compare-csv";
@@ -146,9 +159,15 @@ function comparisonFiles(state: string): FileViewRecord[] {
       )
     : first;
   const versions = file.versions.length >= 2 ? file.versions : first.versions;
+  const identical = state === "compare-identical";
+  const hiddenSyntax = state === "compare-hidden-syntax";
   const difference = csv
     ? "  request,channel\r\n- Troubleshooting,phone\r\n+ Troubleshooting,email\r\n"
-    : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center\u200B reach the same queue.\n+ \n+ <!-- Confirm the help address with Support. -->\n";
+    : identical
+      ? "  Requests from the help center\u200B reach the same queue.\n"
+      : hiddenSyntax
+        ? "  # Contact details\n  \n- [Message\u200B support](https://support.example.com/help)\n+ [Message\u200B support](https://support.example.com/contact)\n  \n+ ## \uFEFFBefore you write\n"
+        : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center\u200B reach the same queue.\n+ \n+ <!-- Confirm the help address with Support. -->\n";
   const unavailable =
     state === "compare-large"
       ? "too_large"
@@ -176,7 +195,14 @@ function comparisonFiles(state: string): FileViewRecord[] {
       largest: unavailable === "too_large" ? "256 KB" : undefined,
       sides: [1, 2].map((number) => ({
         number,
-        hiddenRuns: !csv && !unavailable && number === 2 ? 2 : undefined,
+        hiddenRuns:
+          csv || unavailable
+            ? undefined
+            : hiddenSyntax
+              ? number
+              : identical || number === 2
+                ? 1
+                : undefined,
         download:
           unavailable === "too_large"
             ? `data:text/markdown,${encodeURIComponent(versions.find((copy) => copy.number === number)?.source ?? "")}`
@@ -444,9 +470,11 @@ function FileRecordStory({
     const suffix =
       state === "older-version"
         ? "?v=1"
-        : state.startsWith("compare")
-          ? "?compare=1..2"
-          : "";
+        : state === "restore-deleted-latest"
+          ? "?v=2"
+          : state.startsWith("compare")
+            ? "?compare=1..2"
+            : "";
     return resolveFileAddress(sourceFiles, recordHref ?? first.href + suffix);
   });
   const [availability, setAvailability] = useState(() =>

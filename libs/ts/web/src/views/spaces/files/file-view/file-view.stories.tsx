@@ -102,7 +102,7 @@ export const Compare: Story = {
   tags: ["rtl"],
   play: async ({ canvas, userEvent }) => {
     await expect(canvas.getByText("Support for your crew")).toBeVisible();
-    await expect(canvas.getByText(/contains 2 hidden runs/)).toBeVisible();
+    await expect(canvas.getByText(/contains 1 hidden run/)).toBeVisible();
     const preview = canvas.getByRole("region", { name: "File preview" });
     await expect(preview).toHaveTextContent("center[U+200B] reach");
     const source = canvas.getByRole("button", { name: "Source" });
@@ -130,6 +130,53 @@ export const CompareCsv: Story = {
     await expect(preview).toHaveTextContent(/- .*Troubleshooting,.*phone/u);
     await expect(preview).toHaveTextContent(/\+ .*Troubleshooting,.*email/u);
     await expect(preview).not.toHaveTextContent("[U+000D]");
+    await expect(within(preview).getByRole("deletion")).toHaveTextContent(
+      /^removed: phone$/u,
+    );
+    await expect(within(preview).getByRole("insertion")).toHaveTextContent(
+      /^added: email$/u,
+    );
+  },
+};
+export const CompareIdentical: Story = {
+  ...story("compare-identical"),
+  name: "Compare matching Markdown versions with hidden text",
+  play: async ({ canvas, userEvent }) => {
+    const preview = canvas.getByRole("region", { name: "File preview" });
+    await expect(preview).toContainElement(
+      canvas.getByText("v1 and v2 have the same text."),
+    );
+    await expect(preview).toHaveTextContent("center[U+200B] reach");
+    await expect(
+      canvas.queryByRole("heading", { name: "File v1" }),
+    ).not.toBeInTheDocument();
+    const source = canvas.getByRole("button", { name: "Source" });
+    await userEvent.click(source);
+    await expect(
+      canvas.getByRole("heading", { name: "File v1" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: "File v2" }),
+    ).toBeVisible();
+    await userEvent.click(source);
+    await expect(
+      canvas.queryByRole("heading", { name: "File v1" }),
+    ).not.toBeInTheDocument();
+  },
+};
+export const CompareHiddenSyntax: Story = {
+  ...story("compare-hidden-syntax"),
+  name: "Disclose hidden text in Markdown syntax",
+  play: async ({ canvas }) => {
+    const preview = canvas.getByRole("region", { name: "File preview" });
+    await expect(
+      within(preview).getByRole("link", {
+        name: /^Message\[U\+200B\] support/u,
+      }),
+    ).toHaveAttribute("href", "https://support.example.com/contact");
+    await expect(
+      preview.textContent.replace(/\p{Bidi_Control}/gu, ""),
+    ).toContain("## [U+FEFF]Before you write");
   },
 };
 export const CompareLarge: Story = {
@@ -144,10 +191,57 @@ export const RestoredVersionList: Story = {
   ...story("restored-list"),
   name: "Version list with a restored copy",
 };
+export const RestoredVersionListPhone: Story = {
+  ...story("restored-list", true),
+  name: "Version history on a phone",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const versions = within(canvas.getByRole("region", { name: "Versions" }));
+    const older = versions.getByRole("button", { name: /^File v1/u });
+    const restoreRole = { name: "Restore v1…" };
+    await expect(
+      versions.queryByRole("button", restoreRole),
+    ).not.toBeInTheDocument();
+    await userEvent.click(older);
+    const restore = await versions.findByRole("button", restoreRole);
+    await waitFor(() => expect(restore).toBeVisible());
+    await userEvent.click(restore);
+    const dialog = within(canvasElement.ownerDocument.body).getByRole(
+      "alertdialog",
+      { name: "Restore file v1?" },
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => expect(restore).toHaveFocus());
+  },
+};
+export const RestoreWithDeletedLatest: Story = {
+  ...story("restore-deleted-latest"),
+  name: "Restore the newest live copy after the latest version was deleted",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Restore v2…" }));
+    const dialog = within(canvasElement.ownerDocument.body).getByRole(
+      "alertdialog",
+      { name: "Restore file v2?" },
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Restore version" }),
+    );
+    await expect(
+      canvas.getByRole("region", { name: "Versions" }),
+    ).toHaveTextContent(/Restored by .+ from v2/u);
+  },
+};
 export const RefusedRestore: Story = {
   ...story("restore-refused"),
   name: "Restore refused by a storage limit",
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ args, canvas, canvasElement, userEvent }) => {
+    if (args.phone) {
+      const versions = within(canvas.getByRole("region", { name: "Versions" }));
+      await userEvent.click(
+        versions.getByRole("button", { name: /^File v1/u }),
+      );
+    }
     await userEvent.click(canvas.getByRole("button", { name: "Restore v1…" }));
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(
       "alertdialog",
