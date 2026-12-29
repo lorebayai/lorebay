@@ -80,7 +80,7 @@ pub trait HostRequestKind: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 pub struct RouteAsk {
     pub tenant_id: Uuid,
-    pub agent: Uuid,
+    pub agent: Option<Uuid>,
     pub sponsor: Uuid,
     /// None for an organization join.
     pub space: Option<Uuid>,

@@ -64,3 +64,6 @@ setup-link-person-only = A setup link is printed only to a person's own CLI sign
 personal-token-invalid = Send a valid token { $field }.
 personal-token-name-taken = That token name is already in use.
 personal-token-viewer-read-only = You can only read here, so your token can only read.
+
+personal-token-expiry-too-long = The requested token life exceeds this server’s longest token life.
+personal-token-waiting = waiting for an OK from { $whom }

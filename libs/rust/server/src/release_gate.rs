@@ -289,6 +289,8 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::TokenExpired { .. }
             | CallerError::TokenRevoked { .. }
             | CallerError::TokenStopped { .. }
+            | CallerError::TokenWaiting { .. }
+            | CallerError::TokenHeld(_)
             | CallerError::TokensOff
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),

@@ -1,0 +1,258 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use crate::auth_boundary::mounted_body;
+use crate::listeners::request_headers;
+use chrono::DateTime;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, HeldJoin,
+    HostRequestKind, WriteOperation,
+};
+use lorebay_messages::message;
+use sea_orm::DatabaseTransaction;
+use serde_json::{Value, json};
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::languages::{HOST, messages};
+use crate::listeners::{configure, serve};
+use crate::writes::TestHostJoinKind;
+
+#[derive(Default)]
+struct TokenPolicy {
+    hold_new: bool,
+    held: AtomicBool,
+    longest: Option<Duration>,
+}
+
+impl CallerPolicy for TokenPolicy {
+    fn longest_token_life<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Duration>>> {
+        ready(Ok(self.longest)).boxed()
+    }
+
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        ready(Ok(
+            if self.hold_new && call.operation == CallOperation::Write(WriteOperation::CreateToken)
+            {
+                Allowance::Hold(
+                    HeldJoin::builder()
+                        .kind("test.host_join")
+                        .code("ref.hold")
+                        .line(message!(messages, "ref-hold"))
+                        .build(),
+                )
+            } else if call.caller.token.is_some() && self.held.load(Ordering::SeqCst) {
+                Allowance::TokenHeld(message!(messages, "ref-hold"))
+            } else {
+                Allowance::Allowed
+            },
+        ))
+        .boxed()
+    }
+}
+
+#[tokio::test]
+async fn held_token_works_only_after_approval() {
+    let policy = Arc::new(TokenPolicy {
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, internal, alice) = start(policy).await;
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"name":"report-bot"});
+    let created = make(internal, &alice, (&input, &key), 202).await;
+    assert_eq!(created["outcome"], "waiting");
+    let bearer = created["secret"].as_str().unwrap();
+    let repeated = make(internal, &alice, (&input, &key), 202).await;
+    assert!(repeated.get("secret").is_none());
+    let refused = read(internal, bearer, "", 403).await;
+    assert_eq!(refused["code"], "token.waiting");
+    assert_eq!(refused["exit_code"], 5);
+    let requests = read(internal, &alice, "/requests", 200).await;
+    assert_eq!(requests["items"].as_array().unwrap().len(), 1);
+    let request = &requests["items"][0];
+    let whom = request["waits_on"]["name"].as_str().unwrap();
+    assert_eq!(
+        refused["detail"],
+        format!("Token report-bot waits for an OK from {whom}, so this call was refused.")
+    );
+    let tokens = read(internal, &alice, "/tokens", 200).await;
+    assert_eq!(tokens["items"][0]["state"], "waiting");
+    assert_eq!(
+        tokens["items"][0]["reason"],
+        format!("waiting for an OK from {whom}")
+    );
+    let path = format!(
+        "/v1/namespaces/team/requests/{}/approve",
+        request["id"].as_str().unwrap()
+    );
+    json_call(internal, ("POST", &path), &alice, json!({}), 200).await;
+    read(internal, bearer, "", 200).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn declined_token_stops_with_the_hosts_reason() {
+    let policy = Arc::new(TokenPolicy {
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, internal, alice) = start(policy).await;
+    for decision in ["decline", "withdraw"] {
+        let input = json!({"name":format!("report-{decision}")});
+        let created = make(internal, &alice, (&input, &Uuid::now_v7().to_string()), 202).await;
+        let requests = read(internal, &alice, "/requests", 200).await;
+        let request = requests["items"][0]["id"].as_str().unwrap();
+        let path = format!("/v1/namespaces/team/requests/{request}/{decision}");
+        json_call(internal, ("POST", &path), &alice, json!({}), 200).await;
+        let stopped = read(internal, created["secret"].as_str().unwrap(), "", 401).await;
+        assert_eq!(stopped["code"], "token.stopped");
+        let tokens = read(internal, &alice, "/tokens", 200).await;
+        let token = tokens["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == created["id"])
+            .unwrap();
+        assert_eq!(token["state"], "stopped");
+        assert_eq!(
+            token["reason"],
+            format!("stopped: {}", message!(messages, "ref-hold").english())
+        );
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn existing_token_is_held_only_while_policy_holds_it() {
+    let policy = Arc::new(TokenPolicy::default());
+    let (fixture, serving, internal, alice) = start(policy.clone()).await;
+    let input = json!({"name":"report-bot"});
+    let created = make(internal, &alice, (&input, &Uuid::now_v7().to_string()), 201).await;
+    let bearer = created["secret"].as_str().unwrap();
+    policy.held.store(true, Ordering::SeqCst);
+    let refused = read(internal, bearer, "", 403).await;
+    assert_eq!(refused["code"], "token.held");
+    assert_eq!(refused["exit_code"], 3);
+    assert_eq!(refused["detail"], message!(messages, "ref-hold").english());
+    let profile = json_call(
+        internal,
+        ("GET", "/v1/me/profile"),
+        bearer,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(profile["code"], "token.held");
+    let tokens = read(internal, &alice, "/tokens", 200).await;
+    assert_eq!(tokens["items"][0]["state"], "held");
+    assert_eq!(tokens["items"][0]["reason"], refused["detail"]);
+    policy.held.store(false, Ordering::SeqCst);
+    read(internal, bearer, "", 200).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn token_life_cannot_exceed_the_hosts_limit() {
+    let policy = Arc::new(TokenPolicy {
+        longest: Some(Duration::from_secs(7 * 24 * 60 * 60)),
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, internal, alice) = start(policy).await;
+    let input = json!({"name":"report-bot"});
+    let refused = make(internal, &alice, (&input, &Uuid::now_v7().to_string()), 422).await;
+    assert_eq!(refused["code"], "token.expiry_too_long");
+    let tokens = read(internal, &alice, "/tokens", 200).await;
+    assert!(tokens["items"].as_array().unwrap().is_empty());
+    let requests = read(internal, &alice, "/requests", 200).await;
+    assert!(requests["items"].as_array().unwrap().is_empty());
+    let input = json!({"name":"report-bot", "expires":"7d"});
+    let created = make(internal, &alice, (&input, &Uuid::now_v7().to_string()), 202).await;
+    let start = DateTime::parse_from_rfc3339(created["created_at"].as_str().unwrap()).unwrap();
+    let end = DateTime::parse_from_rfc3339(created["expires_at"].as_str().unwrap()).unwrap();
+    assert_eq!(end - start, chrono::Duration::days(7));
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn make(
+    address: SocketAddr,
+    caller: &str,
+    (input, key): (&Value, &str),
+    status: u16,
+) -> Value {
+    let headers = format!("Authorization: Bearer {caller}\r\nIdempotency-Key: {key}\r\n");
+    let response = request_headers(
+        address,
+        "POST",
+        "/v1/namespaces/team/tokens",
+        &input.to_string(),
+        &headers,
+    )
+    .await;
+    mounted_body(&response, status)
+}
+
+async fn read(address: SocketAddr, caller: &str, resource: &str, status: u16) -> Value {
+    json_call(
+        address,
+        ("GET", &format!("/v1/namespaces/team{resource}")),
+        caller,
+        Value::Null,
+        status,
+    )
+    .await
+}
+
+async fn start(
+    policy: Arc<TokenPolicy>,
+) -> (Fixture, JoinHandle<anyhow::Result<()>>, SocketAddr, String) {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.sign_in.fresh_for = Some("15m".into());
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let host = Arc::new(TestHostJoinKind(Mutex::new(None)));
+    let builder = users_file_builder(fixture.config.clone())
+        .catalogs(HOST)
+        .caller_policy(policy)
+        .request_kinds(vec![host.clone() as Arc<dyn HostRequestKind>]);
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let people = read(internal, &alice, "/people", 200).await;
+    *host.0.lock().unwrap() = people["items"][0]["id"].as_str().map(str::to_owned);
+    (fixture, serving, internal, alice)
+}

@@ -778,7 +778,7 @@ pub(super) async fn prepare_held_join(
     }
     let ask = RouteAsk {
         tenant_id: require_stored_id(&caller.tenant_id)?,
-        agent,
+        agent: Some(agent),
         sponsor: require_stored_id(caller.person_id())?,
         space: space_id.map(require_stored_id).transpose()?,
     };

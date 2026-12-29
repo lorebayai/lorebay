@@ -457,6 +457,7 @@ pub(super) enum PersonalToken {
     PersonId,
     ReasonCode,
     ReasonName,
+    RequestId,
     SecretHash,
     SpaceId,
     Table,

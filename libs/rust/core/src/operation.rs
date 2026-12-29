@@ -1721,7 +1721,7 @@ impl LibraryState {
         &self.events
     }
 
-    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+    pub fn caller_policy(&self) -> &dyn CallerPolicy {
         self.caller_policy.as_ref()
     }
 }
@@ -2193,6 +2193,44 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
+    }
+
+    /// Authorizes token creation while preserving a Host's approval request.
+    pub async fn begin_token_creation(&mut self, caller: &Caller) -> InterfaceResult<Allowance> {
+        anyhow::ensure!(
+            self.operations == 0 && self.caller_policy_asked.is_none(),
+            "Token creation must begin before other operations"
+        );
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(WriteOperation::CreateToken))
+            .target(CallTarget::None)
+            .build();
+        if let Some(refusal) = token_policy::single(self.transaction, &call).await? {
+            return Ok(Allowance::Refused(refusal));
+        }
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if matches!(allowance, Allowance::Allowed | Allowance::Hold(_)) {
+            self.caller_policy_asked = Some(AskedCall {
+                caller: caller.clone(),
+                operation: WriteOperation::CreateToken,
+                person_add: None,
+            });
+            if let Err(error) = self
+                .begin_operation(caller, WriteOperation::CreateToken, CallTarget::None)
+                .await?
+            {
+                return match error {
+                    CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                    error => Err(error.into()),
+                };
+            }
+        }
+        Ok(allowance)
     }
 
     /// Authorizes a display write against the space held by the mark's transaction.
@@ -2914,6 +2952,7 @@ impl<'a> Write<'a> {
         {
             Allowance::Allowed => Ok(()),
             Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld(reason).into()),
             // The create opens no request, so the Host's line, which names a wait, would mislead.
             Allowance::Hold(_) => Err(SpaceAccessError::AgentJoinWaiting {
                 detail: created_join_waiting(self.transaction(), caller).await?,
@@ -3931,6 +3970,7 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
         Allowance::Allowed => Ok(()),
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
+        Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld(reason)),
     }
 }
 

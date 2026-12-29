@@ -92,6 +92,7 @@ pub use person_grants::*;
 mod latest_results;
 mod personal_context;
 mod personal_context_erasure;
+mod personal_tokens;
 pub use person_request_apply::*;
 pub use person_request_input::*;
 pub use person_request_list::*;
@@ -101,6 +102,7 @@ pub use person_request_withdraw::*;
 pub use person_requests::*;
 pub use personal_context::*;
 pub use personal_context_erasure::*;
+pub use personal_tokens::*;
 mod goals;
 mod home;
 pub use goals::*;
@@ -280,12 +282,17 @@ pub enum CallerError {
         name: String,
         at: String,
     },
+    TokenHeld(Message),
     TokenRevoked {
         name: String,
     },
     TokenStopped {
         name: String,
         reason: String,
+    },
+    TokenWaiting {
+        name: String,
+        whom: String,
     },
     TokensOff,
 }
@@ -314,8 +321,10 @@ impl CallerError {
             Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
             Self::TokenExpired { .. } => "token.expired",
+            Self::TokenHeld(_) => "token.held",
             Self::TokenRevoked { .. } => "token.revoked",
             Self::TokenStopped { .. } => "token.stopped",
+            Self::TokenWaiting { .. } => "token.waiting",
             Self::TokensOff => "server.feature_unsupported",
         }
     }
@@ -371,6 +380,8 @@ impl CallerError {
             Self::TokenRevoked { name } => {
                 message!(messages, "token-revoked", name = Value::Text(name.clone()))
             }
+            Self::TokenHeld(reason) => reason.clone(),
+            Self::TokenWaiting { name, whom } => token_waiting(name, whom),
             Self::TokenStopped { name, reason } => message!(
                 messages,
                 "token-stopped",
@@ -380,6 +391,15 @@ impl CallerError {
             Self::TokensOff => message!(messages, "token-off"),
         }
     }
+}
+
+fn token_waiting(name: &str, whom: &str) -> Message {
+    message!(
+        messages,
+        "token-waiting",
+        name = Value::Text(name.into()),
+        whom = Value::Text(whom.into())
+    )
 }
 
 /// The user-facing `cli_sign_in.ended` detail sentence.

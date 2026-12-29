@@ -17,6 +17,36 @@ pub(crate) struct PersonalTokenRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
+    pub async fn waiting_for_request(
+        &self,
+        tenant: Uuid,
+        request: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::RequestId.eq(request))
+            .filter(Column::EndedAt.is_null());
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock(LockType::NoKeyUpdate)
+        } else {
+            query
+        };
+        query.one(self.connection).await
+    }
+
+    pub async fn release_request(&self, id: Uuid, now: DateTimeWithTimeZone) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::RequestId, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::ReasonCode, Expr::value(Option::<String>::None))
+            .col_expr(Column::ReasonName, Expr::value(Option::<String>::None))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .filter(Column::EndedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn by_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::SecretHash.eq(hash))
