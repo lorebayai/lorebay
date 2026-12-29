@@ -23,12 +23,7 @@ async fn request_lists_refuse_filters_outside_their_view() {
         (&space, vec![("view", "all"), ("kind", "question")]),
         (&space, vec![("order", "oldest")]),
         (&space, vec![("view", "relayed"), ("keyword", "refund")]),
-        (namespace, vec![("status", "pending")]),
-        (
-            namespace,
-            vec![("view", "also_decide"), ("keyword", "refund")],
-        ),
-        (namespace, vec![("view", "inbox"), ("status", "pending")]),
+        (namespace, vec![("view", "relayed"), ("status", "pending")]),
         (namespace, vec![("view", "relayed"), ("keyword", "refund")]),
     ] {
         assert_problem(
@@ -63,6 +58,20 @@ async fn list_relayed_mcp_admits_omitting_space_id() -> Result<()> {
     assert_eq!(page["items"][0]["request"]["id"], asked["id"], "{page}");
     server.stop().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn list_relayed_mcp_accepts_blocked_goal_filter() {
+    let (server, _, juno, _, _) = setup_team().await;
+    let page = call(
+        &server,
+        &juno,
+        "list_requests",
+        json!({"view": "relayed", "kind": "blocked_goal"}),
+    )
+    .await;
+    assert_eq!(page["total"], 0, "{page}");
+    server.stop().await;
 }
 
 #[tokio::test]

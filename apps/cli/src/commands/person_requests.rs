@@ -906,7 +906,9 @@ fn relayed_line(item: &Value) -> String {
         item["asker"]["name"].as_str(),
         item["request_kind"].as_str(),
     ) {
-        (Some(asker), Some(kind)) if !asker.is_empty() => format!("{asker}'s {kind} in {space}"),
+        (Some(asker), Some(kind)) if !asker.is_empty() => {
+            format!("{asker}'s {} in {space}", kind.replace('_', " "))
+        }
         _ => space,
     };
     let quote = item["relay"]["quote"]
@@ -924,7 +926,10 @@ fn relayed_line(item: &Value) -> String {
         target.trim().into(),
         outcome
             .unwrap_or_else(|| {
-                if item["operation"] == "answer_request" {
+                if matches!(
+                    item["operation"].as_str(),
+                    Some("answer_request" | "answer_goal")
+                ) {
                     "Answered"
                 } else {
                     ""

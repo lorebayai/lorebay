@@ -48,8 +48,16 @@ pub(super) async fn relay_not_me(
     (tenant, person): (Uuid, Uuid),
     rows: &[relay::Model],
     settings: &LibrarySettings,
-    results: &HashMap<Uuid, result::Model>,
+    results: Option<&HashMap<Uuid, result::Model>>,
 ) -> Result<HashMap<Uuid, NotMe>> {
+    let loaded;
+    let results = match results {
+        Some(results) => results,
+        None => {
+            loaded = verdict_results(tx, tenant, rows).await?;
+            &loaded
+        }
+    };
     let targets: HashMap<_, _> = rows
         .iter()
         .filter_map(|row| {
@@ -116,7 +124,7 @@ async fn read_relay_batch(
         read_relay_targets(tx, (caller, policy), (tenant, person), &places, &mut rows).await?;
     targets.load_names(tx, tenant, &rows).await?;
     let owner = (tenant, person);
-    let not_me = relay_not_me(tx, owner, &rows, settings, &targets.results).await?;
+    let not_me = relay_not_me(tx, owner, &rows, settings, Some(&targets.results)).await?;
     let agents = relay_agent_names(tx, &caller.tenant_id, &rows, &targets.requests).await?;
     let rows: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
     Ok(events
@@ -295,10 +303,11 @@ impl RelayTargets {
                     .is_some_and(|task| task.space_id == row.space_id)
                     && relay_target(row, self, None).1.is_some()
             }
-            "approve_goal" | "decline_goal" | "confirm_goal" | "not_yet_goal" => request
-                .is_some_and(|r| {
+            "answer_goal" | "approve_goal" | "decline_goal" | "confirm_goal" | "not_yet_goal" => {
+                request.is_some_and(|r| {
                     r.goal_id.is_none() || relay_target(row, self, request).1.is_some()
-                }),
+                })
+            }
             _ => request.is_some(),
         }
     }
@@ -483,7 +492,7 @@ async fn verdict_results(
         .filter(verdict::Column::Id.is_in(verdict_ids))
         .all(tx)
         .await?;
-    let result_ids: Vec<_> = verdicts.iter().map(|row| row.task_result_id).collect();
+    let result_ids: BTreeSet<_> = verdicts.iter().map(|row| row.task_result_id).collect();
     let results: HashMap<_, _> = result::Entity::find()
         .filter(result::Column::TenantId.eq(tenant))
         .filter(result::Column::Id.is_in(result_ids))
@@ -536,7 +545,7 @@ async fn relay_knowledge(
     Vec<entry::Model>,
     HashMap<Uuid, mark::Model>,
 )> {
-    let proposal_ids: Vec<_> = rows.iter().filter_map(|row| row.proposal_id).collect();
+    let proposal_ids: BTreeSet<_> = rows.iter().filter_map(|row| row.proposal_id).collect();
     let proposals = proposal::Entity::find()
         .filter(proposal::Column::TenantId.eq(tenant))
         .filter(proposal::Column::Id.is_in(proposal_ids))

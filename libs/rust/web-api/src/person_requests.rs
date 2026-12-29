@@ -900,6 +900,8 @@ impl WaitingQuery {
             ("order", &self.order),
             ("after", &self.after),
             ("as_of", &self.as_of),
+            ("status", &self.status),
+            ("keyword", &self.keyword),
         ])?;
         Ok(WaitingRequestFilters {
             space: self.space,
@@ -2341,7 +2343,6 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     page: PageQuery,
     ApiQuery(query): ApiQuery<WaitingQuery>,
 ) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
-    refuse_fields(&[("status", &query.status), ("keyword", &query.keyword)])?;
     if query.view.as_deref() == Some("relayed") {
         let filters = query.relayed_filters()?;
         let page =

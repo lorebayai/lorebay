@@ -19,7 +19,7 @@ use super::super::super::{
     request_reads::waiting_notice,
     short_links::{request_short_link, short_link},
     space_access::check_active_person,
-    waiting_requests::{WaitingRequestFilters, resolve_request_space},
+    waiting_requests::{WaitingRequestFilters, resolve_request_space, validate_request_filters},
 };
 use crate::entity::space_goal_pursuit;
 use crate::repository::{
@@ -85,7 +85,12 @@ pub async fn list_relayed_decisions(
     if caller.is_agent() {
         caller.agent()?;
     }
-    filters.validate()?;
+    validate_request_filters(filters.space.as_deref(), filters.kind.as_deref(), None)?;
+    if filters.agent.as_deref().is_some_and(|agent| {
+        agent.trim().is_empty() || agent.chars().count() > 100 || agent.contains('\0')
+    }) {
+        return Err(PersonRequestError::InvalidFilter);
+    }
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
@@ -297,7 +302,7 @@ async fn project_relay_rows(
         .retain(|id, _| rows.iter().any(|row| row.request_id == Some(*id)));
     targets.load_names(tx, owner.0, rows).await?;
     let names = relay_agent_names(tx, &caller.tenant_id, rows, &targets.requests).await?;
-    let mut states = relay_not_me(tx, owner, rows, settings, &targets.results).await?;
+    let mut states = relay_not_me(tx, owner, rows, settings, Some(&targets.results)).await?;
     let goals = unique_ids(
         &targets
             .requests
@@ -417,7 +422,10 @@ fn attribution(
         return Some(format!("relayed by {agent}, which proposed it"));
     }
     if let Some(target) = target.filter(|target| target.kind == "goal")
-        && matches!(request.kind.as_str(), "achievement" | "goal_change")
+        && matches!(
+            request.kind.as_str(),
+            "achievement" | "blocked_goal" | "goal_change"
+        )
         && pursuits.iter().any(|pursuit| {
             Some(pursuit.goal_id) == request.goal_id
                 && pursuit.agent_id == row.agent_id
@@ -524,7 +532,7 @@ fn relay_decision_outcome(
     request: Option<&request::Model>,
     mapped: Option<&RelayOption>,
 ) -> String {
-    if row.operation == "answer_request" {
+    if matches!(row.operation.as_str(), "answer_request" | "answer_goal") {
         return request
             .filter(|request| request.decision_id == Some(row.id))
             .map(decision_outcome)

@@ -45,8 +45,7 @@ pub async fn relay_copy_say(
                 return Ok(None);
             };
             let owner = (tenant, row.person_id);
-            let states =
-                relay_not_me(tx, owner, from_ref(&row), state.settings(), &HashMap::new()).await?;
+            let states = relay_not_me(tx, owner, from_ref(&row), state.settings(), None).await?;
             let not_me = states.get(&row.id);
             if not_me.is_some_and(|state| state.state == "voided") {
                 return Ok(None);
