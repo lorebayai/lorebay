@@ -424,18 +424,23 @@ pub(super) async fn load_facts(
     write: &Write<'_>,
     goals: &[space_goal::Model],
 ) -> Result<LoadedFacts, DbErr> {
-    load_facts_at(
-        write,
-        goals,
-        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
-    )
-    .await
+    let now = now(write).map_err(|e| DbErr::Custom(e.to_string()))?;
+    load_facts_with(write, goals, now, false).await
 }
 
 pub(super) async fn load_facts_at(
     write: &Write<'_>,
     goals: &[space_goal::Model],
+    at: DateTime<Utc>,
+) -> Result<LoadedFacts, DbErr> {
+    load_facts_with(write, goals, at, true).await
+}
+
+async fn load_facts_with(
+    write: &Write<'_>,
+    goals: &[space_goal::Model],
     now: DateTime<Utc>,
+    historical: bool,
 ) -> Result<LoadedFacts, DbErr> {
     let tx = write.transaction();
     let pairs: Vec<_> = goals
@@ -471,7 +476,11 @@ pub(super) async fn load_facts_at(
         .map(|u| (u.goal_id, u))
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
-    let rests = super::requests::rest_until(tx, &ids, now).await?;
+    let rests = if historical {
+        super::requests::rest_until_at(tx, &terms, &ids, now).await?
+    } else {
+        super::requests::rest_until(tx, &ids, now).await?
+    };
     let blocked = rests.keys().copied().collect();
     Ok(LoadedFacts {
         inputs: super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?,

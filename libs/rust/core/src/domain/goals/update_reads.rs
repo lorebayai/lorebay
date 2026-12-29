@@ -355,7 +355,7 @@ pub(super) async fn capture_conversion(
     let inputs =
         super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
             .await?;
-    let reason = capture_reason(write, row, &reads, &inputs, now).await?;
+    let reason = capture_reason(write, row, &reads, &inputs, (now, false)).await?;
     GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
@@ -385,13 +385,10 @@ pub(super) async fn capture(
         p.health_reason.is_none() && p.ended_at.is_some_and(|end| end <= now) && p.due_at <= now
     }) {
         let mut snapshot = row.clone();
-        let at = if row.kind == "standing" {
-            period.due_at.to_utc()
-        } else {
-            now
-        };
-        let loaded = health::load_facts_at(write, from_ref(row), at).await?;
-        if row.kind == "standing" {
+        let standing = row.kind == "standing";
+        let (at, inputs) = if standing {
+            let at = period.due_at.to_utc();
+            let loaded = health::load_facts_at(write, from_ref(row), at).await?;
             let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
                 .await?
                 .pop();
@@ -402,11 +399,21 @@ pub(super) async fn capture(
             )?;
             snapshot.health = derived.health();
             snapshot.health_rules = derived.rules_json();
-        }
+            (at, loaded.inputs)
+        } else {
+            (
+                now,
+                super::health_inputs::RuleInputs::load(
+                    (write.transaction(), write.state()),
+                    from_ref(row),
+                )
+                .await?,
+            )
+        };
         let mut active = period.clone().into_active_model();
         active.health = Set(snapshot.health.clone());
         active.health_reason = Set(Some(
-            capture_reason(write, &snapshot, &reads, &loaded.inputs, at).await?,
+            capture_reason(write, &snapshot, &reads, &inputs, (at, standing)).await?,
         ));
         GoalPeriodRepository::builder()
             .connection(write.transaction())
@@ -496,7 +503,7 @@ async fn capture_reason(
     row: &space_goal::Model,
     reads: &UpdateReads,
     inputs: &super::health_inputs::RuleInputs,
-    now: DateTime<Utc>,
+    (now, historical): (DateTime<Utc>, bool),
 ) -> Result<String, GoalError> {
     if row.state != "active" {
         return Ok(message!(
@@ -525,7 +532,7 @@ async fn capture_reason(
         .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;
     if let Some(index) = context.reason_index(&rules, row) {
         if matches!(rules[index], health::HealthRule::Blocked) {
-            return capture_block_reason(write, row).await;
+            return capture_block_reason(write, row, now, historical).await;
         }
         return Ok(context.reason(&rules[index]));
     }
@@ -554,7 +561,12 @@ async fn capture_reason(
 async fn capture_block_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
+    at: DateTime<Utc>,
+    historical: bool,
 ) -> Result<String, GoalError> {
+    if historical {
+        return super::requests::block_reason_at(write.transaction(), row, at).await;
+    }
     let now = super::health::now(write)?;
     let waits = super::requests::waiting(
         write.transaction(),
@@ -567,14 +579,11 @@ async fn capture_block_reason(
         .get(&row.id)
         .and_then(|waits| waits.iter().find(|wait| wait.kind == "blocked_goal"))
         .ok_or(GoalError::NotFound)?;
-    Ok(message!(
-        messages,
-        "goal-block-waiting",
-        person = MessageValue::Text(block.waits_on.name.clone()),
-        needs = MessageValue::Text(block.needs.clone().unwrap_or_default()),
-        days = MessageValue::Count((now - block.since.0).num_days().max(0))
-    )
-    .english())
+    Ok(super::requests::block_waiting_words(
+        block.waits_on.name.clone(),
+        block.needs.clone().unwrap_or_default(),
+        (now - block.since.0).num_days().max(0),
+    ))
 }
 
 pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<String, GoalError> {

@@ -194,6 +194,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_blocks_at(
+        &self,
+        goals: &[Uuid],
+        at: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::CreatedAt.lte(at))
+            .filter(Column::DecidedAt.is_null().or(Column::DecidedAt.gt(at)))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn open_for_goals(
         &self,
         goals: &[Uuid],
