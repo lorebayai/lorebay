@@ -921,10 +921,11 @@ async fn change_difference_tags_budget_add_and_clear() {
     databases(async |f| {
         f.space().await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD ","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
         let added = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &add_key).await.unwrap()).unwrap();
         assert!(added["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it harder")), "{added}");
         assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["amount"], 400.0);
+        assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         approve(&f.state, &f.person, &add_key, 1, None).await.unwrap();
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();

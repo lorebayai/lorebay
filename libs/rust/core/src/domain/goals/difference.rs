@@ -265,6 +265,9 @@ fn budget(terms: &space_goal_terms::Model) -> String {
 }
 
 fn target(check: &space_goal_term_check::Model) -> String {
+    if check.kind != "target" {
+        return String::new();
+    }
     format!(
         "{}: {} → {} {} ({})",
         check.target_name.as_deref().unwrap_or_default(),

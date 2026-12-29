@@ -291,12 +291,14 @@ fn validate_target(
             message!(messages, "core-validation-failed-goal-target-required"),
         )
     })?;
+    target.name = target.name.trim().to_owned();
     clean_changed(
         &mut target.name,
         "checks.target.name",
         limits.title,
         prior.map(|target| target.name.as_str()),
     )?;
+    target.unit = target.unit.trim().to_owned();
     clean_changed(
         &mut target.unit,
         "checks.target.unit",
@@ -309,14 +311,15 @@ fn validate_target(
             message!(messages, "core-validation-failed-goal-target-finite"),
         ));
     }
-    if let Some(unit) = &target.baseline_unit
-        && unit != &target.unit
-    {
-        return Err(GoalError::UnitMismatch {
-            check: number,
-            given: unit.clone(),
-            expected: target.unit.clone(),
-        });
+    if let Some(unit) = &mut target.baseline_unit {
+        *unit = unit.trim().to_owned();
+        if unit != &target.unit {
+            return Err(GoalError::UnitMismatch {
+                check: number,
+                given: unit.clone(),
+                expected: target.unit.clone(),
+            });
+        }
     }
     check.wording.get_or_insert_with(|| target_sentence(target));
     Ok(())
@@ -380,6 +383,7 @@ fn validate_budget(
                 message!(messages, "core-validation-failed-goal-budget-amount"),
             ));
         }
+        budget.unit = budget.unit.trim().to_owned();
         clean_changed(
             &mut budget.unit,
             "budget.unit",
