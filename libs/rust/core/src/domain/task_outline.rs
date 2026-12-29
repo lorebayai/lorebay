@@ -277,6 +277,14 @@ impl OutlineRead<'_> {
     }
 }
 
+struct PageData {
+    header: Option<TaskOutlineHeader>,
+    records: Records,
+    headings: BTreeMap<Position, TaskOutlineChapter>,
+    checkpoints: Vec<Position>,
+    selected_checkpoint: Option<Position>,
+}
+
 impl OutlineRead<'_> {
     fn empty_page(&self, revision: String) -> TaskOutline {
         TaskOutline {
@@ -291,12 +299,10 @@ impl OutlineRead<'_> {
         }
     }
 
-    async fn page(&self, query: cursor::Query<'_>) -> Result<TaskOutline, TaskError> {
-        let cursor = cursor::Walk::new(self, &query).await?;
-        let delta = cursor.changes.as_ref();
-        if delta.is_some_and(|delta| *delta == changes::Changes::default()) {
-            return Ok(self.empty_page(cursor.revision));
-        }
+    async fn load_page_data(
+        &self,
+        delta: Option<&changes::Changes>,
+    ) -> Result<PageData, TaskError> {
         let chapters = self.chapters().await?;
         let checkpoints = delta
             .map(|delta| checkpoint_positions(&chapters, &delta.checkpoints))
@@ -306,7 +312,7 @@ impl OutlineRead<'_> {
         let scope = delta
             .filter(|delta| delta.only_summary())
             .map(|_| record_scope(&chapters, &changed_chapters, first_new));
-        let (mut header, mut records, extras) = self
+        let (header, mut records, extras) = self
             .records_with_extras(&chapters, scope.as_ref(), delta)
             .await?;
         let counts = counts(&records);
@@ -319,7 +325,7 @@ impl OutlineRead<'_> {
         if chapters.is_empty() {
             records.retain(|_, content| !matches!(content, TaskOutlineContent::File(_)));
         }
-        let mut headings = headings(
+        let headings = headings(
             chapters.into_iter().filter(|chapter| {
                 self.chapter
                     .is_none_or(|number| chapter.heading.number == number)
@@ -333,20 +339,40 @@ impl OutlineRead<'_> {
             .filter(|number| *number > STARTING_CHAPTER)
             .and_then(|_| headings.keys().next())
             .map(|&(number, _, at, id)| (number, OutlineOrder::Checkpoint as u8, at, id));
-        let keys = headings
+        Ok(PageData {
+            header,
+            records,
+            headings,
+            checkpoints,
+            selected_checkpoint,
+        })
+    }
+
+    async fn page(&self, query: cursor::Query<'_>) -> Result<TaskOutline, TaskError> {
+        let cursor = cursor::Walk::new(self, &query).await?;
+        let delta = cursor.changes.as_ref();
+        if delta.is_some_and(|delta| *delta == changes::Changes::default()) {
+            return Ok(self.empty_page(cursor.revision));
+        }
+        let mut data = self.load_page_data(delta).await?;
+        let keys = data
+            .headings
             .keys()
-            .chain(records.keys())
+            .chain(data.records.keys())
             .copied()
-            .chain(selected_checkpoint)
-            .chain(checkpoints);
+            .chain(data.selected_checkpoint)
+            .chain(data.checkpoints);
         let (keys, next_cursor) = cursor.page(&query, keys)?;
-        let selected = keys.iter().filter_map(|key| headings.remove(key)).collect();
-        let mut objects = self.objects(keys, records).await?;
-        let slots = outline_slots(header.as_mut(), &mut objects);
+        let selected = keys
+            .iter()
+            .filter_map(|key| data.headings.remove(key))
+            .collect();
+        let mut objects = self.objects(keys, data.records).await?;
+        let slots = outline_slots(data.header.as_mut(), &mut objects);
         let tx = self.handle.transaction();
         add_agent_marks(self.state, tx, &self.caller.tenant_id, slots).await?;
         Ok(TaskOutline {
-            header,
+            header: data.header,
             header_fields: delta.map(changes::Changes::header_fields),
             chapters: selected,
             objects,

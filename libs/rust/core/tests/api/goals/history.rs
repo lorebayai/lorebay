@@ -16,7 +16,8 @@ use super::pursuit::{at, drop_key, read, release};
 use super::rounds::{round_input, send_round};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Gates, SPACE};
+use crate::helpers::{Gates, SPACE, target, title};
+use crate::pins::{mark_content, space_id};
 
 pub(super) async fn history(
     state: &LibraryState,
@@ -36,6 +37,25 @@ pub(super) async fn history(
     .unwrap()
 }
 
+async fn history_page(
+    state: &LibraryState,
+    caller: &Caller,
+    limit: Option<i64>,
+    cursor: Option<String>,
+) -> GoalHistory {
+    get_goal_history(
+        state,
+        caller,
+        at("G-1"),
+        GoalHistoryInput::builder()
+            .limit(limit.map(|n| PageArgument::Json(json!(n))))
+            .cursor(cursor.map(PageArgument::Text))
+            .build(),
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn history_groups_events_in_newest_first_chapters() {
     databases(async |f| {
@@ -44,16 +64,12 @@ async fn history_groups_events_in_newest_first_chapters() {
         send_round(&t.state, &t.quill, "G-1", round_input("Drafting email"))
             .await
             .unwrap();
-        plan(
-            &t.state,
-            &t.quill,
-            vec![NewPlanItem {
-                title: Some("Draft email".into()),
-                brief: Some("Draft the launch email".into()),
-                ..NewPlanItem::default()
-            }],
-        )
-        .await;
+        let item = NewPlanItem {
+            title: Some("Draft email".into()),
+            brief: Some("Draft the launch email".into()),
+            ..NewPlanItem::default()
+        };
+        plan(&t.state, &t.quill, vec![item]).await;
         record(&t, &t.dana, "C-1", fail()).await;
         send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
             .await
@@ -73,64 +89,48 @@ async fn history_groups_events_in_newest_first_chapters() {
         tick(&t.state).await;
         // Agent pass claim after a failure keeps finding.state == "failed" with sets_state == false.
         record(&t, &t.quill, "C-1", pass()).await;
-        let page = get_goal_history(
-            &t.state,
-            &t.sam,
-            at("G-1"),
-            GoalHistoryInput::builder()
-                .limit(Some(PageArgument::Json(json!(1))))
-                .build(),
-        )
-        .await
-        .unwrap();
+        let page = history_page(&t.state, &t.sam, Some(1), None).await;
         assert_eq!(page.items[0].heading.number, 3);
         assert!(!page.items[0].heading.has_failure);
-        let older = get_goal_history(
-            &t.state,
-            &t.sam,
-            at("G-1"),
-            GoalHistoryInput::builder()
-                .cursor(page.next_cursor.map(PageArgument::Text))
-                .build(),
-        )
-        .await
-        .unwrap();
+        let older = history_page(&t.state, &t.sam, None, page.next_cursor).await;
         assert_eq!(older.items[0].heading.number, 2);
         assert_eq!(older.items[1].heading.number, 1);
         assert_eq!(older.items[0].heading.name, "Update missing");
         assert!(!older.items[0].heading.has_failure);
         assert!(older.items[1].heading.has_failure);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn history_clears_failed_task_flag_after_erasure() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("The release is usable")]).await;
+        let task = NewTask::builder()
+            .title(title("Failed task"))
+            .goal(Some("G-1".into()))
+            .build();
         let erased_task = t
             .state
-            .run_write(async |w| {
-                create_task(
-                    w,
-                    &t.quill,
-                    SPACE,
-                    NewTask::builder()
-                        .title(crate::helpers::title("Failed task"))
-                        .goal(Some("G-1".into()))
-                        .build(),
-                )
-                .await
-            })
+            .run_write(async |w| create_task(w, &t.quill, SPACE, task).await)
             .await
             .unwrap();
+        let reason = TaskReason::try_from("Stopped".to_owned()).unwrap();
         let failed = TaskFinishInput::builder()
             .ending(TaskEnding::Failed(
-                TaskFailureInput::builder()
-                    .reason(TaskReason::try_from("Stopped".to_owned()).unwrap())
-                    .build(),
+                TaskFailureInput::builder().reason(reason).build(),
             ))
             .build();
         t.state
-            .run_write(async |w| {
-                finish_task(w, &t.quill, crate::helpers::target(&erased_task), failed).await
-            })
+            .run_write(async |w| finish_task(w, &t.quill, target(&erased_task), failed).await)
             .await
             .unwrap();
-        let with_task = history(&t.state, &t.sam, Some(3)).await;
-        assert!(with_task.items[0].heading.has_failure);
+        assert!(
+            history(&t.state, &t.sam, Some(1)).await.items[0]
+                .heading
+                .has_failure
+        );
         let random_id = decode_task_id(erased_task.task_id.expose()).unwrap();
         let task_id: uuid::Uuid = f
             .database
@@ -146,19 +146,17 @@ async fn history_groups_events_in_newest_first_chapters() {
             .unwrap()
             .try_get("", "id")
             .unwrap();
-        let space = crate::pins::space_id(f).await;
-        crate::pins::mark_content(
-            f,
-            space,
-            Scope {
-                kind: ScopeKind::Record,
-                id: task_id,
-            },
-            ErasureCause::Deletion,
-        )
-        .await;
-        let after_erase = history(&t.state, &t.sam, Some(3)).await;
-        assert!(!after_erase.items[0].heading.has_failure);
+        let scope = Scope {
+            kind: ScopeKind::Record,
+            id: task_id,
+        };
+        let space = space_id(f).await;
+        mark_content(f, space, scope, ErasureCause::Deletion).await;
+        assert!(
+            !history(&t.state, &t.sam, Some(1)).await.items[0]
+                .heading
+                .has_failure
+        );
     })
     .await;
 }
