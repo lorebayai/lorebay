@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use crate::accounts::database_accounts::restart_on_database_accounts;
+use crate::accounts::database_accounts::{
+    restart_on_database_accounts, restart_on_database_accounts_with,
+};
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, call, connect_personal_agent,
     create_password_session_for, create_space, list_page, namespace_path, request, two_people,
@@ -13,6 +15,7 @@ use crate::helpers::{
 #[tokio::test]
 async fn approve_request_changes_person_when_agent_asked() {
     let (server, owner, agent, bob) = setup().await;
+    let name = "Robert with a name over twenty";
     let path = namespace_path(&format!("/people/{bob}"));
     let raised = waiting(
         request(
@@ -20,7 +23,7 @@ async fn approve_request_changes_person_when_agent_asked() {
             &agent,
             Method::PATCH,
             &path,
-            json!({"name":"Robert", "role":"admin"}),
+            json!({"name":name, "role":"admin"}),
         )
         .await,
     )
@@ -28,12 +31,31 @@ async fn approve_request_changes_person_when_agent_asked() {
     assert_eq!(person(&server, &owner, &bob).await["name"], "bob");
     assert_eq!(raised["request"]["target"]["kind"], "person");
     assert_eq!(raised["request"]["target"]["id"], bob);
-    let tool = call(&server, &agent, "ask_approval", json!({"operation":"change_person", "arguments":{"person":"bob", "name":"Robert", "role":"admin"}})).await;
+    let tool = call(&server, &agent, "ask_approval", json!({"operation":"change_person", "arguments":{"person":"bob", "name":name, "role":"admin"}})).await;
     assert_eq!(tool["request"]["target"]["id"], bob);
     assert_eq!(tool["outcome"], "waiting");
+    let server = restart_on_database_accounts_with(server.stop().await, &["alice"], |config| {
+        config["texts"]["advanced"]["name"] = json!(20);
+    })
+    .await;
+    let refused = assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::PATCH,
+            &path,
+            json!({"name": "x".repeat(21)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let detail = refused["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("21") && detail.contains("20"), "{refused}");
     approve(&server, &raised).await;
     let changed = person(&server, &owner, &bob).await;
-    assert_eq!(changed["name"], "Robert");
+    assert_eq!(changed["name"], name);
     assert_eq!(changed["role"], "admin");
     server.stop().await;
 }

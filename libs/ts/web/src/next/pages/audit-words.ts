@@ -52,6 +52,7 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["knowledge.restored", "web.audit.event.knowledgeRestored"],
   ["knowledge.rule_changed", "web.audit.event.knowledgeRuleChanged"],
   ["file.uploaded", "web.audit.event.fileUploaded"],
+  ["file.restored", "web.audit.event.fileRestored"],
   ["file.linked", "web.audit.event.fileLinked"],
   ["file.version_deleted", "web.audit.event.fileVersionDeleted"],
   ["file.store_ended", "web.audit.event.fileStoreEnded"],

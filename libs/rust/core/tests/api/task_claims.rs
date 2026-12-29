@@ -89,11 +89,13 @@ async fn claim_task_renews_holder_and_refuses_takeover() {
 async fn claim_records(fixture: &super::helpers::Fixture) {
     use super::helpers::Records;
     fixture.space().await;
-    let task = fixture.task("Holder records").await;
     let records = Records::default();
-    let clock = Arc::new(StepClock(Mutex::new(SystemTime::now())));
+    let id = Uuid::now_v7();
+    let held_at = DateTime::parse_from_rfc3339("2026-12-04T09:02:00Z").unwrap();
+    let clock = Arc::new(StepClock::at(SystemTime::from(held_at)));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
+        person_time_zones: Some(Arc::new(BerlinSponsor(id))),
         task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
@@ -104,16 +106,18 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         records: Some(records.clone()),
         ..Gates::default()
     });
-    let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let task = new_task(&state, &fixture.agent, "Holder records").await;
+    let mut before = serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap();
+    clock.advance(1);
     state
         .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
         .await
         .unwrap();
-    let renewed = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let renewed = serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap();
     assert_ne!(before["claim"], renewed["claim"]);
     before["claim"] = renewed["claim"].clone();
     assert_eq!(renewed, before);
-    let id = uuid::Uuid::now_v7().to_string();
+    let id = id.to_string();
     fixture
         .state
         .run_write(async |write| {
@@ -161,9 +165,15 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         let detail = refused.to_string();
         assert!(detail.contains(&task.key));
         assert!(detail.contains("research since"));
+        let expected_clock = if same_sponsor {
+            "9:02 AM UTC"
+        } else {
+            "10:02 AM GMT+1"
+        };
+        assert!(detail.contains(expected_clock), "{detail}");
     }
     assert_eq!(
-        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap(),
         before
     );
     lease_lifecycle(fixture, &state, &clock, &task, &other).await;
@@ -614,11 +624,12 @@ async fn lease_lifecycle(
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.claim_lapsed");
+    assert!(refused.to_string().contains("GMT+1"), "{refused}");
     state
         .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
         .await
         .unwrap();
-    assert_planned_finish_recipients(fixture, (&planned, &planned_failed, other)).await;
+    assert_planned_finish_recipients((fixture, state), (&planned, &planned_failed, other)).await;
 }
 
 #[tokio::test]
@@ -719,10 +730,9 @@ async fn assert_lapsed_cascade(fixture: &Fixture) {
     reason = "scenario assertions verify planned finish recipient filtering"
 )]
 async fn assert_planned_finish_recipients(
-    fixture: &Fixture,
+    (fixture, state): (&Fixture, &lorebay_core::LibraryState),
     (planned, planned_failed, other): (&CreatedTask, &CreatedTask, &Caller),
 ) {
-    let state = &fixture.state;
     let done_input = TaskFinishInput::builder()
         .ending(TaskEnding::Done)
         .result(Some(
@@ -1680,7 +1690,7 @@ async fn canceled_task_refusal_uses_the_agents_sponsor_zone() {
     with_sqlite(async |fixture, _| assert_canceled_time(fixture).await).await;
 }
 
-struct BerlinSponsor(Uuid);
+pub(super) struct BerlinSponsor(pub(super) Uuid);
 
 impl PersonTimeZones for BerlinSponsor {
     fn time_zones<'a>(

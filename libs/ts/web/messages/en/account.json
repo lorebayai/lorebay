@@ -148,9 +148,8 @@
   "deleted": {
     "offlineDetail": "Connect to the internet and try again.",
     "loading": "Loading",
-    "continueMessage": "Continue to sign out of this browser.",
     "signedOutMessage": "You’re signed out of this browser.",
-    "staysInOrganizations": "What you made in <organizations></organizations> stays there as a former member’s work.",
+    "staysInOrganizations": "{count, plural, =1 {What you made stays in <organization></organization>.} other {What you made stays in your organizations.}}",
     "otherTitle": "This account was deleted",
     "title": "Your account is deleted",
     "signedOutStatus": "This browser has signed out",

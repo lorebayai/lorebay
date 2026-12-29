@@ -3,8 +3,8 @@ use std::future::Future;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    Caller, OrgRole, Person, PersonDetails, PersonError, TenantError, TenantSlug,
-    active_person_by_username, resolve_tenant,
+    Caller, OrgRole, Person, PersonError, TenantError, TenantSlug, active_person_by_username,
+    resolve_tenant,
 };
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::add_person::{add_in, authorize_org_admin};
 use crate::domain::primary_key;
+use crate::domain::profile::validate_name;
 use crate::domain::sign_up::address_conflict;
 use crate::domain::sign_up_discard;
 use crate::domain::write::{PreparedWrite, finish_write};
@@ -237,7 +238,7 @@ async fn check_invitation(
     join: &OrgPersonJoin,
     email: &str,
 ) -> Result<(), InviteOrgPersonError> {
-    PersonDetails::new(join.username.clone(), join.name.clone())
+    validate_name(&join.name, state.library.settings().core.texts.name)
         .map_err(AddOrgPersonError::from)?;
     TenantSlug::try_from(join.username.clone())
         .map_err(|_| AddOrgPersonError::Person(PersonError::InvalidName))?;

@@ -17,6 +17,8 @@ import {
 } from "./story-account";
 import { languageOptions } from "../language-options";
 import { LanguageForm } from "../views/account/accounts/appearance/language-form";
+import { LanguageMenu } from "../views/account/accounts/appearance/language-menu";
+import { LanguageSlotContext } from "../views/account/accounts/language-slot";
 import { scaleStoryRootText } from "./story-appearance";
 
 import {
@@ -338,9 +340,18 @@ export function AppearanceStory({ state }: Args) {
 
 export function DeletedStory({ state }: Args) {
   const [outcome, setOutcome] = useState(state);
-  if (outcome === "loading") return <DeletedAccountView state="loading" />;
-  if (outcome === "offline")
-    return (
+  const [language, setLanguage] = useState("en");
+  const languageSlot = (
+    <LanguageMenu
+      options={languageOptions(["en", "qaa"])}
+      selected={language}
+      onSelect={setLanguage}
+    />
+  );
+  let view;
+  if (outcome === "loading") view = <DeletedAccountView state="loading" />;
+  else if (outcome === "offline")
+    view = (
       <DeletedAccountView
         state="offline"
         onRetry={() => {
@@ -348,8 +359,8 @@ export function DeletedStory({ state }: Args) {
         }}
       />
     );
-  if (outcome === "not-found" || outcome === "no-access")
-    return (
+  else if (outcome === "not-found" || outcome === "no-access")
+    view = (
       <DeletedAccountView
         state={outcome === "not-found" ? "unknown" : "no-access"}
         onBack={() => {
@@ -357,8 +368,8 @@ export function DeletedStory({ state }: Args) {
         }}
       />
     );
-  if (outcome === "other-browser")
-    return (
+  else if (outcome === "other-browser")
+    view = (
       <DeletedAccountView
         state="other-browser"
         onContinue={() => {
@@ -366,8 +377,8 @@ export function DeletedStory({ state }: Args) {
         }}
       />
     );
-  if (outcome === "sign-up")
-    return (
+  else if (outcome === "sign-up")
+    view = (
       <SettingsStoryDestination
         href={accountLinks.signUp}
         title="Create a new account"
@@ -376,20 +387,36 @@ export function DeletedStory({ state }: Args) {
         }}
       />
     );
-  const signUp = {
-    signUpHref: accountLinks.signUp,
-    onSignUp: () => {
-      setOutcome("sign-up");
-    },
-  };
-  if (outcome === "continued")
-    return <DeletedAccountView state="signed-out" {...signUp} />;
+  else {
+    const signUp = {
+      signUpHref: accountLinks.signUp,
+      onSignUp: () => {
+        setOutcome("sign-up");
+      },
+    };
+    const organizations =
+      outcome === "many-orgs"
+        ? [world.org.name, world.worstCase.org.name]
+        : outcome === "no-orgs"
+          ? []
+          : [world.org.name];
+    view =
+      outcome === "continued" ? (
+        <DeletedAccountView state="signed-out" {...signUp} />
+      ) : (
+        <DeletedAccountView
+          state="deleted"
+          organizations={organizations}
+          {...signUp}
+        />
+      );
+  }
   return (
-    <DeletedAccountView
-      state="deleted"
-      organizations={[world.org.name]}
-      {...signUp}
-    />
+    <LanguageSlotContext.Provider
+      value={outcome === "no-language" ? null : languageSlot}
+    >
+      {view}
+    </LanguageSlotContext.Provider>
   );
 }
 

@@ -1,4 +1,6 @@
-use chrono::{DateTime, Local, NaiveDate, TimeDelta};
+use std::sync::OnceLock;
+
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -188,15 +190,32 @@ pub(super) fn parse_date(text: &str) -> Option<NaiveDate> {
         .filter(|date| date.format("%Y-%m-%d").to_string() == text)
 }
 
+static AGENT_CLOCKS: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn use_agent_clocks() {
+    let _ = AGENT_CLOCKS.set(());
+}
+
+pub(crate) fn is_agent_clocks() -> bool {
+    AGENT_CLOCKS.get().is_some()
+}
+
 pub(crate) fn display_time(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
             |_| raw.clone(),
             |time| {
-                time.with_timezone(&Local)
-                    .format("%b %-d, %-I:%M %p")
-                    .to_string()
+                if is_agent_clocks() {
+                    format!(
+                        "{} UTC",
+                        time.with_timezone(&Utc).format("%b %-d, %-I:%M %p")
+                    )
+                } else {
+                    time.with_timezone(&Local)
+                        .format("%b %-d, %-I:%M %p")
+                        .to_string()
+                }
             },
         ),
         value => value.to_string(),

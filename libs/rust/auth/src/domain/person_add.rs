@@ -29,7 +29,7 @@ use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_inactive_account;
 use super::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use super::primary_key;
-use super::profile::validate_name;
+use super::profile::{validate_name, validate_name_form};
 use super::stored::{require_stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::entity::account;
@@ -41,7 +41,7 @@ use crate::me::profile::username_input_problem;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERNAME_REQUIRED, PERSON_USERS_FILE,
     TENANT_PERSONAL_NAMESPACE, TENANT_SLUG_TAKEN, ambiguous_name_message, field_problem,
-    invalid_field, name_length_message, not_found_problem, person_problem,
+    invalid_field, not_found_problem, person_name_message, person_problem,
     setup_links_only_message,
 };
 use crate::repository::account::AccountRepository;
@@ -288,6 +288,7 @@ pub(crate) async fn add_person_direct(
     };
     let step4 = match resolved {
         ResolvedTarget::New { username, name } => {
+            validate_name(&name, state.library.settings().core.texts.name)?;
             create_unfinished_account(state, &context, username, name).await?
         }
         ResolvedTarget::Existing { account_id, .. } => Step4Target::Account(account_id),
@@ -478,8 +479,8 @@ pub(crate) fn check_add_fields(
 ) -> Result<(String, Option<TenantSlug>), Vec<InvalidField>> {
     let mut errors = Vec::new();
     let name = name.trim();
-    if validate_name(name).is_err() {
-        errors.push(invalid_field("name", "invalid", name_length_message()));
+    if validate_name_form(name).is_err() {
+        errors.push(invalid_field("name", "invalid", person_name_message()));
     }
     if id.is_some() && username.is_some() {
         errors.push(invalid_field(

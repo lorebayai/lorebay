@@ -1,5 +1,6 @@
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import type { ListedAgent } from "../../api/agents";
 import type { Person } from "../../api/people";
 import type { SpaceAdders } from "../../api/space-settings";
 import type {
@@ -7,27 +8,33 @@ import type {
   SpaceMemberGroup,
   SpaceMemberPreview,
   SpaceMemberRole,
+  SpaceRequestSummary,
 } from "../../api/space-members";
+import { basedRouteHref } from "../../shell/route-navigation";
 import {
   roles,
   spaceRoleName,
   withinCap,
   type AddPersonCandidate,
+  type MemberTaskState,
   type RoleChoice,
   type RosterAgent,
   type RosterPerson,
+  type SpaceAgentState,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "../../views/spaces/spaces/members/members-model";
 import type { MembersAddress } from "../../views/spaces/spaces/members/members-view";
 import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remove-someone-view";
+import { spaceAgentStatusLabel } from "./agents-data";
 import { oneOf, pageNumber, words, type Search } from "./query-values";
 
 export interface MembersQuery {
   q?: string;
   roles?: SpaceRole[];
   show?: "people" | "agents";
-  former?: true;
-  sort?: "name";
+  former?: boolean;
+  sort?: "name" | "role";
   page: number;
 }
 
@@ -88,14 +95,20 @@ function canonicalRoles(
   return ordered.length ? ordered : undefined;
 }
 
+function parseFlag(raw: Search[string]): boolean | undefined {
+  if (raw === "1" || raw === "true") return true;
+  if (raw === "0" || raw === "false") return false;
+  return undefined;
+}
+
 export function membersQuery(search: Search): MembersQuery {
+  const show = oneOf(search.show, ["people", "agents"]);
   return {
     q: words(search.q),
     roles: parseRoles(search.role),
-    show: oneOf(search.show, ["people", "agents"]),
-    former:
-      search.former === "1" || search.former === "true" ? true : undefined,
-    sort: oneOf(search.sort, ["name"]),
+    show: show === "agents" ? "agents" : undefined,
+    former: parseFlag(search.former),
+    sort: oneOf(search.sort, ["name", "role"]),
     page: pageNumber(search.page),
   };
 }
@@ -113,8 +126,8 @@ export function membersSearch({
   if (selectedRoles?.length) {
     params.set("role", selectedRoles.map((role) => apiRole(role)).join(","));
   }
-  if (show !== undefined) params.set("show", show);
-  if (former) params.set("former", "1");
+  if (show === "agents") params.set("show", show);
+  if (former !== undefined) params.set("former", former ? "1" : "0");
   if (sort !== undefined) params.set("sort", sort);
   if (page > 1) params.set("page", String(page));
   return params;
@@ -124,25 +137,19 @@ export function membersAddress(
   query: MembersQuery,
   local: {
     record?: string;
-    agentOffsets?: Readonly<Record<string, number>>;
   },
 ): MembersAddress {
   const filters: MembersAddress["filters"] = {
     ...(query.roles?.length ? { role: query.roles } : {}),
-    ...(query.show === "people"
-      ? { audience: ["People"] }
-      : query.show === "agents"
-        ? { audience: ["Agents"] }
-        : {}),
-    ...(query.former ? { access: ["Former"] } : {}),
   };
   return {
     query: query.q ?? "",
     filters,
-    sort: query.sort ?? "role",
+    show: query.show ?? "people",
+    sort: query.sort,
+    former: query.former,
     page: Math.max(0, query.page - 1),
     record: local.record,
-    agentOffsets: local.agentOffsets,
   };
 }
 
@@ -152,21 +159,16 @@ export function queryPatchFromAddress(
 ): Partial<MembersQuery> {
   const nextQ = words(next.query);
   const nextRoles = canonicalRoles(next.filters.role);
-  const audience = next.filters.audience?.at(-1);
   const nextShow: MembersQuery["show"] =
-    audience === "People"
-      ? "people"
-      : audience === "Agents"
-        ? "agents"
-        : undefined;
-  const nextFormer =
-    next.filters.access?.at(-1) === "Former" ? true : undefined;
-  const nextSort: MembersQuery["sort"] =
-    next.sort === "name" ? "name" : undefined;
+    next.show === "agents" ? "agents" : undefined;
+  const currentShow: MembersQuery["show"] =
+    current.show === "agents" ? "agents" : undefined;
+  const nextFormer = next.former;
+  const nextSort = next.sort;
   const filterChanged =
     nextQ !== current.q ||
     !sameRoles(nextRoles, current.roles) ||
-    nextShow !== current.show ||
+    nextShow !== currentShow ||
     nextFormer !== current.former ||
     nextSort !== current.sort;
   return {
@@ -275,6 +277,240 @@ export function authorizedRole(item: SpaceMemberGroup): SpaceMemberRole {
   return item.role;
 }
 
+const dayMinutes = 24 * 60;
+
+function waitSince(
+  askedAt: string,
+  clock: number,
+  locale: string,
+  timeZone: string,
+): string | undefined {
+  const parsed = Date.parse(askedAt);
+  if (!Number.isFinite(parsed)) return undefined;
+  const minutes = Math.floor((clock - parsed) / 60_000);
+  if (minutes < dayMinutes) return undefined;
+  return formats(locale, timeZone).age(minutes);
+}
+
+function waitsOnReader(item: SpaceRequestSummary, reader: string): boolean {
+  if (item.waits_on?.id === reader) return true;
+  return (
+    item.agent_join?.state === "pending" &&
+    item.agent_join.waiting_on.includes(reader)
+  );
+}
+
+export function waitingItems(
+  requests: readonly SpaceRequestSummary[] | undefined,
+  options: {
+    reader?: string;
+    inboxHref: (requestId: string) => string;
+    clock: number;
+    locale: string;
+    timeZone: string;
+  },
+): WaitingMemberItem[] {
+  const { reader, inboxHref, clock, locale, timeZone } = options;
+  if (!reader || !requests?.length) return [];
+  const seen = new Set<string>();
+  const agentIndexByAsker = new Map<string, number>();
+  const items: { askedMs: number; item: WaitingMemberItem }[] = [];
+  for (const request of requests) {
+    if (seen.has(request.id) || !waitsOnReader(request, reader)) continue;
+    seen.add(request.id);
+    const asker = request.asker;
+    const isAgent =
+      asker?.kind === "agent" ||
+      (!asker && request.requester_agent_id !== null);
+    const askerId = asker?.id ?? request.requester_agent_id ?? request.id;
+    const name = asker?.name || request.id;
+    const since = waitSince(request.asked_at, clock, locale, timeZone);
+    const parsedMs = Date.parse(request.asked_at);
+    const askedMs = Number.isFinite(parsedMs) ? parsedMs : clock;
+    const entry = {
+      askedMs,
+      item: {
+        id: request.id,
+        askerKind: isAgent ? ("agent" as const) : ("person" as const),
+        askerId,
+        name,
+        harness:
+          asker?.kind === "agent"
+            ? (asker.vendor?.code ?? asker.vendor?.name)
+            : undefined,
+        href: inboxHref(request.id),
+        ...(since ? { since } : {}),
+      },
+    };
+    if (isAgent) {
+      const existing = agentIndexByAsker.get(askerId);
+      if (existing !== undefined) {
+        const current = items[existing];
+        if (current && askedMs < current.askedMs) {
+          items[existing] = entry;
+        }
+        continue;
+      }
+      agentIndexByAsker.set(askerId, items.length);
+    }
+    items.push(entry);
+  }
+  items.sort((a, b) => a.askedMs - b.askedMs);
+  return items.map(({ item }) => item);
+}
+
+function agentHrefFor(
+  webBase: string | undefined,
+  namespaceSlug: string | undefined,
+  agentId: string,
+  allowed: boolean,
+): string | undefined {
+  if (!allowed || !webBase || !namespaceSlug) return undefined;
+  const href = basedRouteHref(webBase, "agent", { name: agentId });
+  if (!href) return undefined;
+  const url = new URL(href, webBase);
+  url.searchParams.set("namespace", namespaceSlug);
+  return url.href;
+}
+
+function agentSpaceState(
+  entry: SpaceMemberAgent,
+  options: {
+    spaceId?: string;
+    reader?: string;
+    requests?: readonly SpaceRequestSummary[];
+    listed?: ListedAgent;
+    clock: number;
+    locale: string;
+    timeZone: string;
+    t: Translate;
+  },
+): SpaceAgentState | undefined {
+  if (entry.former) return undefined;
+  const { spaceId, reader, requests, listed, clock, locale, timeZone, t } =
+    options;
+  const agentRequests =
+    requests?.filter(
+      (request) =>
+        request.requester_agent_id === entry.agent.id ||
+        (request.asker?.kind === "agent" &&
+          request.asker.id === entry.agent.id),
+    ) ?? [];
+  if (reader) {
+    const readerWaits = agentRequests
+      .filter((request) => waitsOnReader(request, reader))
+      .sort((a, b) => Date.parse(a.asked_at) - Date.parse(b.asked_at));
+    if (readerWaits.length > 0) {
+      const oldest = readerWaits[0];
+      const since = oldest
+        ? waitSince(oldest.asked_at, clock, locale, timeZone)
+        : undefined;
+      return {
+        kind: "waiting_on_you",
+        label: spaceAgentStatusLabel(t, "waiting_on_you"),
+        tone: "attention",
+        ...(since ? { since } : {}),
+      };
+    }
+  }
+  const pendingJoin = agentRequests.find(
+    (request) => request.agent_join?.state === "pending",
+  );
+  if (entry.state === "pending" || pendingJoin) {
+    const who = pendingJoin?.waits_on?.name;
+    return {
+      kind: "waiting_on_join",
+      who,
+      label: who
+        ? spaceAgentStatusLabel(t, "waiting_on", who)
+        : t("web.spaceManage.members.statusWaitingForOk"),
+      tone: "quiet",
+    };
+  }
+  if (!listed || !spaceId) return undefined;
+  // Task-backed states must belong to this space; unscoped agent-wide claims are omitted.
+  if (
+    listed.status === "waiting_on_you" &&
+    listed.current_task?.space.id === spaceId
+  ) {
+    return {
+      kind: "waiting_on_you",
+      label: spaceAgentStatusLabel(t, "waiting_on_you"),
+      tone: "attention",
+    };
+  }
+  if (listed.status === "failed" && listed.status_task?.space.id === spaceId) {
+    return {
+      kind: "failed",
+      label: spaceAgentStatusLabel(t, "failed"),
+      tone: "off",
+    };
+  }
+  if (listed.status === "quiet" && listed.current_task?.space.id === spaceId) {
+    return {
+      kind: "quiet",
+      label: spaceAgentStatusLabel(t, "quiet"),
+      tone: "quiet",
+    };
+  }
+  if (
+    listed.status === "waiting_on" &&
+    listed.current_task?.space.id === spaceId
+  ) {
+    const who = listed.waiting_on_name;
+    return {
+      kind: "waiting_on_other",
+      who,
+      label: spaceAgentStatusLabel(t, "waiting_on", who),
+      tone: "quiet",
+    };
+  }
+  if (listed.status === "blocked" && listed.status_task?.space.id === spaceId) {
+    return {
+      kind: "blocked",
+      label: spaceAgentStatusLabel(t, "blocked"),
+      tone: "quiet",
+    };
+  }
+  if (
+    listed.status === "working" &&
+    listed.current_task?.space.id === spaceId
+  ) {
+    return {
+      kind: "working",
+      label: spaceAgentStatusLabel(t, "working"),
+      tone: "good",
+      requiresWork: true,
+    };
+  }
+  if (listed.status === "idle" && !listed.current_task) {
+    return {
+      kind: "idle",
+      label: spaceAgentStatusLabel(t, "idle"),
+      tone: "quiet",
+      requiresWork: true,
+    };
+  }
+  return undefined;
+}
+
+function leftMonthLabel(
+  iso: string,
+  locale: string,
+  timeZone: string,
+  clock: number,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const format = formats(locale, timeZone);
+  const sameYear =
+    format.isoDay(date).slice(0, 4) === format.isoDay(clock).slice(0, 4);
+  return format.dateTime(date, {
+    month: "long",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
 function projectAgent(
   locale: string,
   entry: SpaceMemberAgent,
@@ -282,6 +518,11 @@ function projectAgent(
   timeZone: string,
   clock: number,
   mayChangeRole = false,
+  extras?: {
+    spaceState?: SpaceAgentState;
+    task?: RosterAgent["task"];
+    href?: string;
+  },
 ): RosterAgent {
   const effectiveRole: SpaceMemberRole =
     sponsorRole === "viewer" ? "viewer" : entry.role;
@@ -307,8 +548,12 @@ function projectAgent(
     name: entry.agent.name,
     harness: entry.agent.vendor?.name,
     role,
+    ...(entry.state === "pending" ? { pending: true } : {}),
     status,
     ...(tone ? { tone } : {}),
+    ...(extras?.spaceState ? { spaceState: extras.spaceState } : {}),
+    ...(extras?.task ? { task: extras.task } : {}),
+    ...(extras?.href ? { href: extras.href } : {}),
     reason: "",
     // An agent holds Contributor or Viewer, never above its sponsor.
     ...(mayChangeRole && entry.state !== "pending" && sponsorRole !== "viewer"
@@ -318,7 +563,11 @@ function projectAgent(
       ? { joined: formats(locale, timeZone).date(joinedIso, clock) }
       : {}),
     ...(leftIso
-      ? { left: formats(locale, timeZone).date(leftIso, clock) }
+      ? {
+          left: formats(locale, timeZone).date(leftIso, clock),
+          leftAt: leftIso,
+          leftMonth: leftMonthLabel(leftIso, locale, timeZone, clock),
+        }
       : {}),
   };
 }
@@ -333,13 +582,85 @@ export function rosterRows(
     locale: string;
     timeZone: string;
     clock: number;
+    spaceId?: string;
+    namespaceSlug?: string;
+    webBase?: string;
+    canManageAgents?: boolean;
+    canOpenAgentPage?: boolean;
+    waitingRequests?: readonly SpaceRequestSummary[];
+    agentStates?: ReadonlyMap<string, ListedAgent>;
+    tasksById?: ReadonlyMap<string, { title: string; state: MemberTaskState }>;
     /** By waiting agent: where the reader gives it their OK. */
     okHrefs?: ReadonlyMap<string, string>;
     t: Translate;
   },
 ): RosterPerson[] {
-  const { reader, role, organization, locale, timeZone, clock, t } = options;
+  const {
+    reader,
+    role,
+    organization,
+    locale,
+    timeZone,
+    clock,
+    spaceId,
+    namespaceSlug,
+    webBase,
+    canManageAgents = false,
+    canOpenAgentPage = false,
+    waitingRequests,
+    agentStates,
+    tasksById,
+    t,
+  } = options;
   const mayChangeAgents = role === "owner" || role === "admin";
+
+  const agentExtras = (entry: SpaceMemberAgent, sponsorId: string) => {
+    const listed = agentStates?.get(entry.agent.id);
+    const spaceState = agentSpaceState(entry, {
+      spaceId,
+      reader,
+      requests: waitingRequests,
+      listed,
+      clock,
+      locale,
+      timeZone,
+      t,
+    });
+    const currentTask =
+      listed?.current_task &&
+      spaceId &&
+      listed.current_task.space.id === spaceId
+        ? listed.current_task
+        : undefined;
+    const taskInfo = currentTask
+      ? tasksById?.get(currentTask.task_id)
+      : undefined;
+    const taskHref =
+      currentTask && namespaceSlug && webBase
+        ? basedRouteHref(webBase, "task", {
+            namespace: namespaceSlug,
+            space: currentTask.space.slug,
+            key: currentTask.key,
+          })
+        : undefined;
+    const task =
+      currentTask && taskInfo
+        ? {
+            id: currentTask.task_id,
+            title: taskInfo.title,
+            state: taskInfo.state,
+            ...(taskHref ? { href: taskHref } : {}),
+          }
+        : undefined;
+    const mayOpenPage =
+      canOpenAgentPage &&
+      (canManageAgents || (reader !== undefined && sponsorId === reader));
+    return {
+      spaceState,
+      task,
+      href: agentHrefFor(webBase, namespaceSlug, entry.agent.id, mayOpenPage),
+    };
+  };
 
   // The `former: true` query also returns active people who have removed agents without `item.former`.
   const formerAgentsBySponsor = new Map<string, RosterAgent[]>();
@@ -349,7 +670,17 @@ export function rosterRows(
       if (item.agents.length > 0) {
         const list = formerAgentsBySponsor.get(item.person.id) ?? [];
         for (const agent of item.agents) {
-          list.push(projectAgent(locale, agent, sponsorRole, timeZone, clock));
+          list.push(
+            projectAgent(
+              locale,
+              agent,
+              sponsorRole,
+              timeZone,
+              clock,
+              false,
+              agentExtras(agent, item.person.id),
+            ),
+          );
         }
         formerAgentsBySponsor.set(item.person.id, list);
       }
@@ -362,9 +693,20 @@ export function rosterRows(
         name: item.person.name,
         role: viewRole(sponsorRole),
         joined: formats(locale, timeZone).date(item.former.joined_at, clock),
+        ...(item.through_reach ? { throughReach: true } : {}),
         left: formats(locale, timeZone).date(item.former.left_at, clock),
+        leftAt: item.former.left_at,
+        leftMonth: leftMonthLabel(item.former.left_at, locale, timeZone, clock),
         agents: item.agents.map((agent) =>
-          projectAgent(locale, agent, sponsorRole, timeZone, clock),
+          projectAgent(
+            locale,
+            agent,
+            sponsorRole,
+            timeZone,
+            clock,
+            false,
+            agentExtras(agent, item.person.id),
+          ),
         ),
         mayRemove: false,
       },
@@ -383,6 +725,7 @@ export function rosterRows(
       role: viewRole(sponsorRole),
       ...(reason ? { capReason: reason } : {}),
       joined: formats(locale, timeZone).date(item.joined_at, clock),
+      ...(item.through_reach ? { throughReach: true } : {}),
       agents: item.agents.map((agent) => ({
         ...projectAgent(
           locale,
@@ -391,6 +734,7 @@ export function rosterRows(
           timeZone,
           clock,
           mayChangeAgents,
+          agentExtras(agent, item.person.id),
         ),
         okHref:
           agent.state === "pending"

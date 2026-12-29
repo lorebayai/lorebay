@@ -65,6 +65,27 @@
   white-space: nowrap;
 }
 
+.whoCompact {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.contextCompact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.spaceLine {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .details {
   display: grid;
   gap: var(--space-xs);
@@ -93,15 +114,21 @@
   outline: none;
 }
 
-.claim,
+.claim {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .claim blockquote {
+  display: inline;
   margin: 0;
 }
 
 .claim figcaption {
-  margin-block-end: var(--space-2xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
+  display: inline;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
 }
 
 .policy {

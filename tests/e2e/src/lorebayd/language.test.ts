@@ -22,6 +22,16 @@ async function chooseLanguage(
   }
 }
 
+async function chooseLanguageMenu(page: Page, choice: "" | "qaa") {
+  const trigger = page.getByRole("button", {
+    name: /^Language:/,
+  });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const label = choice === "qaa" ? "[qaa] English" : "Automatic";
+  await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+}
+
 test("web/settings/language: Save from a phone without scripts and use Automatic again", async ({
   target,
   discovery,
@@ -121,10 +131,10 @@ test("web/settings/language: Pick a language before signing in and keep a typed 
   await page.goto(signInUrl);
   const login = page.getByLabel(/^(Username or email|Email)$/);
   await login.fill("draft-login");
-  await chooseLanguage(page, "qaa");
+  await chooseLanguageMenu(page, "qaa");
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
   await expect(login).toHaveValue("draft-login");
-  await chooseLanguage(page, "");
+  await chooseLanguageMenu(page, "");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(login).toHaveValue("draft-login");
 });

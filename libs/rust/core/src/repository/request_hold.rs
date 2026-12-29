@@ -482,7 +482,7 @@ pub(super) fn held_not_me_by(person: Option<Uuid>) -> SelectStatement {
 }
 
 /// Requests a hold can still change: pending ones, and resolved ones a held Not me can reopen.
-pub(super) fn held_void_scope() -> Condition {
+pub(crate) fn held_void_scope() -> Condition {
     Condition::any()
         .add(request::Column::Status.eq("pending"))
         .add(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))

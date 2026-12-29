@@ -24,6 +24,8 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   pinPhoneActions?: boolean;
   /** Viewport-bottom slot on cardless outside-app pages (e.g., language switcher). */
   bottom?: ReactNode;
+  /** Draws the content without a card in a centered 412px column with the footer at the bottom. */
+  bare?: boolean;
   /** The way back, at the start of the line above a sheet; `brand` ends that line. */
   back?: ReactNode;
   width?: "standard" | "wide";
@@ -50,6 +52,7 @@ export function FocusedPage({
   align = "top",
   pinPhoneActions = false,
   bottom,
+  bare = false,
   back,
   width = "standard",
   variant = "centered",
@@ -102,6 +105,7 @@ export function FocusedPage({
         "data-appearance": appearance === "default" ? undefined : appearance,
         "data-align": align === "center" ? "center" : undefined,
         "data-pin-phone-actions": pinPhoneActions || undefined,
+        "data-bare": bare || undefined,
         children: (
           <div className={styles.layout}>
             {sheet ? (

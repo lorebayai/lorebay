@@ -125,6 +125,7 @@ async function readTaskPage(
     task.offer.to.id === reader;
   const [
     { waitingRequest, waitingRequests },
+    reviewRequest,
     focusedRaw,
     filingGoals,
     offerPeople,
@@ -140,6 +141,13 @@ async function readTaskPage(
       },
       (input) => call(getTaskRequest, input).catch(() => undefined),
     ),
+    task.review_request
+      ? call(getTaskRequest, {
+          namespace: page.namespace.slug,
+          space: task.space.slug,
+          request: task.review_request.id,
+        }).catch(() => undefined)
+      : undefined,
     focusedKey
       ? call(getPersonRequest, {
           namespace: page.namespace.slug,
@@ -279,6 +287,7 @@ async function readTaskPage(
     task,
     waitingRequest,
     waitingRequests,
+    reviewRequest,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -345,6 +354,7 @@ export async function TaskRoute({
     task,
     waitingRequest,
     waitingRequests,
+    reviewRequest,
     focusedRequest,
     verdictNotMe,
     filingGoals,
@@ -384,6 +394,7 @@ export async function TaskRoute({
         }}
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
+        reviewRequest={reviewRequest}
         focusedRequest={focusedRequest}
         verdictNotMe={verdictNotMe}
         filingGoals={filingGoals}
