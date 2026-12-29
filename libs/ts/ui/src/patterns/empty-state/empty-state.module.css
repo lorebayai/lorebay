@@ -22,6 +22,11 @@
   justify-self: start;
 }
 
+.panel[data-layout="inline"] {
+  justify-items: center;
+  text-align: center;
+}
+
 .panel[data-variant="seal"] {
   container: empty-state-seal / inline-size;
   justify-items: center;

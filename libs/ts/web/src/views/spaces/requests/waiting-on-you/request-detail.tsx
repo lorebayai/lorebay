@@ -698,16 +698,10 @@ export function RequestDetail({
       <h2
         data-pane-heading
         tabIndex={-1}
-        className={request.question.length > 140 ? css.longWords : css.question}
+        className={request.question.length > 80 ? css.longWords : css.question}
         dir="auto"
       >
-        {request.person || request.composed ? (
-          isolateValues(request.question, "", wrapValues)
-        ) : (
-          <>
-            “<bdi>{isolateValues(request.question, "", wrapValues)}</bdi>”
-          </>
-        )}
+        <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
       </h2>
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.takenBackDecisions?.map(({ id, words }) => (

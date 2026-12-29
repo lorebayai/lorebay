@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import { SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
-import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import {
   Popover,
@@ -98,13 +97,13 @@ export function DisplayMenu({
       type="button"
       variant="ghost"
       size="sm"
+      leadingIcon={SlidersHorizontal}
       className={cx(styles.trigger, className)}
       aria-label={ariaLabel}
       data-changed={changed || undefined}
       data-icon-only={iconOnly || undefined}
     >
-      <Icon icon={SlidersHorizontal} size="sm" />
-      {!iconOnly && <span>{label}</span>}
+      {!iconOnly && label}
       {changed && <span className={styles.dot} aria-hidden="true" />}
     </Button>
   );
@@ -276,7 +275,7 @@ export function DisplayMenu({
   return (
     <Popover open={open} onOpenChange={setOpen} presentation="popover">
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="end" className={styles.popover}>
+      <PopoverContent align="start" className={styles.popover}>
         {controls}
       </PopoverContent>
     </Popover>

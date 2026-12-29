@@ -6,7 +6,6 @@ import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
-import { IconButton } from "@lorebay/ui/icon-button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
@@ -19,7 +18,6 @@ import {
   TabsPanel,
   TabsTab,
 } from "@lorebay/ui/tabs";
-import { CheckCheck } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -1847,31 +1845,7 @@ function InboxContent(projection: InboxViewProps) {
           {tab === "all" && (
             <TabsPanel value="all" className={css.tabPanel}>
               {!problem && (activities.length > 0 || hasFilters || loading) && (
-                <div className={css.allTools}>
-                  {controls}
-                  {!loading &&
-                    view.markThrough &&
-                    unread.size > 0 &&
-                    (phone ? (
-                      <IconButton
-                        icon={CheckCheck}
-                        label={t("web.catchUp.inbox.markAllRead")}
-                        className={css.markAll}
-                        onClick={markAllRead}
-                        disabled={busy.has("mark-all")}
-                      />
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        leadingIcon={CheckCheck}
-                        onClick={markAllRead}
-                        disabled={busy.has("mark-all")}
-                      >
-                        {t("web.catchUp.inbox.markAllRead")}
-                      </Button>
-                    ))}
-                </div>
+                <div className={css.allTools}>{controls}</div>
               )}
               {markAllError && (
                 <Notice tone="danger" role="alert">
