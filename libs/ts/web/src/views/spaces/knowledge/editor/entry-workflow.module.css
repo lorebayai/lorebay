@@ -47,6 +47,10 @@
   padding-inline: var(--knowledge-pane-gutter, var(--space-xl));
 }
 
+.editorNotes:empty {
+  display: none;
+}
+
 @container knowledge-pane (width >= 1000px) {
   .editorNotes {
     padding-inline: var(--space-2xl);
