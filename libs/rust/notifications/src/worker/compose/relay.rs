@@ -188,7 +188,10 @@ fn repeats_decision(words: &str, decision: &DecisionFacts) -> bool {
     if let Some(option) = &decision.option_label {
         return option.trim().to_lowercase() == words.to_lowercase();
     }
-    if decision.decision.as_deref() == Some("answer_request") {
+    if matches!(
+        decision.decision.as_deref(),
+        Some("answer_request" | "answer_goal")
+    ) {
         return true;
     }
     let (verb, past) = match decision.decision.as_deref() {

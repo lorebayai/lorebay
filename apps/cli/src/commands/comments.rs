@@ -22,7 +22,8 @@ use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::records::{self, RecordKind, Target};
 use super::{
-    Listing, agent_files, next_page, person_name, read_page, shown_of_total, space_members,
+    Listing, agent_files, display_time, next_page, person_name, read_page, shown_of_total,
+    space_members,
 };
 
 const COMMENTS: &str = "comments";
@@ -539,7 +540,7 @@ fn line(comment: &Value) -> String {
     let mut parts = vec![
         number.to_string(),
         name(&comment["author"]),
-        local_time(&comment["created_at"], "%b %-d, %-I:%M %p"),
+        output::safe(&display_time(&comment["created_at"])),
     ];
     if comment["version"]["is_latest"] == false {
         parts.push(format!("on v{}", comment["version"]["number"]));

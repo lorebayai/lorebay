@@ -203,6 +203,7 @@ pub use tenants::*;
 pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
@@ -250,6 +251,7 @@ pub enum CallerError {
         limit: u32,
         retry_after: Duration,
         retry_at: ApiTime,
+        zone: TimeZone,
     },
     CliConfirmationReplaced {
         challenge: Option<Secret<String>>,
@@ -323,8 +325,9 @@ impl CallerError {
                 agent,
                 limit,
                 retry_at,
+                zone,
                 ..
-            } => agent_write_limit_message(agent, *limit, *retry_at),
+            } => agent_write_limit_message(agent, *limit, *retry_at, zone),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
@@ -427,7 +430,12 @@ pub fn cli_sign_in_ended(
     }
 }
 
-fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Message {
+fn agent_write_limit_message(
+    agent: &str,
+    limit: u32,
+    retry_at: ApiTime,
+    zone: &TimeZone,
+) -> Message {
     message!(
         messages,
         "agent-too-many-writes",
@@ -435,8 +443,8 @@ fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Mess
         limit = Value::Count(i64::from(limit)),
         retry_at = Value::Time {
             at: ceil_minute(retry_at.0),
-            zone: None,
-            style: TimeStyle::Time,
+            zone: Some(zone.clone()),
+            style: TimeStyle::Offset,
         }
     )
 }
@@ -483,6 +491,7 @@ mod knowledge_proposal_erase;
 mod knowledge_proposals;
 mod knowledge_provenance;
 mod knowledge_reads;
+mod knowledge_search;
 mod knowledge_snippet;
 pub use knowledge_not_me::*;
 mod knowledge_rebase;

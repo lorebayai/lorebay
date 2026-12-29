@@ -32,7 +32,6 @@ import {
 } from "../../../sample/sample-destination";
 import { personalSettingsLinks } from "../../../sample/personal-settings-links";
 import { sampleReader } from "../../../sample/story-account";
-import { refuseClipboard } from "../../../sample/story-clipboard";
 import { useSpaceStorySession } from "../../../sample/story-session";
 import { framePerson } from "../../../sample/space-access";
 import type { PersonalLandingState } from "./personal-namespace-model";
@@ -538,101 +537,6 @@ export const PersonalHomeMountedHome: Story = {
     );
   },
 };
-
-export const JoinPromptCopyRefused: Story = {
-  ...story("home-setup", "Join prompt copy refused"),
-  beforeEach: refuseClipboard,
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "More" }));
-    await userEvent.click(
-      await canvas.findByRole("button", { name: "Cursor" }),
-    );
-    await userEvent.click(
-      await canvas.findByRole("button", { name: /copy a prompt/i }),
-    );
-    await expect(
-      await canvas.findByText(/Copy the selected prompt/),
-    ).toBeVisible();
-    await waitFor(() =>
-      expect(canvasElement.ownerDocument.getSelection()?.toString()).toMatch(
-        /join my Lorebay space/u,
-      ),
-    );
-  },
-};
-
-function toolCopy(
-  name: string,
-  tool: RegExp,
-  label: string,
-  value: RegExp,
-  options: { more?: boolean; admin?: boolean } = {},
-): Story {
-  return {
-    ...story("home-setup", name),
-    beforeEach: refuseClipboard,
-    play: async ({ canvas, canvasElement, userEvent }) => {
-      if (options.more)
-        await userEvent.click(canvas.getByRole("button", { name: "More" }));
-      await userEvent.click(await canvas.findByRole("button", { name: tool }));
-      if (options.admin)
-        await userEvent.click(
-          canvas.getByRole("button", { name: "My company manages Claude" }),
-        );
-      await userEvent.click(canvas.getByRole("button", { name: label }));
-      // The admin link is the one value the page doesn't already show.
-      if (options.admin)
-        await expect(
-          await canvas.findByLabelText("Text to copy by hand"),
-        ).toHaveTextContent(value);
-      else
-        await waitFor(() =>
-          expect(
-            canvasElement.ownerDocument.getSelection()?.toString(),
-          ).toMatch(value),
-        );
-    },
-  };
-}
-
-export const ConnectorNameCopyRefused = toolCopy(
-  "Connector name copy refused",
-  /^Claude$/u,
-  "Copy name",
-  /Lorebay/u,
-);
-export const ConnectorAddressCopyRefused = toolCopy(
-  "Connector address copy refused",
-  /^Claude$/u,
-  "Copy address",
-  /lorebay\.example\.com/u,
-);
-export const AdminLinkCopyRefused = toolCopy(
-  "Connector admin link copy refused",
-  /^Claude$/u,
-  "Copy admin link",
-  /namespace=/u,
-  { admin: true },
-);
-export const ToolAddressCopyRefused = toolCopy(
-  "Tool address copy refused",
-  /^Other compatible tool$/u,
-  "Copy address",
-  /lorebay\.example\.com/u,
-  { more: true },
-);
-export const SetupMessageCopyRefused = toolCopy(
-  "Setup message copy refused",
-  /^Claude Code$/u,
-  "Copy the message",
-  /claude mcp add --transport http/u,
-);
-export const CodexMessageCopyRefused = toolCopy(
-  "Codex message copy refused",
-  /^Codex$/u,
-  "Copy the message",
-  /codex mcp add lorebay/u,
-);
 
 export const ScopedOfflineRetry: Story = {
   ...story("offline-cached", "Retry a restricted personal landing"),

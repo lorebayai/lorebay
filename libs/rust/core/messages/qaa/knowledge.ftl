@@ -19,3 +19,11 @@ knowledge-erase-proposal-copies = [qaa] The proposal loses its text, rationale, 
 knowledge-proposal-erased = [qaa] Change erased by { $person } · { $date }
 knowledge-proposal-erased-unknown = [qaa] Change erased · { $date }
 knowledge-erase-proposal-confirm = [qaa] Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
+core-feed-knowledge-moved = [qaa] Moved { $title }
+core-feed-knowledge-moved-removed = [qaa] Moved a removed Knowledge entry
+
+knowledge-move-effect =
+    { $count ->
+        [one] [qaa] 1 entry links here; its links redirect to the new path.
+       *[other] [qaa] { $count } entries link here; their links redirect to the new path.
+    }

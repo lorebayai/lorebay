@@ -330,6 +330,9 @@ Never use a key for another write.
 
 ## When pursuing a goal
 
+When only one person can unblock the goal, call `block_goal` with that
+person and exactly what you need.
+
 Pursue a goal only when your person asks, such as by pasting "Work on G-1 in
 annual-plans". Call `pursue_goal` before planning, and take your bearings from
 its answer, or later from `get_goal_bearings`. Record the whole plan with

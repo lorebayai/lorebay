@@ -28,12 +28,14 @@ pub(crate) enum ToolName {
     AddGoalUpdate,
     AddRound,
     AddSpendReport,
+    AnswerGoal,
     AnswerRequest,
     ApproveGoal,
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
     BindGoal,
+    BlockGoal,
     CancelTask,
     ChangeTask,
     ClaimTask,
@@ -125,6 +127,8 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::AnswerGoal => "answer_goal",
+            Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
@@ -217,6 +221,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AnswerGoal
+        | ToolName::BlockGoal
         | ToolName::NotYetGoal
         | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
@@ -308,10 +314,6 @@ pub(crate) fn space_target(
         && (tool_argument(arguments, "entry_id").is_some()
             || tool_argument(arguments, "path").is_none())
     {
-        return Ok(None);
-    }
-    // An approved operation changes a space, so the agent names it and none is inferred.
-    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
         return Ok(None);
     }
     let Some(operation) = space_operation(name) else {
