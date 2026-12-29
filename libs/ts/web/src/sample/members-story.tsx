@@ -1635,7 +1635,6 @@ function MembersScenario({
             since:
               state === "waiting" || state === "agents" ? "2 days" : undefined,
           },
-          workTitle: agent.task?.title,
         };
       }
       if (agent.join) {
@@ -1647,15 +1646,14 @@ function MembersScenario({
             label: "Waiting for an OK",
             tone: "quiet",
           },
-          workTitle: agent.task?.title,
         };
       }
       if (agent.status === "Failed") {
         return {
           ...agent,
           href,
+          ...(agent.task ? { task: { ...agent.task, failed: true } } : {}),
           spaceState: { kind: "failed", label: "Failed", tone: "off" },
-          workTitle: agent.task?.title,
         };
       }
       if (agent.status === "Working") {
@@ -1668,7 +1666,6 @@ function MembersScenario({
             tone: "good",
             requiresWork: true,
           },
-          workTitle: agent.task?.title,
         };
       }
       return {
@@ -1680,7 +1677,6 @@ function MembersScenario({
           tone: "quiet",
           requiresWork: true,
         },
-        workTitle: agent.task?.title,
       };
     };
     const baseRows = servedRows.map((person) => ({
@@ -1727,7 +1723,6 @@ function MembersScenario({
             harness: agent.harness,
             tint: agent.tint,
             href: `${routePath("inbox")}?request=wait-${agent.id}`,
-            word: "Waiting on you",
             ...(index === 0 ? { since: "2 days" } : {}),
           }))
       : [];

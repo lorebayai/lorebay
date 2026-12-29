@@ -23,6 +23,7 @@ interface MemberTask {
   title: string;
   name?: string;
   href?: string;
+  failed?: boolean;
 }
 export interface RoleChoice {
   role: SpaceRole;
@@ -53,7 +54,6 @@ export interface WaitingMemberItem {
   harness?: string;
   tint?: 1 | 2 | 3;
   href: string;
-  word: string;
   since?: string;
 }
 
@@ -67,7 +67,6 @@ export interface RosterAgent {
   status: string;
   tone?: Tone;
   spaceState?: SpaceAgentState;
-  workTitle?: string;
   href?: string;
   reason: string;
   joined?: string;

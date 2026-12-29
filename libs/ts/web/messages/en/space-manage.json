@@ -185,6 +185,7 @@
     "justYouHere": "Just you here.",
     "former": "Former",
     "statusActive": "Active",
+    "statusFailed": "Failed",
     "statusFormer": "Former",
     "statusReadsOnly": "Reads only",
     "statusWaitingForOk": "Waiting for an OK",

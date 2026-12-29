@@ -132,12 +132,12 @@ async function readSpaceAgents(
   return byId;
 }
 
-async function readTaskTitlesById(
+async function readTasksById(
   namespaceId: string,
   spaceId: string,
   agents: ReadonlyMap<string, ListedAgent>,
   address: string,
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, { title: string; failed?: boolean }>> {
   const ids = new Set<string>();
   for (const agent of agents.values()) {
     const task = agent.current_task;
@@ -145,7 +145,7 @@ async function readTaskTitlesById(
   }
   const list = [...ids];
   if (!list.length) return new Map();
-  const titles = new Map<string, string>();
+  const tasks = new Map<string, { title: string; failed?: boolean }>();
   await runBounded(list, async (taskId) => {
     try {
       const detail = await call(readTaskById, {
@@ -153,12 +153,17 @@ async function readTaskTitlesById(
         task: taskId,
       });
       const title = detail.title.trim();
-      if (title) titles.set(taskId, title);
+      if (title) {
+        tasks.set(taskId, {
+          title,
+          ...(detail.state === "failed" ? { failed: true } : {}),
+        });
+      }
     } catch (error) {
       endSessionOnRefusal(error, address);
     }
   });
-  return titles;
+  return tasks;
 }
 
 async function readSpaceMembers(
@@ -204,14 +209,14 @@ async function readSpaceMembers(
 
   const reader = page.namespace.person_id;
   const inboxReleased = isReleased("inbox", new Set(discovery.surfaces));
-  const [pendingResult, taskTitlesById] = await Promise.all([
+  const [pendingResult, tasksById] = await Promise.all([
     reader && inboxReleased
       ? readPendingRequests(page, address)
       : Promise.resolve({
           requests: [] as SpaceRequestSummary[],
           incomplete: false,
         }),
-    readTaskTitlesById(page.namespace.id, page.space.id, agentStates, address),
+    readTasksById(page.namespace.id, page.space.id, agentStates, address),
   ]);
 
   return {
@@ -220,7 +225,7 @@ async function readSpaceMembers(
     waitingRequests: pendingResult.requests,
     waitingIncomplete: pendingResult.incomplete,
     agentStates,
-    taskTitlesById,
+    tasksById,
     canManageAgents,
     okHrefs:
       reader && inboxReleased
@@ -282,7 +287,7 @@ async function SpaceMembersPage({
     waitingRequests,
     waitingIncomplete,
     agentStates,
-    taskTitlesById,
+    tasksById,
     canManageAgents,
   } = result.value;
 
@@ -302,7 +307,7 @@ async function SpaceMembersPage({
     canOpenAgentPage,
     waitingRequests,
     agentStates,
-    taskTitlesById,
+    tasksById,
     okHrefs,
     t,
   });
@@ -312,7 +317,6 @@ async function SpaceMembersPage({
     clock,
     locale,
     timeZone,
-    t,
   });
   const ctx = slotContext(
     discovery,

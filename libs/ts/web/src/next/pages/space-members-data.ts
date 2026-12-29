@@ -307,10 +307,9 @@ export function waitingItems(
     clock: number;
     locale: string;
     timeZone: string;
-    t: Translate;
   },
 ): WaitingMemberItem[] {
-  const { reader, inboxHref, clock, locale, timeZone, t } = options;
+  const { reader, inboxHref, clock, locale, timeZone } = options;
   if (!reader || !requests?.length) return [];
   const seen = new Set<string>();
   const agentIndexByAsker = new Map<string, number>();
@@ -339,7 +338,6 @@ export function waitingItems(
             ? (asker.vendor?.code ?? asker.vendor?.name)
             : undefined,
         href: inboxHref(request.id),
-        word: spaceAgentStatusLabel(t, "waiting_on_you"),
         ...(since ? { since } : {}),
       },
     };
@@ -451,7 +449,7 @@ function agentSpaceState(
     return {
       kind: "quiet",
       label: spaceAgentStatusLabel(t, "quiet"),
-      tone: "risk",
+      tone: "quiet",
     };
   }
   if (
@@ -521,7 +519,6 @@ function projectAgent(
   mayChangeRole = false,
   extras?: {
     spaceState?: SpaceAgentState;
-    workTitle?: string;
     task?: RosterAgent["task"];
     href?: string;
   },
@@ -554,7 +551,6 @@ function projectAgent(
     status,
     ...(tone ? { tone } : {}),
     ...(extras?.spaceState ? { spaceState: extras.spaceState } : {}),
-    ...(extras?.workTitle ? { workTitle: extras.workTitle } : {}),
     ...(extras?.task ? { task: extras.task } : {}),
     ...(extras?.href ? { href: extras.href } : {}),
     reason: "",
@@ -592,7 +588,7 @@ export function rosterRows(
     canOpenAgentPage?: boolean;
     waitingRequests?: readonly SpaceRequestSummary[];
     agentStates?: ReadonlyMap<string, ListedAgent>;
-    taskTitlesById?: ReadonlyMap<string, string>;
+    tasksById?: ReadonlyMap<string, { title: string; failed?: boolean }>;
     /** By waiting agent: where the reader gives it their OK. */
     okHrefs?: ReadonlyMap<string, string>;
     t: Translate;
@@ -612,7 +608,7 @@ export function rosterRows(
     canOpenAgentPage = false,
     waitingRequests,
     agentStates,
-    taskTitlesById,
+    tasksById,
     t,
   } = options;
   const mayChangeAgents = role === "owner" || role === "admin";
@@ -635,8 +631,8 @@ export function rosterRows(
       listed.current_task.space.id === spaceId
         ? listed.current_task
         : undefined;
-    const workTitle = currentTask
-      ? taskTitlesById?.get(currentTask.task_id)
+    const taskInfo = currentTask
+      ? tasksById?.get(currentTask.task_id)
       : undefined;
     const taskHref =
       currentTask && namespaceSlug && webBase
@@ -647,10 +643,11 @@ export function rosterRows(
           })
         : undefined;
     const task =
-      currentTask && workTitle
+      currentTask && taskInfo
         ? {
             id: currentTask.task_id,
-            title: workTitle,
+            title: taskInfo.title,
+            ...(taskInfo.failed ? { failed: true } : {}),
             ...(taskHref ? { href: taskHref } : {}),
           }
         : undefined;
@@ -659,7 +656,6 @@ export function rosterRows(
       (canManageAgents || (reader !== undefined && sponsorId === reader));
     return {
       spaceState,
-      workTitle,
       task,
       href: agentHrefFor(webBase, namespaceSlug, entry.agent.id, mayOpenPage),
     };

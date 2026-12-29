@@ -249,12 +249,14 @@ const statusKeys: Readonly<
   Record<
     string,
     | "web.spaceManage.members.statusActive"
+    | "web.spaceManage.members.statusFailed"
     | "web.spaceManage.members.statusFormer"
     | "web.spaceManage.members.statusReadsOnly"
     | "web.spaceManage.members.statusWaitingForOk"
   >
 > = {
   Active: "web.spaceManage.members.statusActive",
+  Failed: "web.spaceManage.members.statusFailed",
   Former: "web.spaceManage.members.statusFormer",
   "Reads only": "web.spaceManage.members.statusReadsOnly",
   "Waiting for an OK": "web.spaceManage.members.statusWaitingForOk",
@@ -1012,7 +1014,9 @@ function Roster({
           ...(selectedAgent.task
             ? [
                 {
-                  label: t("web.spaceManage.members.workingOn"),
+                  label: selectedAgent.task.failed
+                    ? t("web.spaceManage.members.statusFailed")
+                    : t("web.spaceManage.members.workingOn"),
                   value: agentTaskHref ? (
                     <Link
                       href={agentTaskHref}
@@ -1317,11 +1321,7 @@ function Roster({
                   agent.harness,
                 )}
                 former={Boolean(agent.left)}
-                work={
-                  effectiveWork
-                    ? (agent.task?.title ?? agent.workTitle)
-                    : undefined
-                }
+                work={effectiveWork ? agent.task?.title : undefined}
                 end={
                   agent.left
                     ? formatLeftMonth(
@@ -1362,7 +1362,9 @@ function Roster({
       ) : (
         <PageListState
           title={t("web.spaceManage.members.noAgentsTitle")}
-          line={t("web.spaceManage.members.noAgentsLine")}
+          line={
+            canAddAgent ? t("web.spaceManage.members.noAgentsLine") : undefined
+          }
           action={
             !phone && canAddAgent
               ? {
@@ -1648,8 +1650,18 @@ function Roster({
                 >
                   {selectedAgent && !waiting && !join && (
                     <Dot
-                      word={agentStatusLabel(t, selectedAgent.status)}
-                      tone={selectedAgent.tone}
+                      word={
+                        selectedAgent.task?.failed ||
+                        selectedAgent.spaceState?.kind === "failed"
+                          ? t("web.spaceManage.members.statusFailed")
+                          : agentStatusLabel(t, selectedAgent.status)
+                      }
+                      tone={
+                        selectedAgent.task?.failed ||
+                        selectedAgent.spaceState?.kind === "failed"
+                          ? "off"
+                          : selectedAgent.tone
+                      }
                     />
                   )}
                   {selectedAgent && join && (

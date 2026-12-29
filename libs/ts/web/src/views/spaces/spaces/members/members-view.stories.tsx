@@ -558,6 +558,23 @@ export const DisplayChanged: Story = {
   args: { state: "display-changed" },
 };
 
+export const ActionsMenuPhone: Story = {
+  name: "Membership actions on a phone",
+  args: { state: "phone", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Membership actions" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        await page.findByRole("menuitem", { name: "Display" }),
+      ).toBeVisible();
+    });
+  },
+};
+
 export const DisplaySheetPhone: Story = {
   name: "Display sheet on a phone",
   args: { state: "phone", phone: true },
