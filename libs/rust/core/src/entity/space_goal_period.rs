@@ -22,6 +22,11 @@ pub struct Model {
     pub outcome: Option<String>,
     pub ended_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub finish_state: Option<String>,
+    pub finished_by_person_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub finish_reason: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub health: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub health_reason: Option<String>,
@@ -40,6 +45,14 @@ pub enum Relation {
     SpaceGoal,
     #[sea_orm(has_many = "super::space_goal_update::Entity")]
     SpaceGoalUpdate,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::FinishedByPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson,
 }
 
 impl Related<super::space_goal::Entity> for Entity {
@@ -51,6 +64,12 @@ impl Related<super::space_goal::Entity> for Entity {
 impl Related<super::space_goal_update::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalUpdate.def()
+    }
+}
+
+impl Related<super::space_person::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpacePerson.def()
     }
 }
 

@@ -24,6 +24,7 @@ use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
 };
+use super::request_card::ReadMode;
 
 mod files;
 mod goals;
@@ -39,7 +40,7 @@ pub(super) async fn call(
     state: &LibraryState,
     (streams, offer_hint): (&FileStreams, Option<&TaskPluginOfferHint>),
     caller: &Caller,
-    (name, delivery_target): (ToolName, &mut Option<OwnedCallTarget>),
+    (name, delivery_target, read_mode): (ToolName, &mut Option<OwnedCallTarget>, ReadMode),
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     // Boxed, or every arm's future would sit in this function's stack frame.
@@ -50,6 +51,7 @@ pub(super) async fn call(
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
         ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalHistory => Box::pin(goals::history(state, caller, &arguments)).await,
         ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
         ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
         ToolName::GetGoalDoneCondition => {
@@ -145,6 +147,7 @@ pub(super) async fn call(
                 caller,
                 &arguments,
                 delivery_target,
+                read_mode,
             ))
             .await;
         }

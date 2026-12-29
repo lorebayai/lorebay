@@ -115,6 +115,22 @@ const agentSignIn = z.object({
 });
 export type AgentSignIn = z.output<typeof agentSignIn>;
 
+export const listSignIns = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/sign-ins",
+  input: z.object({
+    namespace: z.string(),
+    limit: z.number().int().optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(agentSignIn),
+    next_cursor: z.string().nullish(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const listedAgent = z.object({
   id: z.string(),
   name: z.string(),

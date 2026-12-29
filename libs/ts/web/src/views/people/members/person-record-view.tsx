@@ -16,6 +16,7 @@ import {
   RoleImpactDialog,
   RolePicker,
   RolePickerFullScreen,
+  firstName,
   roleLabel,
   type MemberRoleOption,
   type RoleChangeImpact,
@@ -45,6 +46,7 @@ import {
   memberRole,
   peopleHref,
   peopleText,
+  roleChangeDirections,
   roleImpact,
   type CoreOrgRole,
   type MemberRecord,
@@ -686,7 +688,7 @@ function Record({
     name: `\u2068${person.name}\u2069`,
     role: roleValue,
   });
-  const facts = [
+  const [roleFact, ...membershipFacts] = [
     {
       label: t("web.people.personRecordView.role"),
       value:
@@ -789,8 +791,27 @@ function Record({
           },
         ]
       : []),
-  ];
+  ] as const;
 
+  const roleDirections = roleReview
+    ? roleChangeDirections(roleReview.change)
+    : undefined;
+  const showRoleReturns = Boolean(roleDirections?.raised);
+  const showRolePasses =
+    roleDirections !== undefined &&
+    roleReview !== undefined &&
+    (roleDirections.lowered || roleReview.change.hostLines.length > 0);
+  const roleNowContent =
+    roleReview && roleDirections
+      ? roleReview.change.access?.length
+        ? peopleText(t, roleReview.change.access.join("\n"))
+        : roleDirections.raised && !roleDirections.lowered
+          ? t("web.people.roleChange.restoredAccess", {
+              self: self ? "yes" : "no",
+              name: `\u2068${firstName(person.name)}\u2069`,
+            })
+          : undefined
+      : undefined;
   const showRecord = availability === "ready" || availability === "stale";
   const Title = phone ? "h1" : "h2";
 
@@ -873,25 +894,27 @@ function Record({
               )}
             </div>
             <FactList
-              facts={facts}
+              facts={removed ? membershipFacts : [roleFact, ...membershipFacts]}
               variant="detail"
               valueStyle="plain"
               phone={phone}
               className={styles.facts}
             />
-            <SponsoredAgents member={member} phone={phone}>
-              {registry && member.agents > 0 && (
-                <Link
-                  className={styles.registryLink}
-                  href={registry}
-                  onClick={(event) => {
-                    followPeopleLink(event, registry, navigation.onNavigate);
-                  }}
-                >
-                  {t("web.people.personRecordView.seeAgentsInTheRegistry")}
-                </Link>
-              )}
-            </SponsoredAgents>
+            {!removed && (
+              <SponsoredAgents member={member} phone={phone}>
+                {registry && member.agents > 0 && (
+                  <Link
+                    className={styles.registryLink}
+                    href={registry}
+                    onClick={(event) => {
+                      followPeopleLink(event, registry, navigation.onNavigate);
+                    }}
+                  >
+                    {t("web.people.personRecordView.seeAgentsInTheRegistry")}
+                  </Link>
+                )}
+              </SponsoredAgents>
+            )}
             {((canStart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine
@@ -952,12 +975,22 @@ function Record({
               name: peopleText(t, agent.name),
             })),
           }}
-          nowContent={
-            roleReview.change.access?.length
-              ? peopleText(t, roleReview.change.access.join("\n"))
-              : undefined
+          nowContent={roleNowContent}
+          showStops={Boolean(roleDirections?.stopsAgents)}
+          showPasses={showRolePasses}
+          passesContent={
+            showRolePasses ? (
+              <RoleChangeEffects
+                change={roleReview.change}
+                part={showRoleReturns ? "host" : "all"}
+              />
+            ) : undefined
           }
-          passesContent={<RoleChangeEffects change={roleReview.change} />}
+          returnsContent={
+            showRoleReturns ? (
+              <RoleChangeEffects change={roleReview.change} part="spaces" />
+            ) : undefined
+          }
           currentLabel={roleValue}
           option={selectedRole}
           finalFocus={() => picker.current ?? title.current}

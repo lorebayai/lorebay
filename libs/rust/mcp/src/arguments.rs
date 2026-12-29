@@ -26,7 +26,7 @@ use lorebay_http::{ApiTime, KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
-use crate::error::ToolError;
+use crate::error::{ToolError, agent_only};
 use crate::idempotency::{WriteCall, keyed_write, rekey_verified_item, take_key};
 use crate::registry::{RegisteredTool, ToolHandler};
 use crate::times;
@@ -225,6 +225,15 @@ impl Arguments {
             .unwrap_or(default_limit.into());
         PageOptions::new(Some(limit), self.cursor(), self.pages)
             .map_err(|error| ToolError::invalid_limit(error.largest))
+    }
+
+    pub fn goal_history(&self) -> lorebay_core::GoalHistoryInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        lorebay_core::GoalHistoryInput::builder()
+            .chapter(sent("chapter"))
+            .limit(sent("limit"))
+            .cursor(sent("cursor"))
+            .build()
     }
 
     pub fn history_page(&self) -> HistoryPageInput {
@@ -863,7 +872,7 @@ impl Arguments {
                 InvalidField::builder()
                     .field(name)
                     .code("invalid")
-                    .detail(format!("`{name}` is not accepted."))
+                    .detail(agent_only(format!("`{name}` is not accepted.")))
                     .build()
             })
             .collect();
@@ -911,6 +920,9 @@ pub(crate) fn validate_schema(
     if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
+    if matches!(tool.handler, ToolHandler::Core(ToolName::GetGoalHistory)) {
+        errors.retain(|error| error.field != "chapter");
+    }
     if skips_outline_text_fields(tool) {
         errors.retain(|error| !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref()));
     }
@@ -951,11 +963,11 @@ fn skips_personal_context_fields(tool: &RegisteredTool) -> bool {
     )
 }
 
-// A preview ignores paging, and Core checks a history's once the caller may read the task.
+// A preview ignores paging, and Core checks a history's once the caller may read the record.
 fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
     match tool.handler {
         ToolHandler::Core(ToolName::GetTask) => previews(caller, values),
-        ToolHandler::Core(ToolName::GetTaskHistory) => true,
+        ToolHandler::Core(ToolName::GetTaskHistory | ToolName::GetGoalHistory) => true,
         _ => false,
     }
 }
@@ -1107,7 +1119,7 @@ fn invalid_field(field: String, detail: String) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid")
-        .detail(detail)
+        .detail(agent_only(detail))
         .build()
 }
 
@@ -1171,7 +1183,7 @@ fn unknown_fields(
                 InvalidField::builder()
                     .field(field)
                     .code("invalid")
-                    .detail(detail)
+                    .detail(agent_only(detail))
                     .build(),
             );
         } else {
@@ -1184,7 +1196,9 @@ fn unknown_fields(
             InvalidField::builder()
                 .field("arguments")
                 .code("invalid")
-                .detail(format!("{omitted} more unknown argument{suffix} omitted."))
+                .detail(agent_only(format!(
+                    "{omitted} more unknown argument{suffix} omitted."
+                )))
                 .build(),
         );
     }
@@ -1334,7 +1348,7 @@ fn required_field(name: &str) -> InvalidField {
     InvalidField::builder()
         .field(name)
         .code("required")
-        .detail(format!("`{name}` is required."))
+        .detail(agent_only(format!("`{name}` is required.")))
         .build()
 }
 

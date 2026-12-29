@@ -12,6 +12,7 @@ use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 
 use crate::kinds::messages;
+use crate::routes::verbatim;
 
 pub struct RefCallerPolicy;
 
@@ -58,7 +59,7 @@ impl CallerPolicy for RefCallerPolicy {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("ref.admin_only")
-                        .sentence("Only an org admin can delete this org.")
+                        .sentence(verbatim("Only an org admin can delete this org."))
                         .build(),
                 ));
             }

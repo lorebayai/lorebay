@@ -340,7 +340,7 @@ const areaItems: Record<
 
 const alwaysOnShortcuts = new Set(["search", "open-item", "files", "close"]);
 
-function spaceSectionAddress(href: string, route: RouteId) {
+export function spaceSectionAddress(href: string, route: RouteId) {
   const scope = /\/([^/?#]+)\/([^/?#]+)\/?$/u.exec(href);
   const namespace = scope?.[1];
   const space = scope?.[2];

@@ -36,6 +36,16 @@ person-membership-changed = This membership changed since you checked it. Check 
     .title = Membership changed
 person-remove-preview-other = { $name } loses access to { $org } now; their work stays as a former member's.
 person-remove-preview-self = You lose access to { $org } now; your work stays as a former member's.
+person-remove-space-owners-label = New owners in { $space }
+person-remove-private-owners-label = Private space owners
+person-remove-private-owner-self = You become the owner of { $count ->
+    [one] 1 private space
+   *[other] { $count } private spaces
+    }
+person-remove-private-owner-other = { $count ->
+    [one] 1 private space gets a new owner
+   *[other] { $count } private spaces get new owners
+    }
 person-setup-link-changed = This link changed since you opened it. Check it again.
     .title = Setup link changed
 person-username-required = { $name } is new to { $org }, so add them with --username.
@@ -60,3 +70,28 @@ setup-link-pass-on = Pass it to { $name } yourself.
 setup-link-cli-only = Give the setup link from your Lorebay CLI sign-in and confirm the action on the CLI code page in your browser.
 setup-link-person-only = A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
     .title = Person required
+
+control-approval-label-target = Target
+control-approval-label-person = Person
+control-approval-person = { $name } (@{ $username })
+control-approval-label-name = Name
+control-approval-label-role = Role
+control-approval-role = { $role ->
+    [admin] admin
+   *[member] member
+    }
+control-approval-label-access = Access
+control-approval-label-agent = Agent { $name }
+control-approval-agent-effects = { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+control-approval-label-private-spaces = Private spaces
+control-approval-private-effects = { $spaces } spaces: { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+control-approval-label-org-requests = Organization requests
+control-approval-label-requests = Requests in { $space }
+control-approval-withdrawn = { $count } withdrawn.
+control-approval-unassigned = { $count } left unassigned.
+control-approval-passed = { $count } pass to { $name } (@{ $username }).
+control-approval-label-private-requests = Private requests
+control-approval-private-requests = { $count } pass on and { $unassigned } are left unassigned in { $spaces } private spaces.
+control-approval-label-cli = CLI sign-ins
+control-approval-ended = { $count } ended.
+control-approval-label-server = Server

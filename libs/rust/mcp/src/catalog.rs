@@ -51,6 +51,7 @@ pub(crate) enum ToolName {
     GetGoalBearings,
     GetGoalDeadEnds,
     GetGoalDoneCondition,
+    GetGoalHistory,
     GetKnowledge,
     GetLink,
     GetPersonRequest,
@@ -135,6 +136,7 @@ impl ToolName {
             Self::GetGoalBearings => "get_goal_bearings",
             Self::GetGoalDeadEnds => "get_goal_dead_ends",
             Self::GetGoalDoneCondition => "get_goal_done_condition",
+            Self::GetGoalHistory => "get_goal_history",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetLink => "get_link",
@@ -212,6 +214,7 @@ pub(crate) fn tool_target(
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
         | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalHistory
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal

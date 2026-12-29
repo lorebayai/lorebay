@@ -13,7 +13,7 @@ use super::TaskState;
 use super::comments::PersonRef;
 use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
-use crate::{CallerError, SpaceAccessError, TenantError, messages};
+use crate::{CallerError, RequestRead, SpaceAccessError, TenantError, messages};
 
 pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
@@ -86,6 +86,12 @@ pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod bearings;
 mod change;
+mod chapters;
+mod history;
+pub use history::{
+    GoalChapterEvent, GoalChapterHeading, GoalHistory, GoalHistoryChapter, GoalHistoryInput,
+    get_goal_history,
+};
 mod change_proposal;
 mod check_state;
 mod confirm;
@@ -104,6 +110,7 @@ mod not_me;
 mod not_me_change;
 mod not_me_proposal;
 mod periods;
+pub(in crate::domain) use periods::hold_after_close;
 mod plan;
 mod plan_input;
 mod proposal;
@@ -1174,9 +1181,9 @@ pub struct Goal {
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
     /// The proposal while the goal has not started, or null.
-    pub proposed: Option<GoalProposed>,
+    pub proposed: Option<RequestRead<GoalProposed>>,
     /// Requests or tasks currently waiting on people.
-    pub waiting: Vec<GoalWaiting>,
+    pub waiting: Vec<RequestRead<GoalWaiting>>,
     /// The count of proposed changes in words, or null.
     #[schema(required = true)]
     pub changes_waiting: Option<String>,
@@ -1258,7 +1265,7 @@ pub struct GoalWork {
     /// Counts of tasks serving this goal, grouped by state.
     pub counts: GoalWorkCounts,
     /// Questions on work serving this goal.
-    pub questions: Vec<GoalWorkQuestion>,
+    pub questions: Vec<RequestRead<GoalWorkQuestion>>,
     /// Results of work serving this goal.
     pub results: Vec<GoalWorkResult>,
 }

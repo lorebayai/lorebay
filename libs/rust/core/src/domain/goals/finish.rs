@@ -50,7 +50,7 @@ pub(super) enum Ending {
 }
 
 impl Ending {
-    const fn state(&self) -> &'static str {
+    pub(super) const fn state(&self) -> &'static str {
         match self {
             Self::Achieved => "achieved",
             Self::Dropped(_) => "dropped",
@@ -182,7 +182,7 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = health::now(write)?;
+    let now = super::periods::close_time(write, row, health::now(write)?).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {
@@ -221,7 +221,13 @@ async fn update_ended_goal(
     ending: &Ending,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<space_goal::Model, GoalError> {
-    let period_due = super::periods::end(write, row, ending, now).await?;
+    let period_due = super::periods::end(
+        write,
+        row,
+        (ending, require_stored_id(caller.person_id())?),
+        now,
+    )
+    .await?;
     let mut active = confirmation::ConfirmationColumns::default().apply(row).1;
     active.state = Set(ending.state().into());
     active.finished_at =

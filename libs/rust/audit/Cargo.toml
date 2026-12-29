@@ -20,7 +20,7 @@ lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
-lorebay-messages = { workspace = true, features = ["untranslated"] }
+lorebay-messages.workspace = true
 lorebay-problem.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true

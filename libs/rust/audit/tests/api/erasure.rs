@@ -113,12 +113,17 @@ async fn space_record_and_file_deletions_record_entries_in_own_write() -> Result
         tenant,
         kept_space,
     );
-    let (file, file_deleted) =
+    let (_, mut file_deleted) =
         deleted_record((FILE_DELETED, "DeleteFile"), "file", tenant, kept_space);
+    let version = Uuid::now_v7();
+    file_deleted.refs.version = Some(1);
+    file_deleted
+        .metadata
+        .insert("version_id".into(), json!(version));
     let erasures = [
         (ScopeKind::Space, space),
         (ScopeKind::Record, comment),
-        (ScopeKind::File, file),
+        (ScopeKind::Version, version),
     ]
     .map(|(kind, id)| erasure(kind, id, tenant, ErasureCause::Deletion));
     let deletions = [space_deleted(tenant, space), comment_deleted, file_deleted];
@@ -142,26 +147,36 @@ async fn version_deletion_records_entry_when_owner_authorized() -> Result<()> {
     let space = Uuid::now_v7();
     let deleted = version_deleted(tenant, space, Some(true));
     let mut file_deleted = version_deleted(tenant, space, Some(true));
-    file_deleted.operation = "DeleteAgentFile".into();
-    file_deleted.refs.version = None;
-    let file = file_deleted.refs.record.as_ref().unwrap().id;
+    file_deleted.operation = "DeleteFile".into();
+    let own_version = Uuid::now_v7();
+    file_deleted
+        .metadata
+        .insert("version_id".into(), json!(own_version));
     let mut covered = file_deleted.clone();
     covered.id = Uuid::now_v7();
     let task = Uuid::now_v7();
     covered.refs.outermost = Some(RecordRef::builder().kind("task").id(task).build());
+    let mut file_covered = file_deleted.clone();
+    file_covered.id = Uuid::now_v7();
+    let file = Uuid::now_v7();
+    file_covered.refs.record.as_mut().unwrap().id = file;
     let erasures = [
         (ScopeKind::Version, Uuid::now_v7()),
+        (ScopeKind::Version, own_version),
         (ScopeKind::File, file),
         (ScopeKind::Record, task),
     ]
     .map(|(kind, id)| erasure(kind, id, tenant, ErasureCause::Deletion));
     scenario
-        .erase_and_append(&erasures, &[file_deleted.clone(), covered, deleted.clone()])
+        .erase_and_append(
+            &erasures,
+            &[file_deleted.clone(), covered, file_covered, deleted.clone()],
+        )
         .await?;
     assert_eq!(
         entry_ids(&scenario.entries(tenant).await?),
         [file_deleted.id],
-        "only the Owner's file deletion in a live task records its entry in the write"
+        "only the Owner's version deletion in a live task records its entry in the write"
     );
     scenario.run_until_recorded(&deleted).await?;
 
@@ -171,7 +186,7 @@ async fn version_deletion_records_entry_when_owner_authorized() -> Result<()> {
     expected.sort_unstable();
     assert_eq!(
         recorded, expected,
-        "the audit job keeps both Owner entries without duplicating the file deletion"
+        "the audit job keeps both Owner entries without duplicating the version deletion"
     );
     Ok(())
 }

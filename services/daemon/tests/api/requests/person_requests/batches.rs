@@ -374,6 +374,7 @@ fn assert_waiting_schema_fields(schemas: &Value) {
 }
 
 fn assert_request_schema_fields(schemas: &Value) {
+    assert!(!required_schema_fields(schemas, "ReviseRequest").contains(&"proposal_id".to_owned()));
     for (schema, fields) in [
         ("SubmitRequest", &["proposals"][..]),
         (
@@ -405,7 +406,6 @@ fn assert_request_schema_fields(schemas: &Value) {
             "RequestAssignmentResponse",
             &["from", "to", "cause", "at"][..],
         ),
-        ("ReviseRequest", &["proposal_id"][..]),
         ("KnowledgeEntryResponse", &["state", "path", "name"][..]),
         ("ResolvedWaitingResponse", &["decided_by", "decided_at"][..]),
         (

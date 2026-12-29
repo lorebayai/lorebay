@@ -12,6 +12,7 @@ import {
   knowledgeBatch,
   longKnowledgeChange,
   longRemovedEntry,
+  movedEntry,
   namespaceNotice,
   noObject,
   oneKnowledgeChange,
@@ -184,6 +185,17 @@ export const LongRemovedEntry: Story = {
 export const EarlierVersion: Story = {
   name: "Link notice for an earlier version",
   args: earlierVersion,
+};
+
+export const MovedEntry: Story = {
+  name: "Link notice for a moved entry",
+  args: movedEntry,
+};
+
+export const MovedEntryPhone: Story = {
+  ...MovedEntry,
+  name: "Link notice for a moved entry on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const Namespace: Story = {

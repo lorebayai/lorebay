@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     Caller, CreatedTask, DecisionInput, GoalCheckKind, GoalDirection, GoalError, GoalHealthValue,
     GoalRead, GoalVerdict, LibraryState, NewFinding, NewGoalCheck, NewGoalReading, NewGoalTarget,
@@ -21,14 +22,14 @@ async fn read(state: &LibraryState, caller: &Caller, key: &str) -> GoalRead {
     get_goal(state, caller, SPACE, key, None).await.unwrap()
 }
 
-fn round_input(headline: &str) -> NewRound {
+pub(super) fn round_input(headline: &str) -> NewRound {
     NewRound {
         headline: headline.to_owned(),
         ..NewRound::default()
     }
 }
 
-async fn send_round(
+pub(super) async fn send_round(
     state: &LibraryState,
     caller: &Caller,
     goal: &str,
@@ -441,7 +442,14 @@ async fn used_results_show_used_by_agent_and_keep_review_request_open() {
             ..NewRound::default()
         };
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
-        let req_key = asked.request.unwrap().details.key.unwrap();
+        let req_key = asked
+            .request
+            .unwrap()
+            .expect_full()
+            .details
+            .key
+            .clone()
+            .unwrap();
         assert_used_task_views(&t, &plain.key, &req_task.key, &req_key).await;
         assert_first_use_preserved(f, &t, &plain.key).await;
     })

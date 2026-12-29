@@ -84,6 +84,7 @@
     "now": "Now",
     "stops": "Stops",
     "passes": "Passes",
+    "returns": "Returns",
     "back": "Back",
     "cancel": "Cancel",
     "caption": "{self, select, yes {Your role in {organization}} other {{name}'s role in {organization}}}",

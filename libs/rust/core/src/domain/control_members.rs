@@ -993,7 +993,7 @@ async fn approve_role_change(
             .sponsor(person.as_str())
             .resolved(Some((stored.person, agent)))
             .build();
-        change_agent_role(write, approver, &space, target, role).await?;
+        change_agent_role(write, approver, &space, target, (role, true)).await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
         change_member_role(write, approver, &space, target, (role, true)).await?;
@@ -1338,17 +1338,18 @@ async fn lock_member_with(
     }
     // An addition ends no one's work.
     if !matches!(change, MemberChange::Add) {
-        lock_member_work(transaction, observed, (&stored, change)).await?;
+        lock_member_work(write, observed, (&stored, change)).await?;
     }
     lock_request_and_space(write, space, observed.id).await?;
     Ok(())
 }
 
 async fn lock_member_work(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     observed: &ControlRequest,
     (stored, change): (&StoredMember, MemberChange),
 ) -> Result<(), PersonRequestError> {
+    let transaction = write.transaction();
     let spaces = [row_space(observed)?];
     let removes = matches!(change, MemberChange::Remove);
     let ends_agents = removes || stored.role == Some(SpaceRole::Viewer);
@@ -1381,7 +1382,7 @@ async fn lock_member_work(
         }
     };
     let person = (stored.person, &[observed.id][..], owned.as_slice());
-    lock_sponsor_work(transaction, (&spaces, &agents), &ended, person, |_, _| true).await?;
+    lock_sponsor_work(write, (&spaces, &agents), &ended, person, |_, _| true).await?;
     Ok(())
 }
 

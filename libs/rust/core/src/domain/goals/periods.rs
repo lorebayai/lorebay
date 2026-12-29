@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
+use uuid::Uuid;
 
 use super::{GoalError, health};
 use crate::domain::id::primary_key;
@@ -26,6 +27,27 @@ pub(super) fn due_date(date: Date, cadence: &str, due_day: i32) -> anyhow::Resul
         }
         _ => anyhow::bail!("Unknown stored goal cadence"),
     })
+}
+
+pub(super) fn next_due_at(
+    last: &space_goal_period::Model,
+    cadence: &str,
+    owner_zone: TimeZone,
+) -> Result<DateTime<chrono::FixedOffset>, GoalError> {
+    let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
+        .map_err(anyhow::Error::from)?
+        .to_zoned_datetime(TimeZone::get(&last.zone).map_err(anyhow::Error::from)?)
+        .date();
+    let due = due_date(date, cadence, last.due_day)?;
+    let at = due
+        .to_zoned_datetime(owner_zone)
+        .and_then(|d| d.end_of_day())
+        .map_err(anyhow::Error::from)?;
+    Ok(
+        DateTime::from_timestamp_millis(at.timestamp().as_millisecond())
+            .ok_or_else(|| anyhow::anyhow!("Goal due time outside stored range"))?
+            .fixed_offset(),
+    )
 }
 
 pub(super) async fn owner_zone(
@@ -77,7 +99,7 @@ async fn insert(
     terms: &space_goal_terms::Model,
     (number, starts): (i64, DateTime<Utc>),
     (date, due_day, zone): (Date, i32, TimeZone),
-) -> Result<(), GoalError> {
+) -> Result<space_goal_period::Model, GoalError> {
     let due = due_date(date, &terms.cadence, due_day)?;
     let end = due
         .to_zoned_datetime(zone.clone())
@@ -95,7 +117,7 @@ async fn insert(
     let missing = end.checked_add(days.days()).map_err(anyhow::Error::from)?;
     let missing_at = DateTime::from_timestamp_millis(missing.timestamp().as_millisecond())
         .ok_or_else(|| anyhow::anyhow!("Goal grace time outside stored range"))?;
-    GoalPeriodRepository::builder()
+    Ok(GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
         .insert(space_goal_period::ActiveModel {
@@ -110,12 +132,14 @@ async fn insert(
             due_day: Set(due_day),
             outcome: Set(None),
             ended_at: Set(None),
+            finish_state: Set(None),
+            finished_by_person_id: Set(None),
+            finish_reason: Set(None),
             health: Set(None),
             health_reason: Set(None),
             created_at: Set(health::now(write)?.fixed_offset()),
         })
-        .await?;
-    Ok(())
+        .await?)
 }
 
 pub(super) fn pursued_at(pursuits: &[space_goal_pursuit::Model], at: DateTime<Utc>) -> bool {
@@ -172,27 +196,7 @@ pub(super) async fn advance(
         if last.outcome.is_none() && !pursued_at(&pursuits, last.due_at.with_timezone(&Utc)) {
             settle(write, last, "skipped", last.due_at.with_timezone(&Utc)).await?;
         }
-        let terms = GoalTermsRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .at_version(row.id, row.terms_version)
-            .await?
-            .ok_or(GoalError::NotFound)?;
-        let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
-            .map_err(anyhow::Error::from)?
-            .to_zoned_datetime(TimeZone::get(&last.zone).map_err(anyhow::Error::from)?)
-            .date();
-        insert(
-            write,
-            row,
-            &terms,
-            (
-                last.number + 1,
-                last.due_at.with_timezone(&Utc) + chrono::Duration::milliseconds(1),
-            ),
-            (date, last.due_day, owner_zone(write, row).await?),
-        )
-        .await?;
+        insert_next(write, row, last).await?;
         return Ok(true);
     }
     if let Some(period) = missing {
@@ -270,13 +274,13 @@ pub(super) fn next_boundary(
 pub(super) async fn end(
     write: &Write<'_>,
     row: &space_goal::Model,
-    ending: &super::finish::Ending,
+    (ending, person): (&super::finish::Ending, Uuid),
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
-    let periods = repo.for_goals(&[row.id]).await?;
+    let periods = ending_periods(write, row).await?;
     let returned_reason = matches!(ending, super::finish::Ending::ReturnedToProposed).then(|| {
         message!(
             messages,
@@ -295,6 +299,12 @@ pub(super) async fn end(
         let mut active = space_goal_period::ActiveModel {
             outcome: Set(Some("ended".to_owned())),
             ended_at: Set(Some(now.fixed_offset())),
+            finish_state: Set(Some(ending.state().into())),
+            finished_by_person_id: Set(Some(person)),
+            finish_reason: Set(match ending {
+                super::finish::Ending::Dropped(reason) => Some(reason.clone()),
+                _ => None,
+            }),
             ..Default::default()
         };
         if let Some(reason) = &returned_reason {
@@ -331,11 +341,21 @@ pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Resul
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
-    let ids: Vec<_> = repo
+    let ended = repo
         .for_goals(&[row.id])
         .await?
         .into_iter()
         .filter(|p| p.outcome.as_deref() == Some("ended") && p.ended_at == row.finished_at)
+        .collect::<Vec<_>>();
+    let synthetic: Vec<_> = ended
+        .iter()
+        .filter(|p| p.ended_at.is_some_and(|end| end < p.starts_at))
+        .map(|p| p.id)
+        .collect();
+    repo.delete_ids(&synthetic).await?;
+    let ids: Vec<_> = ended
+        .into_iter()
+        .filter(|p| !synthetic.contains(&p.id))
         .map(|p| p.id)
         .collect();
     repo.update_many(
@@ -343,6 +363,9 @@ pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Resul
         space_goal_period::ActiveModel {
             outcome: Set(None),
             ended_at: Set(None),
+            finish_state: Set(None),
+            finished_by_person_id: Set(None),
+            finish_reason: Set(None),
             health: Set(None),
             health_reason: Set(None),
             ..Default::default()
@@ -384,4 +407,78 @@ pub(super) fn snapshot_boundary(periods: &[space_goal_period::Model]) -> Option<
         .filter(|p| p.health_reason.is_none())
         .filter_map(|p| p.ended_at.map(|end| p.due_at.max(end).with_timezone(&Utc)))
         .min()
+}
+
+async fn insert_next(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    last: &space_goal_period::Model,
+) -> Result<space_goal_period::Model, GoalError> {
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let date = Timestamp::from_millisecond(last.due_at.timestamp_millis())
+        .map_err(anyhow::Error::from)?
+        .to_zoned_datetime(TimeZone::get(&last.zone).map_err(anyhow::Error::from)?)
+        .date();
+    insert(
+        write,
+        row,
+        &terms,
+        (
+            last.number + 1,
+            last.due_at.with_timezone(&Utc) + chrono::Duration::milliseconds(1),
+        ),
+        (date, last.due_day, owner_zone(write, row).await?),
+    )
+    .await
+}
+
+pub(in crate::domain) async fn hold_after_close(
+    write: &Write<'_>,
+    goals: &[Uuid],
+) -> Result<(), sea_orm::DbErr> {
+    if let Some(end) = GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .last_close(goals)
+        .await?
+    {
+        write.hold_time_after(end.timestamp_millis());
+    }
+    Ok(())
+}
+
+pub(super) async fn close_time(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, GoalError> {
+    Ok(GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_record_time(row.tenant_id, row.id)
+        .await?
+        .map_or(now, |at| now.max(at.with_timezone(&Utc))))
+}
+
+async fn ending_periods(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+) -> Result<Vec<space_goal_period::Model>, GoalError> {
+    let mut periods = GoalPeriodRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_goals(&[row.id])
+        .await?;
+    if !periods.iter().any(|p| p.outcome.is_none())
+        && let Some(last) = periods.last()
+    {
+        let next = insert_next(write, row, last).await?;
+        periods.push(next);
+    }
+    Ok(periods)
 }

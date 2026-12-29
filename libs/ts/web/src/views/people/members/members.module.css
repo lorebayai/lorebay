@@ -392,7 +392,6 @@ a.row:active:not([aria-current]) {
     --row-column-gap: var(--space-2xs);
   }
 
-  .agentTiles,
   .loadingAgents {
     display: none;
   }

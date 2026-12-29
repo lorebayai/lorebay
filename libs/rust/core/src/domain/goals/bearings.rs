@@ -200,7 +200,7 @@ pub async fn get_goal_done_condition(
         .await
 }
 
-async fn resolve(
+pub(super) async fn resolve(
     handle: OperationHandle<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,

@@ -170,6 +170,7 @@ pub(super) async fn lock_owned_goal(
         .await?
         .ok_or(GoalError::NotFound)?;
     require_owner(write.handle(), caller, &row).await?;
+    super::periods::hold_after_close(write, &[row.id]).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,

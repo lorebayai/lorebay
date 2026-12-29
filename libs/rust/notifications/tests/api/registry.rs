@@ -12,7 +12,7 @@ use lorebay_notifications::{
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::helpers::named;
+use crate::helpers::{named, verbatim};
 
 #[test]
 fn registry_renders_registered_type() -> Result<()> {
@@ -42,9 +42,9 @@ fn registry_renders_registered_type() -> Result<()> {
     assert_eq!(
         registry.render("example.reviewed", &fields, &context),
         Some(RenderedText {
-            subject: "Review completed".into(),
+            subject: verbatim("Review completed"),
             preheader: None,
-            lines: vec!["Ada completed the review".into()],
+            lines: vec![verbatim("Ada completed the review")],
             action: None,
         }),
         "Stored fields and resolved names reach the registered renderer"
@@ -87,8 +87,8 @@ impl TypeHandler for ReviewNotice {
         let name = context.names.get(&reviewer)?.render(&Locale::ENGLISH)?;
         Some(
             RenderedText::builder()
-                .subject("Review completed")
-                .lines(vec![format!("{name} completed the review").into()])
+                .subject(verbatim("Review completed"))
+                .lines(vec![verbatim(format!("{name} completed the review"))])
                 .build(),
         )
     }

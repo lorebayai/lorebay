@@ -17,8 +17,8 @@ use crate::entity::space_person_request;
 use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
     KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position,
-    REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED,
-    TASK_VERDICT_VOIDED, backfill_position, outline_event_id, read_events,
+    REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK,
+    TASK_PLANNED, TASK_VERDICT_VOIDED, backfill_position, outline_event_id, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
@@ -278,7 +278,12 @@ pub(super) async fn load_outline_events(
     }
     // A held Not me is its holder's alone: nothing in the outline changes until it settles.
     events.retain(|event| {
-        ![REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str())
+        ![
+            REQUEST_ANSWER_NOT_SENT.name,
+            REQUEST_HELD.name,
+            REQUEST_HOLD_TAKEN_BACK.name,
+        ]
+        .contains(&event.kind.as_str())
             && event.tenant_id == Some(read.task.tenant_id)
     });
     if events.iter().any(|event| resets_context(read, event)) {

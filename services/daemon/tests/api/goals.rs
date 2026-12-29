@@ -1,3 +1,4 @@
+use crate::requests::person_requests::arrivals::connect_shared_agent;
 mod confirmation;
 
 use reqwest::{Method, StatusCode};
@@ -459,6 +460,7 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         "400 usd"
     );
     assert_proposal_search(&server, &person, &goal).await;
+    assert_shared_goal_read(&server, &person, &goal).await;
     let request_id = &goal["proposed"]["request"]["id"];
     let approved = request(
         &server,
@@ -733,6 +735,79 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     let ev_file = &read_goal["checks"][0]["findings"][0]["evidence"]["file"];
     assert!(ev_file["short_link"].is_null());
     assert!(ev_file["removed"].as_str().unwrap().contains("removed by"));
+    server.stop().await;
+}
+
+async fn assert_shared_goal_read(server: &Server, person: &Value, goal: &Value) {
+    let shared = connect_shared_agent(server, person).await;
+    let web = list_page(server, &shared, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(server, &shared, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(web["proposed"], mcp["proposed"]);
+    assert!(
+        web["proposed"]["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(goal["proposed"]["request"]["id"].as_str().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn goal_history_reads_chapters_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"],"headline":"Drafting launch email"}),
+    )
+    .await;
+    let response = request(
+        &server,
+        &agent,
+        Method::GET,
+        &format!("{GOALS}/G-1/history"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let web: Value = response.json().await.unwrap();
+    let mcp = call(
+        &server,
+        &agent,
+        "get_goal_history",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(web, mcp);
+    assert_eq!(web["items"][0]["number"], 1);
+    assert_eq!(web["items"][0]["name"], "Drafting launch email");
+    assert!(
+        web["items"][0]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "round")
+    );
+    let hidden = call_error(
+        &server,
+        &agent,
+        "get_goal_history",
+        json!({"goal_id":Uuid::now_v7(), "chapter":[], "limit":false, "cursor":7}),
+    )
+    .await;
+    assert_eq!(hidden["code"], "not_found.generic");
     server.stop().await;
 }
 

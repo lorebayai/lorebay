@@ -1,10 +1,13 @@
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
-    Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
-    TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
-    list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
+    ActorChannel, Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
+    ProposedGoal, TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals,
+    get_goal, list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
 };
 use serde_json::json;
 
+use super::confirming::RelayTeam;
 use super::pursuit::at;
 use super::{databases, member};
 use crate::helpers::{Fixture, SPACE, page, title};
@@ -30,7 +33,10 @@ async fn approve(
     let input = GoalApproval {
         edit: Default::default(),
         from_step_up_page: false,
-        request: goal.proposed.as_ref().map(|p| p.request.id.to_string()),
+        request: goal
+            .proposed
+            .as_ref()
+            .map(|p| p.expect_full().request.id.to_string()),
         version,
         quote: quote.map(str::to_owned),
     };
@@ -54,7 +60,8 @@ async fn agent_proposes_goal_and_owner_approves_it() {
             .await
             .unwrap();
         let goal = propose(&f.state, &f.agent).await;
-        let proposed = goal.proposed.as_ref().unwrap();
+        assert_shared_proposal(f, &goal).await;
+        let proposed = goal.proposed.as_ref().unwrap().expect_full();
         let read = read_person_request(&f.state, &f.person, SPACE, &proposed.request.key)
             .await
             .unwrap();
@@ -174,7 +181,7 @@ async fn decline_goal_declines_proposal_when_owner_gives_no_reason() {
         f.space().await;
         deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
         let goal = propose(&f.state, &f.agent).await;
-        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
         let read = read_person_request(&f.state, &f.person, SPACE, key)
             .await
             .unwrap();
@@ -219,7 +226,7 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
             .await
             .unwrap();
         assert_eq!(declined.health.reason, "Declined");
-        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
         let decision = relayed_decision(&r, key).await;
         deliver_ordinary_arrivals(&r.state, &r.juno).await.unwrap();
         let preview = super::confirming::confirm_not_me(&r, key, decision).await;
@@ -231,7 +238,7 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
             .unwrap();
         assert_eq!(read.goal.state, GoalState::Proposed);
         assert_eq!(read.goal.revision, declined.revision + 1);
-        assert_eq!(read.goal.proposed.unwrap().version, 2);
+        assert_eq!(read.goal.proposed.unwrap().expect_full().version, 2);
     })
     .await;
 }
@@ -265,7 +272,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         )
         .await
         .unwrap();
-        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
         let decision = relayed_decision(&r, key).await;
         deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
         let preview = super::confirming::confirm_not_me(&r, key, decision).await;
@@ -291,6 +298,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         assert_eq!(achievement["reason_values"], json!({"goal":goal.key}));
         assert_previous_version_refused(&r, &read).await;
         assert_returned_notice(&r, &read).await;
+        assert_returned_history(&r, &read).await;
     })
     .await;
 }
@@ -315,7 +323,7 @@ async fn not_me_approval_tells_verifier() {
             .await
             .unwrap();
         deliver_ordinary_arrivals(&r.state, &checker).await.unwrap();
-        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
         let decision = relayed_decision(&r, key).await;
         super::confirming::confirm_not_me(&r, key, decision).await;
         let items = deliver_ordinary_arrivals(&r.state, &checker)
@@ -412,11 +420,83 @@ async fn open_achievement(r: &super::confirming::RelayTeam, goal: &Goal) -> Stri
         .unwrap()
         .goal;
     read.waiting
-        .into_iter()
+        .iter()
+        .map(RequestReadExt::expect_full)
         .find(|waiting| waiting.kind == "achievement")
         .unwrap()
         .request
         .key
+        .clone()
+}
+
+async fn assert_shared_proposal(f: &Fixture, goal: &Goal) {
+    let state = shared_channel_state(f);
+    let read = get_goal(&state, &f.agent, SPACE, &goal.key, None)
+        .await
+        .unwrap()
+        .goal;
+    let proposed = serde_json::to_value(&read.proposed).unwrap();
+    assert_eq!(proposed.as_object().unwrap().len(), 2);
+    assert_eq!(serde_json::to_value(&read.waiting[0]).unwrap(), proposed);
+    assert_eq!(read.health.reason, proposed["say"].as_str().unwrap());
+    let page = lorebay_core::list_goals(
+        &state,
+        &f.agent,
+        SPACE,
+        lorebay_core::GoalQuery {
+            view: Some("waiting".into()),
+            ..Default::default()
+        },
+        page(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.items[0].health.reason, read.health.reason);
+}
+
+async fn assert_returned_history(r: &RelayTeam, goal: &Goal) {
+    let owner = Caller {
+        channel: Some(ActorChannel::Web),
+        ..r.sam.clone()
+    };
+    let before = lorebay_core::get_goal_history(
+        &r.state,
+        &r.sam,
+        at(&goal.key),
+        lorebay_core::GoalHistoryInput::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        before.items[0]
+            .events
+            .iter()
+            .any(|e| e.kind == "returned_to_proposed")
+    );
+    approve(
+        &r.state,
+        &owner,
+        goal,
+        None,
+        goal.proposed.as_ref().unwrap().expect_full().version,
+    )
+    .await
+    .unwrap();
+    let after = lorebay_core::get_goal_history(
+        &r.state,
+        &r.sam,
+        at(&goal.key),
+        lorebay_core::GoalHistoryInput::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.items[0].heading.number, 2);
+    assert!(
+        after.items[0]
+            .events
+            .iter()
+            .any(|e| e.kind == "approved_again")
+    );
 }
 
 pub(super) fn revision(fields: serde_json::Value) -> lorebay_core::PersonRequestRevision {
@@ -433,7 +513,7 @@ async fn revision_refuses_decision_on_earlier_version() {
     databases(async |f| {
         f.space().await;
         let goal = propose(&f.state, &f.agent).await;
-        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
         let other = f.agent_named(&f.person, "Other agent").await;
         let denied = revise(&f.state, &other, key, json!({"title":"Other scope"}))
             .await
@@ -461,7 +541,10 @@ async fn revision_refuses_decision_on_earlier_version() {
             .await
             .unwrap()
             .goal;
-        assert_eq!(current.proposed.as_ref().unwrap().versions, vec![2]);
+        assert_eq!(
+            current.proposed.as_ref().unwrap().expect_full().versions,
+            vec![2]
+        );
         let old = get_goal(&f.state, &f.person, SPACE, &goal.key, Some(1))
             .await
             .unwrap()
@@ -484,7 +567,7 @@ async fn owner_edits_then_approves() {
     databases(async |f| {
         f.space().await;
         let goal = propose(&f.state, &f.agent).await;
-        let mut approval: GoalApproval = serde_json::from_value(json!({"request":goal.proposed.as_ref().unwrap().request.key,"version":1,"due":"2099-12-30"})).unwrap();
+        let mut approval: GoalApproval = serde_json::from_value(json!({"request":goal.proposed.as_ref().unwrap().expect_full().request.key,"version":1,"due":"2099-12-30"})).unwrap();
         let saved = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap();
         let lorebay_core::ConfirmGoalOutcome::Done(saved) = saved else { panic!("unexpected wait") };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
@@ -551,7 +634,7 @@ async fn restore_revised_proposal(
     r: &super::confirming::RelayTeam,
     goal: &Goal,
 ) -> String {
-    let key = &goal.proposed.as_ref().unwrap().request.key;
+    let key = &goal.proposed.as_ref().unwrap().expect_full().request.key;
     revise(&r.state, &r.quill, key, json!({"title":"Partner launch"}))
         .await
         .unwrap();

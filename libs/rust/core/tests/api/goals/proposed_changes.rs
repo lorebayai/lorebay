@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
     GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalHealthValue, GoalState, LibraryState,
@@ -57,6 +58,7 @@ async fn approve(
 fn request(goal: &Goal) -> String {
     goal.waiting
         .iter()
+        .map(RequestReadExt::expect_full)
         .find(|r| r.kind == "proposal")
         .unwrap()
         .request
@@ -280,6 +282,7 @@ async fn landed_version_makes_other_changes_stale() {
         let second = other
             .waiting
             .iter()
+            .map(RequestReadExt::expect_full)
             .find(|r| r.request.key != first)
             .unwrap()
             .request
@@ -345,7 +348,7 @@ async fn reworded_check_needs_a_step_up() {
         assert!(matches!(approve(&state, &f.person, &key, 1, None).await.unwrap(), ConfirmGoalOutcome::Waiting(_)));
         assert_eq!(approve(&state, &relay, &key, 1, Some("Approved")).await.unwrap_err().problem().unwrap().code.code, "request.relay_not_allowed");
         let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
-        let id = proposed.waiting[0].request.id;
+        let id = proposed.waiting[0].expect_full().request.id;
         let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:2 , edit_hash: None}).build()).await).await.unwrap_err();
         assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
         state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:1 , edit_hash: None}).build()).await).await.unwrap();
@@ -529,10 +532,8 @@ async fn proposed_drop_says_what_approving_does() {
             })
             .await
             .unwrap();
-        let achievement = read(&f.state, &f.person).await.waiting[0]
-            .request
-            .key
-            .clone();
+        let goal = read(&f.state, &f.person).await;
+        let achievement = goal.waiting[0].expect_full().request.key.clone();
         let proposed = propose(
             &f.state,
             &f.agent,
@@ -628,7 +629,7 @@ async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
     )
     .await;
     let key = request(&proposed);
-    let id = proposed.waiting[0].request.id.to_string();
+    let id = proposed.waiting[0].expect_full().request.id.to_string();
     r.state
         .run_write(async |w| {
             decline_goal(
@@ -1239,7 +1240,7 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         let browser = Caller {channel:Some(ActorChannel::Web), person_sign_in_id:Some(Uuid::now_v7().to_string()), ..f.person.clone()};
         let reviewed = lorebay_core::review_goal_edits(&state, &browser, SPACE, "G-1", lorebay_core::GoalEditReviewInput {request:key.clone(),version:1,edit:approval.edit.clone()}).await.unwrap();
         assert_eq!(review.edit_hash, reviewed.edit_hash);
-        let id = goal.waiting[0].request.id;
+        let id = goal.waiting[0].expect_full().request.id;
         lorebay_core::record_step_up_opener(&state, &f.person, id, None, Some(&approval)).await.unwrap();
         let request = read_person_request(&state, &browser, SPACE, &key).await.unwrap();
         let page = lorebay_core::read_request_step_up(&state, &browser, &request).await.unwrap().unwrap();

@@ -5,7 +5,7 @@ use std::mem::{replace, take};
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result as InterfaceResult};
@@ -1842,6 +1842,7 @@ pub struct Write<'a> {
     /// The space a held request may pass in, with what it carries.
     held_request: Option<(Uuid, HeldRequest)>,
     task_time: OnceLock<i64>,
+    time_lower_bound: AtomicI64,
     pick_clock: OnceCell<(DateTime<Utc>, i64)>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
@@ -2026,6 +2027,7 @@ impl<'a> Write<'a> {
             stale_plan: AtomicBool::new(false),
             held_request: None,
             task_time: OnceLock::new(),
+            time_lower_bound: AtomicI64::new(i64::MIN),
             pick_clock: OnceCell::new(),
             first_authorized_caller: None,
             records: Vec::new(),
@@ -2052,8 +2054,19 @@ impl<'a> Write<'a> {
     }
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         let now = self.state.now_millis()?;
-        Ok(*self.task_time.get_or_init(|| now))
+        Ok(*self
+            .task_time
+            .get_or_init(|| now.max(self.time_lower_bound.load(Ordering::Relaxed))))
     }
+    pub(crate) fn hold_time_after(&self, end: i64) {
+        self.time_lower_bound
+            .fetch_max(end.saturating_add(1), Ordering::Relaxed);
+    }
+
+    pub(crate) fn time_is_fixed(&self) -> bool {
+        self.task_time.get().is_some()
+    }
+
     pub(crate) async fn pick_clock(&self) -> InterfaceResult<(DateTime<Utc>, i64)> {
         self.pick_clock
             .get_or_try_init(async || {
@@ -3692,7 +3705,6 @@ pub enum WriteOperation {
     DeclineRequest,
     DeclineTask,
     DeleteAccount,
-    DeleteAgentFile,
     DeleteCliSignIn,
     DeleteComment,
     DeleteExpiredAccountLinks,
@@ -3700,6 +3712,7 @@ pub enum WriteOperation {
     DeleteExpiredDeviceSignInRequests,
     DeleteExpiredHandOffs,
     DeleteExpiredSignIns,
+    DeleteFile,
     DeleteKnowledgeEntry,
     DeletePersonalContext,
     DeleteReadyExports,

@@ -1,8 +1,9 @@
 import { host } from "@host";
+import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-import { listAgents, type AgentListPage } from "../../api/agents";
+import { listAgents, listSignIns, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { getConfig } from "../../server/config";
@@ -24,6 +25,7 @@ import { readMyAgentsReturned } from "../../server/my-agents-returned";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { namespaceName } from "../../shell/namespace-name";
+import { oauthToolLabel } from "../../shell/oauth-tool-words";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -42,6 +44,28 @@ import { MyAgentsClient } from "./my-agents-client";
 import { guardedRead } from "./read-guard";
 
 export const generateMetadata = pageTitleMetadata("my_agents");
+
+async function readUnjoinedTools(namespace: string, t: Translate) {
+  const tools: { id: string; name: string; state: "live" | "unused" }[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await call(listSignIns, { namespace, cursor });
+    for (const signIn of page.items) {
+      if (
+        signIn.state !== "disconnected" &&
+        !signIn.agents.some((agent) => !agent.ended_at)
+      ) {
+        tools.push({
+          id: signIn.id,
+          name: oauthToolLabel(signIn.tool, t),
+          state: signIn.state,
+        });
+      }
+    }
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return tools;
+}
 
 function liveTotalFromPage(page: AgentListPage): number {
   return (
@@ -107,41 +131,47 @@ async function readMyAgents(
         },
       )
     : Promise.resolve(undefined);
-  const [initialPage, siblingCounts, initialJoin, returnedAndFailed] =
-    await Promise.all([
-      call(listAgents, apiInput(namespace.slug, query)),
-      Promise.all(
-        siblings.map(async (entry) => {
-          try {
-            const page = await call(listAgents, {
-              namespace: entry.slug,
-              limit: 1,
-            });
+  const [
+    initialPage,
+    siblingCounts,
+    initialJoin,
+    returnedAndFailed,
+    unjoinedTools,
+  ] = await Promise.all([
+    call(listAgents, apiInput(namespace.slug, query)),
+    Promise.all(
+      siblings.map(async (entry) => {
+        try {
+          const page = await call(listAgents, {
+            namespace: entry.slug,
+            limit: 1,
+          });
+          return {
+            slug: entry.slug,
+            name: namespaceName(t, entry),
+            count: liveTotalFromPage(page),
+          };
+        } catch (error) {
+          endSessionOnRefusal(error, address);
+          if (
+            error instanceof WebApiError &&
+            error.kind === "problem" &&
+            (error.status === 403 || error.status === 404)
+          ) {
             return {
               slug: entry.slug,
               name: namespaceName(t, entry),
-              count: liveTotalFromPage(page),
+              count: 0,
             };
-          } catch (error) {
-            endSessionOnRefusal(error, address);
-            if (
-              error instanceof WebApiError &&
-              error.kind === "problem" &&
-              (error.status === 403 || error.status === 404)
-            ) {
-              return {
-                slug: entry.slug,
-                name: namespaceName(t, entry),
-                count: 0,
-              };
-            }
-            throw error;
           }
-        }),
-      ),
-      joinControl,
-      returnedRead,
-    ]);
+          throw error;
+        }
+      }),
+    ),
+    joinControl,
+    returnedRead,
+    readUnjoinedTools(namespace.id, t),
+  ]);
 
   const preservedNamespace =
     typeof search.namespace === "string" && search.namespace.trim()
@@ -189,6 +219,7 @@ async function readMyAgents(
     connect,
     openSpaces,
     returnedAndFailed,
+    unjoinedTools,
     openConnect:
       initialJoin !== undefined && initialJoin.spaceId === search.connect,
     otherNamespaces: siblingCounts,
@@ -236,6 +267,7 @@ async function MyAgentsPage({
     connect,
     openSpaces,
     returnedAndFailed,
+    unjoinedTools,
     openConnect,
     otherNamespaces,
   } = result.value;
@@ -264,6 +296,7 @@ async function MyAgentsPage({
           kind: namespace.kind,
         }}
         viewerId={viewerId}
+        unjoinedTools={unjoinedTools}
         username={username}
         timeZone={timeZone}
         webBase={host.bases.web}

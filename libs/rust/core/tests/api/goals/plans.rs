@@ -49,7 +49,7 @@ fn existing_item(task: &str, milestone: Option<&str>) -> NewPlanItem {
     }
 }
 
-async fn revise(
+pub(super) async fn revise(
     state: &LibraryState,
     caller: &Caller,
     goal: &str,

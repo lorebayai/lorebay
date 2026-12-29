@@ -372,3 +372,50 @@ goal-health-ended = { $state ->
 
 core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
 goal-edited-before-approving = Edited by { $owner } before approving
+goal-history-invalid-chapter = Give a chapter this goal holds, without a cursor.
+goal-history-missing = Update missing
+goal-history-no-round = No round yet
+goal-history-round = Round { $number } · { $headline }
+goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
+goal-history-plan-change = Plan changed: { $diff }
+goal-history-check = C-{ $number } { $before ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} → { $after ->
+    [claimed_pass] claimed pass
+    [failed] failed
+    [passed] passed
+   *[not_checked] not checked
+} · { $actor } checked this
+goal-history-terms = Terms v{ $number } · set by { $actor } { $channel ->
+    [chat] in chat
+    [cli] via { request-channel-cli }
+    [step_up] { request-channel-step-up }
+   *[web] { request-channel-web }
+}
+goal-history-reopened = Reopened by { $actor }
+goal-history-approved-again = Approved again by { $actor }
+goal-history-pursuit-started = { $actor } started pursuing
+goal-history-takeover = { $actor } took over from { $previous }
+goal-history-pursuit-ended = { $actor } stopped: { $reason }{ $state ->
+    [active] { " · " }{ $goal } still active
+   *[ended] { "" }
+    }
+goal-history-update = { $headline } · { $health ->
+    [at_risk] At risk
+    [off_track] Off track
+   *[on_track] On track
+}{ $done ->
+    [done] { " · " }done report
+   *[open] { "" }
+    }{ $late ->
+    [late] { " · " }added after the close
+   *[on_time] { "" }
+    }
+goal-history-finished = { $state ->
+    [achieved] Achieved · confirmed by { $actor }
+    [proposed] { $goal } returned to Proposed · Not me by { $actor }
+   *[dropped] Dropped by { $actor }: { $reason }
+    }

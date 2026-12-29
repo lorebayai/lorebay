@@ -244,6 +244,8 @@ pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
+    #[error(transparent)]
+    AgentFile(#[from] super::AgentFileError),
     #[error("{}", self.message().english())]
     AlreadyDecided(Message),
     #[error("{}", self.message().english())]
@@ -384,6 +386,7 @@ impl PersonRequestError {
             Self::AmbiguousKey => "request.invalid_query",
             Self::Problem(problem) => problem.code.code,
             Self::Access(error) => error.code(),
+            Self::AgentFile(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Decided => "person_request.decided",
@@ -419,6 +422,7 @@ impl PersonRequestError {
     pub fn message(&self) -> Message {
         match self {
             Self::Access(error) => error.message(),
+            Self::AgentFile(error) => error.message(),
             Self::AlreadyDecided(detail)
             | Self::AlreadyStale(detail)
             | Self::NoApprovalPage(detail)

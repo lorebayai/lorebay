@@ -17,7 +17,7 @@ use crate::{Caller, LibraryState};
 /// Returns the characters a surface writes for one checkpoint.
 pub type CheckpointSize = fn(&Checkpoint) -> anyhow::Result<usize>;
 
-/// A page argument as the caller sent it, checked once the caller may read the task.
+/// A page argument as the caller sent it, checked once the caller may read the record.
 #[derive(Clone, Debug)]
 pub enum PageArgument {
     Json(Value),

@@ -435,7 +435,8 @@ async fn write_report(
     .await?;
     link_results(write, update.id, results).await?;
     if period.outcome.is_none() {
-        periods::settle(write, period, "closed", now).await?;
+        let close = periods::close_time(write, row, now).await?;
+        periods::settle(write, period, "closed", close).await?;
     }
     let mut base = row.clone();
     if let Some(spend) = input.spend.take() {
