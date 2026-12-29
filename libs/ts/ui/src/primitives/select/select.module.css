@@ -502,7 +502,7 @@
 }
 
 @media (pointer: coarse) {
-  .trigger[data-variant="field"],
+  .trigger:is([data-variant="field"], [data-variant="row"]),
   .search,
   .content :global([data-slot="select-item"]) {
     min-height: var(--space-target-touch);

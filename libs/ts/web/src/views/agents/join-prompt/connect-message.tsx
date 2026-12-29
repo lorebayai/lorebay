@@ -32,49 +32,22 @@ export function showMessageLabel(t: Translate, tool: MessageToolId): string {
   }
 }
 
-function messageSentence(
-  t: Translate,
-  tool: MessageToolId,
-  space?: string,
-): ReactNode {
+function messageSentence(t: Translate, space?: string): ReactNode {
   const brand = t("brand");
-  const values = {
+  return t.rich("web.connectAi.join.antigravitySentence", {
     brand,
     hasSpace: space !== undefined ? "yes" : "no",
     space: space ?? "",
     v: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
-  };
-  switch (tool) {
-    case "claude-code":
-      return t.rich("web.connectAi.join.claudeCodeSentence", values);
-    case "codex":
-      return t.rich("web.connectAi.join.codexSentence", values);
-    case "antigravity":
-      return t.rich("web.connectAi.join.antigravitySentence", values);
-  }
+  });
 }
 
-function messageSteps(t: Translate, tool: MessageToolId): readonly string[] {
-  switch (tool) {
-    case "claude-code":
-      return [
-        t("web.connectAi.join.claudeCodeStep1"),
-        t("web.connectAi.join.claudeCodeStep2"),
-        t("web.connectAi.join.claudeCodeStep3"),
-      ];
-    case "codex":
-      return [
-        t("web.connectAi.join.codexStep1"),
-        t("web.connectAi.join.codexStep2"),
-        t("web.connectAi.join.codexStep3"),
-      ];
-    case "antigravity":
-      return [
-        t("web.connectAi.join.antigravityStep1"),
-        t("web.connectAi.join.antigravityStep2"),
-        t("web.connectAi.join.antigravityStep3"),
-      ];
-  }
+function messageSteps(t: Translate): readonly string[] {
+  return [
+    t("web.connectAi.join.antigravityStep1"),
+    t("web.connectAi.join.antigravityStep2"),
+    t("web.connectAi.join.antigravityStep3"),
+  ];
 }
 
 function messageDone(t: Translate, tool: MessageToolId): string {
@@ -134,15 +107,17 @@ export function ConnectMessage({
   }, [refused, whole]);
   const lead =
     tool === "antigravity"
-      ? messageSentence(t, tool, space)
+      ? messageSentence(t, space)
       : t("web.connectAi.join.messagePasteHint", {
           tool: tool === "codex" ? "Codex" : "Claude Code",
         });
   return (
     <section className={styles.stack}>
-      <p id={label} className={styles.lead}>
-        {lead}
-      </p>
+      {!connected && (
+        <p id={label} className={styles.lead}>
+          {lead}
+        </p>
+      )}
       {message ? (
         <>
           <Disclosure open={whole} onOpenChange={setWhole}>
@@ -152,7 +127,12 @@ export function ConnectMessage({
             <DisclosurePanel>
               <div className={styles.message}>
                 <blockquote
-                  aria-labelledby={label}
+                  aria-labelledby={connected ? undefined : label}
+                  aria-label={
+                    connected
+                      ? t("web.connectAi.join.readTheMessage")
+                      : undefined
+                  }
                   dir="ltr"
                   id={quote}
                   ref={box}
@@ -196,7 +176,7 @@ export function ConnectMessage({
       )}
       {!connected && tool === "antigravity" && (
         <ol className={styles.instructions}>
-          {messageSteps(t, tool).map((step) => (
+          {messageSteps(t).map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>

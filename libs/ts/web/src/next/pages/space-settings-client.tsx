@@ -1118,12 +1118,7 @@ export function SpaceSettingsClient({
           initial:
             joinPrompt?.last_named_tool ?? joinPrompt?.connected_tool ?? "",
           choices: toolChoices
-            .filter(
-              ({ code }) =>
-                code !== "gemini-cli" ||
-                joinPrompt?.last_named_tool === "gemini-cli" ||
-                joinPrompt?.connected_tool === "gemini-cli",
-            )
+            .filter(({ code }) => code !== "gemini-cli")
             .map(({ code }) => ({
               value: code,
               label: toolLabelFor(t, code),

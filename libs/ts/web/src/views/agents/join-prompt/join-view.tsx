@@ -44,6 +44,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -169,6 +170,8 @@ export interface JoinCardProps {
 
 export interface JoinFlowProps extends JoinCardProps {
   title?: string;
+  /** False when the prompt joins the organization before any space exists. */
+  inSpace?: boolean;
   view: "prompt" | "connect";
   released: ReadonlySet<string>;
   navigation?: RouteNavigation;
@@ -260,13 +263,18 @@ function ToolRowIdentity({
   id,
   label,
   detail,
+  detailId,
 }: {
   id: string;
   label: string;
   detail?: string;
+  detailId?: string;
 }) {
   return (
-    <span className={styles.toolIdentity} data-described={Boolean(detail) || undefined}>
+    <span
+      className={styles.toolIdentity}
+      data-described={Boolean(detail) || undefined}
+    >
       {id === "other" ? (
         <Plug size={18} aria-hidden="true" />
       ) : (
@@ -281,12 +289,34 @@ function ToolRowIdentity({
       {detail ? (
         <span className={styles.toolItemText}>
           <span className={styles.toolLabelText}>{label}</span>
-          <span className={styles.toolItemDetail}>{detail}</span>
+          <span className={styles.toolItemDetail} id={detailId}>
+            {detail}
+          </span>
         </span>
       ) : (
         <span className={styles.toolLabelText}>{label}</span>
       )}
     </span>
+  );
+}
+
+function ToolSelectItem({ item }: { item: Pick<Tool, "id" | "label"> }) {
+  const t = useTranslations();
+  const detail = toolDetail(t, item.id);
+  const detailId = useId();
+  return (
+    <SelectItem
+      value={item.id}
+      label={item.label}
+      aria-describedby={detail ? detailId : undefined}
+    >
+      <ToolRowIdentity
+        id={item.id}
+        label={item.label}
+        detail={detail}
+        detailId={detailId}
+      />
+    </SelectItem>
   );
 }
 
@@ -334,17 +364,7 @@ function ToolSelect({
         <SelectContent align="end" sheetTitle={t("web.connectAi.join.tool")}>
           <SelectList>
             {tools.map((item) => (
-              <SelectItem
-                key={item.id}
-                value={item.id}
-                label={item.label}
-              >
-                <ToolRowIdentity
-                  id={item.id}
-                  label={item.label}
-                  detail={toolDetail(t, item.id)}
-                />
-              </SelectItem>
+              <ToolSelectItem key={item.id} item={item} />
             ))}
           </SelectList>
         </SelectContent>
@@ -562,8 +582,21 @@ function JoinPrompt({
   const t = useTranslations();
   const label = useId();
   const field = useRef<HTMLQuoteElement>(null);
+  const copyTrigger = useRef<HTMLButtonElement>(null);
   const [feedback, setFeedback] = useState<CopyButtonState>("idle");
   const [opened, setOpened] = useState(false);
+  // Select the prompt after a collapsed phone disclosure expands.
+  useLayoutEffect(() => {
+    if (
+      feedback === "failed" &&
+      (!sheet || !phone || opened) &&
+      field.current
+    ) {
+      field.current.ownerDocument
+        .getSelection()
+        ?.selectAllChildren(field.current);
+    }
+  }, [feedback, sheet, phone, opened]);
   if (!text) return null;
   const isMac =
     typeof navigator !== "undefined" &&
@@ -608,6 +641,11 @@ function JoinPrompt({
           {preview}
         </div>
       )}
+      {sheet && phone && (
+        <span id={label} className={styles.srOnly}>
+          {t("web.connectAi.join.prompt")}
+        </span>
+      )}
       {(!sheet || !phone) && (
         <p className={styles.hint} role="status">
           {hint}
@@ -619,6 +657,7 @@ function JoinPrompt({
         </p>
       )}
       <CopyButton
+        ref={copyTrigger}
         className={sheet ? styles.wide : undefined}
         selectionRef={field}
         text={text}
@@ -646,7 +685,7 @@ function JoinPrompt({
           plugin={plugin}
           phone={phone}
           offline={offline}
-          returnFocus={field}
+          returnFocus={sheet && phone ? copyTrigger : field}
         />
       )}
     </div>
@@ -1587,13 +1626,13 @@ function AddressPanel({
           title: t("web.connectAi.join.pasteJoinPrompt"),
           children: !connectView && (
             <div className={styles.stack}>
-              <SpacePicker {...props} />
               <JoinPrompt
                 key={target.prompt}
                 text={target.prompt}
                 phone={phone}
                 primary={connected}
                 offline={offline}
+                sheet
               />
             </div>
           ),
@@ -1670,6 +1709,12 @@ export function JoinFlow(props: JoinFlowProps) {
   const connectedPrompt = !connectView && !tool && props.connected;
   const otherServer = tool !== undefined && !(props.ownServer ?? true);
   const linked = tools.find(({ id }) => id === props.connectedToolCode);
+  const currentTool =
+    linked ??
+    (props.connectedToolCode && props.connectedTool
+      ? { id: props.connectedToolCode, label: props.connectedTool }
+      : undefined);
+  const inSpace = props.inSpace ?? true;
   return (
     <AgentPane
       title={
@@ -1691,16 +1736,16 @@ export function JoinFlow(props: JoinFlowProps) {
         {connectedPrompt ? (
           <>
             <div className={styles.rowGroup}>
-              {linked && (
+              {currentTool && (
                 <ToolSelect
                   tools={tools}
-                  tool={linked}
+                  tool={currentTool}
                   phone={phone}
                   offline={offline}
                   onToolChange={onToolChange}
                 />
               )}
-              <SpacePicker {...props} row />
+              {inSpace && <SpacePicker {...props} row />}
             </div>
             {props.error ? (
               <JoinReadError
@@ -1742,7 +1787,7 @@ export function JoinFlow(props: JoinFlowProps) {
                 offline={offline}
                 onToolChange={onToolChange}
               />
-              <SpacePicker {...props} row />
+              {inSpace && <SpacePicker {...props} row />}
             </div>
             {otherServer ? (
               <ToolPanel key={tool.id} {...props} tool={tool} />

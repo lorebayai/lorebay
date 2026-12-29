@@ -67,7 +67,7 @@ export const PluginSuggested: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Copy message" }),
+      await page.findByRole("button", { name: "Copy plugin request" }),
     ).toBeVisible();
   },
 };
@@ -89,7 +89,7 @@ export const CodexPluginSuggested: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Copy message" }),
+      await page.findByRole("button", { name: "Copy plugin request" }),
     ).toBeVisible();
   },
 };
@@ -107,7 +107,7 @@ export const PluginRequestCopyRefused: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: "Copy message" }),
+      await page.findByRole("button", { name: "Copy plugin request" }),
     );
     await expect(
       await page.findByLabelText("Text to copy by hand"),

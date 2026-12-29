@@ -230,26 +230,6 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.pluginActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: var(--space-xs);
-}
-
-.pluginCopy {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-
-.pluginActions[data-phone],
-.pluginActions[data-phone] .pluginCopy {
-  display: grid;
-  justify-items: stretch;
-}
-
 /* A ghost button's words line up with the row's text. */
 .pluginTrigger.pluginTrigger {
   justify-self: start;
@@ -303,6 +283,16 @@
   inline-size: auto;
   max-inline-size: 100%;
   min-block-size: var(--space-control-md);
+}
+
+.rowField[data-phone] .rowPicker.rowPicker {
+  min-block-size: var(--space-target-touch);
+}
+
+@media (pointer: coarse) {
+  .rowPicker.rowPicker {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .rowValue {

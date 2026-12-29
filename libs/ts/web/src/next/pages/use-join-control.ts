@@ -546,6 +546,7 @@ export function useJoinControl({
     joinFlow: panelTarget && {
       targets: targetsFor(memberSpaces, panelReq.answer),
       target: panelTarget,
+      inSpace: !initialJoin?.account,
       connected: panelConnectedTool !== null,
       connectedToolCode: panelConnectedTool ?? undefined,
       connectedTool: labelFor(panelConnectedTool),

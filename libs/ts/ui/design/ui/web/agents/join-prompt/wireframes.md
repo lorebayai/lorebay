@@ -24,16 +24,15 @@ copy" (or "Press ⌘C to copy" on macOS).
 
 While Claude Code or Codex is connected and Lorebay hasn't heard from its
 plugin, a compact single-line offer reads "{tool} plugin" with a qualified
-summary ("Brings news to every chat." for Claude Code; "News during chats,
-when your sign-in is readable." for Codex), "Copy message", and a close
-button labeled "Not now". Behind "What it does", label/value rows state
-Runs (on your computer, during chats, on each message and tool use), Uses
-(your Lorebay sign-in), Saves (tasks, results and decisions), Never sends
-(your chat), Starts (after you trust it, Codex only), On some Linux
-computers (news only when you ask; automatic news uses a sign-in file or
-the macOS Keychain, Codex only), To remove it (Ask your agent, or Under
-/plugin, Installed for Claude Code), and "Added it already? Start a new
-chat."
+summary ("Brings news to every chat." for Claude Code; "News during chats
+when supported." for Codex), "Copy plugin request", and a close button
+labeled "Not now". Behind "What it does", label/value rows state Runs (on
+your computer, during chats, on each message and tool use), Uses (your
+Lorebay sign-in), Saves (tasks, results and decisions), Never sends (your
+chat), Starts (after you trust it, Codex only), On some Linux computers
+(news only when you ask, Codex only), To remove it (Ask your agent, or
+Under /plugin, Installed for Claude Code), and "Added it already? Start a
+new chat."
 
 Stories in Storybook
 
