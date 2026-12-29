@@ -185,7 +185,7 @@ fn figures(
     agents: &HashMap<Uuid, super::GoalAgent>,
 ) -> Result<HashMap<Uuid, Vec<GoalSpendFigure>>, GoalError> {
     let mut figures = HashMap::<_, Vec<_>>::new();
-    for row in reports {
+    for row in reports.iter().filter(|r| r.unsplit_amount.is_none()) {
         let agent = agents
             .get(&row.agent_id)
             .ok_or_else(|| anyhow::anyhow!("Missing spend agent"))?;
@@ -408,7 +408,7 @@ fn stopped(
         agent,
         sponsor,
         last: GoalLastSpend {
-            amount: row.amount,
+            amount: row.unsplit_amount.unwrap_or(row.amount),
             unit: row.unit.clone(),
             as_of: api_time(row.as_of),
         },

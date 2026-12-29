@@ -280,6 +280,13 @@ async fn unsplit_standing_spend_shows_on_each_period_until_split() {
             current.standing.unwrap().burn_rate.as_deref(),
             Some("spend partly reported")
         );
+        let history = super::history::history(&state, &f.person, None).await;
+        for chapter in &history.items {
+            assert!(chapter.heading.spend.is_empty());
+            assert!(chapter.events.iter().any(|e| e.words.contains("$25")
+                && e.words.contains("not split between day 1 and day 2")));
+        }
+        assert!(current.spend.figures.is_empty());
         clock.advance(1);
         spend(&state, &f.agent, 2, Figure::Split(15.0)).await;
         assert!(
@@ -406,7 +413,11 @@ async fn converting_keeps_finite_health_history_and_captures_the_conversion_peri
         tick(&state).await;
         let after = read(&state, &f.person, "G-1").await.health.history;
         assert_eq!(after.len(), 2);
-        assert!(after.iter().all(|p| p.health == Some(GoalHealthValue::OffTrack)));
+        assert!(
+            after
+                .iter()
+                .all(|p| p.health == Some(GoalHealthValue::OffTrack))
+        );
     })
     .await;
 }

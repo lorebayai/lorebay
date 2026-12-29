@@ -76,7 +76,9 @@ pub(super) async fn reads(
                 .take(PERIODS_SHOWN)
                 .map(|p| period(&clock, p, &reports))
                 .collect::<Result<_, _>>()?;
-            let burn_rate = spends.get(&id).and_then(|s| burn_rate(&clock, s, now));
+            let burn_rate = spends
+                .get(&id)
+                .and_then(|s| burn_rate(&clock, s, now, &reports));
             Ok((
                 id,
                 GoalStanding {
@@ -174,9 +176,21 @@ fn period(
     })
 }
 
-fn burn_rate(clock: &StandingClock, spend: &GoalSpend, now: DateTime<Utc>) -> Option<String> {
+fn burn_rate(
+    clock: &StandingClock,
+    spend: &GoalSpend,
+    now: DateTime<Utc>,
+    reports: &[space_goal_spend_report::Model],
+) -> Option<String> {
     let budget = spend.budget.as_ref().filter(|b| b.amount > 0.0)?;
-    let reported = spend.total.as_ref()?;
+    let reported = spend.total.as_ref();
+    if reported.is_none()
+        && !period_reports(reports, clock.current.goal_id, clock.number(&clock.current))
+            .iter()
+            .any(|r| r.unsplit_amount.is_some())
+    {
+        return None;
+    }
     let elapsed = (now - clock.current.starts_at.to_utc()).num_milliseconds();
     if elapsed <= 0 {
         return None;
@@ -184,6 +198,7 @@ fn burn_rate(clock: &StandingClock, spend: &GoalSpend, now: DateTime<Utc>) -> Op
     if spend.coverage == Some(false) {
         return Some(message!(messages, "goal-standing-partial").english());
     }
+    let reported = reported?;
     let span = (clock.current.due_at - clock.current.starts_at).num_milliseconds();
     let pace = reported.amount / budget.amount / (elapsed as f64 / span as f64) * 100.0;
     Some(

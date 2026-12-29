@@ -8,6 +8,9 @@ use uuid::Uuid;
 
 use super::super::chapters::Chapter;
 use super::super::check_state::NOT_CHECKED;
+use super::super::periods::StandingClock;
+use super::super::spend::period_reports;
+use super::super::standing_reads::unsplit_words;
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
 use crate::entity::{
@@ -33,7 +36,7 @@ pub(super) struct Records {
     spend: Vec<space_goal_spend_report::Model>,
     pub(super) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
-    standing_first: Option<i64>,
+    standing: Option<StandingClock>,
 }
 
 impl Records {
@@ -80,10 +83,10 @@ impl Records {
                     .collect::<Vec<_>>(),
             )
             .await?;
-        let (spend, standing_first) = load_spend(tx, goal, through).await?;
+        let (spend, standing) = load_spend(tx, goal, through).await?;
         let checks = check_numbers(tx, goal.id).await?;
         Ok(Self {
-            standing_first,
+            standing,
             plans,
             items,
             terms,
@@ -105,6 +108,7 @@ impl Records {
             .chain(self.pursuits.iter().map(|r| r.sponsor_person_id))
             .chain(self.updates.iter().map(|r| r.sponsor_person_id))
             .chain(self.rounds.iter().map(|r| r.person_id))
+            .chain(self.spend.iter().map(|r| r.sponsor_person_id))
             .map(|id| id.to_string())
             .collect()
     }
@@ -149,6 +153,7 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
+        self.spend_events(chapter, names, &mut events);
         for period in chapter.periods.iter().filter(|p| p.result.is_some()) {
             events.push(event(
                 "period_ended",
@@ -371,21 +376,42 @@ impl Records {
     }
 
     pub fn spend(&self, chapter: &Chapter) -> Vec<GoalAmount> {
-        let standing_first = self
-            .standing_first
-            .filter(|first| chapter.periods.iter().any(|p| p.number >= *first));
+        let mut totals: BTreeMap<String, GoalAmount> = BTreeMap::new();
+        for row in self
+            .chapter_spend(chapter)
+            .iter()
+            .filter(|r| r.unsplit_amount.is_none())
+        {
+            totals
+                .entry(row.unit_key.clone())
+                .or_insert_with(|| GoalAmount {
+                    amount: 0.0,
+                    unit: row.unit.clone(),
+                })
+                .amount += row.amount;
+        }
+        totals.into_values().collect()
+    }
+
+    fn chapter_spend(&self, chapter: &Chapter) -> Vec<space_goal_spend_report::Model> {
+        if let Some(clock) = self
+            .standing
+            .as_ref()
+            .filter(|c| chapter.periods.iter().any(|p| p.number >= c.first_number))
+        {
+            return chapter
+                .periods
+                .iter()
+                .filter(|p| p.number >= clock.first_number)
+                .flat_map(|p| period_reports(&self.spend, p.goal_id, clock.number(p)))
+                .collect();
+        }
         let mut latest = BTreeMap::new();
-        for row in self.spend.iter().filter(|r| {
-            standing_first.map_or_else(
-                || chapter.end.is_none_or(|end| r.created_at <= end),
-                |first| {
-                    chapter
-                        .periods
-                        .iter()
-                        .any(|p| r.period_number == Some(p.number - first + 1))
-                },
-            )
-        }) {
+        for row in self
+            .spend
+            .iter()
+            .filter(|r| chapter.end.is_none_or(|end| r.created_at <= end))
+        {
             let key = (row.agent_id, row.unit_key.clone());
             let previous: &mut &space_goal_spend_report::Model = latest.entry(key).or_insert(row);
             if (row.as_of, row.created_at, row.id)
@@ -394,21 +420,25 @@ impl Records {
                 *previous = row;
             }
         }
-        let mut totals: BTreeMap<String, GoalAmount> = BTreeMap::new();
-        for row in latest.values() {
-            totals
-                .entry(row.unit_key.clone())
-                .or_insert_with(|| GoalAmount {
-                    amount: 0.0,
-                    unit: row.unit.clone(),
-                })
-                .amount += if standing_first.is_some() {
-                row.period_amount.unwrap_or(0.0)
-            } else {
-                row.amount
-            };
+        latest.into_values().cloned().collect()
+    }
+
+    fn spend_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+        let Some(clock) = &self.standing else {
+            return;
+        };
+        for row in self
+            .chapter_spend(chapter)
+            .iter()
+            .filter(|r| r.unsplit_amount.is_some())
+        {
+            events.push(event(
+                "spend_unsplit",
+                (row.id, row.created_at),
+                names.actor(row.sponsor_person_id, Some(row.agent_id)),
+                unsplit_words(&self.spend, row, &clock.period),
+            ));
         }
-        totals.into_values().collect()
     }
 }
 
@@ -540,7 +570,7 @@ async fn load_spend(
     tx: &DatabaseTransaction,
     goal: &space_goal::Model,
     through: Option<DateTime<FixedOffset>>,
-) -> Result<(Vec<space_goal_spend_report::Model>, Option<i64>), GoalError> {
+) -> Result<(Vec<space_goal_spend_report::Model>, Option<StandingClock>), GoalError> {
     let spend = GoalSpendReportRepository::builder()
         .connection(tx)
         .build()
@@ -554,10 +584,8 @@ async fn load_spend(
             },
         )
         .await?;
-    let standing_first =
-        super::super::periods::standing_clocks(tx, &[goal.id], goal.updated_at.to_utc())
-            .await?
-            .get(&goal.id)
-            .map(|c| c.first_number);
-    Ok((spend, standing_first))
+    let standing = super::super::periods::standing_clocks(tx, &[goal.id], goal.updated_at.to_utc())
+        .await?
+        .remove(&goal.id);
+    Ok((spend, standing))
 }
