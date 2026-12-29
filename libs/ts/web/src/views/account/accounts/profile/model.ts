@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { SettingsFrameData } from "../../../../shell/settings-frame";
 import type { DeletedAccountViewProps } from "../sign-in/deleted-account-view";
 import type {
@@ -222,13 +223,6 @@ export type ProfileViewProps = ProfileState & {
 
 export type DownloadRefusal = "expired" | "refused" | "voided";
 
-const letters = new Intl.Segmenter();
-
 export function profileInitial(name: string) {
-  const parts = name.trim().split(/\s+/u).filter(Boolean).slice(0, 2);
-  const glyphs = parts
-    .map((part) => letters.segment(part).containing(0)?.segment ?? "")
-    .join("")
-    .toUpperCase();
-  return glyphs || "?";
+  return personInitials(name, 2) || "?";
 }

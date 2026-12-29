@@ -7,6 +7,13 @@
   overflow-wrap: anywhere;
 }
 
+.stateCount {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
 .gallery {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));

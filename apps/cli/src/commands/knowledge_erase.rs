@@ -10,7 +10,7 @@ use crate::constants::{
 };
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output::Outcome;
 
 pub(super) async fn erase(
@@ -66,6 +66,14 @@ pub(super) async fn erase(
         )
         .await?;
     Ok(Outcome::completion_with_body(body, "Knowledge erased."))
+}
+
+// Another person can reuse the path while the prompt is open, so preview and erase name IDs.
+async fn pinned(http: &Http, space: &Space, entry: &str) -> Result<(Space, String)> {
+    let current = super::knowledge::read(space, entry, None).await?.body;
+    let space_id = required_text(&current["space"], "id")?;
+    let space = super::knowledge_health::space_by_ids(http, space, space_id).await?;
+    Ok((space, required_text(&current, "id")?.to_owned()))
 }
 
 async fn read_preview(http: &Http, session: &Session, path: &str) -> Result<Value> {
@@ -130,6 +138,11 @@ async fn erase_path(
         entry.ok_or_else(|| Failure::local(CLI_USAGE, "Name an entry or give --proposal."))?;
     let (space, entry, _) =
         super::knowledge::entry_named(store, supplied, &entry, KNOWLEDGE_GROUP).await?;
+    let (space, entry) = if store.agent.is_some() {
+        (space, entry)
+    } else {
+        pinned(&Http::new()?, &space, &entry).await?
+    };
     let path = space.knowledge_path(&entry, Some("history"))?;
     Ok((space, path, Some(entry)))
 }

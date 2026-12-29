@@ -1140,6 +1140,44 @@ async fn goal_check_attaches_file_shows_attached_to_and_removes() {
 }
 
 #[tokio::test]
+async fn file_remove_refuses_versioned_short_link() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Sign-off attached"]).await);
+    let file_path = server.directory.path().join("sign-off.txt");
+    fs::write(&file_path, b"signed off by team").unwrap();
+    let attached = check_goal(
+        &server,
+        &space,
+        "C-1",
+        &["--pass", "--file", file_path.to_str().unwrap(), "--json"],
+    )
+    .await;
+    assert_success(&attached);
+    let key = body(&attached)["finding"]["evidence"]["file"]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = server
+        .run(&["file", "show", &key, "--space", &space, "--json"])
+        .await;
+    assert_success(&shown);
+    let short_link = body(&shown)["short_link"].as_str().unwrap().to_owned();
+    let versioned = format!("{short_link}?v=1");
+    let refused = server.run(&["file", "remove", &versioned, "--yes"]).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("version 1"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    let still_there = server
+        .run(&["file", "show", &key, "--space", &space, "--json"])
+        .await;
+    assert_success(&still_there);
+    assert!(body(&still_there)["tombstone"].is_null());
+}
+
+#[tokio::test]
 async fn goal_history_prints_chapters_and_json_events() {
     let (server, space, token) = task_context().await;
     assert_success(&set(&server, &space, &["--check", "The export opens"]).await);

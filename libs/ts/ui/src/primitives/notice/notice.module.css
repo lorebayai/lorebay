@@ -11,6 +11,10 @@
   min-width: 0;
   overflow-wrap: var(--notice-overflow-wrap, anywhere);
 }
+/* Widens the space for the action's 4px focus ring; a margin on the bdi would follow its text's direction. */
+.gap {
+  word-spacing: var(--space-2xs);
+}
 .action {
   --link-touch-hit-area-size: var(--space-2xl);
 

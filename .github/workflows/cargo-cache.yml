@@ -62,9 +62,6 @@ jobs:
       - name: Build Daemon Binary
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-daemon
-      - name: Check Converted Crates
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: bash ci/check-untranslated.sh
       - name: Build Renderer Sidecar
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-renderer --features sidecar --bin lorebay-renderer

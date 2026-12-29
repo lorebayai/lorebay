@@ -4,7 +4,7 @@ use lorebay_audit::AuditRetention;
 use lorebay_config::{Checked, DurationText, Group};
 use lorebay_http::check_write_replay;
 use lorebay_notifications::NotificationHistory;
-use lorebay_storage::{DeletionLate, DeletionLateConfig};
+use lorebay_storage::{DeletionLate, DeletionLateConfig, check_restore_mark_every};
 use lorebay_types::Parts;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
@@ -44,6 +44,8 @@ pub struct HistoryAdvanced {
     /// A new update's short code, `changes` or more; the larger of `180d` and that by default.
     pub short_code_rest: Option<DurationText>,
     pub deletion_late: DeletionLateConfig,
+    /// Time between restore marks, `1s` to `5m`. Defaults to `10s`.
+    pub restore_mark_every: Option<DurationText>,
 }
 
 /// What the crates built from `history`, past what sits in Core's and auth's settings.
@@ -57,7 +59,11 @@ pub(crate) struct BuiltHistory {
     /// Checked, for the `sign_in` keys that follow it.
     pub(crate) ended_sessions: Checked<Duration>,
     pub(crate) write_replay: Duration,
+    restore_mark_every: RestoreMarkEvery,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RestoreMarkEvery(pub Duration);
 
 impl History {
     /// Checks every key through the `history` group, setting Core's and auth's in their settings.
@@ -83,6 +89,10 @@ impl History {
             ended_sign_ins,
             ended_sessions,
             write_replay,
+            restore_mark_every: RestoreMarkEvery(check_restore_mark_every(
+                self.advanced.restore_mark_every.as_ref(),
+                &mut advanced,
+            )),
         }
     }
 
@@ -115,5 +125,6 @@ impl BuiltHistory {
         parts.insert(self.audit);
         parts.insert(self.deletion_late);
         parts.insert(self.notifications);
+        parts.insert(self.restore_mark_every);
     }
 }
