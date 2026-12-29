@@ -172,7 +172,7 @@ async fn space_ids(world: &World, db: &Database, space: &str) -> (Uuid, Uuid) {
     (tenant_id, space_id)
 }
 
-async fn db_exec(db: &Database, stmt: impl StatementBuilder + Send + Sync) {
+async fn db_exec(db: &Database, stmt: impl StatementBuilder + Send) {
     db.write(async |tx| {
         tx.execute(&stmt).await?;
         Ok::<_, DbErr>(())
