@@ -1,8 +1,9 @@
-import { discoverySchema } from "@lorebay/web/api";
+import { discoverySchema, type Discovery } from "@lorebay/web/api";
 
 import { expect, test, type Session } from "../fixtures";
 import {
   addDatabasePerson,
+  asPerson,
   needsAll,
   needsWithRefusals,
   personAt,
@@ -27,6 +28,7 @@ async function deletionLink(session: Session): Promise<string> {
 }
 
 async function checkDeletionUnavailable(
+  discovery: Discovery,
   org: Org,
   signIn: (
     org: Org,
@@ -36,7 +38,12 @@ async function checkDeletionUnavailable(
   const session = await signIn(org, personAt(org, 0));
   const refused = await session.cli.run("account", "delete");
   expect(refused.exitCode).toBe(7);
-  expect(refused.problem?.status).toBe(501);
+  expect(refused.problem?.code).toBe("server.feature_unsupported");
+  const response = await asPerson(discovery, session, "v1/me/account", {
+    method: "DELETE",
+  });
+  await response.body?.cancel();
+  expect(response.status).toBe(501);
 }
 
 test("web/account/accounts: delete from the CLI through the step-up page", async ({
@@ -47,7 +54,7 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
 }) => {
   if (!needsAll(...signInNeeds, "surface.web_api")) return;
   if (!needsAll(...handOffNeeds)) {
-    await checkDeletionUnavailable(await target.makeOrg(1), signIn);
+    await checkDeletionUnavailable(discovery, await target.makeOrg(1), signIn);
     return;
   }
   if (!test.needs("surface.server_settings")) return;
@@ -112,7 +119,7 @@ test("web/account/accounts: CLI deletion shows the server's refusal", async ({
     return;
   }
   if (!needsAll(...handOffNeeds)) {
-    await checkDeletionUnavailable(org, signIn);
+    await checkDeletionUnavailable(discovery, org, signIn);
     return;
   }
   if (!test.needs("flow_modes.session_token.none")) return;
@@ -148,7 +155,7 @@ test("web/account/accounts: unknown and another person's deletion links stay pri
     return;
   }
   if (!needsAll(...handOffNeeds)) {
-    await checkDeletionUnavailable(org, signIn);
+    await checkDeletionUnavailable(discovery, org, signIn);
     return;
   }
   const other = await signIn(org, personAt(org, 0));
