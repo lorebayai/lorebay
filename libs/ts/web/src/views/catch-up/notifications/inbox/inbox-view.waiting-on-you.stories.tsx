@@ -62,6 +62,17 @@ export const NewForYouPhone: Story = {
   args: { state: "default", phone: true, newWork },
 };
 
+export const NewForYouNothingWaiting: Story = {
+  name: "New for you with nothing waiting",
+  args: { state: "empty", newWork },
+};
+
+export const NewForYouNothingWaitingPhone: Story = {
+  ...scenario("empty", true),
+  name: "New for you with nothing waiting on a phone",
+  args: { state: "empty", phone: true, newWork },
+};
+
 export const NewForYouMany: Story = {
   name: "New for you with 30 results",
   args: { state: "one-question", newWork: manyNewWork },

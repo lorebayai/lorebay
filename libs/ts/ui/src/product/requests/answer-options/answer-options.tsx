@@ -16,7 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { VendorMark } from "../../../brand/vendor-mark";
+import { ToolBadge } from "../../../brand/vendor-mark";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
@@ -539,13 +539,11 @@ export function AnswerOptions({
                     tone={tones[tint]}
                   />
                   {harness && (
-                    <span className={styles.recommendsBadge}>
-                      <VendorMark
-                        vendor={harness}
-                        kind="tool"
-                        className={styles.recommendsGlyph}
-                      />
-                    </span>
+                    <ToolBadge
+                      vendor={harness}
+                      className={styles.recommendsBadge}
+                      glyphClassName={styles.recommendsGlyph}
+                    />
                   )}
                 </span>
                 <span>
@@ -785,13 +783,11 @@ export function AnswerOptions({
                   tone={tones[tint]}
                 />
                 {harness && (
-                  <span className={styles.recommendsBadge}>
-                    <VendorMark
-                      vendor={harness}
-                      kind="tool"
-                      className={styles.recommendsGlyph}
-                    />
-                  </span>
+                  <ToolBadge
+                    vendor={harness}
+                    className={styles.recommendsBadge}
+                    glyphClassName={styles.recommendsGlyph}
+                  />
                 )}
               </span>
               <span>
@@ -935,7 +931,6 @@ export function AnswerOptions({
               type="button"
               variant="ghost"
               size="md"
-              trailingIcon={ChevronDown}
               className={styles.showMore}
               onClick={(event) => {
                 const keyboard = event.detail === 0;
@@ -953,9 +948,18 @@ export function AnswerOptions({
                 }
               }}
             >
-              {t("ui.requests.answerOptions.showMoreAnswers", {
-                count: hiddenCount,
-              })}
+              <span className={styles.answerRow}>
+                <span className={styles.answerWords}>
+                  {t("ui.requests.answerOptions.showMoreAnswers", {
+                    count: hiddenCount,
+                  })}
+                </span>
+                <Icon
+                  icon={ChevronDown}
+                  size="sm"
+                  className={styles.answerIcon}
+                />
+              </span>
             </Button>
           )}
           {ownChoice.map((option, index) =>

@@ -25,9 +25,19 @@
 
 .showMore {
   justify-self: stretch;
-  justify-content: space-between;
+  inline-size: 100%;
+  justify-items: stretch;
   min-block-size: var(--space-target-touch);
+  padding-inline: calc(var(--button-padding) + var(--space-border));
   color: var(--color-on-surface-muted);
+}
+
+.showMore > span:first-child,
+.showMore > span:first-child > span {
+  display: flex;
+  flex: 1;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 
 .recommendsMark {

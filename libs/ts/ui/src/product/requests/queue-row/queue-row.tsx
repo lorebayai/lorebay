@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
-import { VendorMark } from "../../../brand/vendor-mark";
+import { ToolBadge } from "../../../brand/vendor-mark";
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
@@ -103,7 +103,7 @@ export function QueueRow({
   );
   const showWait =
     variant === "compact"
-      ? Boolean(showAge) || (minutes !== undefined && minutes >= 1440)
+      ? Boolean(showAge) || minutes === undefined || minutes >= 1440
       : true;
   const shownWhen =
     variant === "compact" && minutes !== undefined && minutes >= 1440
@@ -128,13 +128,11 @@ export function QueueRow({
             />
           )}
           {actor.type !== "person" && actor.harness && (
-            <span className={css.compactToolBadge}>
-              <VendorMark
-                vendor={actor.harness}
-                kind="tool"
-                className={css.compactToolGlyph}
-              />
-            </span>
+            <ToolBadge
+              vendor={actor.harness}
+              className={css.compactToolBadge}
+              glyphClassName={css.compactToolGlyph}
+            />
           )}
         </span>
         <span className={css.indexInside}>

@@ -1729,6 +1729,7 @@ function InboxContent(projection: InboxViewProps) {
     !currentId &&
     !rows.length &&
     !also.length &&
+    !newForYou &&
     resolvedToday.length > 0;
   const title = (
     <div className={css.titleWrap}>
@@ -1920,6 +1921,7 @@ function InboxContent(projection: InboxViewProps) {
                         !rows.length &&
                         !hasFilters &&
                         !view.count &&
+                        !newForYou &&
                         !(
                           view.emptyCard &&
                           !(view.emptyCardIsOffer && also.length) &&
@@ -1931,6 +1933,7 @@ function InboxContent(projection: InboxViewProps) {
                         !rows.length &&
                         !also.length &&
                         !view.count &&
+                        !newForYou &&
                         resolvedToday.length > 0 &&
                         !currentId;
                       const emptyBlock = (
@@ -1954,7 +1957,21 @@ function InboxContent(projection: InboxViewProps) {
                           data-only-resolved={onlyResolved || undefined}
                         >
                           <WaitingList
-                            top={newForYouNode}
+                            top={
+                              newForYou &&
+                              !rows.length &&
+                              !view.count &&
+                              !hasFilters ? (
+                                <>
+                                  {newForYouNode}
+                                  <p className={css.quietEmpty}>
+                                    {t("web.catchUp.inbox.nothingWaitsQuiet")}
+                                  </p>
+                                </>
+                              ) : (
+                                newForYouNode
+                              )
+                            }
                             rows={rows}
                             resolved={resolvedToday}
                             view={listView}

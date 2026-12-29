@@ -272,7 +272,7 @@ export const AcceptedReviewSurvivesRetirement: Story = {
     );
     const accept = await waitFor(async () => {
       await readToEnd(decision);
-      return decision.getByRole("button", { name: "Accept version 2" });
+      return decision.getByRole("button", { name: "Looks good" });
     });
     await userEvent.click(accept);
     requiredFixture(retire.current ?? undefined, "Current review scope")();

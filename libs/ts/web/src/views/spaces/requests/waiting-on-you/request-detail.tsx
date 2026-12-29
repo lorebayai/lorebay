@@ -22,7 +22,7 @@ import {
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { Tile } from "@lorebay/ui/tile";
-import { VendorMark } from "@lorebay/ui/vendor-mark";
+import { ToolBadge } from "@lorebay/ui/vendor-mark";
 import {
   ArrowRight,
   ChevronDown,
@@ -413,23 +413,23 @@ export function RequestDetail({
       detail={currentReceipt.detail}
       action={currentReceipt.action}
     />
-  ) : outcome && held && onUndo && isTrueAnswer ? (
-    phone && request.kind === "Question" ? (
-      <div
-        className={css.phoneAnsweredFoot}
-        data-request-held=""
-        data-phone-answered-foot=""
-      >
-        {showNextButton && (
-          <Button
-            variant="primary"
-            size="touch"
-            className={css.nextButtonPhone}
-            onClick={advance}
-          >
-            {nextLabel}
-          </Button>
-        )}
+  ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
+    <div
+      className={css.phoneAnsweredFoot}
+      data-request-held=""
+      data-phone-answered-foot=""
+    >
+      {showNextButton && (
+        <Button
+          variant="primary"
+          size="touch"
+          className={css.nextButtonPhone}
+          onClick={advance}
+        >
+          {nextLabel}
+        </Button>
+      )}
+      {held && onUndo && (
         <Button
           variant="ghost"
           size="touch"
@@ -438,39 +438,39 @@ export function RequestDetail({
         >
           {t("web.requests.inlineDecision.undo")}
         </Button>
+      )}
+    </div>
+  ) : outcome && held && onUndo && isTrueAnswer ? (
+    <div className={css.answeredStack}>
+      <div className={css.answeredBand} data-request-held="">
+        <span className={css.answeredCheck} aria-hidden="true">
+          <Icon icon={CircleCheck} size="sm" />
+        </span>
+        <span className={css.answeredWords} role="status">
+          <strong>{outcome.answer}</strong>
+          <span>{t("web.requests.requestDetail.youAnswered")}</span>
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={css.answeredUndo}
+          onClick={onUndo}
+        >
+          {t("web.requests.inlineDecision.undo")}
+        </Button>
       </div>
-    ) : (
-      <div className={css.answeredStack}>
-        <div className={css.answeredBand} data-request-held="">
-          <span className={css.answeredCheck} aria-hidden="true">
-            <Icon icon={CircleCheck} size="sm" />
-          </span>
-          <span className={css.answeredWords} role="status">
-            <strong>{outcome.answer}</strong>
-            <span>{t("web.requests.requestDetail.youAnswered")}</span>
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={css.answeredUndo}
-            onClick={onUndo}
-          >
-            {t("web.requests.inlineDecision.undo")}
-          </Button>
-        </div>
-        {showNextButton && (
-          <Button
-            variant="primary"
-            size="md"
-            leadingIcon={ArrowRight}
-            className={css.nextButton}
-            onClick={advance}
-          >
-            {nextLabel}
-          </Button>
-        )}
-      </div>
-    )
+      {showNextButton && (
+        <Button
+          variant="primary"
+          size="md"
+          leadingIcon={ArrowRight}
+          className={css.nextButton}
+          onClick={advance}
+        >
+          {nextLabel}
+        </Button>
+      )}
+    </div>
   ) : outcome ? (
     <div className={css.answeredStack}>
       <OutcomeLine
@@ -886,7 +886,10 @@ export function RequestDetail({
       }
     >
       {back}
-      {isQuestionCard && phone && outcome ? null : isQuestionCard ? (
+      {isQuestionCard &&
+      phone &&
+      isTrueAnswer &&
+      outcome ? null : isQuestionCard ? (
         <div
           className={css.questionCenter}
           data-question-center=""
@@ -909,13 +912,11 @@ export function RequestDetail({
                 />
               )}
               {actor.type !== "person" && actor.harness && (
-                <span className={css.askerToolBadge}>
-                  <VendorMark
-                    vendor={actor.harness}
-                    kind="tool"
-                    className={css.askerToolGlyph}
-                  />
-                </span>
+                <ToolBadge
+                  vendor={actor.harness}
+                  className={css.askerToolBadge}
+                  glyphClassName={css.askerToolGlyph}
+                />
               )}
             </span>
             <div className={css.askerCopy}>
@@ -1049,6 +1050,19 @@ export function RequestDetail({
             <p className={css.phoneAnsweredChoice} role="status">
               {outcome.answer}
             </p>
+          )}
+          {!phoneMoreTarget && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={css.detailsPhoneButton}
+              onClick={() => {
+                setPhoneDetailsOpen(true);
+              }}
+            >
+              {t("web.requests.requestDetail.seeDetails")}
+            </Button>
           )}
           {phoneMoreTarget &&
             createPortal(

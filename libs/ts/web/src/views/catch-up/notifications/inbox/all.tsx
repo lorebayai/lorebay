@@ -12,7 +12,7 @@ import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { Tile } from "@lorebay/ui/tile";
-import { VendorMark } from "@lorebay/ui/vendor-mark";
+import { ToolBadge } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { BellRing, ChevronRight, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
@@ -285,13 +285,11 @@ function ActivityActorMark({
     <span className={wrapClass} aria-hidden="true">
       {inner}
       {actor.type === "agent" && actor.harness && (
-        <span className={badgeClass}>
-          <VendorMark
-            vendor={actor.harness}
-            kind="tool"
-            className={glyphClass}
-          />
-        </span>
+        <ToolBadge
+          vendor={actor.harness}
+          className={badgeClass}
+          glyphClassName={glyphClass}
+        />
       )}
     </span>
   );

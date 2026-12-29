@@ -603,7 +603,7 @@ export const ResultReviewAccepted: Story = {
     );
     const accept = await waitFor(async () => {
       await readToEnd(decision);
-      return decision.getByRole("button", { name: "Accept version 2" });
+      return decision.getByRole("button", { name: "Looks good" });
     });
     await userEvent.click(accept);
     await expectHomeReviewReceipt(

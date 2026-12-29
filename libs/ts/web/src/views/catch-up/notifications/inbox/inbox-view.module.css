@@ -114,6 +114,13 @@
   block-size: auto;
 }
 
+.quietEmpty {
+  margin: 0;
+  padding-block: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .emptyCenter [data-variant="seal"] a,
 .emptyCenter [data-variant="seal"] button {
   inline-size: 200px;
