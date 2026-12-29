@@ -829,25 +829,12 @@ fn selected_round(
     number: i64,
     forms: AgentForms<'_>,
 ) -> Result<Vec<Marked>, GoalError> {
-    let (position, selected) = data
+    let selected = data
         .objects
-        .iter()
-        .find(|(_, o)| matches!(o, Content::Round(r) if r.number == number))
+        .values()
+        .find(|o| matches!(o, Content::Round(r) if r.number == number))
         .ok_or_else(|| super::from_task(invalid("round")))?;
-    let mut lines = vec![object(selected, forms, None)];
-    lines.extend(
-        data.objects
-            .iter()
-            .filter(|(k, o)| match o {
-                Content::Finding(_) => k.2 == position.2,
-                Content::Result { used_at, .. } => {
-                    used_at.is_some_and(|at| at.0.timestamp_millis() == position.2)
-                }
-                _ => false,
-            })
-            .map(|(_, o)| object(o, forms, None)),
-    );
-    Ok(lines)
+    Ok(vec![object(selected, forms, None)])
 }
 
 fn task_date(data: &Loaded, key: &str) -> String {
