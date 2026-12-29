@@ -37,7 +37,6 @@ use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalTermCheckRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository,
-    TaskRepository,
 };
 use crate::{Caller, GOAL_APPROVED, GOAL_DECLINED, Write, WriteOperation};
 
@@ -687,23 +686,20 @@ async fn lock_proposal_decision(
     (input, decision): (&GoalApproval, &GoalDecision),
 ) -> Result<space_person_request::Model, GoalError> {
     let observed = selected_request(write, caller, (space, row), input.request.as_deref()).await?;
-    if matches!(decision, GoalDecision::Approve) {
-        if observed.kind == "goal_change"
-            && observed
-                .values
-                .as_ref()
-                .is_some_and(|v| v["drop_reason"].is_string())
-        {
-            super::finish::lock_open_with_descendants(write, row.id).await?;
-        } else {
-            TaskRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .lock_open_under_goal(row.id)
-                .await?;
-        }
-    }
-    super::change_proposal::lock_requests(write, row.id, Some(observed.id)).await?;
+    let scope = if !matches!(decision, GoalDecision::Approve) {
+        super::change_proposal::TaskScope::None
+    } else if observed.kind == "goal_change"
+        && observed
+            .values
+            .as_ref()
+            .is_some_and(|v| v["drop_reason"].is_string())
+    {
+        super::change_proposal::TaskScope::WithDescendants
+    } else {
+        super::change_proposal::TaskScope::Open
+    };
+    super::change_proposal::lock_tasks_and_requests(write, row.id, scope, Some(observed.id))
+        .await?;
     let request = request(
         write,
         caller,
@@ -797,7 +793,7 @@ async fn apply_change(
         )
         .await?
     } else if let Some(reason) = version.drop_reason {
-        let tasks = super::finish::lock_open_with_descendants(write, goal.id).await?;
+        let tasks = super::finish::lock_open_with_descendants(write, goal.id, &[]).await?;
         let saved = super::finish::end_goal(
             write,
             caller,

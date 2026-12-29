@@ -386,6 +386,7 @@ pub(super) enum SpacePersonRequest {
     Details,
     FromTaskDeleted,
     FromTaskId,
+    Gate,
     GoalId,
     HostKind,
     HostTarget,

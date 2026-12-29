@@ -292,7 +292,7 @@ pub(in crate::domain) fn record_reopened_stale(
     row: &space_person_request::Model,
     actor: Uuid,
 ) -> Result<(), PersonRequestError> {
-    if row.kind == "goal_change" && row.status == "stale" {
+    if (row.kind == "goal_change" || row.gate.is_some()) && row.status == "stale" {
         write.record_holder_event(
             crate::REQUEST_STALE,
             (&row.tenant_id.to_string(), actor),

@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 
 use super::GoalError;
 use super::change::goal_key;
-use super::finish::{Ending, end_goal, lock_open_with_descendants};
+use super::finish::{Ending, end_goal};
 use super::{confirmation, health, pursuit};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
@@ -116,19 +116,18 @@ pub(super) async fn lock_goal_for_not_me(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     super::periods::hold_after_close(write, &[goal.id]).await?;
-    let tasks = if recorded.operation == "approve_goal" {
-        lock_open_with_descendants(write, goal_id)
+    let scope = if recorded.operation == "approve_goal" {
+        super::change_proposal::TaskScope::WithDescendants
+    } else {
+        super::change_proposal::TaskScope::None
+    };
+    let tasks =
+        super::change_proposal::lock_tasks_and_requests(write, goal.id, scope, Some(observed.id))
             .await
             .map_err(|error| match error {
                 GoalError::Access(SpaceAccessError::StalePlan) => PersonRequestError::StalePlan,
                 other => anyhow::Error::from(other).into(),
-            })?
-    } else {
-        Vec::new()
-    };
-    super::change_proposal::lock_requests(write, goal.id, Some(observed.id))
-        .await
-        .map_err(anyhow::Error::from)?;
+            })?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();

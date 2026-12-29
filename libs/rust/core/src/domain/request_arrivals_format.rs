@@ -1200,6 +1200,12 @@ fn approval_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if request.status == "stale" {
+        let reason = StoredReason::request(request)
+            .map(|reason| reason.message(&lookups.settings.catalogs).english())
+            .unwrap_or_default();
+        return format!("{label} went stale: {reason}.");
+    }
     let decided_by = request.decided_by.or(row.actor_person_id);
     let decided_at = request.decided_at.unwrap_or(row.created_at);
     let time = arrival_time(decided_at, lookups);

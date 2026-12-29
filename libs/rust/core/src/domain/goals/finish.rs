@@ -93,7 +93,13 @@ pub async fn drop_goal(
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
     if !input.confirm {
-        super::change_proposal::lock_requests(write, row.id, None).await?;
+        super::change_proposal::lock_tasks_and_requests(
+            write,
+            row.id,
+            super::change_proposal::TaskScope::None,
+            None,
+        )
+        .await?;
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = preview_open_with_descendants(write.transaction(), row.id).await?;
         return Err(GoalError::DropPreview {
@@ -101,7 +107,7 @@ pub async fn drop_goal(
             preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
         });
     }
-    let open = lock_open_with_descendants(write, row.id).await?;
+    let open = lock_open_with_descendants(write, row.id, &[]).await?;
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, &row, (ending, open)).await?;
     let actor = (caller, &authorized);
@@ -321,6 +327,7 @@ pub(super) async fn preview_open_with_descendants(
 pub(super) async fn lock_open_with_descendants(
     write: &Write<'_>,
     goal_id: Uuid,
+    also: &[Uuid],
 ) -> Result<Vec<space_task::Model>, GoalError> {
     let tx = write.transaction();
     let repo = TaskRepository::builder().connection(tx).build();
@@ -336,14 +343,16 @@ pub(super) async fn lock_open_with_descendants(
     }
     ids.sort_unstable();
     ids.dedup();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
+    let scope: BTreeSet<_> = ids.iter().copied().collect();
+    ids.extend_from_slice(also);
     let open: Vec<_> = repo
         .lock_no_key_update(&ids)
         .await?
         .into_iter()
-        .filter(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"))
+        .filter(|task| {
+            scope.contains(&task.id)
+                && matches!(task.state.as_str(), "planned" | "working" | "waiting")
+        })
         .collect();
     let locked_ids: BTreeSet<Uuid> = open.iter().map(|task| task.id).collect();
     let direct_planned: Vec<_> = open
@@ -482,12 +491,13 @@ pub(super) async fn reopen_locked(
     caller: &Caller,
     (authorized, row): (&AuthorizedSpace, space_goal::Model),
 ) -> Result<GoalWrite, GoalError> {
-    TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_open_under_goal(row.id)
-        .await?;
-    super::change_proposal::lock_requests(write, row.id, None).await?;
+    super::change_proposal::lock_tasks_and_requests(
+        write,
+        row.id,
+        super::change_proposal::TaskScope::Open,
+        None,
+    )
+    .await?;
     let mut draft = draft(write, &row).await?;
     next_version(write, caller, &row, &mut draft).await?;
     let now = health::now(write)?;

@@ -8,6 +8,7 @@ mod confirming;
 mod departure;
 mod digest;
 mod findings;
+mod gates;
 mod health;
 mod history;
 mod plans;

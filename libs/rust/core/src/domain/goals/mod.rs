@@ -21,6 +21,7 @@ pub use bearings::{
 };
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(crate) use change::authorize_owner_repeat;
+pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
@@ -85,6 +86,10 @@ pub(in crate::domain) use read::summaries_with_updates;
 mod bearings;
 mod block;
 mod change;
+mod gates;
+pub(in crate::domain) use gates::{
+    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+};
 mod chapters;
 mod history;
 pub use history::{
@@ -195,6 +200,21 @@ pub struct GoalGate {
     pub wording: GoalText,
     /// The active, non-Viewer person who decides this gate.
     pub person: PersonRef,
+    #[builder(default = Vec::new())]
+    pub approvals: Vec<RequestRead<GoalGateApproval>>,
+    #[builder(default = 0)]
+    pub approvals_more: usize,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGateApproval {
+    pub request: GoalRequest,
+    pub action: String,
+    pub values: Vec<crate::ApprovalValue>,
+    pub approver: PersonRef,
+    pub when: ApiTime,
+    pub channel: String,
 }
 
 /// Who made this terms version and how.

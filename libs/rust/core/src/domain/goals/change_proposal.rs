@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::json;
@@ -10,12 +12,18 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::{HoldAction, queue_answer_arrival, settle_held_voids};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_goal, space_goal_proposal_version, space_person_request};
+use crate::entity::{space_goal, space_goal_proposal_version, space_person_request, space_task};
 use crate::operation::object_refs;
-use crate::repository::{GoalProposalVersionRepository, PersonRequestRepository};
+use crate::repository::{GoalProposalVersionRepository, PersonRequestRepository, TaskRepository};
 use crate::{
     Caller, GOAL_CHANGE_PROPOSED, REQUEST_CREATED, StoredReason, Write, WriteOperation, messages,
 };
+
+pub(super) enum TaskScope {
+    None,
+    Open,
+    WithDescendants,
+}
 
 pub(super) async fn version(
     tx: &sea_orm::DatabaseTransaction,
@@ -213,20 +221,28 @@ pub(super) async fn detail(
     Ok(())
 }
 
-pub(super) async fn lock_requests(
+pub(super) async fn lock_tasks_and_requests(
     write: &Write<'_>,
     goal: uuid::Uuid,
+    scope: TaskScope,
     extra: Option<uuid::Uuid>,
-) -> Result<(), GoalError> {
+) -> Result<Vec<space_task::Model>, GoalError> {
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
+    let gates = repo.gate_approvals_to_stale(goal).await?;
+    let also = gates
+        .iter()
+        .filter_map(|row| row.from_task_id)
+        .collect::<Vec<_>>();
+    let tasks = lock_tasks(write, goal, scope, &also).await?;
     let mut ids = repo
         .goal_changes_to_stale(goal)
         .await?
         .into_iter()
         .map(|r| r.id)
         .collect::<Vec<_>>();
+    ids.extend(gates.iter().map(|row| row.id));
     ids.extend(extra);
     ids.extend(
         repo.latest_achievements_for_goals(&[goal])
@@ -235,7 +251,41 @@ pub(super) async fn lock_requests(
             .map(|r| r.id),
     );
     repo.locked_ids(&ids).await?;
-    Ok(())
+    Ok(tasks)
+}
+
+async fn lock_tasks(
+    write: &Write<'_>,
+    goal: uuid::Uuid,
+    scope: TaskScope,
+    also: &[uuid::Uuid],
+) -> Result<Vec<space_task::Model>, GoalError> {
+    if matches!(scope, TaskScope::WithDescendants) {
+        return super::finish::lock_open_with_descendants(write, goal, also).await;
+    }
+    let repo = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let open = if matches!(scope, TaskScope::Open) {
+        repo.open_under_goal(goal).await?
+    } else {
+        Vec::new()
+    };
+    let ids = open
+        .iter()
+        .map(|task| task.id)
+        .chain(also.iter().copied())
+        .collect::<BTreeSet<_>>();
+    Ok(repo
+        .lock_no_key_update(&ids.into_iter().collect::<Vec<_>>())
+        .await?
+        .into_iter()
+        .filter(|task| {
+            matches!(scope, TaskScope::Open)
+                && task.goal_id == Some(goal)
+                && matches!(task.state.as_str(), "planned" | "working" | "waiting")
+        })
+        .collect())
 }
 
 async fn store_version(

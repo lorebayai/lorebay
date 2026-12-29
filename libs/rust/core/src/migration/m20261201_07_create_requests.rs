@@ -129,6 +129,7 @@ fn person_request() -> TableCreateStatement {
         .col(boolean(SpacePersonRequest::FromTaskDeleted).default(false))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
         .col(uuid_null(SpacePersonRequest::GoalId))
+        .col(json_binary_null(SpacePersonRequest::Gate))
         .col(uuid_null(SpacePersonRequest::WaitsOn))
         .col(text(SpacePersonRequest::Status))
         .col(text(SpacePersonRequest::Kind))
@@ -159,11 +160,22 @@ fn person_request() -> TableCreateStatement {
                 .unique()
                 .col(SpacePersonRequest::OpenTaskId),
         );
+    table.check(("space_person_request_gate_check", gate_approval()));
     person_request_checks_and_keys(&mut table);
     request_checks(&mut table);
     request_reason_checks(&mut table);
     request_columns(&mut table);
     table
+}
+
+fn gate_approval() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::Gate).is_null())
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Kind).eq("approval"))
+                .add(Expr::col(SpacePersonRequest::GoalId).is_not_null()),
+        )
 }
 
 fn reversal() -> Cond {

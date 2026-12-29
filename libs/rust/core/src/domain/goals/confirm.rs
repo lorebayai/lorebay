@@ -14,8 +14,7 @@ use super::change::goal_key;
 use super::confirmation::{self, ConfirmEvidence, ConfirmationColumns, StandingCheck, Touched};
 use super::findings::{FindingInput, insert_findings};
 use super::finish::{
-    Ending, PreviewCase, end_goal, ending_preview_lines, lock_open_with_descendants,
-    preview_open_with_descendants,
+    Ending, PreviewCase, end_goal, ending_preview_lines, preview_open_with_descendants,
 };
 use super::health;
 use super::input::invalid;
@@ -148,15 +147,17 @@ pub async fn confirm_goal(
             message!(messages, "core-validation-failed-goal-confirm-revision"),
         ));
     }
-    // Tasks lock before the request, as every writer of the goal takes them.
     let open = if input.confirm {
-        lock_open_with_descendants(write, row.id).await?
+        super::change_proposal::lock_tasks_and_requests(
+            write,
+            row.id,
+            super::change_proposal::TaskScope::WithDescendants,
+            None,
+        )
+        .await?
     } else {
         Vec::new()
     };
-    if input.confirm {
-        super::change_proposal::lock_requests(write, row.id, None).await?;
-    }
     let answer = Answer::Confirm(input.revision.filter(|_| input.confirm));
     let context = resolve_goal_request(
         write,

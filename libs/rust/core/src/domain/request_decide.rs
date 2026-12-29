@@ -3466,6 +3466,14 @@ async fn stale_receipt(
     row: &space_person_request::Model,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = named_request(row, "the");
+    if let Some(reason) = crate::StoredReason::request(row) {
+        return Ok(PersonRequestError::AlreadyStale(message!(
+            messages,
+            "core-request-already-stale-reason",
+            request = request,
+            reason = Value::Message(reason.message(&write.state().settings().catalogs))
+        )));
+    }
     let task = request_task(write, row).await?;
     Ok(PersonRequestError::AlreadyStale(match task {
         Some(task) => message!(

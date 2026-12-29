@@ -486,9 +486,11 @@ undone work in `open`, or gives a short account when none was written yet (in
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action
-with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for. The task reads Waiting until
-every holding Question and Approval is answered, approved, declined or
-withdrawn, then resumes Working under the same holder.
+with `ask_approval` and `task_id`. When the goal’s terms list an Ask before gate
+for the action, pass `goal_id` and `gate`; omit `to` to ask the gate’s person.
+Otherwise, leave `to` out to ask the person you act for. The task reads Waiting
+until every holding Question and Approval is answered, approved, declined,
+withdrawn or stale, then resumes Working under the same holder.
 
 A space's settings, join code and members, archiving, and deleting a file's
 version, are yours to ask for, not to change.

@@ -125,7 +125,9 @@ pub(crate) struct SponsorSnapshot {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApprovalBody {
-    /// The person to ask. An agent may leave it out to ask its own person.
+    goal: Option<String>,
+    gate: Option<String>,
+    /// Omit to ask the gate's person, or the agent's own person without a gate.
     #[schema(nullable = false)]
     to: Option<String>,
     action: String,
@@ -312,7 +314,7 @@ pub(crate) async fn ask<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = AskApprovalBody, responses(
         (status = 202, description = "Waiting: the control operation asked for happens only when the agent's person approves", body = ControlWaitingResponse),
-        (status = 409, description = "space.archived; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held; space.last_owner; goal.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),

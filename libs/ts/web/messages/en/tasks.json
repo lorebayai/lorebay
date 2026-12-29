@@ -250,7 +250,6 @@
     "answeredVerb": "Answered",
     "answersSame": "Answers {first, number} to {last, number}, same as before",
     "appearsLater": "Appears later",
-    "askBeforeQuote": "Ask before: <q></q>",
     "askSponsorAboutAgent": "Ask ⁨{sponsor}⁩ about ⁨{agent}⁩",
     "askSponsorEllipsis": "Ask ⁨{sponsor}⁩…",
     "askSponsorToRetry": "Ask ⁨{sponsor}⁩ to retry",

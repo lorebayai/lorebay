@@ -42,3 +42,13 @@ request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 task-take-back-leaves-returned = [qaa] Takes { $task } out of Returned
 request-take-back-withdraws-result = [qaa] Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = [qaa] Use not_me_request to take back a verdict that resolved a Result request.
+
+core-validation-failed-gate-needs-goal = [qaa] Name the goal when naming a gate.
+core-validation-failed-gate-task-goal = [qaa] The task belongs to another goal.
+core-validation-failed-gate-decider = [qaa] This gate waits on its designated person; omit to or name that person.
+core-validation-failed-goal-approval-no-gate = [qaa] { $goal } has no such gate. Its gates: { $gates }.
+goal-state-invalid-gate-approval = [qaa] { $goal } is not active, so it takes no Approval asks.
+request-approval-gate = [qaa] { $goal } · Ask before: '{ $wording }'
+request-approval-gate-unlisted = [qaa] { $goal } · Ask before: not listed
+request-stale-goal-gate-changed = [qaa] The gate's wording or person changed
+request-stale-goal-gate-removed = [qaa] The gate was removed

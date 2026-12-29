@@ -3,6 +3,7 @@ import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import {
   focusedCrewSpace,
+  focusedGateApproval,
   focusedHarbor,
   focusedKnowledgeBatch,
   focusedLongApproval,
@@ -241,6 +242,19 @@ export const ApprovalPagePhone: Story = {
     ...ApprovalPage.args,
     phone: true,
   },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GateApprovalPage: Story = {
+  tags: ["rtl"],
+  name: "Standalone request page · gate Approval",
+  args: { ...ApprovalPage.args, request: focusedGateApproval },
+};
+
+export const GateApprovalPagePhone: Story = {
+  tags: ["rtl"],
+  name: "Phone · standalone gate Approval page",
+  args: { ...GateApprovalPage.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

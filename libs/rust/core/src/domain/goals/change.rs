@@ -39,7 +39,7 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalRepository, GoalTermCheckRepository, GoalTermsRepository,
-    PersonRepository, TaskRepository,
+    PersonRepository,
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
@@ -571,7 +571,7 @@ fn stored_check(row: &space_goal_term_check::Model) -> Result<NewGoalCheck, Goal
     })
 }
 
-pub(super) fn text_words(value: &Value) -> Result<String, GoalError> {
+pub(in crate::domain) fn text_words(value: &Value) -> Result<String, GoalError> {
     Ok(value["parts"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal text"))?
@@ -793,12 +793,13 @@ pub(super) async fn save_version(
 ) -> Result<GoalWrite, GoalError> {
     let now = health::now(write)?;
     let latest = latest_row(write, row.id).await?;
-    let open = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_open_under_goal(row.id)
-        .await?;
-    super::change_proposal::lock_requests(write, row.id, None).await?;
+    let open = super::change_proposal::lock_tasks_and_requests(
+        write,
+        row.id,
+        super::change_proposal::TaskScope::Open,
+        None,
+    )
+    .await?;
     let synced = sync_confirmation(write, (caller, space), (&row, &draft)).await?;
     let (mut facts, mut active) = synced.columns.map_or_else(
         || (row.clone(), row.clone().into_active_model()),
@@ -821,6 +822,7 @@ pub(super) async fn save_version(
         .await?;
     notify_version_change(write, caller, (&updated, &open, latest.as_ref()), now).await?;
     super::change_proposal::stale_changes(write, caller, &updated, None).await?;
+    super::gates::stale_gate_approvals(write, caller, &updated).await?;
     write.record_kind_metadata(
         operation,
         crate::GOAL_TERMS_CHANGED,
@@ -975,25 +977,17 @@ fn gate_index(
     reference: &str,
     field: &'static str,
 ) -> Result<usize, GoalError> {
-    gates
-        .iter()
-        .enumerate()
-        .find(|(index, gate)| {
-            reference.parse::<usize>().ok() == Some(index + 1)
-                || gate["id"].as_str() == Some(reference)
-        })
-        .map(|(index, _)| index)
-        .ok_or_else(|| {
-            invalid(
-                field,
-                message!(
-                    messages,
-                    "core-validation-failed-goal-no-gate",
-                    goal = MessageValue::Text(goal_key(row)),
-                    reference = MessageValue::Text(reference.to_owned())
-                ),
-            )
-        })
+    super::gates::gate_index(gates, reference).ok_or_else(|| {
+        invalid(
+            field,
+            message!(
+                messages,
+                "core-validation-failed-goal-no-gate",
+                goal = MessageValue::Text(goal_key(row)),
+                reference = MessageValue::Text(reference.to_owned())
+            ),
+        )
+    })
 }
 
 async fn gate_person(

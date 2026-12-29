@@ -195,6 +195,7 @@ pub(super) fn pending_leave_words(
     let mut sanitizer = TextSanitizer::new();
     clean_control_words(&mut sanitizer, &mut action, &mut values, "the approval");
     Ok(Some(ApprovalWords {
+        gate: None,
         action,
         values,
         meanwhile: row.meanwhile.clone(),

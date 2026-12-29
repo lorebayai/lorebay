@@ -1,3 +1,4 @@
+use sea_orm::Select;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
@@ -332,6 +333,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn gate_approvals_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn approved_gate_approvals(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(Column::Status.eq("resolved"))
+            .filter(Column::ResolutionDecision.eq("approve_request"))
+            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn goal_changes_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -1605,4 +1624,11 @@ fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Selec
         .filter(Column::TargetVersion.eq(version))
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
+}
+
+fn gate_approvals(goal: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::GoalId.eq(goal))
+        .filter(Column::Kind.eq("approval"))
+        .filter(Column::Gate.is_not_null())
 }

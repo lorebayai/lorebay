@@ -1207,6 +1207,7 @@ function TaskState({
               },
               subject: {
                 ...gateRequest.subject,
+                gate: approvalAsk.approval.gate,
                 authority: {
                   requestId: approvalAsk.id,
                   version: approvalAsk.version,

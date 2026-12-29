@@ -12,6 +12,7 @@ import type {
 } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
 import { reviewRequests } from "./review-evidence";
+import { octoberPrintGate } from "./inbox";
 
 function spaceLink(id: string) {
   const space = requiredFixture(
@@ -135,6 +136,14 @@ export const focusedTaskApproval: Request = {
     ],
   },
   meanwhile: "Holding the print order until approved.",
+};
+
+export const focusedGateApproval: Request = {
+  ...focusedTaskApproval,
+  approval: {
+    ...requiredFixture(focusedTaskApproval.approval, "payment approval"),
+    gate: `G-3 · Ask before: '${octoberPrintGate}'`,
+  },
 };
 
 export const focusedLongApproval: Request = {

@@ -595,8 +595,17 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" || row.kind == "goal_change" {
-        return Some(goal_recipient.or_else(|| {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" || row.gate.is_some() {
+        let recipient = goal_recipient.filter(|id| {
+            *id != person
+                && roster.iter().any(|member| {
+                    member.account_id == *id
+                        && member.space_id == row.space_id.unwrap_or_default()
+                        && member.agent_id.is_none()
+                        && member.role != "viewer"
+                })
+        });
+        return Some(recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
         }));
@@ -650,15 +659,17 @@ pub(crate) async fn preview_passing_requests(
         .await?;
     apply_planned_roster(&mut roster, departing.0, change);
     let mut routing = PreviewRouting::read(transaction, &pending).await?;
-    routing.goal_recipients = goals
-        .iter()
-        .map(|goal| {
-            Ok((
-                require_stored_id(&goal.goal_id)?,
-                require_stored_id(&goal.recipient.id)?,
-            ))
-        })
-        .collect::<Result<_, sea_orm::DbErr>>()?;
+    routing.goal_recipients.extend(
+        goals
+            .iter()
+            .map(|goal| {
+                Ok((
+                    require_stored_id(&goal.goal_id)?,
+                    require_stored_id(&goal.recipient.id)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, sea_orm::DbErr>>()?,
+    );
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
         if let Some(pass) = routing.plan(row, &roster, departing) {
@@ -696,7 +707,10 @@ impl PreviewRouting {
         pending: &[space_person_request::Model],
     ) -> anyhow::Result<Self> {
         Ok(Self {
-            goal_recipients: BTreeMap::new(),
+            goal_recipients: proposal_goal_owners(transaction, pending)
+                .await?
+                .into_iter()
+                .collect(),
             approvals: join_approvals(transaction, pending.iter()).await?,
             rule_requests: pending_rule_requests(transaction, pending).await?,
         })
@@ -1099,7 +1113,7 @@ async fn proposal_goal_owners(
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
     let ids: Vec<_> = pending
         .iter()
-        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
+        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change") || r.gate.is_some())
         .filter_map(|r| r.goal_id)
         .collect();
     Ok(GoalRepository::builder()
