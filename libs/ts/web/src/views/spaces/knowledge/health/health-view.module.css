@@ -13,7 +13,7 @@
 
 .page[data-phone] {
   gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-md) var(--space-3xl);
+  padding: var(--space-xs) var(--space-md) 96px;
 }
 
 .phoneBar {
@@ -55,6 +55,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
+}
+
+.phoneFilterButton {
+  max-inline-size: 100%;
 }
 
 .sheetList {
@@ -112,10 +116,17 @@
   text-align: start;
   font: var(--type-body-md);
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
-.row:hover {
-  background: var(--color-surface-hover);
+@media (hover: hover) and (pointer: fine) {
+  .row:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.row:active {
+  background: var(--color-surface-sunken);
 }
 
 .row > svg {
@@ -192,11 +203,14 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   cursor: pointer;
+  transition: color 120ms ease;
 }
 
-.moreFlags:hover {
-  color: var(--color-on-surface);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .moreFlags:hover {
+    color: var(--color-on-surface);
+    text-decoration: underline;
+  }
 }
 
 .page[data-phone] .moreFlags {
@@ -206,9 +220,14 @@
 .extraFlags {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-sm) var(--space-xs) calc(var(--space-icon-sm) + var(--space-sm));
+  padding: 0 var(--space-sm) var(--space-xs)
+    calc(var(--space-icon-sm) + var(--space-sm));
   display: grid;
   gap: var(--space-2xs);
+}
+
+.extraFlags[hidden] {
+  display: none;
 }
 
 .folds {
@@ -242,11 +261,21 @@
   text-align: start;
   font: var(--type-body-md);
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
-.folder:hover,
 .folder[data-selected] {
   background: var(--color-surface-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .folder:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.folder:active {
+  background: var(--color-surface-sunken);
 }
 
 .page[data-phone] .folder {

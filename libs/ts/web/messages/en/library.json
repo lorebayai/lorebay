@@ -95,7 +95,6 @@
     "writtenBy": "Written by",
     "approvedBy": "Approved by",
     "markedUpToDateBy": "Marked up to date by",
-    "relayedBy": "Relayed by {agent}",
     "restoredBy": "Restored by",
     "takenBackBy": "Taken back by"
   },
@@ -245,6 +244,7 @@
     "sentForApprovalNew": "Sent for approval. It isn’t visible to readers until it’s approved.",
     "entryFallback": "Entry",
     "removeFailed": "{brand} couldn’t remove this entry.",
+    "reviewDateFailed": "{brand} couldn’t save the review date. Try again.",
     "backToEntry": "Back to entry",
     "entryRemoved": "Entry removed",
     "restoreFailed": "{brand} couldn’t restore this version.",

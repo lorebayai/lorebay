@@ -33,7 +33,11 @@ export interface ChangeLink {
 function readingFlagText(
   t: ReturnType<typeof useTranslations>,
   flag: KnowledgeFlag,
-): { word: string; tone: ReadingFlagSummary["tone"]; icon: ReadingFlagSummary["icon"] } {
+): {
+  word: string;
+  tone: ReadingFlagSummary["tone"];
+  icon: ReadingFlagSummary["icon"];
+} {
   switch (flag.flag) {
     case "change_waiting":
       return {
@@ -220,7 +224,9 @@ export function KnowledgeReading({
       : undefined;
 
   const flag =
-    !serverFlags && activity && entryFlag({ ...entry, linksTo: outgoing }, asOf);
+    !serverFlags &&
+    activity &&
+    entryFlag({ ...entry, linksTo: outgoing }, asOf);
   const broken = outgoing.filter(({ entryId }) => !entryId).length;
   const fix = flag
     ? {

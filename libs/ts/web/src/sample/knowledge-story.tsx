@@ -26,10 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { HealthView } from "../views/spaces/knowledge/health/health-view";
-import type {
-  KnowledgeFlagCode,
-  KnowledgeHealthItem,
-} from "../api/knowledge";
+import type { KnowledgeFlagCode, KnowledgeHealthItem } from "../api/knowledge";
 import { buildSampleHealth, sampleHealthItems } from "./knowledge-health";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
 import {

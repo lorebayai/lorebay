@@ -46,7 +46,9 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
   const reader = session.page;
   await reader.goto(`${web}/${org.slug}/${space.slug}/knowledge?view=health`);
   await reader.getByRole("button", { name: /^Review date passed/ }).click();
-  await expect(reader.getByRole("button", { name: /Oncall hours/ })).toBeVisible();
+  await expect(
+    reader.getByRole("button", { name: /Oncall hours/ }),
+  ).toBeVisible();
   await reader
     .getByRole("checkbox", {
       name: "Select \u2068Oncall hours\u2069 to mark up to date",
@@ -57,8 +59,16 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
   await expect(
     reader.getByRole("button", { name: /Oncall hours/ }),
   ).toHaveCount(0);
-  await reader.goto(`${web}/${org.slug}/${space.slug}/knowledge/guides/oncall-hours`);
+  await reader.goto(
+    `${web}/${org.slug}/${space.slug}/knowledge/guides/oncall-hours`,
+  );
   await expect(reader.getByText(/Review date passed/)).toHaveCount(0);
-  const shown = await session.cli.run("knowledge", "show", entry.id, "--space", space.slug);
-  expect(shown.stdout).toContain("2020-01-01");
+  const shown = await session.cli.run(
+    "knowledge",
+    "show",
+    entry.id,
+    "--space",
+    space.slug,
+  );
+  expect(JSON.stringify(shown.output)).toContain("2020-01-01");
 });

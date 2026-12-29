@@ -78,11 +78,9 @@ export const HealthWaitsOnly: Story = {
   ...story("health-waits-only"),
   name: "Health · waits only",
   play: async ({ canvas }) => {
+    await expect(canvas.getByText("No entries are flagged.")).toBeVisible();
     await expect(
-      canvas.getByText("No entries are flagged."),
-    ).toBeVisible();
-    await expect(
-      canvas.getByRole("button", { name: /Changes waiting/ }),
+      canvas.getByRole("button", { name: /Changes waiting · oldest/ }),
     ).toBeVisible();
   },
 };
@@ -107,7 +105,7 @@ export const HealthFilteredEmpty: Story = {
       navigation={sampleNavigation(sharedFrame, undefined, true)}
       namespace={world.org.slug}
       namespaceId="01950000-0000-7000-8000-000000000001"
-      spaceId="01950000-0000-7000-8000-000000000002"
+      spaceId="crew"
       spaceSlug="crew"
       phone={false}
       canWrite

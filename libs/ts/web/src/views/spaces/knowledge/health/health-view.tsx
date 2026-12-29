@@ -11,12 +11,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "@lorebay/ui/menu";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
@@ -31,7 +26,7 @@ import {
   MoreFiltersChip,
   ToggleChips,
 } from "@lorebay/ui/toggle-chips";
-import { ArrowLeft, Ellipsis, FileText } from "lucide-react";
+import { ArrowLeft, Ellipsis, FileText, SlidersHorizontal } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   KnowledgeFlagCode,
@@ -455,7 +450,11 @@ function HealthContents({
                 )}
               </div>
               {extraFlags.length > 0 && (
-                <ul id={extraId} className={css.extraFlags} hidden={!isExpanded}>
+                <ul
+                  id={extraId}
+                  className={css.extraFlags}
+                  hidden={!isExpanded}
+                >
                   {extraFlags.map((flag) => (
                     <li
                       key={`${flag.flag}:${flag.label}`}
@@ -561,7 +560,12 @@ function HealthContents({
       <header className={css.header}>
         <h1>{t("web.library.health.title")}</h1>
         {!phone && (
-          <Button variant="ghost" size="sm" leadingIcon={ArrowLeft} onClick={onBack}>
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon={ArrowLeft}
+            onClick={onBack}
+          >
             {t("web.library.health.backToKnowledge")}
           </Button>
         )}
@@ -588,15 +592,21 @@ function HealthContents({
           <div className={css.filterRow}>
             {phone ? (
               <div className={css.phoneFilters}>
-                <FilterChip
+                <Button
                   ref={filterButtonRef}
-                  size="phone"
-                  label={activeFlagLabel}
-                  value={format.number(activeFlagCount)}
+                  variant="secondary"
+                  size="touch"
+                  leadingIcon={SlidersHorizontal}
+                  className={css.phoneFilterButton}
                   onClick={() => {
                     setFiltersOpen(true);
                   }}
-                />
+                >
+                  {t("web.library.health.flagWithCount", {
+                    label: activeFlagLabel,
+                    count: format.number(activeFlagCount),
+                  })}
+                </Button>
                 {activeFolder && (
                   <FilterChip
                     size="phone"
@@ -688,7 +698,9 @@ function HealthContents({
               >
                 <div className={css.sheetList}>
                   <Button
-                    variant={effectiveFlag === undefined ? "secondary" : "ghost"}
+                    variant={
+                      effectiveFlag === undefined ? "secondary" : "ghost"
+                    }
                     size="touch"
                     className={css.sheetChoice}
                     onClick={() => {

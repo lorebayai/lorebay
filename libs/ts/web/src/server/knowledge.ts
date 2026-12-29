@@ -362,7 +362,7 @@ function entryCredit(
     ? [
         marked_up_to_date.own_party_mark,
         marked_up_to_date.relayed_by
-          ? t("web.library.provenance.relayedBy", {
+          ? t("web.knowledgeServer.channel.relayedBy", {
               agent: `\u2068${marked_up_to_date.relayed_by.name}\u2069`,
             })
           : undefined,

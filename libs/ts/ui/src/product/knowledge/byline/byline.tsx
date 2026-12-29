@@ -178,7 +178,8 @@ function ReadCount({
   const formats = useFormats();
   const count =
     activity.totalReads ??
-    (activity.counts?.reduce((total, value) => total + value, 0) ?? 0);
+    activity.counts?.reduce((total, value) => total + value, 0) ??
+    0;
   const tasks = activity.readsInTasks;
   const days = activity.days;
   const formattedCount = formats.number(count);
@@ -208,9 +209,14 @@ function ReadCount({
             taskNumber: tasks,
             taskCount: formats.number(tasks),
           });
+  const hasBars = Boolean(activity.counts && activity.counts.length > 0);
   const body = (
     <>
-      <span className={styles.readCount} aria-hidden="true">
+      <span
+        className={styles.readCount}
+        data-plain={hasBars ? undefined : ""}
+        aria-hidden="true"
+      >
         {t.rich(
           phone
             ? "ui.knowledge.byline.readsCount"
@@ -223,7 +229,7 @@ function ReadCount({
           },
         )}
       </span>
-      {activity.counts && activity.counts.length > 0 && (
+      {hasBars && activity.counts && (
         <DailyBars counts={activity.counts} variant="byline" />
       )}
       <VisuallyHidden>{label}</VisuallyHidden>
@@ -366,7 +372,8 @@ export function Byline({
                   <li className={styles.detailRow}>
                     <span className={styles.detailValue}>
                       <strong>
-                        {reviewDate.label ?? t("ui.knowledge.byline.reviewDate")}
+                        {reviewDate.label ??
+                          t("ui.knowledge.byline.reviewDate")}
                       </strong>
                       <small>
                         {reviewDate.value ??
@@ -389,7 +396,10 @@ export function Byline({
                 {provenance.map((row) => {
                   const sponsor = row.forWhom;
                   return (
-                    <li key={row.label} className={row.action ? styles.detailRow : undefined}>
+                    <li
+                      key={row.label}
+                      className={row.action ? styles.detailRow : undefined}
+                    >
                       {face(row)}
                       <span className={styles.detailValue}>
                         <strong>

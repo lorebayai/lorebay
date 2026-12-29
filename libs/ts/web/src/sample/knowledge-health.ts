@@ -153,7 +153,9 @@ export function buildSampleHealth(
   const empty = variant === "health-empty" || variant === "health-waits-only";
   const waitsOnly = variant === "health-waits-only";
 
-  const countFlags = (items: readonly KnowledgeHealthItem[]): KnowledgeHealthCounts => {
+  const countFlags = (
+    items: readonly KnowledgeHealthItem[],
+  ): KnowledgeHealthCounts => {
     const count = (code: KnowledgeFlagCode) =>
       items.filter((item) => item.flags.some((f) => f.flag === code)).length;
     return {
@@ -172,7 +174,9 @@ export function buildSampleHealth(
     };
   };
 
-  const folderPaths = [...new Set(allItems.map((item) => item.path.split("/")[0] ?? ""))].filter(Boolean);
+  const folderPaths = [
+    ...new Set(allItems.map((item) => item.path.split("/")[0] ?? "")),
+  ].filter(Boolean);
   const folders = empty
     ? []
     : folderPaths.map((seg) => {
@@ -189,22 +193,26 @@ export function buildSampleHealth(
 
   const filtered = allItems.filter((item) => {
     if (flag && !item.flags.some((f) => f.flag === flag)) return false;
-    if (folder && !item.path.toLowerCase().startsWith(`${folder.toLowerCase()}/`))
+    if (
+      folder &&
+      !item.path.toLowerCase().startsWith(`${folder.toLowerCase()}/`)
+    )
       return false;
     return true;
   });
 
-  const waits: HealthWaits = empty && !waitsOnly
-    ? {
-        total: 0,
-        oldestMinutes: 0,
-        counts: { today: 0, oneToThreeDays: 0, fourToSevenDays: 0, older: 0 },
-      }
-    : {
-        total: 3,
-        oldestMinutes: 5 * 24 * 60 + 120,
-        counts: { today: 1, oneToThreeDays: 1, fourToSevenDays: 1, older: 0 },
-      };
+  const waits: HealthWaits =
+    empty && !waitsOnly
+      ? {
+          total: 0,
+          oldestMinutes: 0,
+          counts: { today: 0, oneToThreeDays: 0, fourToSevenDays: 0, older: 0 },
+        }
+      : {
+          total: 3,
+          oldestMinutes: 5 * 24 * 60 + 120,
+          counts: { today: 1, oneToThreeDays: 1, fourToSevenDays: 1, older: 0 },
+        };
 
   return {
     health: {
@@ -225,7 +233,10 @@ export function buildSampleHealth(
                 { label: "4\u20137 d", count: 1 },
               ]
             : [],
-        line: waits.total > 0 ? "oldest 5 d · today 1 · 1\u20133 d 1 · 4\u20137 d 1" : null,
+        line:
+          waits.total > 0
+            ? "oldest 5 d · today 1 · 1\u20133 d 1 · 4\u20137 d 1"
+            : null,
       },
       items: filtered,
       next_cursor: null,

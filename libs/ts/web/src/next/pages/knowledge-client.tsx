@@ -247,8 +247,7 @@ function publishMarker(
 }
 
 type NotMeTarget =
-  | { kind: "version"; version: number }
-  | { kind: "mark"; mark: string };
+  { kind: "version"; version: number } | { kind: "mark"; mark: string };
 
 type TakeBackSession = {
   namespace: string;
@@ -418,10 +417,7 @@ function HealthWorkspace({
     space: scene.spaceSlug,
   });
 
-  function updateFilters(
-    nextFlag?: KnowledgeFlagCode,
-    nextFolder?: string,
-  ) {
+  function updateFilters(nextFlag?: KnowledgeFlagCode, nextFolder?: string) {
     const params = new URLSearchParams({ view: "health" });
     if (nextFlag) params.set("flag", nextFlag);
     if (nextFolder) params.set("folder", nextFolder);
@@ -1444,7 +1440,8 @@ function KnowledgeWorkspace({
     removed?: unknown;
   }) {
     const version =
-      entry.version ?? (resolved.mode === "entry" ? resolved.version : undefined);
+      entry.version ??
+      (resolved.mode === "entry" ? resolved.version : undefined);
     if (
       !canEditHere ||
       notKeptVersion ||
@@ -1554,7 +1551,9 @@ function KnowledgeWorkspace({
     }
     const current = reviewDateDialog;
     setReviewDateDialog((state) =>
-      state === current ? { ...state, pending: true, outcome: undefined } : state,
+      state === current
+        ? { ...state, pending: true, outcome: undefined }
+        : state,
     );
     try {
       const idempotencyKey = idempotencyKeyFor(
@@ -1571,7 +1570,7 @@ function KnowledgeWorkspace({
       if (!result.ok) {
         const message =
           refusalText(t, result) ??
-          t("web.knowledge.refusal.reviewDate", { brand: t("brand") });
+          t("web.library.client.reviewDateFailed", { brand: t("brand") });
         if (result.code !== "unavailable") {
           attemptRef.current = undefined;
           router.refresh();
@@ -1601,7 +1600,7 @@ function KnowledgeWorkspace({
               pending: false,
               outcome: {
                 kind: "unknown",
-                message: t("web.knowledge.refusal.reviewDate", {
+                message: t("web.library.client.reviewDateFailed", {
                   brand: t("brand"),
                 }),
               },
@@ -3312,9 +3311,7 @@ function KnowledgeWorkspace({
               }
               onValueChange={(next) => {
                 setReviewDateDialog((state) =>
-                  state
-                    ? { ...state, value: next, outcome: undefined }
-                    : state,
+                  state ? { ...state, value: next, outcome: undefined } : state,
                 );
               }}
             />

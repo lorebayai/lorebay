@@ -1,7 +1,14 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Copy, Ellipsis, ImageIcon, Link2, Unlink, type LucideIcon } from "lucide-react";
+import {
+  Copy,
+  Ellipsis,
+  ImageIcon,
+  Link2,
+  Unlink,
+  type LucideIcon,
+} from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";

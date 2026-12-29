@@ -132,8 +132,7 @@ async function readKnowledgePage(params: Params, search: Search) {
   const requestedVersion = parseVersionQuery(search.r);
   const viewQuery = singleQuery(search.view);
   const reviewView = viewQuery === "review";
-  const healthMode =
-    (params.path?.length ?? 0) === 0 && viewQuery === "health";
+  const healthMode = (params.path?.length ?? 0) === 0 && viewQuery === "health";
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;

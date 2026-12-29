@@ -238,7 +238,11 @@ function entryFlagStory(
       : undefined,
     render: () => (
       <KnowledgeView
-        navigation={sampleNavigation(sharedFrame, undefined, opts.role !== "viewer")}
+        navigation={sampleNavigation(
+          sharedFrame,
+          undefined,
+          opts.role !== "viewer",
+        )}
         namespace={world.org.slug}
         spaceId="crew"
         spaceSlug="crew"
