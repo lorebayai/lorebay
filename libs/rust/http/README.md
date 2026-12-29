@@ -9,9 +9,9 @@ body limit across listeners, at most one share per account and four in all.
 Caller extraction sets `BodyRoom::for_account` before reading. `filter_openapi`
 selects operations by path and method, repairs local references, and drops
 unreachable components. `without_exit_codes` (or `omit_exit_codes` on one
-method) leaves `exit_code` out of problems for routes only the web calls. Hosts use
-`idempotency_layer` to read idempotency headers and `claim_write` to record or
-replay committed writes. `serve` takes `ConnectionLimits`: open connections,
+method) leaves `exit_code` out of problems for routes only the web calls. Hosts
+use `idempotency_layer` to read idempotency headers and `claim_write` to record
+or replay committed writes. `serve` takes `ConnectionLimits`: open connections,
 health-only places, and request-head deadlines. `admit_requests` counts until
 the answer begins; `count_open_answers` until its last byte. Each refuses
 `server.timeout` past the number or a client share. Reserve health-only places
