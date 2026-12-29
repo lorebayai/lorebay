@@ -172,18 +172,20 @@ function underTitle({ layout, phone }: TaskView) {
 export function TaskStateDetails({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene, content } = view;
-  const brief =
+  const askedFor =
     content.now?.brief ?? content.failed?.brief ?? content.planned?.brief;
   const hasAny =
-    Boolean(brief) ||
+    Boolean(askedFor) ||
     Boolean(scene.claimLapsed) ||
     Boolean(scene.relatedTask) ||
     Boolean(view.sponsorQuestions.length);
   if (!hasAny) return null;
   return (
     <dl className={css.details}>
-      {brief && (
-        <Detail label={t("web.tasks.taskPage.askedForLabel")}>{brief}</Detail>
+      {askedFor && (
+        <Detail label={t("web.tasks.taskPage.askedForLabel")}>
+          {askedFor}
+        </Detail>
       )}
       {scene.claimLapsed && (
         <Detail label={t("web.tasks.claimLapsedLabel")}>
