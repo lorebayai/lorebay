@@ -322,7 +322,7 @@ fn named_versions(
                 audience,
                 state.and_then(|state| {
                     if let NotMeRead::State(state) = state {
-                        Some(state)
+                        Some(state.as_ref().clone())
                     } else {
                         None
                     }

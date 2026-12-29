@@ -33,6 +33,9 @@ pub(super) async fn run(
         Some(id) => Some(Uuid::parse_str(&id).map_err(|_| Failure::not_found())?),
         None => given,
     };
+    if store.agent.is_some() {
+        return ask_as_agent(&session, person, id, mode).await;
+    }
     // A removal sent before keeps its person: the name may be someone else's by now.
     let sent = WriteKey::saved_target(store, &session.sign_in).await?;
     let (id, labels, preview, note) = match sent {
@@ -66,6 +69,34 @@ pub(super) async fn run(
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(store, exit).await?;
     result
+}
+
+async fn ask_as_agent(
+    session: &Session,
+    person: Option<String>,
+    id: Option<Uuid>,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => {
+            let name = person.unwrap_or_default();
+            only_one(
+                &people_named(&Http::new()?, session, &name).await?,
+                &name,
+                mode,
+            )?
+        }
+    };
+    let body = Http::new()?
+        .authorized(
+            session,
+            Method::DELETE,
+            &person_path(session, &id)?,
+            Some(&json!({})),
+        )
+        .await?;
+    Ok(Outcome::completion_with_body(body, "Person removed."))
 }
 
 /// Shows what the removal changes and returns once the person agrees to it.

@@ -52,6 +52,7 @@ use super::helpers::{
     org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
+use super::person_requests::{approve, submit_change};
 
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
@@ -2627,6 +2628,51 @@ async fn shared_channel_omits_requests_and_reasons_and_keeps_failure_words() {
     with_sqlite(async |fixture, _| check_shared_channel_feed(fixture).await).await;
 }
 
+#[tokio::test]
+async fn list_feed_marks_cards_of_returned_and_declined_tasks() {
+    with_postgres(check_sent_back_cards).await;
+    with_sqlite(async |fixture, _| check_sent_back_cards(fixture).await).await;
+}
+
+async fn check_sent_back_cards(fixture: &Fixture) {
+    let cards = seeded_task_cards(fixture).await;
+    let review = |title: &str| {
+        let card = cards.iter().find(|card| card.record.title == title);
+        serde_json::to_value(&card.unwrap().record).unwrap()["review"].clone()
+    };
+    assert_eq!(review("Returned work"), "changes_requested");
+    assert_eq!(review("Declined work"), "declined");
+}
+
+#[tokio::test]
+async fn list_feed_quotes_failure_reason_on_its_own_line() {
+    with_postgres(check_failed_card).await;
+    with_sqlite(async |fixture, _| check_failed_card(fixture).await).await;
+}
+
+async fn check_failed_card(fixture: &Fixture) {
+    let cards = seeded_task_cards(fixture).await;
+    let card = cards.iter().find(|card| card.record.title == "Failed work");
+    let texts: Vec<_> = card.unwrap().lines.iter().map(|line| &line.text).collect();
+    assert!(
+        texts.iter().any(|text| *text == "Failed · Failed step"),
+        "{texts:?}"
+    );
+}
+
+async fn seeded_task_cards(fixture: &Fixture) -> Vec<lorebay_core::FeedCard> {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let count = seed_shared_channel_events(fixture).await;
+    index_feed(fixture, count, |record| {
+        matches!(record.kind.as_str(), "task" | "request")
+    })
+    .await;
+    read_feed(fixture, &fixture.state, FeedFilters::default())
+        .await
+        .items
+}
+
 async fn check_shared_channel_feed(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
@@ -2774,7 +2820,7 @@ async fn assert_shared_channel_redaction(fixture: &Fixture) {
         assert!(!dumped.contains(secret), "{dumped}");
     }
     for kept in [
-        "KEEP-FAILURE-WORDS",
+        "Failed · Failed step",
         "Returned v1",
         "Declined v1",
         "Canceled",
@@ -2817,6 +2863,73 @@ async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
 async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
     with_postgres(check_removed_knowledge_title).await;
     with_sqlite(async |fixture, _| check_removed_knowledge_title(fixture).await).await;
+}
+
+#[tokio::test]
+async fn list_feed_names_approved_change_by_folder_and_approved_title() {
+    with_postgres(check_approved_change_line).await;
+    with_sqlite(async |fixture, _| check_approved_change_line(fixture).await).await;
+}
+
+async fn check_approved_change_line(fixture: &Fixture) {
+    fixture.space().await;
+    approve_date_change(fixture).await;
+    rename_date_entry(fixture).await;
+    index_feed(fixture, 3, |record| record.kind == "knowledge").await;
+    index_feed(fixture, 3, |record| record.kind == "request").await;
+
+    for kinds in [vec![], vec!["knowledge".to_owned()]] {
+        let filters = FeedFilters {
+            kinds: kinds.into_iter().collect(),
+            ..FeedFilters::default()
+        };
+        let cards = read_feed(fixture, &fixture.state, filters).await.items;
+        let lines = cards.iter().flat_map(|card| flat_lines(&card.lines));
+        let texts: Vec<_> = lines.map(|line| line.text.as_str()).collect();
+        assert!(
+            texts.contains(&"Approved a change to Launch › Date"),
+            "{texts:?}"
+        );
+    }
+}
+
+async fn approve_date_change(fixture: &Fixture) {
+    let entry = NewKnowledgeEntry::new("launch/date".into(), None, "When".into(), "June 3".into());
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, entry.unwrap()).await
+        })
+        .await
+        .unwrap();
+    let submitted = submit_change(&fixture.state, &fixture.person)
+        .await
+        .unwrap();
+    let proposal = &submitted.person_request.details.proposals[0];
+    let hash = proposal.hash.clone();
+    approve(&fixture.state, &fixture.person, &proposal.id, hash)
+        .await
+        .unwrap();
+}
+
+async fn rename_date_entry(fixture: &Fixture) {
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Set("Launch day".to_owned()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let entry = KnowledgeTarget::new(None, Some("K-1".into())).unwrap();
+    let target = VersionedKnowledgeTarget::new(entry, 2).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &fixture.person, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
 }
 
 async fn check_removed_knowledge_title(fixture: &Fixture) {

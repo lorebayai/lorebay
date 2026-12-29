@@ -1004,6 +1004,25 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "Erase without prompting")]
         yes: bool,
     },
+    /// Show Knowledge health counts, waits, and flagged entries ranked by agent reads.
+    Health {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+        #[arg(long, help = "Filter flagged entries by flag code")]
+        flag: Option<String>,
+        #[arg(long, help = "Filter flagged entries to a folder path")]
+        folder: Option<String>,
+        #[arg(long, help = "Maximum entries to return")]
+        limit: Option<u64>,
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Continue after the cursor from a previous page"
+        )]
+        cursor: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
     /// List one page of an entry's versions, newest first.
     History {
         #[arg(long, help = "Space containing the entry")]
@@ -1031,7 +1050,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
-    /// Take back an approval an agent recorded in your name.
+    /// Take back an approval or mark an agent recorded in your name.
     NotMe {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -1040,9 +1059,18 @@ pub(crate) enum KnowledgeCommand {
         #[arg(
             long,
             allow_negative_numbers = true,
+            conflicts_with = "mark",
+            required_unless_present = "mark",
             help = "Version the approval wrote"
         )]
-        version: i64,
+        version: Option<i64>,
+        #[arg(
+            long,
+            conflicts_with = "version",
+            required_unless_present = "version",
+            help = "Opaque mark selector from the relayed mark"
+        )]
+        mark: Option<String>,
         #[arg(long, help = "Take back without a prompt")]
         yes: bool,
     },
@@ -1072,6 +1100,27 @@ pub(crate) enum KnowledgeCommand {
         )]
         version: i64,
     },
+    /// Set or clear an entry's time-sensitive review date.
+    ReviewDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(
+            long,
+            conflicts_with = "clear",
+            required_unless_present = "clear",
+            help = "Calendar date as YYYY-MM-DD"
+        )]
+        on: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "on",
+            required_unless_present = "on",
+            help = "Clear the review date"
+        )]
+        clear: bool,
+    },
     /// Mark or unmark a Knowledge entry as a Rule directly, or open a proposal as a Contributor.
     Rule {
         #[arg(long, help = "Space containing the entry")]
@@ -1098,6 +1147,20 @@ pub(crate) enum KnowledgeCommand {
         entry: String,
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
+    },
+    /// Mark an entry up to date without changing its content.
+    UpToDate {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(long, help = "Version to mark; defaults to the current version")]
+        version: Option<i64>,
+        #[arg(
+            long,
+            help = "Your person's exact words when relaying through an agent"
+        )]
+        quote: Option<String>,
     },
     /// Write a knowledge entry directly or open a creation proposal as a Contributor.
     #[command(group(ArgGroup::new("source").required(true)

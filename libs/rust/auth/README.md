@@ -32,6 +32,7 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `create_org` / `create_org_in_write` | Own the org/admin/optional-space write; the latter takes a Host's `Write`. Both retain required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error. |
 | `add_org_person` | Adds/restores as admin. |
 | `invite_org_person` | Checks admin/policy under lock; adds existing accounts in all modes and provisions new ones without setup links (`closed` refuses). Provider calls run outside transactions. |
+| `person_control_operations(&Parts)` | People change/removal approvals. |
 
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
@@ -39,7 +40,6 @@ audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, 
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
 `DatabaseConnection`, `Arc<dyn Clock>` and `Identity`; `verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
 Browser tokens are Internal-only; where the store offers `second_step`, an unpassed one reaches only `SecondStepRoute` routes.
-
 `UsersFileAccounts` implements `AccountStore` password checks; `apply` syncs
 users via `UsersFileAccountMap`, creating account, map row, Personal namespace,
 person and link in one write. First joins and rejoins take `admin` for an `add_admin` name, else `member`; each start promotes an active `add_admin` name through `change_person_with_role` and demotes no one;

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
@@ -14,13 +14,14 @@ use super::knowledge_flags::{FlagInputs, KnowledgeFlag, KnowledgeFlagCode, deriv
 use super::knowledge_input::{derive_knowledge_display_name, validate_knowledge_path};
 use super::knowledge_links::{EntryLinkStats, LinkContext, analyze_space_links};
 use super::knowledge_marks::{
-    can_mark_entry, entry_mark_parties_map, has_second_party_mark, load_mark_summaries,
-    overdue_review_date,
+    can_mark_entry, entry_mark_parties_map, group_marks_by_entry, has_second_party_mark,
+    load_mark_summaries, overdue_review_date,
 };
 use super::knowledge_proposals::{KnowledgeProposalWaits, build_waits};
 use super::knowledge_provenance::{
     KnowledgeMarkSummary, ProvenanceSource, VersionParty, version_parties,
 };
+use super::knowledge_reads::{AgentReadsSummary, is_unused_eligible, load_agent_reads};
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::request_decide::live_database_now;
@@ -33,8 +34,8 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    KnowledgeVersionRepository, OpenProposalMeta,
+    KnowledgeMarkRepository, KnowledgeProposalRepository, KnowledgeReadRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
 };
 use crate::{CallTarget, Caller, LibraryState, TargetKind};
 
@@ -73,6 +74,8 @@ pub struct KnowledgeHealthCounts {
     pub changed_since_marked_up_to_date: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orphaned: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unused: Option<u64>,
 }
 
 impl KnowledgeHealthCounts {
@@ -84,6 +87,7 @@ impl KnowledgeHealthCounts {
             review_date_passed: 0,
             changed_since_marked_up_to_date: drift,
             orphaned: drift,
+            unused: drift,
         }
     }
 
@@ -99,6 +103,11 @@ impl KnowledgeHealthCounts {
             }
             KnowledgeFlagCode::Orphaned => {
                 if let Some(count) = self.orphaned.as_mut() {
+                    *count += 1;
+                }
+            }
+            KnowledgeFlagCode::Unused => {
+                if let Some(count) = self.unused.as_mut() {
                     *count += 1;
                 }
             }
@@ -133,6 +142,7 @@ pub struct KnowledgeHealthItem {
     #[builder(default = None)]
     pub marked_up_to_date: Option<KnowledgeMarkSummary>,
     pub can_mark: bool,
+    pub agent_reads: AgentReadsSummary,
     pub flags: Vec<KnowledgeFlag>,
 }
 
@@ -166,12 +176,16 @@ struct ComputedHealth {
 struct AssemblyData<'a> {
     versions: HashMap<(Uuid, i64), &'a version::Model>,
     parties: &'a [VersionParty],
-    marks: &'a [mark::Model],
+    marks: &'a HashMap<Uuid, Vec<&'a mark::Model>>,
     summaries: HashMap<(Uuid, i64), KnowledgeMarkSummary>,
     person_id: Option<Uuid>,
     today_utc: NaiveDate,
     link_stats: HashMap<Uuid, EntryLinkStats>,
     proposal_counts: HashMap<Uuid, u64>,
+    read_recently: HashSet<Uuid>,
+    agent_reads: HashMap<Uuid, AgentReadsSummary>,
+    unused_days: u32,
+    agent_reads_days: u32,
 }
 
 struct FolderAccumulator {
@@ -287,15 +301,7 @@ async fn compute_health(
     if entries.is_empty() {
         return Ok(empty_health(role));
     }
-    let pairs: Vec<(Uuid, i64)> = entries
-        .iter()
-        .filter_map(|row| Some((row.id, row.latest_version?)))
-        .collect();
-    let version_rows = KnowledgeVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .by_exact_pairs(tenant_id, &pairs)
-        .await?;
+    let version_rows = load_health_versions(tx, tenant_id, entries).await?;
     let versions: HashMap<(Uuid, i64), &version::Model> = version_rows
         .iter()
         .map(|row| ((row.knowledge_id, row.version), row))
@@ -308,10 +314,11 @@ async fn compute_health(
         .build()
         .for_entries(tenant_id, &entry_ids)
         .await?;
+    let marks_by_entry = group_marks_by_entry(&marks);
     let summaries = load_mark_summaries(
         tx,
-        tenant_id,
-        &marks,
+        ((tenant_id, space_id), caller, state.settings()),
+        &marks_by_entry,
         &entry_mark_parties_map(entries, &parties),
     )
     .await?;
@@ -320,17 +327,61 @@ async fn compute_health(
         space_id,
         web_base: Url::parse(&state.settings().web_base).ok(),
     };
+    let (unused_days, agent_reads_days, read_recently, agent_reads) =
+        load_health_reads(state, tx, (tenant_id, &entry_ids), now.date_naive()).await?;
     let data = AssemblyData {
         versions,
         parties: &parties,
-        marks: &marks,
+        marks: &marks_by_entry,
         summaries,
         person_id: Uuid::parse_str(&caller.person_id).ok(),
         today_utc: now.date_naive(),
         link_stats: analyze_space_links((state, tx, caller), &context, entries, &bodies).await?,
         proposal_counts: count_proposals_by_entry(proposals),
+        read_recently,
+        agent_reads,
+        unused_days,
+        agent_reads_days,
     };
     Ok(assemble_health(state, role, entries, &data))
+}
+
+async fn load_health_versions(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    entries: &[entry::Model],
+) -> anyhow::Result<Vec<version::Model>> {
+    let pairs: Vec<(Uuid, i64)> = entries
+        .iter()
+        .filter_map(|row| Some((row.id, row.latest_version?)))
+        .collect();
+    Ok(KnowledgeVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_exact_pairs(tenant_id, &pairs)
+        .await?)
+}
+
+async fn load_health_reads(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    (tenant_id, entry_ids): (Uuid, &[Uuid]),
+    today_utc: NaiveDate,
+) -> anyhow::Result<(u32, u32, HashSet<Uuid>, HashMap<Uuid, AgentReadsSummary>)> {
+    let unused_days = state.settings().core.knowledge_unused_days.get();
+    let agent_reads_days = state.settings().core.knowledge_agent_reads_days.get();
+    let read_recently = KnowledgeReadRepository::builder()
+        .connection(tx)
+        .build()
+        .read_since(
+            tenant_id,
+            entry_ids,
+            today_utc - Duration::days(i64::from(unused_days)),
+        )
+        .await?;
+    let agent_reads =
+        load_agent_reads(tx, (tenant_id, agent_reads_days), entry_ids, today_utc).await?;
+    Ok((unused_days, agent_reads_days, read_recently, agent_reads))
 }
 
 fn empty_health(role: SpaceRole) -> ComputedHealth {
@@ -399,11 +450,20 @@ fn assemble_health(
             }
             let summary = data.summaries.get(&(row.id, version_number)).cloned();
             let can_mark = can_mark_entry(role, data.person_id, party);
+            let reads = data
+                .agent_reads
+                .get(&row.id)
+                .copied()
+                .unwrap_or(AgentReadsSummary {
+                    reads: 0,
+                    tasks: 0,
+                    days: data.agent_reads_days,
+                });
             result.ranked.push(build_ranked_item(
                 state,
                 row,
                 version,
-                (summary, can_mark),
+                (summary, can_mark, reads),
                 flags,
             ));
         }
@@ -425,9 +485,15 @@ fn entry_flags_for(
     data: &AssemblyData<'_>,
 ) -> Vec<KnowledgeFlag> {
     let stats = data.link_stats.get(&row.id);
-    let review_date_passed = overdue_review_date(row, version, data.marks, data.today_utc);
+    let entry_marks = data.marks.get(&row.id).map_or(&[][..], Vec::as_slice);
+    let review_date_passed = overdue_review_date(row, version, entry_marks, data.today_utc);
     let second_party_reviewed =
-        party.second_party || has_second_party_mark(data.marks, row.id, version.version);
+        party.second_party || has_second_party_mark(entry_marks, version.version);
+    let unused = is_unused_eligible(
+        row.created_at.date_naive(),
+        data.today_utc,
+        data.unused_days,
+    ) && !data.read_recently.contains(&row.id);
     derive_flags(
         FlagInputs {
             open_proposals: data.proposal_counts.get(&row.id).copied().unwrap_or(0),
@@ -436,6 +502,7 @@ fn entry_flags_for(
             second_party_reviewed,
             nested: row.path.contains('/'),
             inbound_links: stats.map_or(0, |stats| stats.inbound.len() as u64),
+            unused,
         },
         role,
     )
@@ -483,14 +550,19 @@ fn build_ranked_item(
     state: &LibraryState,
     row: &entry::Model,
     version: &version::Model,
-    (marked_up_to_date, can_mark): (Option<KnowledgeMarkSummary>, bool),
+    (marked_up_to_date, can_mark, agent_reads): (
+        Option<KnowledgeMarkSummary>,
+        bool,
+        AgentReadsSummary,
+    ),
     flags: Vec<KnowledgeFlag>,
 ) -> RankedItem {
-    let path_key = row
-        .path_key
-        .clone()
-        .unwrap_or_else(|| row.path.to_lowercase());
-    let sort_key = format!("{}:{path_key}", flags[0].flag.rank());
+    // Encode reads descending and severity ascending with no mutable path; ID breaks ties.
+    let sort_key = format!(
+        "{:020}:{}",
+        u64::MAX - agent_reads.reads,
+        flags[0].flag.rank()
+    );
     RankedItem {
         id: row.id,
         sort_key,
@@ -510,6 +582,7 @@ fn build_ranked_item(
             review_date: row.review_date.map(|date| date.to_string()),
             marked_up_to_date,
             can_mark,
+            agent_reads,
             flags,
         },
     }
@@ -570,7 +643,7 @@ fn health_cursor_binding(
         "knowledge-health:{tenant_id}:{space_id}:{}",
         sha256_hex(&format!("{flag}\0{folder}"))
     );
-    cursor_binding(scope, 1, caller)
+    cursor_binding(scope, 2, caller)
 }
 
 fn decode_health_cursor(

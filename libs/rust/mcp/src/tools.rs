@@ -123,6 +123,9 @@ pub(super) async fn call(
         ToolName::NotMeKnowledge => {
             return Box::pin(knowledge::take_back(state, caller, &arguments)).await;
         }
+        ToolName::UpToDateKnowledge => {
+            return Box::pin(knowledge::mark_up_to_date(state, caller, &arguments)).await;
+        }
         ToolName::DeclineKnowledge => {
             return Box::pin(knowledge::decline(state, caller, &arguments)).await;
         }

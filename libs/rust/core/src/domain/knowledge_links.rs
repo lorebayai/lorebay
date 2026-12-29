@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use lorebay_types::{ParsedAddress, ParsedLink, parse_link_on_server};
+use lorebay_types::{ParsedAddress, ParsedLink, Reference, parse_link_on_server};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use sea_orm::DatabaseTransaction;
@@ -8,11 +8,12 @@ use url::Url;
 use uuid::Uuid;
 
 use super::KnowledgeTarget;
+use super::key::{KeyKind, is_key_shaped};
 use super::knowledge::readable_entries;
 use super::knowledge_link_index::{
-    ExternalLinkResolver, SpaceEntryIndex, TargetResolution, load_left_paths,
+    ExternalLinkResolver, RefMatch, SpaceEntryIndex, TargetResolution, load_left_paths,
 };
-use super::knowledge_marks::bulk_resolve_targets;
+use super::knowledge_marks::bulk_resolve_targets_match;
 use crate::entity::space_knowledge as entry;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
 use crate::{Caller, LibraryState};
@@ -97,7 +98,8 @@ pub(super) async fn analyze_space_links(
         .remove(&context.space_id)
         .unwrap_or_default()
         .into_iter()
-        .filter(|(_, id)| readable_ids.contains(id))
+        // Keep unavailable historical matches so resolution stops instead of falling through.
+        .map(|(key, id)| (key, readable_ids.contains(&id).then_some(id)))
         .collect();
     let index = SpaceEntryIndex::from_entries(entries, local_left);
     let extracted: Vec<_> = entries
@@ -142,7 +144,7 @@ pub(super) async fn count_entry_broken_links(
     let resolved = if batch.is_empty() {
         Vec::new()
     } else {
-        bulk_resolve_targets(
+        bulk_resolve_targets_match(
             (state, caller),
             tx,
             (context.tenant_id, context.space_id),
@@ -155,7 +157,13 @@ pub(super) async fn count_entry_broken_links(
     for (target, slot) in links.iter().zip(slots) {
         let is_broken = match slot {
             LocalSlot::Fixed(flag) => flag,
-            LocalSlot::Range(start, end) => resolved[start..end].iter().all(Option::is_none),
+            LocalSlot::Range(start, end) => match resolved[start..end]
+                .iter()
+                .find(|result| **result != RefMatch::Missing)
+            {
+                Some(RefMatch::Found(_)) => false,
+                Some(RefMatch::Unavailable) | Some(RefMatch::Missing) | None => true,
+            },
         };
         if is_broken
             && let Some(key) = broken_dedupe_key(target)
@@ -287,25 +295,17 @@ fn broken_dedupe_key(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Entry(raw) => {
             let decoded = decode_percent(raw).unwrap_or_else(|| raw.clone());
-            let folded: Vec<_> = decoded.split('/').map(dedupe_segment).collect();
-            Some(format!("e:{}", folded.join("/")))
+            let key = if matches!(Reference::parse(&decoded), Reference::Id(_))
+                || is_key_shaped(KeyKind::Knowledge, &decoded)
+            {
+                decoded
+            } else {
+                decoded.to_lowercase()
+            };
+            Some(format!("e:{key}"))
         }
         LinkTarget::Short(token) => Some(format!("s:{token}")),
         LinkTarget::Page { .. } => None,
-    }
-}
-
-fn dedupe_segment(segment: &str) -> String {
-    let key_like = segment.split_once('-').is_some_and(|(p, d)| {
-        !p.is_empty()
-            && !d.is_empty()
-            && p.bytes().all(|b| b.is_ascii_alphabetic())
-            && d.bytes().all(|b| b.is_ascii_digit())
-    });
-    if Uuid::parse_str(segment).is_ok() || key_like {
-        segment.to_owned()
-    } else {
-        segment.to_lowercase()
     }
 }
 

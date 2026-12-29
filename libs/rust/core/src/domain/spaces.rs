@@ -2154,13 +2154,13 @@ fn repeat_roles(
         HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead,
         MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
         NotMeTask, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
-        RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile,
-        RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment,
-        RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
-        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
-        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreFile,
+        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
+        ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2212,11 +2212,11 @@ fn repeat_roles(
         | OkAgent
         | RollBackKnowledgeEntry
         | RuleKnowledge
-        | RemoveFile
-        | UpToDateKnowledge => {
+        | RemoveFile => {
             caller.person()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
+        UpToDateKnowledge => Ok(RepeatAccess::Roles(WRITE_ROLES)),
         CompleteAgentFile | RegisterAgentFile if !caller.is_agent() => {
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
@@ -2325,6 +2325,7 @@ fn repeat_roles(
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
+        | RecordKnowledgeReads
         | RecordStepUpOpener
         | RefuseAgentFile
         | RemoveAgent

@@ -6,8 +6,8 @@ use super::super::knowledge::display_name_or_derived;
 use super::super::live::{ReadRecord, allowed_records};
 use super::super::request_decide::option_label;
 use crate::entity::{
-    space_knowledge as entry, space_knowledge_proposal as proposal, space_request_relay as relay,
-    space_task_result as result, space_task_verdict as verdict,
+    space_knowledge as entry, space_knowledge_mark as mark, space_knowledge_proposal as proposal,
+    space_request_relay as relay, space_task_result as result, space_task_verdict as verdict,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -17,6 +17,7 @@ struct RelayTargets {
     denied_requests: HashSet<Uuid>,
     proposals: HashMap<Uuid, proposal::Model>,
     entries: HashMap<Uuid, entry::Model>,
+    mark_entries: HashMap<Uuid, Uuid>,
     tasks: HashMap<Uuid, Uuid>,
     names: ReadTargets,
     erased: HashSet<Uuid>,
@@ -45,32 +46,32 @@ pub(super) async fn relay_not_me(
     let targets: HashMap<_, _> = rows
         .iter()
         .filter_map(|row| {
-            let target = if row.operation == "approve_knowledge" {
-                DecisionTarget::Knowledge {
+            let target = match row.operation.as_str() {
+                "approve_knowledge" => DecisionTarget::Knowledge {
                     entry_id: row.knowledge_id?,
                     version: row.version?,
-                }
-            } else {
-                DecisionTarget::Request {
+                },
+                "up_to_date_knowledge" => DecisionTarget::KnowledgeMark { mark_id: row.id },
+                _ => DecisionTarget::Request {
                     request_id: row.request_id?,
                     decision_id: row.id,
-                }
+                },
             };
             Some((row.id, target))
         })
         .collect();
-    let states = read_not_me_states(
+    let states = Box::pin(read_not_me_states(
         tx,
         tenant,
         person,
         &targets.values().copied().collect::<Vec<_>>(),
         settings,
-    )
+    ))
     .await?;
     Ok(targets
         .into_iter()
         .filter_map(|(id, target)| match states.get(&target) {
-            Some(NotMeRead::State(state)) => Some((id, state.clone())),
+            Some(NotMeRead::State(state)) => Some((id, (**state).clone())),
             _ => None,
         })
         .collect())
@@ -169,6 +170,16 @@ async fn relay_events(
     Ok(out)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RelayErasedTargets<'a> {
+    requests: &'a [request::Model],
+    proposals: &'a [proposal::Model],
+    entries: &'a [entry::Model],
+    task_ids: &'a [Uuid],
+    goal_ids: &'a [Uuid],
+}
+
 async fn relay_targets(
     tx: &DatabaseTransaction,
     (tenant, caller, policy): (Uuid, &Caller, &dyn CallerPolicy),
@@ -186,7 +197,7 @@ async fn relay_targets(
         .map(|row| row.id)
         .filter(|id| !allowed.contains(id))
         .collect();
-    let (proposals, entries) = relay_knowledge(tx, tenant, rows).await?;
+    let (proposals, entries, mark_entries) = relay_knowledge(tx, tenant, rows).await?;
     let tasks = verdict_tasks(tx, tenant, rows).await?;
     let mut task_ids: Vec<_> = requests.iter().filter_map(|row| row.from_task_id).collect();
     task_ids.extend(tasks.values());
@@ -198,18 +209,14 @@ async fn relay_targets(
         load_goals(tx, tenant, &goal_ids).await?,
     )
     .await?;
-    let scope_ids = requests
-        .iter()
-        .map(|row| row.id)
-        .chain(proposals.iter().map(|row| row.id))
-        .chain(entries.iter().map(|row| row.id))
-        .chain(task_ids)
-        .chain(goal_ids);
-    let scopes: Vec<_> = scope_ids
-        .map(|id| Scope::builder().kind(Record).id(id).build())
-        .collect();
-    let mut erased = tombstoned_ids(tx, &scopes).await?;
-    erased.extend(unreadable_entries(tx, (policy, caller), &entries).await?);
+    let erased_targets = RelayErasedTargets::builder()
+        .requests(requests.as_slice())
+        .proposals(proposals.as_slice())
+        .entries(entries.as_slice())
+        .task_ids(task_ids.as_slice())
+        .goal_ids(goal_ids.as_slice())
+        .build();
+    let erased = relay_erased_ids(tx, (caller, policy), erased_targets).await?;
     let namespace = namespace_slugs_in(tx, &[tenant])
         .await?
         .remove(&tenant)
@@ -220,6 +227,7 @@ async fn relay_targets(
         denied_requests,
         proposals: proposals.into_iter().map(|row| (row.id, row)).collect(),
         entries: entries.into_iter().map(|row| (row.id, row)).collect(),
+        mark_entries,
         tasks,
         names: ReadTargets {
             tasks: task_names,
@@ -230,6 +238,26 @@ async fn relay_targets(
         },
         erased,
     })
+}
+
+async fn relay_erased_ids(
+    tx: &DatabaseTransaction,
+    (caller, policy): (&Caller, &dyn CallerPolicy),
+    targets: RelayErasedTargets<'_>,
+) -> Result<HashSet<Uuid>> {
+    let scopes: Vec<_> = targets
+        .requests
+        .iter()
+        .map(|row| row.id)
+        .chain(targets.proposals.iter().map(|row| row.id))
+        .chain(targets.entries.iter().map(|row| row.id))
+        .chain(targets.task_ids.iter().copied())
+        .chain(targets.goal_ids.iter().copied())
+        .map(|id| Scope::builder().kind(Record).id(id).build())
+        .collect();
+    let mut erased = tombstoned_ids(tx, &scopes).await?;
+    erased.extend(unreadable_entries(tx, (policy, caller), targets.entries).await?);
+    Ok(erased)
 }
 
 async fn relay_people(
@@ -326,6 +354,23 @@ fn relay_target(
     targets: &RelayTargets,
     request: Option<&request::Model>,
 ) -> (Option<String>, Option<String>) {
+    if row.operation == "up_to_date_knowledge" {
+        let entry = targets
+            .mark_entries
+            .get(&row.id)
+            .and_then(|id| targets.entries.get(id));
+        let key = entry.map(|entry| format_key(KeyKind::Knowledge, entry.number));
+        let title = entry
+            .filter(|entry| !targets.erased.contains(&entry.id))
+            .map(|entry| {
+                display_name_or_derived(
+                    &entry.path,
+                    entry.display_name.as_deref(),
+                    entry.derived_display_name.as_deref(),
+                )
+            });
+        return (key, title);
+    }
     if let Some(proposal) = row.proposal_id.and_then(|id| targets.proposals.get(&id)) {
         let entry = targets.entries.get(&proposal.knowledge_id);
         let key = entry.map(|entry| format_key(KeyKind::Knowledge, entry.number));
@@ -425,7 +470,7 @@ async fn relay_knowledge(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     rows: &[relay::Model],
-) -> Result<(Vec<proposal::Model>, Vec<entry::Model>)> {
+) -> Result<(Vec<proposal::Model>, Vec<entry::Model>, HashMap<Uuid, Uuid>)> {
     let proposal_ids: Vec<_> = rows.iter().filter_map(|row| row.proposal_id).collect();
     let proposals = proposal::Entity::find()
         .filter(proposal::Column::TenantId.eq(tenant))
@@ -433,12 +478,34 @@ async fn relay_knowledge(
         .all(tx)
         .await?;
     let entry_ids: Vec<_> = proposals.iter().map(|row| row.knowledge_id).collect();
+    let mark_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.operation == "up_to_date_knowledge")
+        .map(|row| row.id)
+        .collect();
+    let marks = if mark_ids.is_empty() {
+        Vec::new()
+    } else {
+        mark::Entity::find()
+            .filter(mark::Column::TenantId.eq(tenant))
+            .filter(mark::Column::Id.is_in(mark_ids))
+            .all(tx)
+            .await?
+    };
+    let mark_entries: HashMap<Uuid, Uuid> = marks
+        .iter()
+        .map(|mark| (mark.id, mark.knowledge_id))
+        .collect();
+    let all_entry_ids: Vec<_> = entry_ids
+        .into_iter()
+        .chain(marks.iter().map(|mark| mark.knowledge_id))
+        .collect();
     let entries = entry::Entity::find()
         .filter(entry::Column::TenantId.eq(tenant))
-        .filter(entry::Column::Id.is_in(entry_ids))
+        .filter(entry::Column::Id.is_in(all_entry_ids))
         .all(tx)
         .await?;
-    Ok((proposals, entries))
+    Ok((proposals, entries, mark_entries))
 }
 
 fn relay_names(
