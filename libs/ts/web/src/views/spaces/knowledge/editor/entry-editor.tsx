@@ -660,6 +660,28 @@ export function EntryEditor({
       {header?.(titleField)}
       {!header && titleField}
       <div className={css.editorIdentity}>
+        <label className={css.summaryField}>
+          <span>{t("web.library.editor.summaryLabel")}</span>
+          <Textarea
+            variant="document-summary"
+            data-draft-summary=""
+            rows={1}
+            maxRows={5}
+            required
+            maxLength={120}
+            value={draft.summary}
+            placeholder={t("web.library.editor.summaryPlaceholder")}
+            onChange={(event) => {
+              update({ ...draft, summary: event.target.value });
+            }}
+          />
+        </label>
+        <small data-hidden={draft.summary.length < 100 || undefined}>
+          {t("web.library.editor.summaryCount", {
+            count: format.number(draft.summary.length),
+            max: format.number(120),
+          })}
+        </small>
         <div className={css.editorOptions}>
           <div className={css.editorChoice}>
             <Select
@@ -839,28 +861,6 @@ export function EntryEditor({
             </Button>
           </div>
         )}
-        <label className={css.summaryField}>
-          <span>{t("web.library.editor.summaryLabel")}</span>
-          <Textarea
-            variant="document-summary"
-            data-draft-summary=""
-            rows={1}
-            maxRows={5}
-            required
-            maxLength={120}
-            value={draft.summary}
-            placeholder={t("web.library.editor.summaryPlaceholder")}
-            onChange={(event) => {
-              update({ ...draft, summary: event.target.value });
-            }}
-          />
-        </label>
-        <small data-hidden={draft.summary.length < 100 || undefined}>
-          {t("web.library.editor.summaryCount", {
-            count: format.number(draft.summary.length),
-            max: format.number(120),
-          })}
-        </small>
       </div>
       {removed && onKeepAsNew && (
         <RemovedSection

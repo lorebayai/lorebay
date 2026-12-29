@@ -1234,6 +1234,8 @@ here.
   colors. Nested folders inherit their parent's color. From a pane width of
   1000px the two figures sit side by side at equal width and height, below
   one waiting line. The cover and the rest of the pane share the same edges.
+  On phones, opening a folder or entry replaces the space tabs with the
+  current level's colored back header. The bottom bar remains available.
 - **Knowledge entry rows.** Two separate groups in the 276px column (320px
   from 1600px): Folders first (book mark, name, count right after name), then
   Entries (page mark, name). Never one mixed list. Rules first, then A–Z.
@@ -1249,7 +1251,8 @@ here.
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). At a pane width of 1000px, the prose grows to
   18px with a 1.65 line height and a 740px measure. The sections move beside
-  it, with Contents first. The editor writes on the reading column.
+  it, with Contents first. Contents and Links stay open in that column.
+  The editor writes on the reading column.
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted

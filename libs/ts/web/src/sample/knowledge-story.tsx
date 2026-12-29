@@ -655,6 +655,7 @@ function KnowledgeScenario({
         onSingleKeyShortcutsChange={setShortcuts}
 
         scrollPhoneWorkspace={phone}
+        phonePage="full"
       >
         {surface === "review" ? (
           <ReviewView

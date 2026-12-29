@@ -8,7 +8,8 @@ The Byline names the approver, the writer of a version written directly,
 or who restored it. Details holds the summary, provenance and available read
 figures. Contents opens above the body on a narrow pane. Links, Versions
 and Details follow the body. At a pane width of 1000px or more, these
-controls move beside the text. The entry has its own screen on a phone.
+controls move beside the text, with Contents and Links already open.
+On a phone the entry's back button returns to its folder.
 
 Stories in Storybook
 

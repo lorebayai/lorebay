@@ -17,11 +17,22 @@ export function ReadingFold({
   title,
   children,
   open,
+  alwaysOpen,
 }: {
   title: string;
   children: ReactNode;
   open?: boolean;
+  alwaysOpen?: boolean;
 }) {
+  if (alwaysOpen) {
+    return (
+      <section className={styles.readingFold}>
+        <h3>{title}</h3>
+        {children}
+      </section>
+    );
+  }
+
   return (
     <details open={open} className={styles.readingFold}>
       <summary>
@@ -112,7 +123,7 @@ export function Contents({
       <div className={styles.contentsSection}>
         <ReadingFold
           key={entryId}
-          open={wide || undefined}
+          alwaysOpen={wide}
           title={
             wide
               ? t("ui.knowledge.reading.contents")

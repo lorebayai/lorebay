@@ -45,7 +45,7 @@ export function KnowledgeWaiting({
       }}
     >
       <span className={styles.waitCaption}>
-        {actor}
+        {actor && <span className={styles.waitActor}>{actor}</span>}
         <span>{title}</span>
         <Icon icon={ChevronRight} />
       </span>

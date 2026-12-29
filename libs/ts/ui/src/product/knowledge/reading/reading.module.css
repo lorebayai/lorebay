@@ -75,6 +75,7 @@
     grid-template-columns: minmax(0, var(--knowledge-pane-reading-width)) var(
         --knowledge-pane-side-width
       );
+    grid-template-rows: min-content 1fr;
     align-items: start;
     column-gap: var(--space-3xl);
   }
@@ -238,6 +239,7 @@
   border-block-end: var(--space-border) solid var(--color-outline);
 }
 
+.readingFold > h3,
 .readingFold > summary {
   display: flex;
   gap: var(--space-xs);
@@ -245,6 +247,13 @@
   justify-content: space-between;
   min-block-size: var(--space-2xl);
   font: var(--type-label-md);
+}
+
+.readingFold > h3 {
+  margin: 0;
+}
+
+.readingFold > summary {
   list-style: none;
   cursor: pointer;
 }

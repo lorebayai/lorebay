@@ -418,6 +418,10 @@
   text-decoration: none;
 }
 
+.pane .phoneWait {
+  margin: var(--space-sm) var(--space-md);
+}
+
 .waitCaption {
   display: flex;
   flex: 1;
@@ -428,6 +432,10 @@
 
 .waitCaption > span {
   min-inline-size: 0;
+}
+
+.waitActor {
+  flex: none;
 }
 
 .waitCaption > svg {

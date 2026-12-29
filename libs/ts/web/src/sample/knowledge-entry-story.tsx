@@ -2821,7 +2821,11 @@ function KnowledgeRecordStory({
                     {...scopedNavigation}
                     phone={phone}
                     formId={formId}
-
+                    hue={
+                      levelsAt(projected, draft.folderPath ?? location.path).at(
+                        -1,
+                      )?.hue
+                    }
                     spaceName={spaceName}
                     base={base}
                     draft={draft}
@@ -3067,6 +3071,7 @@ function KnowledgeRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
+      phonePage="full"
       phoneWorkspaceFooter={
         historyActions && (
           <EntryHistoryActions

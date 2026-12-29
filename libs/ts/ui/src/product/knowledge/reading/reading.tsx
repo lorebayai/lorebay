@@ -435,7 +435,7 @@ export function Reading({
         <div className={styles.endSections}>
           {hasLinks && (
             <div className={trailingMenu ? styles.withEntryTools : undefined}>
-              <ReadingFold title={linksTitle} open={wide || undefined}>
+              <ReadingFold title={linksTitle} alwaysOpen={wide}>
                 <section
                   aria-label={t("ui.knowledge.reading.connectedEntries")}
                 >

@@ -96,7 +96,15 @@
 
 .editorChoiceTrigger {
   min-block-size: var(--space-control-lg);
+  padding-inline-start: 0;
   text-align: start;
+}
+
+.editorChoiceTrigger:not(:focus-visible, [data-open]) {
+  border-color: transparent;
+  border-block-end-color: var(--color-outline);
+  border-radius: 0;
+  background: transparent;
 }
 
 .titleField,

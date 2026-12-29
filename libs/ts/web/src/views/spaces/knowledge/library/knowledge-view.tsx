@@ -840,6 +840,7 @@ function KnowledgeLibrary(
       className={styles.page}
       data-phone={phone || undefined}
       data-phone-content-scroll={phone || undefined}
+      data-phone-header={(phone && (path.length > 0 || !!entry)) || undefined}
       data-knowledge-view=""
       data-space-page={props.spacePageLayout || undefined}
       data-page-column="library"
@@ -884,7 +885,7 @@ function KnowledgeLibrary(
         !searching &&
         !props.entryEditor &&
         !entry &&
-        (phone || props.empty) && (
+        ((phone && path.length === 0) || props.empty) && (
           <KnowledgeWaiting
             waiting={pendingReview}
             phone={phone}
@@ -1082,17 +1083,27 @@ function KnowledgeLibrary(
                   />
                 )}
                 {phone ? (
-                  <KnowledgeColumn
-                    key={`${at.id}:${order}`}
-                    folder={at}
-                    depth={path.length}
-                    {...{ path, limit, order }}
-                    rowHref={rowHref}
-                    options={columnOptions}
-                    phone
-                    onStep={step}
-                    onOpen={openColumn}
-                  />
+                  <>
+                    {path.length > 0 && pendingReview && (
+                      <KnowledgeWaiting
+                        waiting={pendingReview}
+                        phone
+                        href={reviewHref}
+                        onOpen={onReview}
+                      />
+                    )}
+                    <KnowledgeColumn
+                      key={`${at.id}:${order}`}
+                      folder={at}
+                      depth={path.length}
+                      {...{ path, limit, order }}
+                      rowHref={rowHref}
+                      options={columnOptions}
+                      phone
+                      onStep={step}
+                      onOpen={openColumn}
+                    />
+                  </>
                 ) : (
                   <div className={styles.paneContent}>
                     {pendingReview && (

@@ -11,7 +11,8 @@ An ancestor opens from its strip. Knowledge and the parent have names on
 their strips, and middle strips show their names on hover and focus.
 Each row fits one line, and the opened cover shows the full name.
 Show more reveals the next group of entries. On a phone the folder
-has a colored back header and rows for only the current level.
+has a colored back header and rows for only the current level. When
+changes wait in that folder, the waiting line below the cover opens Review.
 
 Stories in Storybook
 
