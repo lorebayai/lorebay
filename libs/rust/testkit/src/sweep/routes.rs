@@ -13,6 +13,10 @@ use super::{Ledger, record, text};
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ask-sponsor",
+    ),
+    (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
     ),
@@ -1072,6 +1076,8 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/goals/{goal}/ask-sponsor") {
+        request.json(&json!({"agent":target.agent_id,"words":"Is work continuing?"}))
     } else if template.ends_with("/ask-sponsor") {
         request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
