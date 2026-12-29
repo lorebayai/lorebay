@@ -62,6 +62,7 @@ import css from "./health-view.module.css";
 
 export interface HealthViewProps extends SceneNavigation {
   reader: string;
+  namespaceId: string;
   health: KnowledgeHealth;
   waits: HealthWaits;
   activeFlag?: KnowledgeFlagCode;
@@ -155,39 +156,41 @@ function HealthContents({
   const [completion, setCompletion] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const mayWrite =
+    canWrite && navigation.permissions?.has("write_content") === true;
+  const [prevHealth, setPrevHealth] = useState(health);
+  const [prevMayWrite, setPrevMayWrite] = useState(mayWrite);
   const readGenRef = useRef(0);
-  const lastHealthRef = useRef(health);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const lastAttemptRef = useRef<string | undefined>(undefined);
   const submittingRef = useRef(false);
 
-  const mayWrite =
-    canWrite && navigation.permissions?.has("write_content") === true;
-
   // Replace appended pages and prune stale selections whenever the server refreshes the first page.
-  useEffect(() => {
-    if (lastHealthRef.current === health) return;
-    lastHealthRef.current = health;
-    readGenRef.current += 1;
+  if (prevHealth !== health || prevMayWrite !== mayWrite) {
+    setPrevHealth(health);
+    setPrevMayWrite(mayWrite);
     setItems(health.items);
     setNextCursor(health.next_cursor);
     setWaits(initialWaits);
     setLoadState(health.next_cursor ? "more" : "end");
-    setSelected((current) =>
-      current.filter((picked) =>
-        health.items.some(
-          (item) =>
-            item.id === picked.id &&
-            item.version === picked.version &&
-            item.can_mark === true,
-        ),
-      ),
+    setSelected(
+      !mayWrite
+        ? []
+        : selected.filter((picked) =>
+            health.items.some(
+              (item) =>
+                item.id === picked.id &&
+                item.version === picked.version &&
+                item.can_mark,
+            ),
+          ),
     );
-    if (!mayWrite) {
-      setSelecting(false);
-      setSelected([]);
-    }
-  }, [health, initialWaits, mayWrite]);
+    if (!mayWrite) setSelecting(false);
+  }
+
+  useEffect(() => {
+    readGenRef.current += 1;
+  }, [health]);
 
   const counts = health.counts;
   const driftItems = visibleDriftFlags(counts);
@@ -198,7 +201,7 @@ function HealthContents({
     isDriftActive && !hasHealthDrift(counts) ? undefined : activeFlag;
   const canBulkHere = mayWrite && isBulkMarkableFlag(effectiveFlag);
   const eligibleItems = canBulkHere
-    ? items.filter((item) => item.can_mark === true)
+    ? items.filter((item) => item.can_mark)
     : [];
   const hasEligible = eligibleItems.length > 0;
   const showSelection = canBulkHere && (!phone || selecting);
@@ -226,7 +229,7 @@ function HealthContents({
     !hasFilter;
 
   function toggleRow(item: KnowledgeHealthItem, checked: boolean) {
-    if (!canBulkHere || item.can_mark !== true) return;
+    if (!canBulkHere || !item.can_mark) return;
     setOutcome(undefined);
     setCompletion(undefined);
     setSelected((current) => {
@@ -295,7 +298,7 @@ function HealthContents({
         (item) =>
           item.id === picked.id &&
           item.version === picked.version &&
-          item.can_mark === true,
+          item.can_mark,
       ),
     );
     if (!targets.length) {
@@ -377,7 +380,7 @@ function HealthContents({
         {items.map((item) => {
           const [primaryFlag, ...extraFlags] = item.flags;
           const isExpanded = expanded.has(item.id);
-          const rowEligible = canBulkHere && item.can_mark === true;
+          const rowEligible = canBulkHere && item.can_mark;
           const extraId = `health-flags-${item.id}`;
           return (
             <li key={item.id} className={css.item}>

@@ -260,7 +260,6 @@ function KnowledgeScenario({
           ],
     [decisions, review, state],
   );
-  const waits = openChanges.map(({ hours }) => hours);
   const changesByEntry: Record<string, number> = {};
   for (const { entryId } of openChanges) {
     changesByEntry[entryId] = (changesByEntry[entryId] ?? 0) + 1;
@@ -711,6 +710,10 @@ function KnowledgeScenario({
             return (
               <HealthView
                 {...scopedNavigation}
+                namespaceId={
+                  scopedNavigation.navigation.namespaceId ??
+                  scopedNavigation.namespace
+                }
                 reader={readerId}
                 health={sample.health}
                 waits={sample.waits}
@@ -727,7 +730,7 @@ function KnowledgeScenario({
                 }}
                 onFlagChange={setHealthFlag}
                 onFolderChange={setHealthFolder}
-                onMark={async (targets) => {
+                onMark={(targets) => {
                   const ids = new Set(targets.map(({ id }) => id));
                   let clearedCount = 0;
                   setHealthItems((current) =>
@@ -742,12 +745,12 @@ function KnowledgeScenario({
                       return { ...item, flags: kept, can_mark: false };
                     }),
                   );
-                  return {
+                  return Promise.resolve({
                     kind: "done",
                     message: `Marked ${String(targets.length)} up to date · ${String(clearedCount)} flags cleared`,
                     clearedIds: [...ids],
                     staleIds: [],
-                  };
+                  });
                 }}
                 onBack={() => {
                   setSurface("browse");
