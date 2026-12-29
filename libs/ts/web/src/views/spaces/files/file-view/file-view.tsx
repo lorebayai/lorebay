@@ -86,6 +86,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type SyntheticEvent,
 } from "react";
 import { ChecksTab } from "../../goals/goal-page/checks-tab";
 import type { GoalCheck } from "../../goals/goal-page/goal-model";
@@ -1348,6 +1349,9 @@ function FileRecordView({
         compare: [earlier.number, latest.number],
       });
   };
+  function rememberRestoreOrigin(event: SyntheticEvent<HTMLElement>) {
+    restoreOrigin.current = event.currentTarget;
+  }
   function restoreControls(version: number) {
     if (!canRestore(version)) return;
     const restoreLabel = t("web.files.fileView.restoreMenu", { version });
@@ -1364,9 +1368,8 @@ function FileRecordView({
                 size="touch"
                 label={label}
                 icon={Ellipsis}
-                onFocus={(event) => {
-                  restoreOrigin.current = event.currentTarget;
-                }}
+                onFocus={rememberRestoreOrigin}
+                onClick={rememberRestoreOrigin}
               />
             }
           />
@@ -1382,7 +1385,7 @@ function FileRecordView({
         variant="ghost"
         aria-label={restoreLabel}
         onClick={(event) => {
-          restoreOrigin.current = event.currentTarget;
+          rememberRestoreOrigin(event);
           restore();
         }}
       >
@@ -1490,6 +1493,7 @@ function FileRecordView({
                   </span>
                 }
                 controls={restoreControls(version.number)}
+                wrapTitle
                 selected={!comparing && copy.number === version.number}
                 onOpen={() => {
                   change({ record: file.id, version: version.number });
@@ -1810,6 +1814,8 @@ function FileRecordView({
       icon={Ellipsis}
       label={t("web.files.fileView.moreFileActions")}
       ref={fileMenu}
+      onFocus={rememberRestoreOrigin}
+      onClick={rememberRestoreOrigin}
     />
   );
   function copyLink() {

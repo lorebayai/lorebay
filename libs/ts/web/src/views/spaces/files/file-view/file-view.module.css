@@ -469,6 +469,7 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
+  padding: var(--space-md);
 }
 .comparison p {
   margin: 0;
@@ -477,9 +478,6 @@
 .compareDownloads {
   display: grid;
   gap: var(--space-sm);
-}
-.compareRefusal {
-  padding: var(--space-md);
 }
 .compareDownloads {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));

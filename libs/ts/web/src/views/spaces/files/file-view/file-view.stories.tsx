@@ -157,6 +157,14 @@ export const RestoredVersionListPhone: Story = {
     const menu = canvas.getByRole("button", {
       name: "More actions for file v1",
     });
+    // Safari can open the menu without focusing the tapped button.
+    menu.addEventListener(
+      "mousedown",
+      (event) => {
+        event.preventDefault();
+      },
+      { once: true },
+    );
     await userEvent.click(menu);
     await userEvent.click(
       await within(canvasElement.ownerDocument.body).findByRole("menuitem", {

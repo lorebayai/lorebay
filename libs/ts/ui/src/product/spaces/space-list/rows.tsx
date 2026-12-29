@@ -217,6 +217,7 @@ type RowProps = {
   selected?: boolean;
   kept?: boolean;
   keepEnd?: boolean;
+  wrapTitle?: boolean;
   wrapReason?: boolean;
   /** The reason shows in full, and runs to the arrow on a row without a status. */
   wholeReason?: boolean;
@@ -249,6 +250,7 @@ function RowRecord({
   selected,
   kept,
   keepEnd,
+  wrapTitle,
   wrapReason,
   wholeReason,
   openLabel,
@@ -303,6 +305,7 @@ function RowRecord({
       data-keep-end={keepEnd || undefined}
       data-no-leading={leading == null || undefined}
       data-has-figure={!!figure || undefined}
+      data-wrap-title={wrapTitle || undefined}
       data-wrap-reason={wrapReason || undefined}
       data-whole-reason={wholeReason || undefined}
       data-row-role={!!role || undefined}

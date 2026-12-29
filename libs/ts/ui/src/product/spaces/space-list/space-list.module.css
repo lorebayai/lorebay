@@ -692,6 +692,11 @@
   }
 }
 
+.row[data-wrap-title] .rowTitle {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 @container rows (width < 11rem) {
   .row.attachmentRow .rowButton {
     grid-template: auto auto auto / minmax(0, 1fr) auto;
