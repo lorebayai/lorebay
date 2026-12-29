@@ -753,6 +753,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
             KnowledgeError::InvalidHealthFolder => Self::invalid("folder", "invalid", detail),
+            KnowledgeError::InvalidInput { field, code, .. } => Self::invalid(field, code, detail),
             KnowledgeError::InvalidMarkBatch { .. }
             | KnowledgeError::InvalidMarkVersionConflict => {
                 Self::invalid("entries", "invalid", detail)
@@ -766,6 +767,7 @@ impl From<KnowledgeError> for ApiProblem {
             } => proposal_conflict(detail, request_key, request_id),
             KnowledgeError::NotFound => Self::not_found(),
             KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
+            KnowledgeError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, detail),
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, detail)
             }
@@ -965,6 +967,10 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::InvalidHash => ("hash", "invalid"),
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
+        PersonRequestError::Validation {
+            field: "Idempotency-Key",
+            ..
+        } => ("Idempotency-Key", "required"),
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),

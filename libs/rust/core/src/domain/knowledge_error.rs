@@ -33,6 +33,12 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidHealthFolder,
     #[error("{}", self.message().english())]
+    InvalidInput {
+        field: &'static str,
+        code: &'static str,
+        detail: Message,
+    },
+    #[error("{}", self.message().english())]
     InvalidMarkBatch { limit: u64 },
     #[error("{}", self.message().english())]
     InvalidMarkVersionConflict,
@@ -53,6 +59,8 @@ pub enum KnowledgeError {
     NotFound,
     #[error("{}", self.message().english())]
     OwnVersionMark,
+    #[error("{}", self.message().english())]
+    RelayNotAllowed(Message),
     #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
     #[error("{}", self.message().english())]
@@ -81,6 +89,7 @@ impl KnowledgeError {
             Self::InvalidHealthFolder => {
                 message!(messages, "request-invalid-query-knowledge-health-folder")
             }
+            Self::InvalidInput { detail, .. } => detail.clone(),
             Self::InvalidMarkBatch { limit } => message!(
                 messages,
                 "knowledge-invalid-mark-batch",
@@ -102,6 +111,7 @@ impl KnowledgeError {
             ),
             Self::NotFound => message!(messages, "knowledge-not-found"),
             Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
+            Self::RelayNotAllowed(msg) => msg.clone(),
             Self::RulesLimitReached { needed, left } => message!(
                 messages,
                 "knowledge-rules-limit-reached",
@@ -135,12 +145,14 @@ impl KnowledgeError {
             | Self::InvalidHealthFlag
             | Self::InvalidHealthFolder
             | Self::InvalidPageSize(_) => "request.invalid_query",
-            Self::InvalidMarkBatch { .. }
+            Self::InvalidInput { .. }
+            | Self::InvalidMarkBatch { .. }
             | Self::InvalidMarkVersionConflict
             | Self::InvalidReviewDate => "validation.failed",
             Self::NameTaken { .. } | Self::NameTakenByProposal { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
             Self::OwnVersionMark => "access.role_not_allowed",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::Unsupported => "server.feature_unsupported",
             Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",

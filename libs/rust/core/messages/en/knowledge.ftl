@@ -10,6 +10,7 @@ core-validation-failed-knowledge-path-change = Move an entry to change its path.
 core-validation-failed-knowledge-reserved-name = Choose a path whose first level isn't health, proposals, propose or rules.
 core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
 core-validation-failed-knowledge-target = Provide exactly one of path and key.
+core-validation-failed-knowledge-not-me-target = Provide exactly one of version and mark.
 core-validation-failed-knowledge-files = Choose distinct IDs of files attached to this entry.
 knowledge-difference-attaches-file = Attaches { $file }
 knowledge-difference-removes-file = Removes { $file }
@@ -35,7 +36,7 @@ link-version-not-kept = Version { $requested } isn't kept. This is version { $cu
 knowledge-version-restored-by = restored by { $person } from v{ $version }
 knowledge-version-taken-back-by = v{ $version } taken back by { $person } (Not me)
 request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
-request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date or orphaned.
+request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned or unused.
 request-invalid-query-knowledge-health-folder = Provide a valid folder path.
 knowledge-flag-change-waiting =
     { $count ->
@@ -49,12 +50,17 @@ knowledge-flag-broken-link =
     }
 knowledge-flag-changed-since-marked-up-to-date = Changed since marked up to date
 knowledge-flag-orphaned = Orphaned
+knowledge-flag-unused = Unused
 knowledge-flag-review-date-passed = Review date passed · { $date }
 knowledge-own-version-mark = An owner or admin may mark this up to date.
 knowledge-invalid-mark-batch = Send between 1 and { $limit } entries to mark up to date.
 knowledge-invalid-mark-version-conflict = Each entry in one request may only carry one version.
 knowledge-invalid-review-date = Provide a calendar date as YYYY-MM-DD, or null to clear it.
 knowledge-mark-up-to-date-not-allowed = You need write access to mark Knowledge entries up to date.
+knowledge-mark-self-relay = { $name } isn't marked up to date yet. { $agent } wrote its version in force, so { $person } marks it up to date themselves or through another of their agents.
+knowledge-take-back-mark = Takes the mark off { $name }.
+knowledge-take-back-mark-raises-review-date = Raises Review date passed again.
+knowledge-take-back-mark-raises-changed = Raises Changed since marked up to date again.
 
 core-access-role-not-allowed-personal-context-viewer = Viewer in { $space } · set by { $space }. You can only read Personal context.
 core-not-found-generic-personal-context-proposal = This private proposal doesn't exist or you don't have access.

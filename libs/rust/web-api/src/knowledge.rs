@@ -6,16 +6,17 @@ use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryFile,
-    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeMarkSummary,
-    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
-    KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
-    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
-    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
-    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
-    read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
-    read_submitted_person_requests, resolve_knowledge_target_id,
-    resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
+    KnowledgeEntryState, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
+    KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor, KnowledgeProvenance,
+    KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion,
+    KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent,
+    LibraryState, NewKnowledgeEntry, PersonRequestPerson, SubmittedPersonRequest,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
+    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
+    read_knowledge_version, read_space, read_submitted_person_requests, record_knowledge_reads,
+    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
+    search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
@@ -50,7 +51,7 @@ pub(crate) use erase::{__path_erase, erase};
 mod health;
 mod marks;
 mod not_me;
-pub(crate) use health::{__path_health, KnowledgeFlagResponse, health};
+pub(crate) use health::{__path_health, AgentReadsResponse, KnowledgeFlagResponse, health};
 pub(crate) use marks::{__path_review_date, __path_up_to_date, review_date, up_to_date};
 pub(crate) use not_me::{__path_not_me, not_me};
 
@@ -175,6 +176,12 @@ pub(crate) struct KnowledgeMarkSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     own_party_mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    relayed_by: Option<KnowledgeMarkRelayAgent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    not_me: Option<Box<lorebay_core::NotMe>>,
 }
 
 impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
@@ -185,6 +192,8 @@ impl TryFrom<KnowledgeMarkSummary> for KnowledgeMarkSummaryResponse {
             by: summary.by,
             at: api_time(summary.at)?,
             own_party_mark: summary.own_party_mark,
+            relayed_by: summary.relayed_by,
+            not_me: summary.not_me,
         })
     }
 }
@@ -300,6 +309,9 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     can_mark: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_reads: Option<AgentReadsResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -500,6 +512,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             )
             .review_date(entry.review_date)
             .can_mark(entry.can_mark)
+            .agent_reads(entry.agent_reads.map(Into::into))
             .build())
     }
 }
@@ -703,6 +716,10 @@ pub(crate) async fn create<S: WebApiState>(
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
+#[expect(
+    dead_code,
+    reason = "utoipa path declaration for the dynamic entry dispatcher"
+)]
 pub(crate) async fn read<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -710,6 +727,43 @@ pub(crate) async fn read<S: WebApiState>(
     ApiQuery(query): ApiQuery<ReadQuery>,
     language: RequestLanguage,
 ) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
+    read_entry_with_mode(
+        state,
+        caller,
+        path,
+        query,
+        ReadMode {
+            language,
+            recording: ReadRecording::Record,
+        },
+    )
+    .await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReadRecording {
+    Record,
+    Skip,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReadMode {
+    language: RequestLanguage,
+    recording: ReadRecording,
+}
+
+async fn read_entry_with_mode<S: WebApiState>(
+    state: S,
+    caller: Caller,
+    path: EntryPath,
+    query: ReadQuery,
+    mode: ReadMode,
+) -> Result<(HeaderMap, Json<KnowledgeEntryResponse>), ApiProblem> {
+    let ReadMode {
+        language,
+        recording,
+    } = mode;
     let target = path.target()?;
     let mut entry = match query.r {
         Some(version) => {
@@ -717,6 +771,19 @@ pub(crate) async fn read<S: WebApiState>(
         }
         None => read_knowledge_entry(state.library(), &caller, &path.space, target).await?,
     };
+    if recording == ReadRecording::Record
+        && matches!(
+            entry.state,
+            KnowledgeEntryState::InForce | KnowledgeEntryState::ChangeWaiting
+        )
+        && let Some(space_id) = entry
+            .space
+            .as_ref()
+            .and_then(|space| Uuid::parse_str(&space.id).ok())
+        && let Ok(entry_id) = Uuid::parse_str(&entry.id)
+    {
+        record_knowledge_reads(state.library(), &caller, space_id, &[entry_id]).await;
+    }
     let moved_notice = entry.moved_notice.take();
     let not_kept_notice = entry.not_kept_notice.take();
     let mut response = KnowledgeEntryResponse::try_from(entry)?;
@@ -1197,6 +1264,10 @@ impl EntryOperation {
 }
 
 impl EntryAction {
+    const fn is_read(self) -> bool {
+        matches!(self, Self::Read | Self::History)
+    }
+
     fn resolve(operation: EntryOperation, method: &Method) -> Option<Self> {
         let verb = if *method == Method::HEAD {
             Method::GET
@@ -1429,11 +1500,7 @@ async fn dispatch_entry<S: WebApiState>(
         entry: path.rest,
     };
     let method = request.method().clone();
-    let language = request
-        .extensions()
-        .get::<RequestLanguage>()
-        .copied()
-        .unwrap_or(RequestLanguage { asked: None });
+    let language = request_language(&request);
     let request_path = request.uri().path().to_owned();
     let primary_action = EntryAction::resolve(EntryOperation::Entry, &method);
     let suffix = suffix_pair(&entry_path.entry).map(|(_, op)| op);
@@ -1450,7 +1517,39 @@ async fn dispatch_entry<S: WebApiState>(
     let (prepared, repeat_path) =
         erase::prepare_repeat(&state, &caller, (&entry_path, key), prepared).await?;
     // Marking several entries up to date lets a later item succeed when the first entry is missing.
-    let direct = repeat_path
+    let (path, action) =
+        if let Some(direct) = direct_entry_action(&entry_path, repeat_path, secondary_action) {
+            direct
+        } else {
+            let (path, operation) = resolve_operation(
+                &state,
+                &caller,
+                (&method, has_version, key.is_some()),
+                entry_path,
+            )
+            .await?;
+            let Some(action) = EntryAction::resolve(operation, &method) else {
+                return Ok(method_refusal(&request_path, &method, operation.allow()));
+            };
+            (path, action)
+        };
+    let mode = ReadMode {
+        language,
+        recording: if method == Method::GET {
+            ReadRecording::Record
+        } else {
+            ReadRecording::Skip
+        },
+    };
+    execute_operation(state, caller, (path, action), (prepared, key), mode).await
+}
+
+fn direct_entry_action(
+    entry_path: &EntryPath,
+    repeat_path: Option<EntryPath>,
+    secondary_action: Option<EntryAction>,
+) -> Option<(EntryPath, EntryAction)> {
+    repeat_path
         .map(|path| (path, EntryAction::EraseEntry))
         .or_else(|| {
             if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
@@ -1465,23 +1564,15 @@ async fn dispatch_entry<S: WebApiState>(
                     EntryAction::UpToDate,
                 )
             })
-        });
-    let (path, action) = if let Some(direct) = direct {
-        direct
-    } else {
-        let (path, operation) = resolve_operation(
-            &state,
-            &caller,
-            (&method, has_version, key.is_some()),
-            entry_path,
-        )
-        .await?;
-        let Some(action) = EntryAction::resolve(operation, &method) else {
-            return Ok(method_refusal(&request_path, &method, operation.allow()));
-        };
-        (path, action)
-    };
-    execute_operation(state, caller, (path, action), (prepared, key), language).await
+        })
+}
+
+fn request_language(request: &Request) -> RequestLanguage {
+    request
+        .extensions()
+        .get::<RequestLanguage>()
+        .copied()
+        .unwrap_or(RequestLanguage { asked: None })
 }
 
 async fn execute_operation<S: WebApiState>(
@@ -1489,21 +1580,24 @@ async fn execute_operation<S: WebApiState>(
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
     (prepared, key): (PreparedInput, Option<IdempotencyKey>),
-    language: RequestLanguage,
+    mode: ReadMode,
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
     let path = ApiPath(path);
     match (action, prepared) {
-        (EntryAction::Read, PreparedInput::Read(query)) => {
-            Ok(read(state_extract, caller, path, query, language)
-                .await?
-                .into_response())
-        }
+        (EntryAction::Read, PreparedInput::Read(ApiQuery(query))) => Ok(Box::pin(
+            read_entry_with_mode(state, caller.0, path.0, query, mode),
+        )
+        .await?
+        .into_response()),
         (EntryAction::Read, PreparedInput::HistoryOrRead { read_query, .. }) => {
-            Ok(read(state_extract, caller, path, read_query?, language)
-                .await?
-                .into_response())
+            let ApiQuery(query) = read_query?;
+            Ok(
+                Box::pin(read_entry_with_mode(state, caller.0, path.0, query, mode))
+                    .await?
+                    .into_response(),
+            )
         }
         (EntryAction::History, PreparedInput::HistoryOrRead { mut parts, .. }) => {
             let page = PageQuery::from_request_parts(&mut parts, &state)
@@ -1671,7 +1765,7 @@ async fn resolve_live_operation<S: WebApiState>(
         .await
         {
             Ok(Some(id)) => {
-                if keyed {
+                if keyed || !action.is_read() {
                     path.entry = id.to_string();
                 }
                 return Ok(Ok((path.clone(), EntryOperation::Entry)));
@@ -1696,7 +1790,7 @@ async fn resolve_live_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if keyed && !matches!(action, EntryAction::EraseEntry) {
+        path.entry = if (keyed || !action.is_read()) && !matches!(action, EntryAction::EraseEntry) {
             id.to_string()
         } else {
             prefix.clone()

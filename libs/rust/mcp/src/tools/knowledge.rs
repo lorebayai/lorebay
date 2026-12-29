@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, ToolName, page_response, target, value};
+use crate::arguments::id_only;
 use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
@@ -147,6 +148,18 @@ pub(super) async fn read(
             read_knowledge_entry(state, caller, &space, arguments.knowledge_target()?).await?
         }
     };
+    if matches!(
+        entry.state,
+        lorebay_core::KnowledgeEntryState::InForce
+            | lorebay_core::KnowledgeEntryState::ChangeWaiting
+    ) && let Some(space_id) = entry
+        .space
+        .as_ref()
+        .and_then(|space| uuid::Uuid::parse_str(&space.id).ok())
+        && let Ok(entry_id) = uuid::Uuid::parse_str(&entry.id)
+    {
+        lorebay_core::record_knowledge_reads(state, caller, space_id, &[entry_id]).await;
+    }
     value(entry)
 }
 
@@ -614,6 +627,7 @@ async fn decided(
             DecidedRequest {
                 request,
                 removed: Vec::new(),
+                erasure_entry_id: None,
             }
         }
     };
@@ -740,10 +754,15 @@ pub(super) async fn take_back(
 ) -> Result<CallToolResult, ToolError> {
     let space = arguments.space_id()?;
     let entry = arguments.id("entry_id")?;
+    let version = arguments.optional_i64("version");
+    let mark = arguments.optional_string("mark");
+    let is_mark = mark.is_some() && version.is_none();
+    let mark_id = mark
+        .as_deref()
+        .and_then(|raw| uuid::Uuid::parse_str(raw).ok());
     let input = lorebay_core::NotMeKnowledgeInput {
-        version: arguments
-            .optional_i64("version")
-            .ok_or_else(ToolError::internal)?,
+        version,
+        mark,
         confirm: arguments.optional_bool("confirm")?.unwrap_or(false),
         quote: arguments.optional_string("quote"),
         preview: None,
@@ -757,14 +776,26 @@ pub(super) async fn take_back(
         let target = lorebay_core::KnowledgeTarget::from_reference(entry)?;
         let result = lorebay_core::not_me_knowledge(write, caller, &space, target, input).await?;
         let mut outcome = recorded(record_id(&result.entry.id)?);
-        outcome
-            .result_ids
-            .push(record_id(&result.request.details.id)?);
+        let second_id = if let Some(request) = &result.request {
+            record_id(&request.details.id)?
+        } else {
+            mark_id.ok_or_else(ToolError::internal)?
+        };
+        outcome.result_ids.push(second_id);
         Ok::<_, ToolError>((result, outcome))
     })
     .await?;
     let result = match written {
         Written::First(result) => result,
+        Written::Repeated(outcome) if is_mark => {
+            lorebay_core::read_knowledge_mark_taken_back(
+                state,
+                caller,
+                &outcome.result_ids[0].to_string(),
+                &outcome.result_ids[1].to_string(),
+            )
+            .await?
+        }
         Written::Repeated(outcome) => {
             lorebay_core::read_knowledge_taken_back(
                 state,
@@ -776,4 +807,78 @@ pub(super) async fn take_back(
         }
     };
     request_result(WriteResult::done(result), None)
+}
+
+fn parse_mark_items(
+    arguments: &Arguments,
+) -> Result<Vec<lorebay_core::KnowledgeMarkTarget>, ToolError> {
+    let entry = arguments.id("entry_id")?;
+    let version = arguments
+        .optional_i64("version")
+        .ok_or_else(ToolError::internal)?;
+    let mut items = vec![lorebay_core::KnowledgeMarkTarget::new(
+        lorebay_core::KnowledgeTarget::from_reference(entry)?,
+        version,
+    )];
+    if let Some(Value::Array(extras)) = arguments.value("entries") {
+        for extra in extras {
+            let extra_id = extra["entry"]
+                .as_str()
+                .ok_or_else(ToolError::internal)?
+                .to_owned();
+            let extra_id = id_only(extra_id);
+            if extra_id.is_empty() {
+                return Err(ToolError::validation_field(
+                    "entries",
+                    "invalid",
+                    "Pass each entry's canonical ID from read or list.",
+                ));
+            }
+            let extra_version = extra["version"].as_i64().ok_or_else(ToolError::internal)?;
+            items.push(lorebay_core::KnowledgeMarkTarget::new(
+                lorebay_core::KnowledgeTarget::from_reference(extra_id)?,
+                extra_version,
+            ));
+        }
+    }
+    Ok(items)
+}
+
+pub(super) async fn mark_up_to_date(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space = arguments.space_id()?;
+    let items = parse_mark_items(arguments)?;
+    let quote = arguments.optional_string("quote");
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::UpToDateKnowledge,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let result =
+            lorebay_core::mark_knowledge_up_to_date(write, caller, &space, items, quote).await?;
+        let outcome = recorded(result.run_id);
+        Ok::<_, ToolError>((result, outcome))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_knowledge_mark_run(state, caller, &space, outcome.result_ids[0])
+                .await?
+        }
+    };
+    let outcome = match result.outcome {
+        lorebay_core::KnowledgeMarkOutcome::Done => "done",
+        lorebay_core::KnowledgeMarkOutcome::PartlyDone => "partly_done",
+    };
+    let body = json!({
+        "outcome": outcome,
+        "entries": result.entries,
+        "refused": result.refused,
+    });
+    request_result(body, None)
 }

@@ -144,6 +144,18 @@
   text-wrap: pretty;
 }
 
+.barLine {
+  display: -webkit-box;
+  overflow: clip;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 .main {
   grid-row: 2;
   grid-column: 1;

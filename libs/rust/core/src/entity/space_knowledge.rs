@@ -61,6 +61,8 @@ pub enum Relation {
     SpaceAgentFileVersion,
     #[sea_orm(has_many = "super::space_knowledge_mark::Entity")]
     SpaceKnowledgeMark,
+    #[sea_orm(has_many = "super::space_knowledge_read::Entity")]
+    SpaceKnowledgeRead,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_request_relay::Entity")]
@@ -90,6 +92,12 @@ impl Related<super::space_agent_file_version::Entity> for Entity {
 impl Related<super::space_knowledge_mark::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeMark.def()
+    }
+}
+
+impl Related<super::space_knowledge_read::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeRead.def()
     }
 }
 

@@ -173,6 +173,7 @@ async fn refused_person_writes(
                 | "HideSetupCard"
                 | "DismissSetupCard"
                 | "NotMeKnowledge"
+                | "UpToDateKnowledge"
                 | "DismissKnowledge"
                 | "ApproveGoal"
                 | "DeclineGoal"
@@ -269,6 +270,7 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("answer_request", "AnswerRequest"),
     ("decline_request", "DeclineRequest"),
     ("not_me_knowledge", "NotMeKnowledge"),
+    ("up_to_date_knowledge", "UpToDateKnowledge"),
     ("set_personal_context", "SetPersonalContext"),
 ];
 

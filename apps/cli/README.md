@@ -1,5 +1,5 @@
 # lorebay
-The command-line client for people using Lorebay.
+The Lorebay CLI. In agent shells, person changes await approval (exit 5, link).
 ## Usage
 On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
 ```bash
@@ -52,7 +52,8 @@ cargo run -p lorebay-cli -- knowledge proposals --space acme/team --by folder
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
-cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1, or knowledge not-me K-1 --space acme/team --version 2
+cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1 # or: knowledge restore K-1 --space acme/team --version 1, or knowledge not-me K-1 --space acme/team --version 2, or --mark <mark>
+cargo run -p lorebay-cli -- knowledge health --space acme/team # or: knowledge up-to-date K-1 --space acme/team, or knowledge review-date K-1 --space acme/team --on 2026-11-01
 cargo run -p lorebay-cli -- request list # or: request show 'acme/team#R-1', or request not-me 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test' # or: request delete K-1 --space acme/team --version 1

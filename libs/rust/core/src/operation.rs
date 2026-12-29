@@ -1814,6 +1814,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
     deferred_agent_write_limit: Option<CallerError>,
@@ -2008,6 +2009,7 @@ impl<'a> Write<'a> {
         Self {
             state,
             transaction,
+            keyed_write: None,
             operations: 0,
             created_spaces: HashSet::new(),
             opened_spaces: Mutex::new(BTreeSet::new()),
@@ -2548,6 +2550,11 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// The key claimed for this write, if its caller supplied one.
+    pub fn keyed_write(&self) -> Option<&KeyedWrite> {
+        self.keyed_write.as_ref()
     }
 
     /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
@@ -3490,6 +3497,10 @@ impl<'a> Write<'a> {
             .context("personal context erasure journal is not configured")
     }
 
+    pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {
+        self.erasure_records.first().map(|record| record.entry_id)
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }
@@ -3731,6 +3742,7 @@ pub enum WriteOperation {
     ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,
