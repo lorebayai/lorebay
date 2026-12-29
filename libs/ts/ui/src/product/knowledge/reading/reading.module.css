@@ -46,13 +46,69 @@
   margin: 0;
 }
 
-.reading[data-phone] .fix {
+.flagBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+  padding: var(--space-xs) var(--space-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.flagBar[data-tone="neutral"] {
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+}
+
+.flagContent {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.flagList {
+  margin: var(--space-2xs) 0 0;
+  padding-inline-start: var(--space-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.flagNote {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.relayedNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-md);
+  padding-block: var(--space-2xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.relayedNotice p {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.reading[data-phone] .fix,
+.reading[data-phone] .flagBar {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 
 @container (inline-size < 13rem) {
-  .fix {
+  .fix,
+  .flagBar {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }

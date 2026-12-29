@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
+import { Copy, Ellipsis, ImageIcon, Link2, Unlink, type LucideIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
@@ -13,6 +13,7 @@ import { PhoneSheetAction } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
 import { Link } from "../../../primitives/link";
+import { StatusLine } from "../../shared/status-line";
 import {
   Menu,
   MenuContent,
@@ -149,6 +150,28 @@ export interface ReadingLink {
   entryId?: string;
 }
 
+export interface ReadingFlagSummary {
+  word: string;
+  tone: "info" | "risk" | "neutral";
+  icon?: LucideIcon;
+  reason?: string;
+  additional?: readonly string[];
+  additionalLabel?: string;
+  note?: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
+}
+
+export interface ReadingRelayedMarkNotice {
+  text: string;
+  actionLabel: string;
+  onAction: () => void;
+  disabled?: boolean;
+}
+
 export interface ReadingProps {
   id: string;
   summary?: string;
@@ -172,6 +195,8 @@ export interface ReadingProps {
   changeWaiting?: boolean;
   /** Follows the waiting line, for a reader who can reach the change. */
   changeLink?: { label: string; href: string };
+  flags?: ReadingFlagSummary;
+  relayedMarkNotice?: ReadingRelayedMarkNotice;
   fix?: { text: string; action: string; onFix?: () => void };
   menu?: ReactNode;
   onEntry: (entryId: string) => void;
@@ -245,6 +270,8 @@ export function Reading({
   spaceName,
   changeWaiting,
   changeLink,
+  flags,
+  relayedMarkNotice,
   fix,
   menu,
   outgoing,
@@ -331,19 +358,67 @@ export function Reading({
           )}
         </p>
       )}
-      {fix && (
-        <div className={styles.fix}>
-          <p dir="auto">{fix.text}</p>
-          {fix.onFix && (
+      {relayedMarkNotice && (
+        <div className={styles.relayedNotice}>
+          <p dir="auto">{relayedMarkNotice.text}</p>
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "sm"}
+            disabled={relayedMarkNotice.disabled}
+            onClick={relayedMarkNotice.onAction}
+          >
+            {relayedMarkNotice.actionLabel}
+          </Button>
+        </div>
+      )}
+      {flags ? (
+        <div className={styles.flagBar} data-tone={flags.tone}>
+          <div className={styles.flagContent}>
+            <StatusLine
+              phone={phone}
+              tone={flags.tone === "neutral" ? "quiet" : flags.tone}
+              icon={flags.icon}
+              word={flags.word}
+              reason={flags.reason}
+              additional={
+                flags.additional && flags.additional.length > 0 ? (
+                  <ul className={styles.flagList}>
+                    {flags.additional.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                ) : undefined
+              }
+              additionalLabel={flags.additionalLabel}
+            />
+            {flags.note && <p className={styles.flagNote}>{flags.note}</p>}
+          </div>
+          {flags.action && (
             <Button
               variant="secondary"
               size={phone ? "touch" : "md"}
-              onClick={fix.onFix}
+              disabled={flags.action.disabled}
+              onClick={flags.action.onClick}
             >
-              {fix.action}
+              {flags.action.label}
             </Button>
           )}
         </div>
+      ) : (
+        fix && (
+          <div className={styles.fix}>
+            <p dir="auto">{fix.text}</p>
+            {fix.onFix && (
+              <Button
+                variant="secondary"
+                size={phone ? "touch" : "md"}
+                onClick={fix.onFix}
+              >
+                {fix.action}
+              </Button>
+            )}
+          </div>
+        )
       )}
       <div
         className={

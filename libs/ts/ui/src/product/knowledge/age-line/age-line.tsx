@@ -3,6 +3,7 @@ import { useFormats } from "../../../format";
 import {
   ageHistogramParts,
   countWaitAges,
+  type AgeHistogramCounts,
 } from "../../../patterns/age-histogram";
 import {
   mergeProps,
@@ -14,12 +15,15 @@ import css from "./age-line.module.css";
 
 export type AgeLineProps = Omit<PartProps<"div">, "children"> & {
   /** Elapsed wait in hours for each open change. */
-  hours: readonly number[];
+  hours?: readonly number[];
+  /** Pre-bucketed waits from the server, with the oldest wait in minutes. */
+  waits?: { oldestMinutes: number; counts: AgeHistogramCounts };
   phone?: boolean;
 };
 
 export function AgeLine({
-  hours,
+  hours = [],
+  waits: serverWaits,
   phone = false,
   className,
   render,
@@ -27,11 +31,23 @@ export function AgeLine({
 }: AgeLineProps) {
   const t = useTranslations();
   const formats = useFormats();
-  const waits = hours.filter((hours) => Number.isFinite(hours) && hours >= 0);
-  if (!waits.length) return null;
-  const age = waits.reduce((oldest, wait) => Math.max(oldest, wait), 0);
-  const oldest = formats.age(age < 1 ? Math.round(age * 60) : age * 60);
-  const counts = countWaitAges(waits.map((wait) => wait * 60));
+  let oldest: string;
+  let counts: AgeHistogramCounts;
+  if (serverWaits) {
+    const total = Object.values(serverWaits.counts).reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+    if (total <= 0) return null;
+    oldest = formats.age(Math.max(0, serverWaits.oldestMinutes));
+    counts = serverWaits.counts;
+  } else {
+    const waits = hours.filter((wait) => Number.isFinite(wait) && wait >= 0);
+    if (!waits.length) return null;
+    const age = waits.reduce((max, wait) => Math.max(max, wait), 0);
+    oldest = formats.age(age < 1 ? Math.round(age * 60) : age * 60);
+    counts = countWaitAges(waits.map((wait) => wait * 60));
+  }
   const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
   const [oldestWords, ...bucketWords] = ageHistogramParts(t, counts, oldest);
   return renderElement(

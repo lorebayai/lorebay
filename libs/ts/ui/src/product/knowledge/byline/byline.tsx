@@ -14,6 +14,7 @@ import {
 } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import { personLabel } from "../../shared/person-label";
+import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Popover,
@@ -54,6 +55,22 @@ export interface ProvenanceFact extends ProvenanceActor {
 
 export interface ProvenanceRow extends ProvenanceFact {
   label: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
+}
+
+export interface BylineReviewDate {
+  value?: string;
+  label?: string;
+  emptyLabel?: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
 }
 
 export interface BylineProps {
@@ -61,6 +78,7 @@ export interface BylineProps {
   approver?: ProvenanceFact;
   putBack?: string;
   provenance: readonly ProvenanceRow[];
+  reviewDate?: BylineReviewDate;
   proposer?: {
     actor: string;
     bareName?: string;
@@ -70,9 +88,11 @@ export interface BylineProps {
     forWhom?: ProvenanceActor;
   };
   activity?: {
-    counts: readonly number[];
+    counts?: readonly number[];
+    totalReads?: number;
+    days?: number;
     readsInTasks?: number;
-    onOpen: () => void;
+    onOpen?: () => void;
   };
   phone?: boolean;
   actions?: ReactNode;
@@ -156,47 +176,75 @@ function ReadCount({
 }) {
   const t = useTranslations();
   const formats = useFormats();
-  const count = activity.counts.reduce((total, value) => total + value, 0);
+  const count =
+    activity.totalReads ??
+    (activity.counts?.reduce((total, value) => total + value, 0) ?? 0);
   const tasks = activity.readsInTasks;
+  const days = activity.days;
   const formattedCount = formats.number(count);
   const label =
     tasks === undefined
-      ? t("ui.knowledge.byline.readsSummary", {
-          number: count,
-          count: formattedCount,
-        })
-      : t("ui.knowledge.byline.readsInTasksSummary", {
-          number: count,
-          count: formattedCount,
-          taskNumber: tasks,
-          taskCount: formats.number(tasks),
-        });
+      ? days !== undefined
+        ? t("ui.knowledge.byline.readsSummaryDays", {
+            number: count,
+            count: formattedCount,
+            days,
+          })
+        : t("ui.knowledge.byline.readsSummary", {
+            number: count,
+            count: formattedCount,
+          })
+      : days !== undefined
+        ? t("ui.knowledge.byline.readsInTasksSummaryDays", {
+            number: count,
+            count: formattedCount,
+            taskNumber: tasks,
+            taskCount: formats.number(tasks),
+            days,
+          })
+        : t("ui.knowledge.byline.readsInTasksSummary", {
+            number: count,
+            count: formattedCount,
+            taskNumber: tasks,
+            taskCount: formats.number(tasks),
+          });
+  const body = (
+    <>
+      <span className={styles.readCount} aria-hidden="true">
+        {t.rich(
+          phone
+            ? "ui.knowledge.byline.readsCount"
+            : "ui.knowledge.byline.agentReadsCount",
+          {
+            number: count,
+            count: formattedCount,
+            strong: (chunks) => <strong>{chunks}</strong>,
+            small: (chunks) => <small>{chunks}</small>,
+          },
+        )}
+      </span>
+      {activity.counts && activity.counts.length > 0 && (
+        <DailyBars counts={activity.counts} variant="byline" />
+      )}
+      <VisuallyHidden>{label}</VisuallyHidden>
+    </>
+  );
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
-            type="button"
-            className={styles.usage}
-            onClick={activity.onOpen}
-          />
+          activity.onOpen ? (
+            <button
+              type="button"
+              className={styles.usage}
+              onClick={activity.onOpen}
+            />
+          ) : (
+            <span className={styles.usage} tabIndex={0} />
+          )
         }
       >
-        <span className={styles.readCount} aria-hidden="true">
-          {t.rich(
-            phone
-              ? "ui.knowledge.byline.readsCount"
-              : "ui.knowledge.byline.agentReadsCount",
-            {
-              number: count,
-              count: formattedCount,
-              strong: (chunks) => <strong>{chunks}</strong>,
-              small: (chunks) => <small>{chunks}</small>,
-            },
-          )}
-        </span>
-        <DailyBars counts={activity.counts} variant="byline" />
-        <VisuallyHidden>{label}</VisuallyHidden>
+        {body}
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
@@ -208,6 +256,7 @@ export function Byline({
   approver,
   putBack,
   provenance,
+  reviewDate,
   proposer,
   activity,
   phone,
@@ -279,17 +328,18 @@ export function Byline({
     <ReadCount activity={activity} phone={phone} />
   );
 
+  const hasDetails = provenance.length > 0 || Boolean(reviewDate);
   return (
     <div className={styles.byline} data-phone={phone || undefined}>
       {identity &&
-        (provenance.length ? (
+        (hasDetails ? (
           <Popover
             presentation={phone ? "sheet" : "popover"}
             defaultOpen={defaultProvenanceOpen}
           >
             <PopoverTrigger className={styles.identity}>
               {identity}
-              {!onlyPutBack && (
+              {!onlyPutBack && provenance.length > 0 && (
                 <VisuallyHidden>
                   {" "}
                   · {provenanceLabel(t, provenance)}
@@ -312,12 +362,36 @@ export function Byline({
                 />
               </div>
               <ul className={styles.provenanceFacts}>
+                {reviewDate && (
+                  <li className={styles.detailRow}>
+                    <span className={styles.detailValue}>
+                      <strong>
+                        {reviewDate.label ?? t("ui.knowledge.byline.reviewDate")}
+                      </strong>
+                      <small>
+                        {reviewDate.value ??
+                          reviewDate.emptyLabel ??
+                          t("ui.knowledge.byline.noReviewDate")}
+                      </small>
+                    </span>
+                    {reviewDate.action && (
+                      <Button
+                        variant="ghost"
+                        size={phone ? "touch" : "sm"}
+                        disabled={reviewDate.action.disabled}
+                        onClick={reviewDate.action.onClick}
+                      >
+                        {reviewDate.action.label}
+                      </Button>
+                    )}
+                  </li>
+                )}
                 {provenance.map((row) => {
                   const sponsor = row.forWhom;
                   return (
-                    <li key={row.label}>
+                    <li key={row.label} className={row.action ? styles.detailRow : undefined}>
                       {face(row)}
-                      <span>
+                      <span className={styles.detailValue}>
                         <strong>
                           {row.label} {actorName(t, row)}
                         </strong>
@@ -332,6 +406,16 @@ export function Byline({
                         {row.note && <small>{row.note}</small>}
                         <small>{row.date}</small>
                       </span>
+                      {row.action && (
+                        <Button
+                          variant="ghost"
+                          size={phone ? "touch" : "sm"}
+                          disabled={row.action.disabled}
+                          onClick={row.action.onClick}
+                        >
+                          {row.action.label}
+                        </Button>
+                      )}
                     </li>
                   );
                 })}

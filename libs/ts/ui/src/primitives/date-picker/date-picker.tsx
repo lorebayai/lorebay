@@ -57,6 +57,12 @@ export type DatePickerProps = Pick<
   renderTrigger?: ComponentProps<typeof DatePickerTrigger>["render"];
   triggerChildren?: (value: ISODate | null, today: ISODate) => ReactNode;
   triggerLabel?: (value: ISODate | null, today: ISODate) => string;
+  labels?: {
+    title?: string;
+    empty?: string;
+    clear?: string;
+    input?: string;
+  };
 };
 
 type OpenChangeDetails = Parameters<
@@ -78,7 +84,12 @@ export function DatePicker({
   renderTrigger,
   triggerChildren,
   triggerLabel,
+  labels,
 }: DatePickerProps) {
+  const titleText = labels?.title ?? undefined;
+  const emptyText = labels?.empty ?? undefined;
+  const clearText = labels?.clear ?? undefined;
+  const inputText = labels?.input ?? undefined;
   const [uncontrolled, setUncontrolled] = useState(defaultValue);
   const applied = value === undefined ? uncontrolled : value;
   const [open, setOpen] = useState(defaultOpen && !disabled);
@@ -232,7 +243,7 @@ export function DatePicker({
       </DatePickerTrigger>
       <DatePickerContent
         className={cx(styles.popup, styles.deadline)}
-        aria-label={t("ui.primitives.datePicker.deadline")}
+        aria-label={titleText ?? t("ui.primitives.datePicker.deadline")}
         data-previewing={preview ? "" : undefined}
         data-date-motion={motion}
         data-instant={motion === "instant" ? "" : undefined}
@@ -288,12 +299,14 @@ export function DatePicker({
                   >
                     {draft
                       ? deadlineWord(t, locale, draft, today)
-                      : t("ui.primitives.datePicker.noDeadline")}
+                      : (emptyText ?? t("ui.primitives.datePicker.noDeadline"))}
                   </strong>
                   {draft !== null && (
                     <IconButton
                       icon={X}
-                      label={t("ui.primitives.datePicker.clearDeadline")}
+                      label={
+                        clearText ?? t("ui.primitives.datePicker.clearDeadline")
+                      }
                       className={styles.clearSheet}
                       onClick={() => {
                         choose(null);
@@ -307,7 +320,9 @@ export function DatePicker({
                     className={styles.wordInput}
                     ref={input}
                     value={text ?? word}
-                    aria-label={t("ui.primitives.datePicker.inputLabel")}
+                    aria-label={
+                      inputText ?? t("ui.primitives.datePicker.inputLabel")
+                    }
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : undefined}
                     placeholder={t(
@@ -427,7 +442,7 @@ export function DatePicker({
                       choose(null, event.nativeEvent);
                     }}
                   >
-                    {t("ui.primitives.datePicker.noDeadline")}
+                    {emptyText ?? t("ui.primitives.datePicker.noDeadline")}
                   </Button>
                 </div>
               )}
