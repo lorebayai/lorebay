@@ -4,13 +4,14 @@ use anyhow::Context;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     ApprovalValue, CallTarget, Caller, CallerError, ChangeReading, ControlOperation,
-    ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
-    PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, TenantError,
-    TextSanitizer, Verdict, Write, WriteOperation, active_person_by_username, change_holds,
-    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
+    ControlRequest, OrgRole, OwnSubject, Person, PersonDeparturePreview, PersonError,
+    PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
+    RoleChange, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
+    active_person_by_username, change_holds, lock_person_control_change, namespace_name,
+    person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, Parts, Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ use super::people_admin::{
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{OrgPersonError, PeopleSource};
+use crate::{OrgPersonError, PeopleSource, messages};
 
 /// The people operations auth owns, assembled before the library is opened.
 pub fn person_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -453,6 +454,7 @@ fn value(name: impl Into<String>, text: impl Into<String>) -> ApprovalValue {
 }
 fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
     let mut values = vec![value("Access", preview.access_line().english())];
+    values.extend(removal_owner_values(&preview.departure));
     values.extend(preview.departure.agents.into_iter().map(|agent| value(format!("Agent {}", agent.agent_name), format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", agent.goals_released, agent.tasks_canceled, agent.planned_tasks_returned, agent.requests_withdrawn))));
     if let Some(work) = preview.departure.private_work {
@@ -511,6 +513,64 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
             .map(|line| value("Server", line.english())),
     );
     values
+}
+
+fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values = Vec::<ApprovalValue>::new();
+    for space in &preview.space_owners {
+        let name = message!(
+            messages,
+            "person-remove-space-owners-label",
+            space = MessageValue::Text(space.space_name.clone())
+        )
+        .english();
+        let owners = space
+            .owners
+            .iter()
+            .map(|person| format!("{} (@{})", person.name, person.username))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if let Some(line) = values.iter_mut().find(|line| line.name == name) {
+            line.value.push_str("; ");
+            line.value.push_str(&owners);
+        } else {
+            values.push(value(name, owners));
+        }
+    }
+    if let Some(private) = &preview.private_space_owners {
+        values.push(value(
+            message!(messages, "person-remove-private-owners-label").english(),
+            private_owner_text(private.spaces, private.yours),
+        ));
+    }
+    values
+}
+
+fn private_owner_text(spaces: u64, yours: u64) -> String {
+    let mut lines = Vec::new();
+    let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    if yours > 0 {
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-self",
+                count = count(yours)
+            )
+            .english(),
+        );
+    }
+    let others = spaces.saturating_sub(yours);
+    if others > 0 {
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-other",
+                count = count(others)
+            )
+            .english(),
+        );
+    }
+    lines.join(" · ")
 }
 
 fn person_error(error: PersonError) -> PersonRequestError {

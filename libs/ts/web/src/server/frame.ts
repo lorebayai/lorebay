@@ -225,7 +225,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       ),
     },
     counts,
-    spaces: spaces.map(({ id, slug, name, role }) => ({
+    spaces: spaces.map(({ id, slug, name, role, counts: members }) => ({
       id,
       name,
       icon: "layers",
@@ -237,6 +237,8 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       waiting: counts.spaces[id] ?? 0,
       changed: changed.has(id),
       lead: role === "owner" || role === "admin",
+      peopleCount: members.people,
+      agentCount: members.agents,
     })),
     singleKeyShortcuts,
     rootAppearance,

@@ -3,7 +3,11 @@ import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
 import type { LinkNoticeViewProps } from "../shell/link-notice/link-notice-view";
-import { newerChange, removedChange } from "../tables/notice-change";
+import {
+  newerChange,
+  removedChange,
+  serverChange,
+} from "../tables/notice-change";
 import { requestNotice, type RequestRead } from "../tables/request-notice";
 import { sampleCounts, sharedFrame, spaceReaderFrame } from "./frame";
 import { goalNow } from "./goal";
@@ -483,6 +487,20 @@ export const earlierVersion = {
     refundPolicy.path,
     "?r=2",
   ),
+  frame: "shell",
+  back: openSpace(world.org.slug, opsRead),
+  appFrame: readerFrame(opsRead.id, true, 0),
+} satisfies LinkNoticeSample;
+
+export const movedEntry = {
+  object: {
+    kind: "knowledge",
+    key: "K-3",
+    title: refundPolicy.title,
+    space: opsRead.name,
+  },
+  change: serverChange(`This entry moved to ${refundPolicy.path}.`),
+  address: knowledgeAddress(world.org.slug, opsRead.slug, "policies/refunds"),
   frame: "shell",
   back: openSpace(world.org.slug, opsRead),
   appFrame: readerFrame(opsRead.id, true, 0),

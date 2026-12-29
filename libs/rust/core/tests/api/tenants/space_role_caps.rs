@@ -3,8 +3,8 @@ use lorebay_core::{
     Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions, PersonDetails,
     Position, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError,
     SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind, add_person,
-    add_space_member, change_space, change_space_role_cap, create_space, create_task,
-    list_directory_people, list_space_members, read_events, read_space,
+    add_space_member, change_agent_member_role, change_space, change_space_role_cap, create_space,
+    create_task, list_directory_people, list_space_members, read_events, read_space,
 };
 use lorebay_core::{archive_space, restore_space};
 use serde_json::{Value, json};
@@ -407,6 +407,122 @@ async fn assert_cap_events(fixture: &Fixture) -> anyhow::Result<()> {
 async fn change_space_role_cap_updates_archived_memberships() {
     with_postgres(async |fixture| assert_capped_archived_owner(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_capped_archived_owner(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn change_space_role_cap_preview_lists_restored_roles_and_agents_when_lifted() {
+    with_postgres(async |fixture| preview_lift_restores(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| preview_lift_restores(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn change_space_role_cap_preview_lists_no_agents_when_lifted_from_contributor() {
+    with_postgres(async |fixture| preview_lift_from_contributor(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| preview_lift_from_contributor(fixture).await.unwrap()).await;
+}
+
+async fn preview_lift_restores(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = space_with_admin(fixture).await?;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let team = read_space(state, owner, SPACE).await?;
+    fixture.agent_named(owner, "reader").await;
+    change_agent_member_role(state, owner, SPACE, "reader", "alice", SpaceRole::Viewer).await?;
+    space_of(fixture, &bob, "Review").await?;
+    add_space_member(state, &bob, "review", "alice", SpaceRole::Admin).await?;
+    space_of(fixture, &bob, "Notes").await?;
+    add_space_member(state, &bob, "notes", "alice", SpaceRole::Viewer).await?;
+    set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
+
+    let Err(error) = set_cap(fixture, None, false).await else {
+        anyhow::bail!("expected a preview when lifting the cap");
+    };
+    let SpaceRoleCapError::Preview(preview) = &error else {
+        anyhow::bail!("expected a cap preview, got {error:?}");
+    };
+    assert_eq!(preview.spaces.len(), 2);
+    let team_preview = preview
+        .spaces
+        .iter()
+        .find(|space| space.space_id == team.id)
+        .context("missing restored team space")?;
+    assert_restored_team(team_preview, fixture)?;
+    let review = preview
+        .spaces
+        .iter()
+        .find(|space| space.space_name == "Review")
+        .context("missing Review space")?;
+    assert_eq!(
+        (review.from, review.to),
+        (SpaceRole::Viewer, SpaceRole::Admin)
+    );
+    assert!(review.agents.is_empty());
+    assert_rendered_lift(&error, &team.id, fixture)
+}
+
+fn assert_restored_team(
+    space: &lorebay_core::CappedSpacePreview,
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    let expected = fixture.agent.agent.as_ref().context("missing agent")?;
+    assert_eq!(
+        (space.from, space.to),
+        (SpaceRole::Viewer, SpaceRole::Owner)
+    );
+    assert!(space.new_owners.is_empty() && space.goals.is_empty() && space.requests.is_empty());
+    assert_eq!(space.agents.len(), 1);
+    let agent = &space.agents[0];
+    assert_eq!(agent.agent_id, expected.id);
+    assert_eq!(agent.agent_name, expected.name);
+    let counts = (
+        agent.tasks_canceled,
+        agent.planned_tasks_returned,
+        agent.requests_withdrawn,
+        agent.goals_released,
+    );
+    assert_eq!(counts, (0, 0, 0, 0));
+    Ok(())
+}
+
+fn assert_rendered_lift(
+    error: &SpaceRoleCapError,
+    team_id: &str,
+    fixture: &Fixture,
+) -> anyhow::Result<()> {
+    use lorebay_problem::PreviewItem;
+    let agent_id = &fixture.agent.agent.as_ref().context("missing agent")?.id;
+    let items = error
+        .problem()
+        .and_then(|problem| problem.preview)
+        .context("missing rendered preview")?;
+    let has = |kind: &str, key: &str, expected: &str| {
+        items.iter().any(|item| match item {
+            PreviewItem::Record(map) => {
+                map.get("kind") == Some(&json!(kind))
+                    && map.get("space_id") == Some(&json!(team_id))
+                    && map.get(key) == Some(&json!(expected))
+            }
+            _ => false,
+        })
+    };
+    assert!(has("space", "to", "owner"));
+    assert!(has("agent", "agent_id", agent_id));
+    Ok(())
+}
+
+async fn preview_lift_from_contributor(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    set_cap(fixture, Some(SpaceRole::Contributor), true).await?;
+    let Err(SpaceRoleCapError::Preview(preview)) = set_cap(fixture, None, false).await else {
+        anyhow::bail!("expected a preview when lifting a Contributor cap");
+    };
+    assert_eq!(preview.spaces.len(), 1);
+    let space = &preview.spaces[0];
+    assert_eq!(
+        (space.from, space.to),
+        (SpaceRole::Contributor, SpaceRole::Owner)
+    );
+    assert!(space.agents.is_empty());
+    Ok(())
 }
 
 async fn assert_capped_archived_owner(fixture: &Fixture) -> anyhow::Result<()> {

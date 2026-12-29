@@ -17,6 +17,7 @@ use task_helpers::{SPACE, create, read, setup};
 use helpers::{complete, content, prepare, register};
 
 mod address;
+mod deletion;
 mod download;
 pub(crate) mod helpers;
 pub(crate) mod records;

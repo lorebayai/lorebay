@@ -18,8 +18,8 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::zone::{short_date, time_in};
 use crate::{
-    Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
+    ANSWER_NOT_SENT_KEY, Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker,
+    DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
     added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
@@ -333,13 +333,15 @@ impl DeliveryWorker {
     }
 
     fn eligible_inbox(&self, update: &StoredUpdate) -> bool {
-        self.registry
-            .get(&update.row.type_key)
-            .is_some_and(|notice| {
-                notice
-                    .surface
-                    .is_none_or(|feature| (self.settings.released)(feature))
-            })
+        update.row.type_key != ANSWER_NOT_SENT_KEY
+            && self
+                .registry
+                .get(&update.row.type_key)
+                .is_some_and(|notice| {
+                    notice
+                        .surface
+                        .is_none_or(|feature| (self.settings.released)(feature))
+                })
     }
 }
 

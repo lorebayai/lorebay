@@ -127,6 +127,27 @@ impl WriteKey {
         })
     }
 
+    /// Copies this command line's unanswered write key and target together without locking it.
+    pub async fn saved_with_target(
+        store: &Store,
+        sign_in: &SignIn,
+    ) -> Result<Option<(Self, WriteTarget)>> {
+        let _lock = store.lock().await?;
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+            let command = command_arguments();
+            let found = state.and_then(|state| {
+                let pending = state.pending.iter().find(|pending| {
+                    pending.command == command
+                        && pending.kept_space == sign_in.kept_space
+                        && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                })?;
+                let write = Self::builder().sign_in(sign_in.id).key(pending.key).build();
+                Some((write, pending.write_target.clone()?))
+            });
+            Ok((false, found))
+        })
+    }
+
     pub async fn begin_private(
         store: &Store,
         sign_in: &SignIn,

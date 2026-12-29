@@ -26,8 +26,8 @@ use uuid::Uuid;
 
 use super::account_deletion::{org_person_identity, seed_goal};
 use super::helpers::{
-    AuthHarness, TestDatabase, cli_sign_in, person_id_in, resolve_agent, token, verify_token,
-    with_database,
+    AuthHarness, TestDatabase, cli_sign_in, person_id_in, resolve_agent, token, verbatim,
+    verify_token, with_database,
 };
 use super::named_agents::{connection, join_agent_id, link_second_sign_in, seed_entry};
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
@@ -81,7 +81,7 @@ impl Entitlements for DeletionHost {
         }
         let refusal = refusal("test.retained", "The host must release its records.");
         Box::pin(ready(Ok(Preview {
-            lines: vec![HOST_LINE.into()],
+            lines: vec![verbatim(HOST_LINE)],
             refusal: Some(refusal),
         })))
     }
@@ -365,6 +365,6 @@ fn refusal(code: &'static str, sentence: &str) -> Refusal {
     Refusal::builder()
         .kind(RefusalKind::Rule)
         .code(code)
-        .sentence(sentence)
+        .sentence(verbatim(sentence))
         .build()
 }

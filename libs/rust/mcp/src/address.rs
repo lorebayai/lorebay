@@ -19,7 +19,7 @@ use lorebay_http::{
 use lorebay_problem::{ErrorCode, Problem};
 
 use crate::McpState;
-use crate::error::{not_found_response, timeout_response};
+use crate::error::{agent_only, not_found_response, timeout_response};
 
 /// Verifies the agent's token and that the address names the token's own namespace; wrap paths returning its refusal with `lorebay_http::apply_problems`, the Host name, and `ExitCodes::Include`.
 pub async fn verify_call(state: &McpState, parts: &mut Parts) -> Result<Caller, Response> {
@@ -139,7 +139,12 @@ fn refusal(library: &LibraryState, target: &McpTarget, error: &anyhow::Error) ->
 }
 
 fn problem(code: ErrorCode, detail: String) -> ProblemResponse {
-    ProblemResponse::from(Problem::builder().code(code).detail(detail).build())
+    ProblemResponse::from(
+        Problem::builder()
+            .code(code)
+            .detail(agent_only(detail))
+            .build(),
+    )
 }
 
 fn challenged(library: &LibraryState, target: &McpTarget, refusal: impl IntoResponse) -> Response {

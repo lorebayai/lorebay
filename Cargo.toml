@@ -110,6 +110,7 @@ typed-builder = "0.24.0"
 unic-langid = "0.9.6"
 unicode-general-category = "1.1.0"
 unicode-normalization = "0.1.26"
+unicode-security = "0.1.4"
 url = "2.5.9"
 utoipa = "6.0.0"
 uuid = { version = "1.29.2", features = ["v7"] }

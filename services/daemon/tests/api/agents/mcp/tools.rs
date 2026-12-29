@@ -1844,6 +1844,10 @@ fn assert_tool_text_lengths(tools: &[Value]) {
         (&schema("approve_goal")["quote"], 30000),
         (&schema("decline_goal")["quote"], 30000),
         (&schema("decline_goal")["reason"], 3000),
+        (
+            &schema("ask_approval")["arguments"]["properties"]["reason"],
+            3000,
+        ),
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
     }

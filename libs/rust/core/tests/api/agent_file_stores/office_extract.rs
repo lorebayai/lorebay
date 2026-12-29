@@ -35,6 +35,7 @@ use super::previews::{dispatch_with, lapse_claim};
 use super::support::{
     StoreFixture, erase_scope, make_render_jobs_for, put_as, report_as, start_named_as,
 };
+use super::{indexed_search_state, search};
 use super::{signed_in_person, uploaded_named, version_scope};
 use crate::events::eventually;
 use crate::goals;
@@ -762,6 +763,11 @@ async fn assert_person_draft_settlement(
         (actor.person_id.to_string(), actor.agent_id, actor.channel),
         (web.person_id.clone(), None, ActorChannel::Web)
     );
+    let search_state = indexed_search_state(store, 1).await;
+    let visible = search(&search_state, web, "Draft").await;
+    assert_eq!(visible.items.len(), 1);
+    assert_eq!(visible.items[0].files[0].file.file.id, file.file_id);
+    assert!(search(&search_state, web, "Hidden").await.items.is_empty());
 }
 
 async fn assert_person_final_and_secret(

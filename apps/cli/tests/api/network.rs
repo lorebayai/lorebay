@@ -320,6 +320,9 @@ const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
+pub(super) const DROP_TASK_NOT_ME: u8 = 76;
+pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -507,9 +510,13 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     }
     if let Some(response) = write_outcome_response(&state, &headers)
         .or_else(|| request_fault_response(&state, &headers, refresh))
+        .or_else(|| file_delete_without_preview(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
+    }
+    if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
+        return Ok(());
     }
     let response = upstream(&state.upstream, &request, &body).await?;
     let response = if device {
@@ -554,6 +561,15 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         || (headers.starts_with("POST ")
             && headers.contains("/personal-context")
             && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+        || (is_task_not_me_write(headers) && take_fault(&state.fault, LOSE_TASK_NOT_ME))
+}
+
+fn is_task_not_me_write(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    headers.starts_with("POST ")
+        && headers.contains("idempotency-key:")
+        && path.contains("/tasks/")
+        && path.contains("/not-me")
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -1371,4 +1387,16 @@ fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> 
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with("DELETE ")
+        || !headers.contains("/files/")
+        || !headers.contains("/versions/")
+        || !take_fault(&state.fault, FILE_DELETE_WITHOUT_PREVIEW)
+    {
+        return None;
+    }
+    let body = json!({"outcome":"done"}).to_string();
+    Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }

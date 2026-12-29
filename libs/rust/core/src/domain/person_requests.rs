@@ -208,6 +208,15 @@ pub async fn read_person_request_by_id(
     read_person_request_by_id_mode(state, caller, request_id, false).await
 }
 
+/// Reads an MCP request by ID, including archive receipts, without closing an unneeded request.
+pub async fn read_person_request_snapshot(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
+    read_by_id(state, caller, request_id, true).await
+}
+
 async fn read_person_request_by_id_mode(
     state: &LibraryState,
     caller: &Caller,

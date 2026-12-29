@@ -495,7 +495,10 @@ impl BatchState {
         ) {
             return true;
         }
-        if c.type_key == "spaces.removed" {
+        if matches!(
+            c.type_key.as_str(),
+            "spaces.removed" | "requests.answer_not_sent"
+        ) {
             let live_s =
                 |id| self.live_spaces.contains(&id) && !erased(&self.tombstones, Space, id);
             let ref_s = |(k, id): &(String, Uuid)| {
@@ -595,7 +598,10 @@ impl NameScope<'_> {
                 .collect();
         }
         let mut ids = cand_names(tid, pid, c, self.events);
-        if c.type_key == "spaces.removed" {
+        if matches!(
+            c.type_key.as_str(),
+            "spaces.removed" | "requests.answer_not_sent"
+        ) {
             for space_id in removed_space_ids(c, self.events) {
                 if !self.admitted.contains(&space_id) {
                     ids.remove(&space_id);

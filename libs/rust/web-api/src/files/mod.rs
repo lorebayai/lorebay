@@ -23,6 +23,7 @@ pub(crate) use remove::__path_remove;
 pub(crate) use restore::__path_restore;
 mod compare;
 pub(crate) mod content;
+pub(crate) mod delete;
 pub(crate) mod headers;
 mod latest;
 mod link;
@@ -59,11 +60,16 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
             .media_types(vec!["application/octet-stream"])
             .build(),
     );
-    let link = apply_limits(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
-            post(link::link::<S>),
-        ),
+    let changes = apply_limits(
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+                post(link::link::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+                delete(delete::delete::<S>),
+            ),
         RouteLimits::builder().build(),
     );
     let remove = apply_limits(
@@ -76,7 +82,7 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
     );
     start
         .merge(upload)
-        .merge(link)
+        .merge(changes)
         .merge(remove)
         .merge(restore)
         .layer(idempotency_layer())

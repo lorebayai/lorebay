@@ -56,7 +56,9 @@ permissions (mode `0600`). The runtime pool of a writable SQLite file sets
 `journal_mode=WAL` and `synchronous=NORMAL`: a process crash loses no committed
 write, and a power loss can lose the latest ones. A copy of the database then
 needs its `-wal` file, or every pool closed. Migration pools, read-only pools
-and in-memory databases keep their modes.
+and in-memory databases keep their modes. `Database::durable` selects a separate
+pool with `synchronous=FULL` for SQLite writes that must reach disk before
+publishing to another store.
 
 ## Invariants
 

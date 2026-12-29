@@ -161,12 +161,7 @@ fn offered(
 ) -> Result<(), HomeError> {
     let settings = write.state().settings();
     let most = settings.core.spaces.home_filter_values;
-    kinds::offers(
-        &settings.widget_kinds,
-        shape,
-        (filters, most, settings.core.texts.name),
-    )
-    .map_err(|field| {
+    kinds::offers(&settings.widget_kinds, shape, (filters, most)).map_err(|field| {
         let message = match field {
             "kind" => message!(messages, "core-validation-failed-home-widget-offered"),
             "size" => message!(messages, "core-validation-failed-home-size"),

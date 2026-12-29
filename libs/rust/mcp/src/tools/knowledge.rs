@@ -8,8 +8,9 @@ use lorebay_core::{
     question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_person_request_in_namespace_with_space,
-    read_task_by_id, resent_approval_words, revise_person_request_by_id, rule_words,
-    submit_person_request_with_space, withdraw_person_request,
+    read_person_request_snapshot, read_task_by_id, resent_approval_words,
+    revise_person_request_by_id, rule_words, submit_person_request_with_space,
+    withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -21,6 +22,7 @@ use super::{Arguments, ToolError, ToolName, page_response, target, value};
 use crate::arguments::id_only;
 use crate::catalog::OwnedCallTarget;
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
+use crate::request_card::ReadMode;
 
 pub(super) async fn ask(
     state: &LibraryState,
@@ -233,10 +235,14 @@ pub(super) async fn person_request(
     caller: &Caller,
     arguments: &Arguments,
     delivery_target: &mut Option<OwnedCallTarget>,
+    read_mode: ReadMode,
 ) -> Result<CallToolResult, ToolError> {
     let request_ref = arguments.string("request_id")?;
-    let (request, space) =
-        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?;
+    let (request, space) = if read_mode == ReadMode::Card {
+        read_person_request_snapshot(state, caller, &request_ref).await?
+    } else {
+        read_person_request_in_namespace_with_space(state, caller, &request_ref, true).await?
+    };
     *delivery_target = Some(OwnedCallTarget::Object(
         TargetKind::Request,
         request.details.id.clone(),
@@ -245,7 +251,9 @@ pub(super) async fn person_request(
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),
     };
-    lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
+    if read_mode == ReadMode::Ordinary {
+        lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
+    }
     let worded = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));

@@ -45,7 +45,7 @@ use uuid::Uuid;
 use crate::helpers::{
     Commit, Fixture, Records, browser_session, join_space_agent, json_call, oauth_agent_connection,
     observed_library, rollback_library, sign_in_config, sign_in_config_for_namespace,
-    users_file_builder, write_users_file,
+    users_file_builder, verbatim, write_users_file,
 };
 use crate::languages::messages;
 use crate::listeners::{configure, serve};
@@ -128,7 +128,7 @@ fn rule_refusal(
         Refusal::builder()
             .kind(RefusalKind::Rule)
             .code(code)
-            .sentence(sentence)
+            .sentence(verbatim(sentence))
             .build(),
     )))
     .boxed()

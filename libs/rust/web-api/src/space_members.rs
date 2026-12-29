@@ -10,10 +10,10 @@ use lorebay_core::{
     LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState,
     SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
     SpaceRole, SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
-    change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
-    read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_control_member_ask, resolve_leave_space, resolve_space_agent_member,
-    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
+    change_agent_member_role_confirmed_in, change_space_member_role_in, leave_space_in,
+    list_space_members, read_space_agent_member, read_space_member, remove_space_member_in,
+    resolve_add_member_space, resolve_control_member_ask, resolve_leave_space,
+    resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -60,7 +60,7 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// True confirms making a person a Viewer; other role changes ignore it. An agent leaves it out.
+    /// False previews making a member a Viewer. True confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
     #[builder(default = None)]
     #[serde(
         default,
@@ -479,7 +479,7 @@ async fn add_attempt(
         (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer needs `confirm`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer requires confirmation or when making an agent a Viewer with `confirm: false`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
@@ -664,7 +664,10 @@ async fn change_agent(
         target: CallTarget::Space(&space),
     };
     let written = write_once(library, call, async |write| {
-        let member = change_agent_member_role_in(write, caller, &space, target, role).await?;
+        let confirm = request.confirm.unwrap_or(true);
+        let member =
+            change_agent_member_role_confirmed_in(write, caller, &space, target, (role, confirm))
+                .await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {

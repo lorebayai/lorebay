@@ -42,6 +42,7 @@ use crate::notification_reads::{
     LiveAccountStatus, lock_notification_account_in, person_identities_in,
     raise_display_revision_in,
 };
+use crate::problem::agent_only;
 use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
 use crate::repository::agent::AgentRepository;
 use crate::repository::session::SessionRepository;
@@ -189,11 +190,11 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
 pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Result<Option<T>> {
     match error.into() {
         LoginError::AgentSponsorDeparted(sentence) => {
-            Err(CallerError::AgentSponsorDeparted(sentence.into()).into())
+            Err(CallerError::AgentSponsorDeparted(agent_only(sentence)).into())
         }
         LoginError::AgentSignInEnded { reason, sentence } => Err(CallerError::AgentSignInEnded {
             reason,
-            sentence: sentence.into(),
+            sentence: agent_only(sentence),
         }
         .into()),
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),

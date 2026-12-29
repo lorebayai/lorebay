@@ -190,6 +190,7 @@ pub(super) struct StandingCheck {
     pub check: super::GoalCheck,
     /// The finding that sets the check's state, if one does.
     pub setter: Option<GoalFinding>,
+    pub evidence_version_id: Option<Uuid>,
     /// An agent's claim on a passed check, since its latest failure, such as `Quill says it passes`.
     pub corroboration: Option<String>,
 }
@@ -361,6 +362,9 @@ pub(super) async fn standing_checks_for(
         .into_iter()
         .zip(&rows)
         .map(|(check, row)| {
+            let evidence_version_id = board
+                .setter_of(row)?
+                .and_then(|finding| finding.evidence_version_id);
             let setter = board
                 .setter_of(row)?
                 .map(|finding| board.finding(finding, &names))
@@ -379,6 +383,7 @@ pub(super) async fn standing_checks_for(
                 check,
                 setter,
                 corroboration,
+                evidence_version_id,
             })
         })
         .collect()

@@ -38,6 +38,46 @@ const PAT_ACCOUNT: Uuid = Uuid::from_u128(2);
 const PREFIXED_BASE: &str = "https://lorebay.example.com/team/";
 
 #[tokio::test]
+async fn spaces_changed_notifies_new_owner() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut event = member_event("member.changed", "ChangeMember", LARK, Some(SAM))?;
+        event.metadata = metadata(json!({"role": "owner"}))?;
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["You were made an Owner of Annual plans by Sam"]
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn spaces_added_notifies_new_owner() -> Result<()> {
+    for (actor, succession, sentence) in [
+        (SAM, false, "You were made an Owner of Annual plans by Sam"),
+        (LARK, true, "You were made an Owner of Annual plans"),
+    ] {
+        with_database(async |db| {
+            let directory = directory();
+            let mut event = member_event("member.added", "AddMember", LARK, Some(actor))?;
+            event.metadata = metadata(json!({"role": "owner", "owner_succession": succession}))?;
+            raise(db, &directory, &event).await?;
+            let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+            let text = render(&directory, &row, None).await?;
+            assert_eq!(text.lines, [sentence]);
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
@@ -347,4 +387,28 @@ fn sign_in_event(verified: bool) -> Result<Event> {
         .outermost(Some(record("agent", HARBOR, None)))
         .build();
     Ok(event)
+}
+
+#[tokio::test]
+async fn answer_not_sent_omits_withdrawing_agent() -> Result<()> {
+    let mut event = moment(
+        "request.answer_not_sent",
+        "AnswerRequest",
+        metadata(json!({"reason": "withdrawn"}))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(SAM)
+            .agent_id(HARBOR)
+            .channel(ActorChannel::Web)
+            .build(),
+    );
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("request.answer_not_sent", 1)
+        .context("missing answer_not_sent type")?;
+    assert_eq!(notice.handler.agent(&event), None);
+    Ok(())
 }
