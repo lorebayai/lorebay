@@ -3502,6 +3502,7 @@ dependencies = [
  "typed-builder",
  "unicode-general-category",
  "unicode-normalization",
+ "unicode-security",
  "url",
  "utoipa",
  "uuid",
@@ -6987,6 +6988,16 @@ name = "unicode-script"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa04c955db05429d464c74d495c1ee677e1866e783a4c3747f9c0cef7756cabf"
+
+[[package]]
+name = "unicode-security"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d77c56c18e64402692271d77b6cd686a24aa9d3f66eaf185ca507858cae42d7d"
+dependencies = [
+ "unicode-normalization",
+ "unicode-script",
+]
 
 [[package]]
 name = "unicode-vo"

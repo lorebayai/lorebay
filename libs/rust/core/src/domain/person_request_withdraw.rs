@@ -97,7 +97,7 @@ pub async fn withdraw_host_request(
     let (words, mut row) = prepare_host_decision(write, tenant, request, &reason, decision).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     if row.status == "pending" {
-        settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
+        settle_or_take_back(write, &mut row, now, HoldAction::Cancel("withdrawn")).await?;
         super::task_leases::reconcile_request(write, &row).await?;
     }
     let space = row.space_id.map(|id| id.to_string());

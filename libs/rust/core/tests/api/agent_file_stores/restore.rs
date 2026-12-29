@@ -13,6 +13,8 @@ use super::{
 use super::{Gates, StoresRecorded, TENANT_ID, hold_for_review};
 use std::sync::Arc;
 
+use crate::helpers::{delete, delete_file_version, target};
+
 #[tokio::test]
 async fn restore_adds_final_copy_and_preserves_result_version() {
     with_local_blob_stores(async |store| {
@@ -153,6 +155,75 @@ async fn restore_refuses_store_that_exceeds_quota() {
             bytes(download(store, &first, None).await.unwrap()).await,
             b"Ready for review\n"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleting_latest_restored_copy_keeps_previous_restore() {
+    with_local_blob_stores(async |store| {
+        let (task, first) = two_versions(store).await;
+        let f = &store.fixture;
+        finish_with_deliverables(f, &task).await;
+        restore(store, &first).await;
+        restore(store, &first).await;
+        delete(&f.state, &f.person, target(&task), &first.key)
+            .await
+            .unwrap();
+        let read = super::read_space_file(&f.state, &store.streams, &f.person, at(&first), None)
+            .await
+            .unwrap();
+        let current = super::live(read.detail).file.file;
+        assert_eq!(current.version, Some(3));
+        assert_eq!(current.state, Some(FileVersionState::Final));
+        assert_eq!(current.restored_from_version, Some(1));
+        assert_eq!(current.added_by.unwrap().id, f.person.person_id());
+        assert_eq!(
+            bytes(download(store, &first, None).await.unwrap()).await,
+            b"First draft\n"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleted_source_keeps_attributed_comparison_and_refuses_restore() {
+    with_local_blob_stores(async |store| {
+        let (task, first) = two_versions(store).await;
+        let f = &store.fixture;
+        finish_with_deliverables(f, &task).await;
+        f.state
+            .run_write(async |write| {
+                delete_file_version(write, &f.person, target(&task), &first.key).await
+            })
+            .await
+            .unwrap();
+        let compared = compare_file(
+            &f.state,
+            &store.streams,
+            &f.person,
+            CompareFile {
+                at: at(&first),
+                from: 1,
+                to: 2,
+            },
+        )
+        .await
+        .unwrap();
+        let FileVersion::Erased(gone) = compared.from.version else {
+            panic!("deleted source is live")
+        };
+        assert_eq!(gone.tombstone_code, "file_gone.deleted");
+        assert_eq!(gone.tombstone_values["by"], "alice");
+        assert_eq!(gone.tombstone_values["reason"], "No longer needed");
+        assert!(gone.tombstone_values["at"].is_string());
+        assert!(compared.from.download.is_none());
+        assert!(compared.difference.is_none());
+        assert_eq!(
+            serde_json::to_value(compared.unavailable).unwrap(),
+            json!("deleted")
+        );
+        assert_restore_refusal(store, &first, "file.version_deleted").await;
     })
     .await;
 }

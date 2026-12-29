@@ -209,6 +209,7 @@ export const getKnowledge = {
     version: z.number().int().nullish(),
     kind: z.enum(["content", "deletion"]).nullish(),
     provenance: knowledgeProvenance.nullish(),
+    moved_notice: z.string().optional(),
   }),
   surface: "web_api",
   caller: "web_session",

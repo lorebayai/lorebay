@@ -25,7 +25,7 @@ pub use write::{add_pin, move_pin, remove_pin};
 mod purge;
 mod read;
 mod replay;
-mod target;
+pub(in crate::domain) mod target;
 mod write;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]

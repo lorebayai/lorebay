@@ -408,28 +408,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn completed_for_task_item(
-        &self,
-        task_id: Uuid,
-        item: ItemRef<'_>,
-    ) -> Result<Option<Model>, DbErr> {
-        let Some(condition) = item.condition(Column::Number, Column::Id) else {
-            return Ok(None);
-        };
-        let mut query = Entity::find()
-            .filter(Column::TaskId.eq(task_id))
-            .filter(condition)
-            .filter(
-                Column::CompletedAt
-                    .is_not_null()
-                    .or(Column::LatestVersion.is_not_null()),
-            );
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock(LockType::Update);
-        }
-        query.one(self.connection).await
-    }
-
     pub async fn lock_for_task(&self, task_id: Uuid) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
             Entity::find()
@@ -566,11 +544,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
-        self.delete_returning(Column::Id.eq(id)).await?;
-        Ok(())
-    }
-
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         let row = model.update(self.connection).await?;
         let names = SearchNameRepository(self.connection);
@@ -668,11 +641,6 @@ pub(crate) fn visible_files_query() -> Select<Entity> {
             version::Column::FileId
                 .into_expr()
                 .equals((Entity, Column::Id)),
-        )
-        .and_where(
-            version::Column::VersionNumber
-                .into_expr()
-                .equals((Entity, Column::LatestVersion)),
         )
         .cond_where(live_version_condition())
         .to_owned();

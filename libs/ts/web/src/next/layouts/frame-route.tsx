@@ -95,6 +95,7 @@ import {
   AppFrame,
   FrameSpaceScope,
   FrameWebBase,
+  spaceSectionAddress,
   type SpaceSection,
 } from "../../shell/app-frame";
 import { applyRootAppearance } from "../../shell/appearance";
@@ -1248,6 +1249,20 @@ export default function FrameRoute({
       setOffline(response ? "away" : "offline");
     });
   };
+  // The Members page opens the dialog its address names, so the sidebar loads neither.
+  function openOnMembers(spaceId: string, open: "join" | "leave") {
+    const space = frame.spaces.find(({ id }) => id === spaceId);
+    if (!space) return;
+    const members = spaceSectionAddress(space.href, "space_members");
+    const here = new URL(window.location.href);
+    // On Members already, a push would leave Back a step that shows nothing new.
+    if (here.pathname === new URL(members, here).pathname) {
+      here.searchParams.set("open", open);
+      window.history.replaceState(null, "", here);
+      return;
+    }
+    navigate(`${members}?open=${open}`);
+  }
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
@@ -1339,6 +1354,14 @@ export default function FrameRoute({
     ),
     onNavigate: navigate,
     onSignOut: runSignOut,
+    onOpenSpaceJoinPrompt: (id) => {
+      openOnMembers(id, "join");
+    },
+    onLeaveSpace: personal
+      ? undefined
+      : (id) => {
+          openOnMembers(id, "leave");
+        },
   };
   const leave = useCallback(() => {
     const id = drawnNamespace.current;

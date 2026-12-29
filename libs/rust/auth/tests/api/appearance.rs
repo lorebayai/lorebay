@@ -13,7 +13,9 @@ use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{auth_json, auth_request_with_headers, response_json, with_database};
+use super::helpers::{
+    auth_json, auth_request_with_headers, response_json, verbatim, with_database,
+};
 use super::profile_sessions::{hosted_token, org_free_account, register_browser};
 
 type RecordedAsk = (WriteOperation, Option<Uuid>, Option<String>);
@@ -43,7 +45,7 @@ impl Entitlements for RecordingEntitlements {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code("appearance.refused")
-                    .sentence("Appearance change refused by entitlements.")
+                    .sentence(verbatim("Appearance change refused by entitlements."))
                     .build(),
             )
         } else {
