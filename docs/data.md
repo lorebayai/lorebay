@@ -45,12 +45,14 @@ memory are zeroed on drop and redacted in debug output. Keep older masters in
 the key file after rotating `current` so existing keys remain readable.
 
 Personal context text is stored in `space_personal_context.text` with no
-scope key row. Calling
+scope key row. For saved Personal context, calling
 `DELETE /v1/namespaces/{namespace}/spaces/{space}/personal-context` with the
 current revision returns a preview unless `confirm: true` is sent; when
 confirmed, it deletes the document and its proposals immediately in the request
 transaction, rotates the revision and records a `personal_context` tombstone
-for cleanup of the retired revision.
+for cleanup of the retired revision. If only a pending proposal exists (no
+saved document), `DELETE` returns `422 validation.failed` with no preview even
+with `confirm: true`; decline the proposal to erase it.
 
 ## Retention
 

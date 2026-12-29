@@ -104,7 +104,8 @@ no password or linked sign-in: tell them to open it and set a password (using
 that code on `POST /v1/me/account` returns `sign_up.not_allowed`, and the
 people endpoint rejects account links). Setup links default to
 `sign_in.setup_link` (`72h`, capped at `sign_in.advanced.links.longest_setup`,
-`30d`); confirm codes work once within `sign_in.advanced.links.confirm` (`24h`).
+`30d`); confirm codes work once for the requesting account within
+`sign_in.advanced.links.confirm` (`24h`), only while the invitation lives.
 
 **Resetting an existing person's sign-in (destructive):**
 ```bash
