@@ -12,17 +12,18 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_names::former_person_name;
-use super::export_build::{ExportPerson, build_export_people, exportable};
+use super::export_build::{ExportPerson, build_export_people, exportable, load_export_people};
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
-use super::people::people_with_former;
 use super::person_request_list::effective_requests;
+use super::request_reads::RequestRead;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
 use super::task_results::{ResultVersionContext, hydrate_results_for_tasks, result_version};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
+use super::task_verified::VerifiedActorKind;
 use super::tasks::{
     apply_returned_task_reason, current_result_versions, goals_for, name_task_state_changer,
     named_checkpoint, named_task, parents_for,
@@ -36,9 +37,9 @@ use crate::repository::{
     TaskSnapshot, TaskVerdictRepository, held_void_scope, visible_files_query,
 };
 use crate::{
-    Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, RequestRead,
-    ResultDeliverable, Task, TaskGoal, TaskResult, TaskResultVersion, TaskSettings, TaskState,
-    TaskVerdict, TombstoneDeliverableRole, VerifiedActorKind, messages,
+    Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
+    Task, TaskGoal, TaskResult, TaskResultVersion, TaskSettings, TaskState, TaskVerdict,
+    TombstoneDeliverableRole, messages,
 };
 
 pub(super) struct ExportTask {
@@ -52,9 +53,9 @@ pub(super) struct ExportTask {
     pub planner_agent_sponsor: Option<ExportPerson>,
     pub planner_person: Option<ExportPerson>,
     pub state_changed_person: Option<ExportPerson>,
-    pub people: Vec<ExportPerson>,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
+    pub people: Vec<ExportPerson>,
     pub open_questions: Vec<String>,
     pub links: Vec<(String, String)>,
 }
@@ -260,7 +261,7 @@ async fn load_people(
     results: &TaskResults,
     agent_sponsors: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<String, (String, bool)>> {
-    let ids = tasks
+    let ids: Vec<Uuid> = tasks
         .iter()
         .flat_map(|row| {
             [
@@ -282,9 +283,8 @@ async fn load_people(
         )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
         .chain(collect_loaded_person_ids(results))
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>();
-    Ok(people_with_former(tx, &tenant.to_string(), &ids).await?)
+        .collect();
+    Ok(load_export_people(tx, &tenant.to_string(), ids).await?)
 }
 
 async fn load_holder_activity(
@@ -591,7 +591,12 @@ impl TaskResults {
         {
             task.flags.push(flag);
         }
-        self.apply_review(task, rows, context, (open_result, last_accepted))?;
+        self.apply_review(
+            task,
+            rows,
+            context,
+            (open_result, last_accepted, row.planner_person_id),
+        )?;
         name_task_state_changer(task, &context.names)?;
         Ok(())
     }
@@ -665,7 +670,11 @@ impl TaskResults {
         task: &mut Task,
         rows: &[result::Model],
         context: &TaskContext<'_>,
-        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (open_result, last_accepted, planner_person_id): (
+            Option<&request::Model>,
+            Option<i64>,
+            Option<Uuid>,
+        ),
     ) -> Result<()> {
         let Some(row) = rows
             .iter()
@@ -686,6 +695,7 @@ impl TaskResults {
                     last_accepted_version: last_accepted,
                     used_by,
                     settings: context.settings,
+                    planner_person_id,
                 },
                 (&context.names, &context.former),
                 true,
@@ -774,12 +784,8 @@ fn task_export_actors(
     (
         sponsor_of(task.agent_id.as_deref()),
         sponsor_of(task.planner_agent_id.as_deref()),
-        row.planner_person_id
-            .filter(|_| row.planner_agent_id.is_none())
-            .and_then(export_person),
-        row.state_changed_by
-            .filter(|_| row.state_changed_agent_id.is_none())
-            .and_then(export_person),
+        row.planner_person_id.and_then(export_person),
+        row.state_changed_by.and_then(export_person),
     )
 }
 

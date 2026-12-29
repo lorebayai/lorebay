@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::PersonRequestError;
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_names::{agent_name, agent_names_for_caller, former_person_name};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::{people_names, person_by_username};
@@ -395,6 +395,7 @@ pub(super) struct TaskReviewContext<'a> {
     pub last_accepted_version: Option<i64>,
     pub used_by: Option<&'a str>,
     pub settings: &'a LibrarySettings,
+    pub planner_person_id: Option<Uuid>,
 }
 
 pub(super) fn unreviewed_to_review_words(version: i64, last_accepted: Option<i64>) -> String {
@@ -511,7 +512,8 @@ fn apply_unreviewed_review(
             request, people, settings,
         )?);
     } else if no_reviewer_yet {
-        task.review_words = Some(delivered_review_words(&task.person, used_by));
+        let shown_person = former_person_name(&task.person, task.person_former);
+        task.review_words = Some(delivered_review_words(&shown_person, used_by));
         task.review_reason = Some(no_reviewer_yet_reason());
         task.review_request = None;
     } else if let Some(planner) = task
@@ -519,14 +521,22 @@ fn apply_unreviewed_review(
         .as_deref()
         .or(task.planner.as_deref())
     {
+        let shown_planner = if task.planner_agent_name.is_none()
+            && let Some(id) = context.planner_person_id
+        {
+            former_person_name(planner, people.1.contains(&id.to_string()))
+        } else {
+            planner.to_owned()
+        };
         task.review_words = Some(used_by.map_or_else(
-            || format!("for {planner}"),
+            || format!("for {shown_planner}"),
             |agent| format!("used by {agent}"),
         ));
         task.review_reason = None;
         task.review_request = None;
     } else {
-        task.review_words = Some(delivered_review_words(&task.person, used_by));
+        let shown_person = former_person_name(&task.person, task.person_former);
+        task.review_words = Some(delivered_review_words(&shown_person, used_by));
         task.review_reason = None;
         task.review_request = None;
     }

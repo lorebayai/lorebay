@@ -14,6 +14,7 @@ use super::agent_names::{
     agent_name, agent_names, agent_names_for_reader, former_person_name, qualifies_for_caller,
 };
 use super::decision_channel::DecisionChannel;
+use super::export_build::load_export_people;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::{names_and_former, people_names};
@@ -1460,7 +1461,8 @@ pub(super) async fn build_verdicts_by_result(
         &relays,
     )
     .await?;
-    let people = verdict_people_names(transaction, tenant, rows, &relays).await?;
+    let (names, former) =
+        verdict_people_names(transaction, (tenant, caller.is_none()), rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;
     let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
     for row in rows {
@@ -1470,11 +1472,11 @@ pub(super) async fn build_verdicts_by_result(
         let relay = relays
             .get(&row.id)
             .map(|relay| {
-                build_verdict_relay(relay, meta, (&people.0, &people.1), (&agents, &bare_agents))
+                build_verdict_relay(relay, meta, (&names, &former), (&agents, &bare_agents))
             })
             .transpose()?;
         let result_id = row.task_result_id;
-        let mut built = verdict_from_row(row, meta.version, (&people.0, &people.1), &tasks, relay)?;
+        let mut built = verdict_from_row(row, meta.version, (&names, &former), &tasks, relay)?;
         built.not_me = not_me.remove(&row.id);
         by_result.entry(result_id).or_default().push(built);
     }
@@ -1561,11 +1563,11 @@ async fn verdict_not_me(
 
 async fn verdict_people_names(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    (tenant, export): (&str, bool),
     rows: &[space_task_verdict::Model],
     relays: &HashMap<Uuid, space_request_relay::Model>,
 ) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
-    let mut person_ids: Vec<_> = rows
+    let mut person_ids: Vec<Uuid> = rows
         .iter()
         .map(|row| row.decided_by)
         .chain(
@@ -1574,11 +1576,23 @@ async fn verdict_people_names(
                 .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
                 .flatten(),
         )
-        .map(|id| id.to_string())
         .collect();
     person_ids.sort_unstable();
     person_ids.dedup();
-    names_and_former(transaction, tenant, &person_ids).await
+    if !export {
+        let key_ids: Vec<String> = person_ids.iter().map(Uuid::to_string).collect();
+        return names_and_former(transaction, tenant, &key_ids).await;
+    }
+    let loaded = load_export_people(transaction, tenant, person_ids).await?;
+    let mut names = HashMap::with_capacity(loaded.len());
+    let mut former = HashSet::new();
+    for (id, (name, is_former)) in loaded {
+        if is_former {
+            former.insert(id.clone());
+        }
+        names.insert(id, name);
+    }
+    Ok((names, former))
 }
 
 fn build_verdict_relay<'a>(
@@ -1666,7 +1680,7 @@ pub(super) fn verdict_from_row(
     let mut words = format_verdict_words(
         verdict,
         version,
-        &shown_by,
+        (&by.name, &shown_by),
         row.own_party,
         (decline_reason, decline_of.as_ref()),
     );
@@ -1709,16 +1723,16 @@ fn verdict_channel(
 pub(crate) fn format_verdict_words(
     verdict: TaskReviewState,
     version: i64,
-    by_name: &str,
+    (by_name, shown_by): (&str, &str),
     own_party: bool,
     decline: (Option<TaskDeclineReason>, Option<&ParentTask>),
 ) -> String {
     match verdict {
         TaskReviewState::Accepted if own_party => {
-            format!("accepted v{version} by {by_name} · {by_name}'s own agent's work")
+            format!("accepted v{version} by {shown_by} · {by_name}'s own agent's work")
         }
-        TaskReviewState::Accepted => format!("accepted v{version} by {by_name}"),
-        TaskReviewState::ChangesRequested => format!("{by_name} returned v{version}"),
+        TaskReviewState::Accepted => format!("accepted v{version} by {shown_by}"),
+        TaskReviewState::ChangesRequested => format!("{shown_by} returned v{version}"),
         TaskReviewState::Declined => decline_category(decline.0, decline.1).map_or_else(
             || "declined".to_owned(),
             |detail| format!("declined: {detail}"),

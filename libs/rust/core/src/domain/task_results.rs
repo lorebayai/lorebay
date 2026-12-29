@@ -9,7 +9,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_names::{agent_name, agent_names_for_caller, former_person_name};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -989,7 +989,8 @@ pub(super) fn result_version(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
     let person_former = context.former.contains(&person_id);
-    let planner = task_planner_name(task, context.names, context.agents);
+    let shown_person = former_person_name(&person, person_former);
+    let planner = task_planner_name(task, context.names, context.former, context.agents);
     let used_by = row
         .used_by_agent_id
         .map(|id| {
@@ -1004,7 +1005,7 @@ pub(super) fn result_version(
         review,
         (context.open_result, context.last_accepted),
         (
-            &person,
+            &shown_person,
             planner.as_deref(),
             used_by.as_ref().map(|agent| agent.name.as_str()),
         ),
@@ -1096,13 +1097,17 @@ async fn load_result_reviews(
 fn task_planner_name(
     task: &space_task::Model,
     names: &HashMap<String, String>,
+    former: &HashSet<String>,
     agents: &HashMap<Uuid, String>,
 ) -> Option<String> {
     task.planner_agent_id
         .and_then(|id| agents.get(&id).cloned())
         .or_else(|| {
-            task.planner_person_id
-                .and_then(|id| names.get(&id.to_string()).cloned())
+            task.planner_person_id.and_then(|id| {
+                let key = id.to_string();
+                let name = names.get(&key)?;
+                Some(former_person_name(name, former.contains(&key)))
+            })
         })
 }
 

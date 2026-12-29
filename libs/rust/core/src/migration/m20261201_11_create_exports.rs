@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer_null, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
-    uuid, uuid_null,
+    big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::composite_fk;
@@ -41,6 +41,7 @@ fn exports() -> TableCreateStatement {
         .col(uuid(Export::Id).primary_key())
         .col(uuid(Export::TenantId))
         .col(uuid_null(Export::SpaceId))
+        .col(boolean(Export::SpaceDeleted).default(false))
         .col(text_null(Export::RunningScope))
         .col(uuid(Export::StartedBy))
         .col(timestamp_with_time_zone(Export::StartedAt))
@@ -58,6 +59,12 @@ fn exports() -> TableCreateStatement {
         .check((
             Alias::new("export_revoked_check"),
             paired(Export::RevokedAt, Export::RevokedByTombstoneId),
+        ))
+        .check((
+            Alias::new("export_space_deleted_space_id_check"),
+            Expr::col(Export::SpaceDeleted)
+                .eq(false)
+                .or(Expr::col(Export::SpaceId).is_null()),
         ))
         .index(
             Index::create()

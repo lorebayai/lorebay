@@ -651,7 +651,10 @@
       function proposalSnapshot(value) {
         const proposal = object(value);
         const target = object(proposal?.target);
-        const entry = text(target?.title) ?? text(target?.path);
+        const erased = text(object(proposal?.erased)?.line);
+        const entry = erased
+          ? text(target?.key)
+          : (text(target?.title) ?? text(target?.path));
         const action = actions.get(text(proposal?.action) ?? "");
         const status = text(proposal?.status);
         if (!proposal || !entry || !action || !status) return;
@@ -661,7 +664,8 @@
           row: action.row,
           status,
           decision: decisions.get(status),
-          summary: text(proposal.new_summary) ?? `${action.verb} ${entry}`,
+          summary:
+            erased ?? text(proposal.new_summary) ?? `${action.verb} ${entry}`,
           decidedBy: text(proposal.decided_by),
           decidedAt: timestamp(proposal.decided_at),
           reason: text(proposal.reject_reason),

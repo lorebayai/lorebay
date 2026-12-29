@@ -359,6 +359,7 @@ pub(super) async fn summaries(
         .into_iter()
         .map(|record| {
             let id = record.id;
+            let planner_person_id = record.planner_person_id;
             let pause = episodes.get(&record.space_id).unwrap_or(&empty);
             let (mut task, _) = named_task(
                 record,
@@ -384,6 +385,7 @@ pub(super) async fn summaries(
                 last_accepted_version: last_accepted.get(&id).copied(),
                 used_by: used_by_name(result_row.and_then(|row| row.used_by_agent_id), &names)?,
                 settings: state.settings(),
+                planner_person_id,
             };
             apply_task_review(&mut task, context, (&names, &former), true)?;
             task.flags.extend(blocked.remove(&id).into_iter().flatten());

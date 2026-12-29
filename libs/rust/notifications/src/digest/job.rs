@@ -8,6 +8,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_storage::restore_released_at;
 use lorebay_types::Clock;
 use sea_orm::{DatabaseTransaction, DbErr, Set, Unchanged};
 use serde_json::{Value, from_value, to_value};
@@ -26,7 +27,7 @@ use crate::{DIGEST_TYPE_KEY, EmailClass, EmailSettings, NotifierCapabilities, Re
 
 /// The library lease for digest scheduling.
 pub const DIGEST_LEASE: LeaseKey = LeaseKey::new(7);
-/// The maximum number of accounts in one scheduling page.
+/// The default maximum number of accounts in one scheduling page (`capacity.advanced.batches.digest_page`).
 pub const DIGEST_PAGE: u64 = 500;
 
 /// Schedules one durable digest intent per account, tenant and period.
@@ -58,25 +59,29 @@ impl DigestJob {
             return Ok(());
         }
         let now = DateTime::from(self.clock.now());
+        let released = context
+            .step(restore_released_at(context.database().connection()))
+            .await?
+            .map(|at| at.to_utc());
         let rows = DigestSettingRows::new(context.database().connection());
         let mut after = None;
         while !context.is_stopping() {
             let page = context
-                .step(rows.recovering_page(after, DIGEST_PAGE))
+                .step(rows.recovering_page(after, self.emails.digest_page))
                 .await?;
             let Some(last) = page.last() else { break };
             after = Some(last.account_id);
-            self.process_page(context, page, now).await?;
+            self.process_page(context, page, (now, released)).await?;
         }
 
         let mut after = None;
         while !context.is_stopping() {
             let page = context
-                .step(rows.due_page(now.fixed_offset(), after, DIGEST_PAGE))
+                .step(rows.due_page(now.fixed_offset(), after, self.emails.digest_page))
                 .await?;
             let Some(last) = page.last() else { break };
             after = last.next_slot_at.map(|at| (at, last.account_id));
-            self.process_page(context, page, now).await?;
+            self.process_page(context, page, (now, released)).await?;
         }
         Ok(())
     }
@@ -85,7 +90,7 @@ impl DigestJob {
         &self,
         context: &JobContext,
         mut page: Vec<Model>,
-        now: DateTime<Utc>,
+        (now, released): (DateTime<Utc>, Option<DateTime<Utc>>),
     ) -> Result<()> {
         let accounts: Vec<_> = page.iter().map(|setting| setting.account_id).collect();
         let deleting = context.step(self.directory.deleting(&accounts)).await?;
@@ -93,7 +98,9 @@ impl DigestJob {
         if page.is_empty() {
             return Ok(());
         }
-        let planned = context.step(self.prepare_page(context, page, now)).await?;
+        let planned = context
+            .step(self.prepare_page(context, page, (now, released)))
+            .await?;
         let database = context.database();
         let mut remaining = planned.as_slice();
         while let Some((first, rest)) = remaining.split_first() {
@@ -119,11 +126,11 @@ impl DigestJob {
         &self,
         context: &JobContext,
         page: Vec<Model>,
-        now: DateTime<Utc>,
+        (now, released): (DateTime<Utc>, Option<DateTime<Utc>>),
     ) -> Result<Vec<DigestAccount>> {
         let page: Vec<_> = page
             .into_iter()
-            .map(|setting| DigestAccount::from_setting(setting, now, self.emails))
+            .map(|setting| DigestAccount::from_setting(setting, (now, released), self.emails))
             .collect::<Result<_, _>>()?;
         let accounts: Vec<_> = page.iter().map(|work| work.setting.account_id).collect();
         let enable_zones: Vec<_> = page
@@ -322,8 +329,11 @@ impl DigestJob {
                 account.zone.as_ref().ok_or_else(missing_zone)?,
                 &self.emails,
             )?;
+            let after = account
+                .released
+                .map_or(account.now, |at| account.now.max(at));
             let next = schedule
-                .next_unissued(tx, current.account_id, account.now, &progress)
+                .next_unissued(tx, current.account_id, after, &progress)
                 .await?;
             change.next_slot_at = Set(progress.replace_next(next));
             change.updated_at = Set(account.now.fixed_offset());
@@ -371,6 +381,7 @@ struct DigestAccount {
     progress: DigestProgress,
     zone: Option<TimeZone>,
     now: DateTime<Utc>,
+    released: Option<DateTime<Utc>>,
     original_slot: DateTime<FixedOffset>,
     window: Option<DigestWindow>,
     tenants: BTreeMap<Uuid, Uuid>,
@@ -380,7 +391,7 @@ struct DigestAccount {
 impl DigestAccount {
     fn from_setting(
         setting: Model,
-        now: DateTime<Utc>,
+        (now, released): (DateTime<Utc>, Option<DateTime<Utc>>),
         emails: EmailSettings,
     ) -> Result<Self, DbErr> {
         let active = setting.fanout.as_ref().map(read_bookmark).transpose()?;
@@ -395,9 +406,11 @@ impl DigestAccount {
             progress,
             zone: None,
             now,
+            released,
             original_slot,
             window: active.filter(|window| {
                 now.signed_duration_since(window.at) <= emails.slot_give_up_after()
+                    && released.is_none_or(|at| window.at > at)
             }),
             tenants: BTreeMap::new(),
             emails,
@@ -417,6 +430,7 @@ impl DigestAccount {
                         .progress
                         .issued_periods
                         .contains_key(&window.period_key)
+                        && self.released.is_none_or(|at| window.at > at)
                 });
         }
         self.zone = Some(zone);

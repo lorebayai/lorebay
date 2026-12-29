@@ -312,10 +312,6 @@ export const StopPromptCopyFailed: Story = {
   },
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const [disconnect] = await page.findAllByRole("button", {
-      name: /^Disconnect/u,
-    });
-    if (disconnect) await userEvent.click(disconnect);
     await userEvent.click(
       await page.findByRole("button", { name: /Copy a stop prompt/u }),
     );

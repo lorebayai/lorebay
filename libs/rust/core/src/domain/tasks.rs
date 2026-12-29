@@ -68,7 +68,6 @@ use super::{
     TaskLink, TaskPassageError, TaskResult, TaskResultInput, TaskResultVersion, TaskState,
     TaskTextError, TaskTitle, VerifiedAgentOutcome,
 };
-use crate::{StoredReason, TaskFlag};
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
@@ -87,6 +86,7 @@ use crate::{
     OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
     TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
+use crate::{StoredReason, TaskFlag};
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
 
@@ -2684,7 +2684,7 @@ async fn read_full_task(
         (now, timers.stalled_after),
     )
     .await?;
-    let task_id = task.id;
+    let (task_id, planner_id) = (task.id, task.planner_person_id);
     let filing = (task.space_id, task_id, task.goal_id);
     let (mut task, claim) = named_task(
         task,
@@ -2704,7 +2704,7 @@ async fn read_full_task(
     )
     .await?;
     boxed(|| add_plan_flag((tx, caller), &mut task, filing)).await?;
-    let review = (open_result, (&names, &former));
+    let review = (open_result, planner_id, (&names, &former));
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
@@ -2885,8 +2885,9 @@ async fn populate_full_task_review(
     ((state, caller), task_id): ((&LibraryState, &Caller), Uuid),
     handle: OperationHandle<'_>,
     task: &mut Task,
-    (open_result, people): (
+    (open_result, planner_person_id, people): (
         Option<space_person_request::Model>,
+        Option<Uuid>,
         (&HashMap<String, String>, &HashSet<String>),
     ),
 ) -> Result<(), TaskError> {
@@ -2906,7 +2907,7 @@ async fn populate_full_task_review(
             (state, caller),
             handle,
             task,
-            (&result_row, open_result, people),
+            (&result_row, open_result, planner_person_id, people),
         )
         .await?;
     } else if matches!(task.state, TaskState::Working | TaskState::Waiting)
@@ -2921,9 +2922,10 @@ async fn populate_done_task_review(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     task: &mut Task,
-    (result_row, open_result, people): (
+    (result_row, open_result, planner_person_id, people): (
         &space_task_result::Model,
         Option<space_person_request::Model>,
+        Option<Uuid>,
         (&HashMap<String, String>, &HashSet<String>),
     ),
 ) -> Result<(), TaskError> {
@@ -2973,6 +2975,7 @@ async fn populate_done_task_review(
             last_accepted_version: last_accepted,
             used_by,
             settings: state.settings(),
+            planner_person_id,
         },
         people,
         true,

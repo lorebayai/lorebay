@@ -38,6 +38,8 @@
     "bringBack": "To bring <v>{name}</v> back, paste a join prompt into chat after reconnecting the tool if needed.",
     "bringBackToSpace": "It can come back only with an owner's or admin's OK.",
     "bringBackAll": "To bring your agents back, paste a join prompt into chat after reconnecting the tool if needed.",
+    "seeRecordedByAgent": "See what <v>{name}</v> recorded in your name",
+    "seeRecordedByAgents": "See what agents recorded in your name",
     "failed": "Couldn’t disconnect. Try again.",
     "removeFailed": "Couldn’t remove. Try again.",
     "removeActionFailed": "Couldn’t remove the agent. Try again.",

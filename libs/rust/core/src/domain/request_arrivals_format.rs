@@ -520,7 +520,7 @@ pub(super) fn format_acceptance(
         let verdict = super::task_verdicts::format_verdict_words(
             super::TaskReviewState::Accepted,
             row.version?,
-            &actor,
+            (&actor, &actor),
             false,
             (None, None),
         );

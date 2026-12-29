@@ -23,22 +23,27 @@ const passedCodeKeys = {
   "request_passed.role_changed": {
     toYou: "web.requests.moved.roleChangedToYou",
     toOther: "web.requests.moved.roleChangedToOther",
+    unassigned: "web.requests.moved.unassignedRoleChanged",
   },
   "request_passed.member_removed": {
     toYou: "web.requests.moved.memberRemovedToYou",
     toOther: "web.requests.moved.memberRemovedToOther",
+    unassigned: "web.requests.moved.unassignedMemberRemoved",
   },
   "request_passed.member_left": {
     toYou: "web.requests.moved.memberLeftToYou",
     toOther: "web.requests.moved.memberLeftToOther",
+    unassigned: "web.requests.moved.unassignedMemberLeft",
   },
   "request_passed.person_removed": {
     toYou: "web.requests.moved.personRemovedToYou",
     toOther: "web.requests.moved.personRemovedToOther",
+    unassigned: "web.requests.moved.unassignedPersonRemoved",
   },
   "request_passed.person_left": {
     toYou: "web.requests.moved.personLeftToYou",
     toOther: "web.requests.moved.personLeftToOther",
+    unassigned: "web.requests.moved.unassignedPersonLeft",
   },
 } as const;
 
@@ -63,19 +68,29 @@ function passedMoveSentence(
   const from = namedPerson(t, entry.from);
   const to = namedPerson(t, entry.to);
   const hasFrom = from ? "yes" : "no";
-  if (!entry.to) {
-    return t("web.requests.moved.unassigned", { hasFrom, from });
-  }
-  const toYou = Boolean(reader && entry.to.id === reader);
   const code = entry.reason_code;
-  if (code && Object.hasOwn(passedCodeKeys, code)) {
-    const keys = passedCodeKeys[code as keyof typeof passedCodeKeys];
-    return toYou
-      ? t(keys.toYou, { hasFrom, from })
-      : t(keys.toOther, { hasFrom, from, to });
-  }
+  const known =
+    code && Object.hasOwn(passedCodeKeys, code)
+      ? passedCodeKeys[code as keyof typeof passedCodeKeys]
+      : undefined;
   const reason = entry.reason ? isolate(entry.reason) : "";
   const hasReason = reason ? "yes" : "no";
+  if (!entry.to) {
+    return known
+      ? t(known.unassigned, { hasFrom, from })
+      : t("web.requests.moved.unassignedFallback", {
+          hasFrom,
+          from,
+          hasReason,
+          reason,
+        });
+  }
+  const toYou = Boolean(reader && entry.to.id === reader);
+  if (known) {
+    return toYou
+      ? t(known.toYou, { hasFrom, from })
+      : t(known.toOther, { hasFrom, from, to });
+  }
   return toYou
     ? t("web.requests.moved.passedFallbackToYou", {
         hasFrom,
@@ -155,31 +170,31 @@ export function handOffHistoryEntry(
 ): { label: string; actor?: string; text: string } {
   const from = namedPerson(t, entry.from);
   const to = namedPerson(t, entry.to);
-  const reason =
+  const fullSentence =
     entry.kind === "passed_on" &&
-    entry.reason_code &&
-    Object.hasOwn(passedCodeKeys, entry.reason_code)
-      ? passedMoveSentence(t, entry)
-      : entry.reason
-        ? isolate(entry.reason)
-        : "";
-  const text =
-    entry.kind === "passed_on" &&
-    entry.reason_code &&
-    Object.hasOwn(passedCodeKeys, entry.reason_code)
-      ? reason
-      : from && to && reason
-        ? t("web.requests.moved.historyChangeReason", { from, to, reason })
-        : from && to
-          ? t("web.requests.moved.historyChange", { from, to })
-          : from && reason
-            ? t("web.requests.moved.historyFromReason", { from, reason })
-            : to && reason
-              ? t("web.requests.moved.historyToReason", { to, reason })
-              : ([from, to, reason].find(Boolean) ?? "");
+    Boolean(
+      entry.reason_code && Object.hasOwn(passedCodeKeys, entry.reason_code),
+    );
+  const reason = fullSentence
+    ? passedMoveSentence(t, entry)
+    : entry.reason
+      ? isolate(entry.reason)
+      : "";
+  const text = fullSentence
+    ? reason
+    : from && to && reason
+      ? t("web.requests.moved.historyChangeReason", { from, to, reason })
+      : from && to
+        ? t("web.requests.moved.historyChange", { from, to })
+        : from && reason
+          ? t("web.requests.moved.historyFromReason", { from, reason })
+          : to && reason
+            ? t("web.requests.moved.historyToReason", { to, reason })
+            : ([from, to, reason].find(Boolean) ?? "");
   return {
-    label:
-      entry.kind === "hand_off"
+    label: fullSentence
+      ? ""
+      : entry.kind === "hand_off"
         ? t("web.requests.moved.handedOffLabel")
         : entry.kind === "reassigned"
           ? t("web.requests.moved.reassignedLabel")

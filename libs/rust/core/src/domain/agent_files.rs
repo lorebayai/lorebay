@@ -796,8 +796,19 @@ pub(super) async fn file_person_names<'a>(
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
 ) -> Result<HashMap<String, (String, bool)>, DbErr> {
-    let ids: Vec<String> = rows
-        .iter()
+    let ids = file_person_ids(rows, versions);
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    people_with_former(connection, tenant, &keys).await
+}
+
+fn file_person_ids<'a>(
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> BTreeSet<Uuid> {
+    rows.iter()
         .filter_map(|row| row.recorded_for_person_id)
         .chain(
             versions
@@ -810,14 +821,7 @@ pub(super) async fn file_person_names<'a>(
                 })
                 .flatten(),
         )
-        .map(|id| id.to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    people_with_former(connection, tenant, &ids).await
+        .collect()
 }
 
 pub(super) fn file_adder(
