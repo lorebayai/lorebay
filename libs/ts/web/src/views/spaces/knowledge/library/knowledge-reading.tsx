@@ -1,9 +1,16 @@
 import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
-import { type RouteNavigation } from "../../../../shell/route-navigation";
-import { Reading } from "@lorebay/ui/reading";
 import {
+  Reading,
+  type ReadingFlagSummary,
+  type ReadingRelayedMarkNotice,
+} from "@lorebay/ui/reading";
+import { Clock, GitPullRequest, TriangleAlert } from "lucide-react";
+import type { KnowledgeFlag } from "../../../../api/knowledge";
+import { type RouteNavigation } from "../../../../shell/route-navigation";
+import {
+  availableMarkNotMe,
   compareNames,
   displayDate,
   entryFlag,
@@ -23,6 +30,42 @@ export interface ChangeLink {
   open: () => void;
 }
 
+function readingFlagText(
+  t: ReturnType<typeof useTranslations>,
+  flag: KnowledgeFlag,
+): { word: string; tone: ReadingFlagSummary["tone"]; icon: ReadingFlagSummary["icon"] } {
+  switch (flag.flag) {
+    case "change_waiting":
+      return {
+        word: t("web.library.reading.flagReasonWaiting", {
+          count: flag.count ?? 1,
+        }),
+        tone: "info",
+        icon: GitPullRequest,
+      };
+    case "broken_link":
+      return {
+        word: t("web.library.reading.flagReasonBroken", {
+          count: flag.count ?? 1,
+        }),
+        tone: "risk",
+        icon: TriangleAlert,
+      };
+    case "review_date_passed":
+      return {
+        word: flag.label || t("web.library.reading.flagReasonReviewDatePassed"),
+        tone: "neutral",
+        icon: Clock,
+      };
+    default:
+      return {
+        word: flag.label || flag.flag,
+        tone: "neutral",
+        icon: Clock,
+      };
+  }
+}
+
 export function KnowledgeReading({
   entry,
   root,
@@ -31,9 +74,16 @@ export function KnowledgeReading({
   phone,
   activity,
   canFix,
+  canWrite = false,
+  liveEntry = true,
+  role,
   onEntry,
   onAction,
   onFix,
+  onMarkUpToDate,
+  onReviewDate,
+  onNotMeMark,
+  markPending = false,
   waiting,
   baseHref,
   destination,
@@ -50,9 +100,16 @@ export function KnowledgeReading({
   phone: boolean;
   activity: boolean;
   canFix: boolean;
+  canWrite?: boolean;
+  liveEntry?: boolean;
+  role?: "owner" | "admin" | "contributor" | "viewer" | null;
   onEntry: (id: string) => void;
   onAction: (action: string) => void;
   onFix: (entry: Entry) => void;
+  onMarkUpToDate?: (entry: Entry) => void;
+  onReviewDate?: (entry: Entry) => void;
+  onNotMeMark?: (entry: Entry, mark: string) => void;
+  markPending?: boolean;
   waiting?: Waiting;
   baseHref: string;
   destination: { base: string; navigation: RouteNavigation };
@@ -115,7 +172,55 @@ export function KnowledgeReading({
   const neighbor = (item?: Entry) =>
     item && { entryId: item.id, name: item.name };
   const approved = entry.approver;
-  const flag = activity && entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const isLive = liveEntry && !entry.proposed && !entry.removed;
+  const canMarkNow = isLive && canWrite && entry.canMark === true;
+  const showOwnPartyNote =
+    isLive && canWrite && role === "contributor" && entry.canMark === false;
+  const canSetReviewDate =
+    isLive && canWrite && (role === "owner" || role === "admin");
+  const notMeMark = isLive && canWrite ? availableMarkNotMe(entry) : undefined;
+  const serverFlags = entry.flags;
+  const hasReviewDatePassed = Boolean(
+    serverFlags?.some(({ flag }) => flag === "review_date_passed"),
+  );
+  const flagsSummary: ReadingFlagSummary | undefined =
+    serverFlags && serverFlags.length > 0
+      ? (() => {
+          const [primary, ...extra] = serverFlags;
+          if (!primary) return undefined;
+          const mapped = readingFlagText(t, primary);
+          const extraTexts = extra.map((item) => readingFlagText(t, item).word);
+          return {
+            word: mapped.word,
+            tone: mapped.tone,
+            icon: mapped.icon,
+            additional: extraTexts.length > 0 ? extraTexts : undefined,
+            additionalLabel:
+              extraTexts.length > 0
+                ? t("web.library.reading.flagMoreCount", {
+                    count: extraTexts.length,
+                  })
+                : undefined,
+            note:
+              hasReviewDatePassed && showOwnPartyNote
+                ? t("web.library.reading.ownPartyRefusal")
+                : undefined,
+            action:
+              hasReviewDatePassed && canMarkNow && onMarkUpToDate
+                ? {
+                    label: t("web.library.reading.markUpToDate"),
+                    disabled: markPending,
+                    onClick: () => {
+                      onMarkUpToDate(entry);
+                    },
+                  }
+                : undefined,
+          };
+        })()
+      : undefined;
+
+  const flag =
+    !serverFlags && activity && entryFlag({ ...entry, linksTo: outgoing }, asOf);
   const broken = outgoing.filter(({ entryId }) => !entryId).length;
   const fix = flag
     ? {
@@ -142,6 +247,18 @@ export function KnowledgeReading({
           : undefined,
       }
     : undefined;
+  const relayedMarkNotice: ReadingRelayedMarkNotice | undefined =
+    notMeMark && onNotMeMark && entry.markedUpToDate?.relayedBy
+      ? {
+          text: t("web.library.reading.relayedMarkNotice", {
+            agent: `\u2068${entry.markedUpToDate.relayedBy.name}\u2069`,
+          }),
+          actionLabel: t("web.library.reading.notMe"),
+          onAction: () => {
+            onNotMeMark(entry, notMeMark);
+          },
+        }
+      : undefined;
   const summary =
     entry.proposed && entry.summary === entry.body ? undefined : entry.summary;
   const attachment = attachmentHref ? entry.attachment : undefined;
@@ -157,6 +274,55 @@ export function KnowledgeReading({
           date: displayDate(locale, entry.putBack.date),
         })
     : undefined;
+  const markedLabel = t("web.library.provenance.markedUpToDateBy");
+  const provenanceRows = provenanceFor(t, locale, entry, putBack).map((row) =>
+    row.label === markedLabel && notMeMark && onNotMeMark
+      ? {
+          ...row,
+          action: {
+            label: t("web.library.reading.notMe"),
+            onClick: () => {
+              onNotMeMark(entry, notMeMark);
+            },
+          },
+        }
+      : row,
+  );
+  const reviewDateDetail =
+    entry.reviewBy || canSetReviewDate
+      ? {
+          label: t("web.library.reading.setReviewDate"),
+          value: entry.reviewBy
+            ? displayDate(locale, entry.reviewBy)
+            : undefined,
+          emptyLabel: t("web.library.reading.noReviewDate"),
+          action:
+            canSetReviewDate && onReviewDate
+              ? {
+                  label: t("web.library.reading.setReviewDate"),
+                  onClick: () => {
+                    onReviewDate(entry);
+                  },
+                }
+              : undefined,
+        }
+      : undefined;
+  const bylineActivity =
+    entry.agentReads && !entry.proposed
+      ? {
+          totalReads: entry.agentReads.reads,
+          days: entry.agentReads.days,
+          readsInTasks: entry.agentReads.tasks,
+        }
+      : activity && !entry.proposed
+        ? {
+            counts: entry.dailyReads,
+            readsInTasks: entry.readsInTasks,
+            onOpen: () => {
+              onAction("/entry-reads");
+            },
+          }
+        : undefined;
   return (
     <Reading
       id={entry.id}
@@ -183,18 +349,10 @@ export function KnowledgeReading({
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
         putBack,
-        provenance: provenanceFor(t, locale, entry, putBack),
+        provenance: provenanceRows,
+        reviewDate: reviewDateDetail,
         defaultProvenanceOpen: provenanceOpen,
-        activity:
-          activity && !entry.proposed
-            ? {
-                counts: entry.dailyReads,
-                readsInTasks: entry.readsInTasks,
-                onOpen: () => {
-                  onAction("/entry-reads");
-                },
-              }
-            : undefined,
+        activity: bylineActivity,
         proposer:
           entry.proposed && waiting?.actor
             ? { ...waiting, actor: waiting.actor }
@@ -210,6 +368,8 @@ export function KnowledgeReading({
       changeLink={
         changeLink && { label: changeLink.label, href: changeLink.href }
       }
+      relayedMarkNotice={relayedMarkNotice}
+      flags={flagsSummary}
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}
