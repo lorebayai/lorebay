@@ -1091,7 +1091,8 @@ async fn assert_departure_preview(
             {"kind":"requests","space_id":unassigned.0,"space_name":"Unassigned","count":1,"recipient":null},
             {"kind":"private_requests","count":1,"unassigned":0,"spaces":1},
             {"kind":"space_owners","space_id":handoff.0,"space_name":"Handoff",
-                "owners":[{"id":ids["alice"],"username":"alice","name":"alice"}]},
+                "owners":[{"id":ids["alice"],"username":"alice","name":"alice"}],
+                "private":false,"gains_access":false,"gaining_owner_ids":[]},
             {"kind":"private_space_owners","spaces":1,"yours":0},
             {"kind":"credentials","cli_sign_ins":1},
         ])
