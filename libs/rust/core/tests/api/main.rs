@@ -5,16 +5,16 @@ use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, ConfidenceLevel, CreatedTask, DecisionInput,
     FileContentRead, LibraryState, NewCheckpoint, NewSpace, OpenNoteInput, OpenNoteKind,
-    PersonDetails, ResultConfidence, ResultSection, ReviewTaskInput, ReviewerRef, SpaceError,
-    SpaceInputError, SpaceRole, States, TASK_ITEM_VERIFIED, TaskChanges, TaskEnding, TaskError,
-    TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskOutline,
-    TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput, TaskReviewState, TaskState,
-    TaskTarget, TaskTextError, TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput,
-    VerifiedItemState, VerifyTaskInput, add_checkpoint, add_person, add_space_member, cancel_task,
-    change_task, create_space_for_agent, create_task, delete_task, finish_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_agent_file_content,
-    read_agent_session_start_tasks, read_space, read_space_knowledge_part5, read_task,
-    read_task_by_id, read_task_outline, review_task, verify_task,
+    PersonDetails, ResultConfidence, ResultSection, ReviewTaskInput, ReviewerRef, SpaceRole,
+    States, TASK_ITEM_VERIFIED, TaskChanges, TaskEnding, TaskError, TaskFinishInput,
+    TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskOutline, TaskOutlineInput, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskTarget, TaskTextError,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VerifiedItemState,
+    VerifyTaskInput, add_checkpoint, add_person, add_space_member, cancel_task, change_task,
+    create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
+    list_task_groups, plan_task, read_agent_file_content, read_agent_session_start_tasks,
+    read_space, read_space_knowledge_part5, read_task, read_task_by_id, read_task_outline,
+    review_task, verify_task,
 };
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
@@ -225,24 +225,15 @@ fn assert_result_text_guards() {
 }
 
 #[tokio::test]
-async fn create_space_for_agent_refuses_agent_name_over_100_characters() {
+async fn create_space_for_agent_keeps_a_stored_agent_name_over_the_limit() {
     with_sqlite(async |fixture, _| {
         let mut agent = fixture.agent.clone();
         agent.agent.as_mut().unwrap().name = "a".repeat(101);
         let input = NewSpace::new("Team".to_owned(), None).unwrap();
 
-        let refused = create_space_for_agent(&fixture.state, &agent, input, false).await;
-
-        assert!(matches!(
-            refused,
-            Err(SpaceError::Input(SpaceInputError::TooManyChars(
-                "agent_name",
-                lorebay_core::OverLimit {
-                    actual: 101,
-                    limit: 100
-                }
-            )))
-        ));
+        create_space_for_agent(&fixture.state, &agent, input, false)
+            .await
+            .unwrap();
     })
     .await;
 }

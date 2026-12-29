@@ -1878,7 +1878,7 @@ impl Records {
             .as_deref()
             .filter(|text| !text.trim().is_empty());
         match request.kind.as_str() {
-            "question" => match prompt {
+            "question" | "blocked_goal" => match prompt {
                 Some(prompt) => format!("Answered “{prompt}” · {answer}"),
                 None => format!("Answered a question · {answer}"),
             },

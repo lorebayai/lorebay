@@ -72,7 +72,7 @@ async fn read_updates_due(
     agent: Uuid,
 ) -> Result<Vec<GoalUpdateDue>, GoalError> {
     check_active_person(handle, caller).await?;
-    let periods = GoalPeriodRepository::builder()
+    let mut periods = GoalPeriodRepository::builder()
         .connection(handle.transaction())
         .build()
         .due_for_agent(
@@ -81,6 +81,10 @@ async fn read_updates_due(
             agent,
         )
         .await?;
+    let ids = periods.iter().map(|(id, _, _, _)| *id).collect::<Vec<_>>();
+    let now = state.read_time();
+    let rests = super::requests::rest_until(handle.transaction(), &ids, now).await?;
+    periods.retain(|(id, _, _, _)| rests.get(id).is_none_or(|until| *until <= now));
     let keys = periods
         .iter()
         .map(|(id, _, _, _)| id.to_string())

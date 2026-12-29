@@ -8,7 +8,7 @@ use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
     Checked, Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
 };
-use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
+use lorebay_core::{TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_http::HttpSettings;
 use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
@@ -208,7 +208,7 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let (mut core, event_poll) = self.check_core(group, write_time.value, &http);
+        let (mut core, event_poll, name_limit) = self.check_core(group, write_time.value, &http);
         let live = self.check_live(group, &write_time, &event_poll);
         let emails = self.check_emails(group);
         let mut identity = self.check_identity(group, &http, &storage);
@@ -224,7 +224,7 @@ impl ServerConfig {
         let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
         let feed_limits = self.agents.check_feed(&mut group.group("agents"));
         self.telemetry.check(&mut group.group("telemetry"));
-        self.check_org(&mut group.group("org"));
+        self.check_org(&mut group.group("org"), &name_limit);
         if self.roles.is_empty() {
             group.refuse("roles", "serve, work, or both");
         }
@@ -300,9 +300,10 @@ impl ServerConfig {
         group: &mut Group<'_>,
         write_time: Duration,
         http: &HttpSettings,
-    ) -> (lorebay_core::Settings, Checked<Duration>) {
+    ) -> (lorebay_core::Settings, Checked<Duration>, Checked<usize>) {
         let mut core = self.core.check(&mut group.group("core"));
-        core.texts = self.texts.check(&mut group.group("texts"));
+        let (texts, name_limit) = self.texts.check(&mut group.group("texts"));
+        core.texts = texts;
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
@@ -314,7 +315,7 @@ impl ServerConfig {
             .capacity
             .core()
             .check(&mut group.group("capacity"), &mut core);
-        (core, event_poll)
+        (core, event_poll, name_limit)
     }
 
     fn check_audit_export(&self, group: &mut Group<'_>) -> AuditExportBatch {
@@ -467,7 +468,7 @@ impl ServerConfig {
         }
     }
 
-    fn check_org(&self, group: &mut Group<'_>) {
+    fn check_org(&self, group: &mut Group<'_>, name_limit: &Checked<usize>) {
         let slug_reason = format!(
             "a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, not shaped like an ID"
         );
@@ -480,11 +481,8 @@ impl ServerConfig {
             Some(name) if name.trim().is_empty() => {
                 group.refuse("name", "a nonempty organization name");
             }
-            Some(name) if name.chars().count() > TENANT_NAME_MAX_CHARS => {
-                group.refuse(
-                    "name",
-                    format!("at most {TENANT_NAME_MAX_CHARS} characters"),
-                );
+            Some(name) if !name_limit.failed() && name.chars().count() > name_limit.value => {
+                group.refuse("name", format!("at most {} characters", name_limit.value));
             }
             _ => {}
         }

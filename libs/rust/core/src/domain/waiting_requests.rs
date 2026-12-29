@@ -8,7 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace,
@@ -524,7 +524,7 @@ impl WaitingRequestsHead {
                 .sum(),
             oldest_asked_at,
             by_verb: WaitingVerbCounts {
-                answer: count("question"),
+                answer: count("question") + count("blocked_goal"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
                 decide: count("achievement") + count("goal_proposal") + count("goal_change"),
@@ -551,9 +551,16 @@ pub(super) fn validate_request_filters(
     for value in [space, agent].into_iter().flatten() {
         super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
     }
-    let kinds = ["achievement", "proposal", "question", "approval", "result"];
+    let kinds = [
+        "achievement",
+        "blocked_goal",
+        "proposal",
+        "question",
+        "approval",
+        "result",
+    ];
     if kind.is_some_and(|kind| !kinds.contains(&kind))
-        || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+        || agent.is_some_and(|agent| stored_id(agent).is_none())
     {
         return Err(PersonRequestError::InvalidFilter);
     }
