@@ -1158,7 +1158,9 @@ export async function deliverInboxSubmission(
   scope: InboxScope,
   { intent, prepared, key }: AdmittedWrite,
 ): Promise<InboxSubmission> {
-  return actionResult(async () => {
+  const response = await actionResult<
+    InboxReceipt | { kind: "fresh-sign-in"; detail?: string }
+  >(async () => {
     await currentWriteScope(scope, intentSpace(intent));
     const endpoint = endpoints.find(({ path }) => path === prepared.path);
     if (!endpoint) throw new Error("Missing prepared Inbox operation");
@@ -1179,6 +1181,12 @@ export async function deliverInboxSubmission(
       if (challenge) (await cookies()).set(challenge);
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
+      if (
+        error.code === "session.fresh_sign_in_required" &&
+        intent.kind === "decision" &&
+        intent.operation === "approve_request"
+      )
+        return { kind: "fresh-sign-in", detail: error.detail };
       if (intent.kind === "not-me") {
         if (
           intent.phase === "preview" &&
@@ -1228,6 +1236,14 @@ export async function deliverInboxSubmission(
       throw error;
     }
   });
+  if (!response.ok) return response;
+  if (response.value.kind === "fresh-sign-in")
+    return {
+      ok: false,
+      code: "session.fresh_sign_in_required",
+      detail: response.value.detail,
+    };
+  return { ok: true, value: response.value };
 }
 
 type AdmittedWrite = {
