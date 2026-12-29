@@ -12,8 +12,6 @@ import {
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
-import { StateChip } from "@lorebay/ui/state-chip";
-import { stylesFor } from "../tasks-list/task-appearance";
 import { DetailsTab } from "./details-tab";
 import { Facts } from "./task-facts";
 import { TaskFilesTab } from "./task-files-tab";
@@ -36,17 +34,9 @@ function TaskFiles({ view }: { view: TaskView }) {
 }
 
 function DetailsBody({ view }: { view: TaskView }) {
-  const { versionPage, scene } = view;
-  const chip = scene.status && stylesFor[scene.status];
-  const tone = chip?.statusTone === "quiet" ? "neutral" : chip?.statusTone;
+  const { versionPage } = view;
   return (
     <div className={css.body} data-phone={view.phone || undefined}>
-      {view.phone && (
-        <p className={css.phoneState}>
-          <StateChip tone={tone}>{scene.word}</StateChip>
-          {scene.why && <span className={css.phoneWhy}>{scene.why}</span>}
-        </p>
-      )}
       {view.phone && <TaskFolds view={view} includeDetails={false} />}
       {view.notMeError && (
         <Notice tone="danger" role="alert">

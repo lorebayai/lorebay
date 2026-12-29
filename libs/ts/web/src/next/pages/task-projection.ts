@@ -1163,7 +1163,9 @@ function failedRetryAsk(
     prompt: {
       button: t("web.tasks.taskPage.retryButton"),
       text: prompt,
-      hint: t("web.tasks.taskPage.pasteInAgentChat"),
+      hint: agent
+        ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
+        : t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }

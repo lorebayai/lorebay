@@ -699,11 +699,6 @@ export function ResultPage({
   ) : (
     content
   );
-  const phoneReview = view.phone && waitingReview && !view.compareOpen;
-  const activeIndex = Math.max(
-    0,
-    items.findIndex(({ id }) => id === selected),
-  );
   const bodyContent =
     view.compareOpen && compareDoc ? (
       <CompareView
@@ -713,53 +708,6 @@ export function ResultPage({
           view.closeCompare();
         }}
       />
-    ) : phoneReview ? (
-      <div
-        className={css.phoneReviewBody}
-        data-expanded={!clipPhone || undefined}
-      >
-        <div className={css.phoneCardHead}>
-          <div className={css.phoneWho}>
-            <Mark name={view.scene.agent} size="lg" />
-            <div>
-              <strong>
-                {t("web.tasks.taskReview.phoneAsksForReview", {
-                  agent: view.scene.agent,
-                })}
-              </strong>
-              <small>{view.scene.space}</small>
-            </div>
-          </div>
-          {view.scene.headline && (
-            <p className={css.phoneQuestion}>
-              <bdi>{view.scene.headline}</bdi>
-            </p>
-          )}
-        </div>
-        {item && (
-          <div className={css.phoneFileMeta}>
-            <span className={css.phoneFileName}>{item.title}</span>
-            {items.length > 1 && (
-              <span className={css.phoneFilePosition}>
-                {t("web.tasks.taskPage.filePosition", {
-                  current: activeIndex + 1,
-                  total: items.length,
-                })}
-              </span>
-            )}
-          </div>
-        )}
-        <div
-          ref={previewRef}
-          className={css.previewCard}
-          data-phone-preview-clip=""
-          data-expanded={!clipPhone || undefined}
-          data-overflowing={(clipPhone && previewOverflow) || undefined}
-        >
-          {content}
-          {clipPhone && textEnd}
-        </div>
-      </div>
     ) : view.phone || !row ? (
       <>
         {row}
@@ -859,8 +807,6 @@ export function ResultPage({
       data-result-root=""
       data-wide-result={useWideLayout || undefined}
       data-phone={view.phone || undefined}
-      data-phone-review={phoneReview || undefined}
-      data-expanded={(phoneReview && !clipPhone) || undefined}
     >
       {useWideLayout ? (
         <div className={css.wideResultGrid}>
@@ -880,7 +826,7 @@ export function ResultPage({
           {noticesAndContent}
           {checksNode}
           {decisionBarNode}
-          {!(phoneReview && clipPhone) && afterBar}
+          {afterBar}
         </>
       )}
     </div>

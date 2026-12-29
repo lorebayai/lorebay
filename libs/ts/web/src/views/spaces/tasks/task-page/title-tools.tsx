@@ -215,15 +215,6 @@ export function TitleTools({
                 {t("web.tasks.taskPage.cancelTaskEllipsis")}
               </MenuItem>
             )}
-            {view.phone && (
-              <MenuItem
-                onSelect={() => {
-                  view.setDetailsOpen(true);
-                }}
-              >
-                {t("web.tasks.taskPage.detailsTab")}
-              </MenuItem>
-            )}
             {choices.length > 1 && (
               <MenuItem
                 onSelect={() => {

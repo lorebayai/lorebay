@@ -68,9 +68,7 @@ export function TaskBody({
       {body}
       {kind === "canceled" && <ResultComments view={view} />}
       {!view.phone && <TaskFolds view={view} />}
-      {!(view.phone && (kind === "now" || kind === "failed")) && (
-        <SeeDetailsLine view={view} />
-      )}
+      <SeeDetailsLine view={view} />
     </>
   );
 }

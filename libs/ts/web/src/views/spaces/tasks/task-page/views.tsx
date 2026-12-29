@@ -17,6 +17,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ArrowRight,
   BookOpen,
+  ChevronRight,
   FileText,
   FileX,
   Layers,
@@ -652,74 +653,18 @@ export function NowView({
     drafts.length > 0,
   );
   if (!body) return null;
-  if (view.phone) {
-    const progressCurrent = content.emails?.sent ?? content.steps?.current ?? 0;
-    const progressTotal = content.emails?.total ?? content.steps?.total ?? 0;
-    const progressPct =
-      progressTotal > 0
-        ? Math.min(100, Math.max(0, (progressCurrent / progressTotal) * 100))
-        : 0;
-    const liveAction = liveHref ? (
-      <Button
-        render={<a href={liveHref} />}
-        variant="secondary"
-        size="touch"
-        onClick={(event) => {
-          followRouteLink(event, liveHref, view.navigate);
-        }}
-      >
-        {t("web.tasks.taskPage.openLiveView")}
-      </Button>
-    ) : hasOutline ? (
-      <Button
-        variant="secondary"
-        size="touch"
-        onClick={() => {
-          view.setDetailsOpen(true);
-        }}
-      >
-        {t("web.tasks.taskPage.openLiveView")}
-      </Button>
-    ) : null;
-    return (
-      <div className={css.phoneCentered} data-working="" data-phone="">
-        <div className={css.phoneCenterBody}>
-          {speaker && <Mark name={speaker} size="lg" />}
-          {content.headline && (
-            <p className={css.phoneCenterTitle}>
-              <bdi>{content.headline}</bdi>
-            </p>
-          )}
-          {content.elapsed && (
-            <p className={css.phoneCenterMeta}>{content.elapsed}</p>
-          )}
-          {progressTotal > 0 && (
-            <div
-              className={css.phoneProgress}
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={progressTotal}
-              aria-valuenow={progressCurrent}
-              aria-label={
-                content.headline ?? t("web.tasks.taskPage.liveViewLabel")
-              }
-            >
-              <span style={{ inlineSize: `${String(progressPct)}%` }} />
-            </div>
-          )}
-        </div>
-        {liveAction && <div className={css.phoneFoot}>{liveAction}</div>}
-      </div>
-    );
-  }
   return (
-    <div className={css.now} data-working="">
+    <div
+      className={css.now}
+      data-working=""
+      data-phone={view.phone || undefined}
+    >
       {sentence && (
         <div className={css.sentence}>
           {speaker && (
             <span className={css.pair} aria-hidden="true">
               <Mark name={speaker} size="lg" />
-              {content.waitingFor && (
+              {content.waitingFor && !view.phone && (
                 <>
                   <Icon icon={ArrowRight} />
                   <Mark name={content.waitingFor} size="lg" />
@@ -798,7 +743,24 @@ export function NowView({
                 {t("web.tasks.taskPage.openLiveView")}
               </Button>
             ) : (
-              hasOutline && (
+              hasOutline &&
+              (view.phone ? (
+                <button
+                  type="button"
+                  className={css.outlineRow}
+                  {...outlineState}
+                  onClick={toggleOutline}
+                >
+                  <span>
+                    {t(
+                      outlineOpen
+                        ? "web.tasks.taskPage.hideOutline"
+                        : "web.tasks.taskPage.openOutline",
+                    )}
+                  </span>
+                  <Icon icon={ChevronRight} />
+                </button>
+              ) : (
                 <Button
                   size={view.buttonSize}
                   leadingIcon={Waypoints}
@@ -815,7 +777,7 @@ export function NowView({
                         : "web.tasks.taskPage.openLiveView",
                   )}
                 </Button>
-              )
+              ))
             )}
             {view.quietSponsor ??
               (askQuiet && (
@@ -981,6 +943,9 @@ export function FailedView({
   content?: FailedContent;
 }) {
   const t = useTranslations();
+  const [shown, setShown] = useState(false);
+  const [manual, setManual] = useState<string>();
+  const [manualAttempt, setManualAttempt] = useState(0);
   if (!content) return null;
   const failure = content.expired ? undefined : content.failure;
   const rows: Reason[] = [];
@@ -1011,63 +976,81 @@ export function FailedView({
     if (words) rows.push({ icon, label, detail: words });
   if (!failure && rows.length === 0) return null;
   const prompt =
-    view.scene.ask?.kind === "prompt" ? view.scene.ask.prompt : undefined;
+    view.decisionAsk?.kind === "prompt" ? view.decisionAsk.prompt : undefined;
   const reporter = failureReporter(view.scene, content);
   const reporterHarness =
     content.failureBy === undefined
       ? view.scene.harness
       : content.failureByHarness;
-  if (view.phone) {
-    const failedAge = view.scene.why
-      ? `${view.scene.word} · ${view.scene.why}`
-      : view.scene.word;
-    return (
-      <div className={css.phoneCentered} data-failed="" data-phone="">
-        <div className={css.phoneCenterBody}>
-          {reporter && <Mark name={reporter} size="lg" />}
-          {failure && (
-            <p className={css.phoneCenterTitle}>
-              <q dir="auto">{failure}</q>
-            </p>
-          )}
-          <p className={css.phoneCenterMeta}>{failedAge}</p>
-        </div>
-        {prompt && (
-          <div className={css.phoneFoot}>
-            <PromptCopyAction
-              size="touch"
-              variant="primary"
-              text={prompt.text}
-              label={t("web.tasks.taskReview.copyPromptShort")}
-              fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
-            />
-          </div>
-        )}
-      </div>
-    );
-  }
+  const showFailedCard = !view.phone && Boolean(failure) && Boolean(prompt);
+  const hint =
+    prompt?.hint ||
+    (view.scene.agent
+      ? t("web.tasks.taskPage.pasteInNamedAgentChat", {
+          agent: view.scene.agent,
+        })
+      : t("web.tasks.taskPage.pasteInAgentChat"));
   return (
-    <div className={css.now}>
-      {failure && prompt ? (
+    <div className={css.now} data-phone={view.phone || undefined}>
+      {showFailedCard && failure && prompt ? (
         <section className={css.failedCard} data-failed-card="">
-          <ReportedReason
-            actor={reporter}
-            harness={reporterHarness}
-            words={failure}
-            failure
-          />
-          <p className={css.failedCardHint}>
-            {prompt.hint || t("web.tasks.taskPage.pasteInAgentChat")}
-          </p>
+          {reporter && (
+            <div className={css.failedCardHead}>
+              <Mark name={reporter} size="sm" />
+              <span>
+                {t.rich("web.tasks.taskPage.agentReportsFailed", {
+                  agent: () => (
+                    <Name name={reporter} harness={reporterHarness} />
+                  ),
+                })}
+              </span>
+            </div>
+          )}
+          <strong className={css.failedCardTitle}>
+            <q dir="auto">{failure}</q>
+          </strong>
+          <p className={css.failedCardHint}>{hint}</p>
           <div className={css.failedCardActions}>
-            <PromptCopyAction
-              size="lg"
+            <CopyButton
               variant="primary"
+              size="lg"
               text={prompt.text}
               label={t("web.tasks.taskReview.copyPromptShort")}
-              fallbackLabel={t("web.tasks.taskPage.continuePromptCopyFallback")}
+              copiedLabel={t("web.tasks.taskPage.copied")}
+              failureAnnouncement=""
+              onResult={(result) => {
+                setManual(result === "failed" ? prompt.text : undefined);
+                if (result === "failed") {
+                  setManualAttempt((attempt) => attempt + 1);
+                  setShown(true);
+                }
+              }}
             />
+            <Button
+              size="lg"
+              variant="secondary"
+              aria-expanded={shown}
+              onClick={() => {
+                setShown(!shown);
+              }}
+            >
+              {t(
+                shown
+                  ? "web.tasks.taskPage.hidePrompt"
+                  : "web.tasks.taskPage.showPrompt",
+              )}
+            </Button>
           </div>
+          {manual === prompt.text ? (
+            <ManualCopy
+              key={manualAttempt}
+              hidden={!shown}
+              label={t("web.tasks.taskPage.taskPromptCopyFallback")}
+              value={prompt.text}
+            />
+          ) : (
+            shown && <p className={css.failedCardPrompt}>{prompt.text}</p>
+          )}
         </section>
       ) : (
         failure && (
