@@ -21,6 +21,7 @@ pub struct KnowledgeProposalBefore {
     pub rule: bool,
 }
 
+#[derive(Debug)]
 pub(super) struct ProposalDifference {
     pub rows: Vec<String>,
     pub text_changed: bool,

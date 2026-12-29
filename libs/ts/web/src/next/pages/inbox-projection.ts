@@ -333,10 +333,8 @@ function removedKnowledgeFromRow(
       words && "proposals" in words
         ? words.proposals.find((entry) => entry.id === proposal.id)
         : undefined;
-    const difference =
-      item && "difference" in item && Array.isArray(item.difference)
-        ? item.difference
-        : [];
+    const comparison = item && "difference" in item ? item : undefined;
+    const difference = comparison?.difference ?? [];
     const body = difference
       .map((line) => markedRevision(line))
       .filter((part) => part.marked)
@@ -355,7 +353,7 @@ function removedKnowledgeFromRow(
       ...(proposal.target.key ? { key: proposal.target.key } : {}),
       title: live?.title ?? (proposal.target.title || proposal.proposed_title),
       ...(href ? { href } : {}),
-      ...(item?.removes_rule ? { rule: true } : {}),
+      ...(comparison?.removes_rule ? { rule: true } : {}),
       ...(body ? { body } : {}),
     };
   });
