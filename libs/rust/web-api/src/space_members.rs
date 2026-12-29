@@ -33,7 +33,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::page_options;
-use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests::ControlWaitingResponse;
 use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
@@ -365,7 +365,7 @@ fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerRespons
     responses(
         (status = 200, description = "Person is already a space member", body = WriteResult<SpaceMemberResponse>),
         (status = 201, description = "Person added to the space", body = WriteResult<SpaceMemberResponse>),
-        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = ControlWaitingResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -469,7 +469,7 @@ async fn add_attempt(
     request_body = RoleRequest,
     responses(
         (status = 200, body = WriteResult<SpaceMemberResponse>),
-        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = ControlWaitingResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -724,7 +724,7 @@ pub(crate) struct RemoveMemberRequest {
     request_body = RemoveMemberRequest,
     responses(
         (status = 200, body = OutcomeResponse),
-        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = ControlWaitingResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -836,7 +836,7 @@ pub(crate) struct LeaveSpaceRequest {
     request_body = LeaveSpaceRequest,
     responses(
         (status = 200, body = OutcomeResponse),
-        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = ControlWaitingResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),

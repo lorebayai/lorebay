@@ -10,15 +10,15 @@ use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
     AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
     NotMeRequestInput, OfferTask, PersonRequest, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, StoredReason, TargetKind,
-    Write, WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
-    approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
-    ask_task_sponsor, check_archive_asker, control_wait, decline_request,
-    decline_request_in_namespace, offer_task, prepare_control_approval, read_person_request,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
-    write_once,
+    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, RequestRead, StoredReason,
+    TargetKind, Write, WriteCall, WriteOperation, Written, answer_request,
+    answer_request_in_namespace, approve_request, approve_request_in_namespace,
+    ask_control_operation, ask_question, ask_task_sponsor, check_archive_asker, control_wait,
+    decline_request, decline_request_in_namespace, offer_task, prepare_control_approval,
+    present_person_request, read_person_request, read_person_request_by_id,
+    read_person_request_in_namespace, read_space, resent_approval_words, write_once,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
+use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome};
 use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
@@ -32,7 +32,10 @@ use crate::{
     WebApiState,
     extract::{ApiJson, ApiPath, NamespaceCaller},
     idempotency::{keyed_write, resolve_write_space},
-    person_requests::{ApproveExit, PersonRequestResponse, WaitingApprovalResponse, append_say},
+    person_requests::{
+        ApproveExit, ControlWaitingResponse, PersonRequestResponse, WaitingApprovalResponse,
+        append_say,
+    },
     problems::ApiProblem,
     tasks::{TaskPath, resolve_task_write},
 };
@@ -58,17 +61,27 @@ enum ActionTarget<'a> {
     Space { space: &'a str, request: &'a str },
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct ActionResponse {
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    address: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ActionResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -178,7 +191,7 @@ pub(crate) struct OfferBody {
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer", operation_id = "offer_task",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "The space's slug or ID"), ("task" = String, Path, description = "The task's key or ID")), request_body = OfferBody, responses(
-        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 201, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -223,7 +236,7 @@ pub(crate) async fn offer<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor", operation_id = "ask_sponsor",
     params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path, description = "Task key or ID")),
     request_body = AskSponsorBody, responses(
-        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 201, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -261,7 +274,7 @@ pub(crate) async fn ask_sponsor<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = QuestionBody, responses(
         (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 201, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -298,9 +311,9 @@ pub(crate) async fn ask<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = AskApprovalBody, responses(
-        (status = 202, description = "Waiting: the control operation asked for happens only when the agent's person approves", body = WaitingApprovalResponse),
+        (status = 202, description = "Waiting: the control operation asked for happens only when the agent's person approves", body = ControlWaitingResponse),
         (status = 409, description = "space.archived; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 201, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "task.agent_only; caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -360,7 +373,7 @@ pub(crate) async fn ask_approval_in_namespace<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer", operation_id = "answer_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -398,7 +411,7 @@ pub(crate) async fn answer<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/answer", operation_id = "answer_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = AnswerBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -435,7 +448,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -473,7 +486,7 @@ pub(crate) async fn approve<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = ApproveBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -510,7 +523,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline", operation_id = "decline_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -548,7 +561,7 @@ pub(crate) async fn decline<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me", operation_id = "not_me_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = NotMeRequestInput, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.browser_only; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -585,7 +598,7 @@ pub(crate) async fn not_me<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/decline", operation_id = "decline_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = DeclineBody, responses(
-        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 200, body = ActionResponse),
         (status = 202, body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -996,29 +1009,85 @@ async fn finish_action(
     (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
-    let (request, (mut say, address), removed) = match written {
-        Ok(Written::First(result)) => result,
+    let (request, (say, address), removed) = match written {
+        Ok(Written::First((request, words, removed))) => {
+            (RequestRead::Full(request), words, removed)
+        }
         Ok(Written::Repeated(outcome)) => {
-            let (request, _) =
-                read_person_request_by_id(state, caller, &outcome.result_ids[0].to_string())
-                    .await?;
-            // Only an ask says where to click the first time, so only its repeat does.
-            let say = if operation == WriteOperation::AskApproval && status == StatusCode::CREATED {
-                resent_approval_words(state, caller, &request).await?
-            } else {
-                None
-            };
+            let (request, say) =
+                repeated_action(state, caller, (status, operation), outcome).await?;
             (request, (say, None), Vec::new())
         }
         Err(ApproveExit::Waiting(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(*wait)),
+                Json(ControlWaitingResponse::Full(WaitingApprovalResponse::from(
+                    *wait,
+                ))),
             )
                 .into_response());
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
+    let request = match request {
+        RequestRead::Full(request) => request,
+        RequestRead::Waiting { say, address } => {
+            let notice = if status == StatusCode::ACCEPTED {
+                Json(ControlWaitingResponse::Notice {
+                    outcome: WriteOutcome::Waiting,
+                    say,
+                    address,
+                })
+                .into_response()
+            } else {
+                Json(ActionResponse::Notice {
+                    outcome: WriteOutcome::Done,
+                    say,
+                    address,
+                })
+                .into_response()
+            };
+            return Ok((status, notice).into_response());
+        }
+    };
+    finish_full_action(
+        state,
+        caller,
+        (status, operation),
+        (request, (say, address), removed),
+    )
+    .await
+}
+
+async fn repeated_action(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    (status, operation): (StatusCode, WriteOperation),
+    outcome: RecordedOutcome,
+) -> Result<(RequestRead<PersonRequest>, Option<String>), ApiProblem> {
+    let (request, _) =
+        read_person_request_by_id(state, caller, &outcome.result_ids[0].to_string()).await?;
+    if withdrawn_by(operation, &request) {
+        return Ok((RequestRead::Full(request), None));
+    }
+    let request = present_person_request(state, caller, request).await?;
+    let say = match &request {
+        RequestRead::Full(request)
+            if operation == WriteOperation::AskApproval && status == StatusCode::CREATED =>
+        {
+            resent_approval_words(state, caller, request).await?
+        }
+        _ => None,
+    };
+    Ok((request, say))
+}
+
+async fn finish_full_action(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    (status, operation): (StatusCode, WriteOperation),
+    (request, (mut say, address), removed): (PersonRequest, AskWords, Vec<String>),
+) -> Result<Response, ApiProblem> {
     say = append_say(
         say,
         lorebay_core::relay_copy_say(state, caller, operation, &request.details.id).await?,
@@ -1039,12 +1108,13 @@ async fn finish_action(
     }
     Ok((
         status,
-        Json(WriteResult::done(ActionResponse {
-            request: request.try_into()?,
+        Json(ActionResponse::Full {
+            outcome: WriteOutcome::Done,
+            request: Box::new(request.try_into()?),
             say,
             address,
             removed,
-        })),
+        }),
     )
         .into_response())
 }
