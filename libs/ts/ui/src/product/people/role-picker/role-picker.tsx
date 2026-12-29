@@ -408,37 +408,44 @@ function impactActions(
   option: MemberRoleOption,
 ) {
   const self = person.self ? "yes" : "no";
-  const name = `\u2068${firstName(person.name)}\u2069`;
+  const fullName = `\u2068${person.name}\u2069`;
+  const shortName = `\u2068${firstName(person.name)}\u2069`;
   const role = option.label;
   const roleId = option.id;
   return {
     keep: person.self
       ? t("ui.people.rolePicker.keepYourRole")
       : t("ui.people.rolePicker.keepNamedRole", {
-          name,
+          name: fullName,
           role: currentLabel,
           roleId: person.current,
         }),
     confirm: t("ui.people.rolePicker.makeRoleButton", {
       self,
-      name,
+      name: fullName,
+      role,
+      roleId,
+    }),
+    chooserConfirm: t("ui.people.rolePicker.makeRole", {
+      self,
+      name: shortName,
       role,
       roleId,
     }),
     title: t("ui.people.rolePicker.makeRoleTitle", {
       self,
-      name,
+      name: fullName,
       role,
       roleId,
     }),
     now: t("ui.people.rolePicker.keepReading", {
       self,
-      name,
+      name: fullName,
       organization: `\u2068${person.organization}\u2069`,
     }),
     nowPhone: t("ui.people.rolePicker.keepReadingPhone", {
       self,
-      name,
+      name: fullName,
     }),
   };
 }
@@ -452,6 +459,7 @@ export type RoleImpactDialogProps = Pick<
   | "onConfirm"
   | "finalFocus"
   | "trigger"
+  | "notice"
   | "children"
   | "consequences"
   | "confirmDisabled"
@@ -590,12 +598,8 @@ export function RoleImpactDialog({
       presentation={presentation}
       title={labels.title}
       description={description}
-      facts={isSheet ? [] : facts}
-      details={
-        isSheet && facts.length > 0
-          ? [{ id: "summary", heading: "", rows: facts }, ...details]
-          : details
-      }
+      facts={facts}
+      details={details}
       cancelLabel={labels.keep}
       confirmLabel={labels.confirm}
     />
@@ -647,7 +651,7 @@ function RolePickerFullScreenOpen({
   const confirmLabel =
     selected && draft !== person.current
       ? impactActions(t, person, roleLabel(roles, person.current), selected)
-          .confirm
+          .chooserConfirm
       : t("ui.people.rolePicker.chooseNewRole");
   function close() {
     onOpenChange(false);

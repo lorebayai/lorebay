@@ -57,7 +57,6 @@
     "outcomeCanceled": "Canceled",
     "outcomeWithdrawn": "Withdrawn",
     "requestsCountOnly": "{count, plural, one {# open request} other {# open requests}}",
-    "requestsWillPassTo": "{count, plural, one {# open request will pass to {recipient}} other {# open requests will pass to {recipient}}}",
     "refuseRemove": "Your role doesn’t allow removing {target} from {space}. Ask a space Owner to do it.",
     "refuseChangeRoleAgent": "Your role doesn’t allow changing {target}’s role in {space}. Ask a space Owner or Admin to do it.",
     "refuseChangeRolePerson": "Your role doesn’t allow changing {target}’s role in {space}. Ask a space Owner to do it.",
