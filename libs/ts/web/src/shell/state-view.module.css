@@ -38,6 +38,10 @@
   overflow-wrap: anywhere;
 }
 
+.noMatches .clear {
+  margin-inline-start: auto;
+}
+
 @media (width <= 640px) {
   .offline {
     display: grid;

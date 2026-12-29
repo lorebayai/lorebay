@@ -85,7 +85,7 @@ mod tests {
                 format!("\u{2026}{} \u{FF76}\u{FF9E}\u{FF7D} tail", "x".repeat(9)),
             ),
         ] {
-            let snippet = matching_snippet(content, &fold_letters(&typed), 40);
+            let snippet = matching_snippet(content, &fold_knowledge_letters(&typed), 40);
             assert_eq!(snippet, Some(expected), "{typed}");
         }
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);

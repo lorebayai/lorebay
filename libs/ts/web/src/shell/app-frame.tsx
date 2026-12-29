@@ -675,19 +675,21 @@ export function AppFrame({
             label,
             onSelect: (words) => {
               const trimmed = words.trim();
-              if (
-                trimmed &&
-                origin &&
-                focusKnowledgeSearch(
-                  frameRoot.current,
-                  origin,
-                  trimmed,
-                  (cancel) => {
-                    pendingSearch.current = cancel;
-                  },
+              if (trimmed && origin) {
+                if (!origin.isConnected || !frameRoot.current?.contains(origin))
+                  return;
+                if (
+                  focusKnowledgeSearch(
+                    frameRoot.current,
+                    origin,
+                    trimmed,
+                    (cancel) => {
+                      pendingSearch.current = cancel;
+                    },
+                  )
                 )
-              )
-                return;
+                  return;
+              }
               // Resolve live at activation in case layout resized while Search was open.
               if (!focusPageSearch(frameRoot.current)) {
                 if (control instanceof HTMLButtonElement) control.click();
