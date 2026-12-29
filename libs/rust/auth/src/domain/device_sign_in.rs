@@ -8,8 +8,8 @@ use std::slice::from_ref;
 use anyhow::anyhow;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, Tenant, TenantError,
-    Write, WriteOperation, resolve_tenant, tenants_by_id,
+    CallTarget, Caller, CallerError, NamespaceIdentity, OverLimit, RecordRef, Refs, Tenant,
+    TenantError, Write, WriteOperation, check_length, resolve_tenant, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -65,6 +65,8 @@ pub(crate) enum DeviceError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Device name is too long")]
+    DeviceNameTooLong(OverLimit),
     #[error("The request has expired")]
     ExpiredToken,
     #[error(transparent)]
@@ -117,6 +119,7 @@ impl DeviceError {
             | Self::AlreadyUsed
             | Self::AuthorizationPending
             | Self::Database(_)
+            | Self::DeviceNameTooLong(_)
             | Self::ExpiredToken
             | Self::Internal(_)
             | Self::InvalidClient
@@ -220,7 +223,7 @@ pub(crate) async fn request_device_code(
 ) -> Result<DeviceCodes, DeviceError> {
     check_device_code_limit(state, address).await?;
     require_cli(client_id)?;
-    let device_name = normalize_device_name(device_name)?;
+    let device_name = normalize_device_name(device_name, state.library.settings().core.texts.name)?;
     let transaction = database.begin_write().await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let codes = mint_device_codes(
@@ -723,7 +726,6 @@ pub(crate) async fn delete_approved_device_requests(
 }
 
 pub(super) const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
-const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;
 const SLOW_DOWN_SECONDS: i64 = 5;
 const USER_CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
@@ -798,18 +800,18 @@ fn require_cli(client_id: &str) -> Result<(), DeviceError> {
     Ok(())
 }
 
-fn normalize_device_name(raw: Option<&str>) -> Result<String, DeviceError> {
+fn normalize_device_name(raw: Option<&str>, limit: usize) -> Result<String, DeviceError> {
     let name = raw.unwrap_or_default().trim();
     if name.is_empty() {
         return Ok(CLI_DEVICE_NAME.to_owned());
     }
-    if name.chars().count() > DEVICE_NAME_MAX_CHARS
-        || name
-            .chars()
-            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    if name
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
     {
         return Err(DeviceError::InvalidDeviceName);
     }
+    check_length(name, limit).map_err(DeviceError::DeviceNameTooLong)?;
     Ok(name.to_owned())
 }
 

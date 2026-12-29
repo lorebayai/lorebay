@@ -6,9 +6,8 @@ use serde_json::{Value, json};
 
 use lorebay_config::format_duration;
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS, CallOperation, CallTarget,
-    FileSettings, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LibrarySettings, TargetKind,
-    TaskGroup, TextSettings, WriteOperation,
+    AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, KEYWORD_MAX_CHARACTERS,
+    LibrarySettings, TargetKind, TaskGroup, TextSettings, WriteOperation,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
@@ -29,12 +28,14 @@ pub(crate) enum ToolName {
     AddGoalUpdate,
     AddRound,
     AddSpendReport,
+    AnswerGoal,
     AnswerRequest,
     ApproveGoal,
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
     BindGoal,
+    BlockGoal,
     CancelTask,
     ChangeTask,
     ClaimTask,
@@ -126,6 +127,8 @@ impl ToolName {
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::AnswerGoal => "answer_goal",
+            Self::BlockGoal => "block_goal",
             Self::NotMeTask => "not_me_task",
             Self::NotYetGoal => "not_yet_goal",
             Self::OfferTask => "offer_task",
@@ -218,6 +221,8 @@ pub(crate) fn tool_target(
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::AnswerGoal
+        | ToolName::BlockGoal
         | ToolName::NotYetGoal
         | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
@@ -309,10 +314,6 @@ pub(crate) fn space_target(
         && (tool_argument(arguments, "entry_id").is_some()
             || tool_argument(arguments, "path").is_none())
     {
-        return Ok(None);
-    }
-    // An approved operation changes a space, so the agent names it and none is inferred.
-    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
         return Ok(None);
     }
     let Some(operation) = space_operation(name) else {
@@ -443,8 +444,8 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         return_task(texts),
         not_me_task(texts),
         decline_task(texts),
-        upload_agent_file(&settings.core.files),
-        link_file(settings.core.files.link_people),
+        upload_agent_file(&settings.core.files, texts),
+        link_file(settings.core.files.link_people, texts),
         list_files(),
         get_file(settings.core.files.scanned_text),
         get_agent_file_url(),
@@ -466,29 +467,32 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::answer_request(texts),
         knowledge::decline_request(texts),
         knowledge::get_personal_context(),
-        knowledge::set_personal_context(),
-        knowledge::propose_personal_context(),
+        knowledge::set_personal_context(texts),
+        knowledge::propose_personal_context(texts),
         list_arrivals(),
-        get_link(),
+        get_link(texts),
     ]);
     tools
 }
 
-fn get_link() -> (ToolName, Tool) {
+fn count_words(count: usize) -> String {
+    MessageValue::Number(i64::try_from(count).unwrap_or(i64::MAX))
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| count.to_string())
+}
+
+fn get_link(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::GetLink,
         "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
-        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        json!({"link":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"A Lorebay short link or web address on this server."}}),
         &["link"],
         true,
     )
 }
 
 fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
-    let preview = i64::try_from(checkpoint_preview).unwrap_or(i64::MAX);
-    let preview = MessageValue::Number(preview)
-        .render(&Locale::ENGLISH)
-        .unwrap_or_else(|| checkpoint_preview.to_string());
+    let preview = count_words(checkpoint_preview);
     tool(
         ToolName::GetTask,
         format!(
@@ -684,7 +688,7 @@ pub(crate) fn size_words(bytes: u64) -> String {
         .unwrap_or_else(|| bytes.to_string())
 }
 
-fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
+fn upload_agent_file(files: &FileSettings, texts: &TextSettings) -> (ToolName, Tool) {
     let inline = size_words(files.inline_upload);
     let largest = size_words(files.largest_file);
     let part = size_words(files.part_size);
@@ -702,7 +706,7 @@ fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
-            "description":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
+            "description":{"type":"string", "minLength":1, "maxLength":texts.summary},
             "size":{"type":"integer", "minimum":0, "description":"The file's exact bytes. Only without content."},
             "role":{"type":"string", "enum":["requested", "supporting"], "default":"requested"},
             "text":{"type":"string", "description":"A text rendition of an image."},
@@ -715,20 +719,20 @@ fn upload_agent_file(files: &FileSettings) -> (ToolName, Tool) {
     )
 }
 
-fn link_file(most_people: usize) -> (ToolName, Tool) {
+fn link_file(most_people: usize, texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::LinkFile,
         "Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent.",
         json!({
             "task_id":{"type":"string"},
-            "address":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
-            "source":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "source_kind":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "title":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
-            "summary":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_SUMMARY_MAX_CHARACTERS},
+            "address":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"External http or https URL (never fetched or unfurled; must not contain a secret or surrounding whitespace)."},
+            "source":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "source_kind":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "title":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
+            "summary":{"type":"string", "minLength":1, "maxLength":texts.summary},
             "role":{"type":"string", "enum":["produced", "used", "evidence"]},
-            "version":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Version identifier (such as a commit or revision), or \"live\" if this link follows the latest."},
-            "status":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES},
+            "version":{"type":"string", "minLength":1, "maxLength":texts.link_detail, "description":"Version identifier (such as a commit or revision), or \"live\" if this link follows the latest."},
+            "status":{"type":"string", "minLength":1, "maxLength":texts.link_detail},
             "status_at":{"type":"string", "format":"date-time", "description":"RFC 3339 timestamp for the external status."},
             "audience":{
                 "type":"object",
@@ -845,7 +849,7 @@ fn verify_task(texts: &TextSettings) -> (ToolName, Tool) {
             "task_id":{"type":"string"},
             "item":{"type":"string", "minLength":1, "description":"Verified item key (such as V-1) or ID."},
             "pass":{"type":"boolean"},
-            "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
+            "evidence":{"type":"string", "minLength":1, "maxLength":texts.link_address, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
             "note":{"type":"string", "minLength":1, "maxLength":texts.note},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Result version; defaults to the latest version."}
         }),

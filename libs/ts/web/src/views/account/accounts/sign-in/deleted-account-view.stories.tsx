@@ -35,6 +35,15 @@ export const DefaultPhone: Story = {
   name: "Account deleted on a phone",
 };
 
+export const ManyOrganizations: Story = {
+  ...story("many-orgs"),
+  name: "Account deleted with several organizations",
+};
+export const NoOrganizations: Story = {
+  ...story("no-orgs"),
+  name: "Account deleted with no organizations",
+};
+
 export const OtherBrowser: Story = {
   ...story("other-browser"),
   name: "In another browser",
@@ -75,6 +84,11 @@ export const NoAccess: Story = { ...story("no-access"), name: "No access" };
 export const NoAccessPhone: Story = {
   ...story("no-access", true),
   name: "No access on a phone",
+};
+
+export const NoLanguage: Story = {
+  ...story("no-language"),
+  name: "Single language",
 };
 
 export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };

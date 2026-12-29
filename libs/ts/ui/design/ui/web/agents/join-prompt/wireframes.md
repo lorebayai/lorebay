@@ -4,40 +4,35 @@ The Join prompt screen's text wireframes, one state per heading. [Agents screens
 
 ## Copy the join prompt
 
-On My agents, Copy the join prompt is a companion card on a computer and
-a sheet on a phone. Once the person has a connected tool in the org, it says
-which one, "Claude Code is connected ✓", offers the prompt to paste with
-Copy a prompt for your agent, and ends with "Connect another tool ›". The
-tool named is the one used most recently. For Claude Code a quiet line,
-"Not connected on this computer? Show the message", opens its
-[message](#connect-a-tool); for Codex and Antigravity it reads "Not
-connected here, or using another organization? Show the message".
+Add an agent opens as a centered 560px overlay dialog on a computer (with
+a close button) and a bottom sheet with a handle and "Done" on a phone.
+Two rows sit at the top: **Tool** (a select popover on a computer, a sheet
+on a phone) and **Space** (a select, or plain text when there is one space).
+Long names truncate with an ellipsis in the row and wrap in the prompt.
 
-Without a connected tool it opens as [Connect a tool](#connect-a-tool) does.
-The Space field starts on the space the person joined last and shows plain
-text for a person in one space.
+For a connected message tool (Claude Code, Codex, Antigravity), the sheet
+shows the prompt in a quiet filled box, "Paste it into a new {tool} chat.",
+a full-width "Copy prompt" button (changing to "Copied"), and a quiet row
+"{tool} isn't connected on this computer?" that opens the setup message.
+On a phone the prompt text waits behind "Read the prompt".
+
+For a tool not yet connected, the sheet shows one sentence, the setup
+message folded behind "Read the message", a full-width "Copy message"
+button, "Waiting for {tool}…", and the "Do it by hand" commands disclosure.
+When copy is refused, the text expands and selects above "Press Ctrl+C to
+copy" (or "Press ⌘C to copy" on macOS).
 
 While Claude Code or Codex is connected and Lorebay hasn't heard from its
-plugin, a block under the prompt reads "Suggested: add the plugin." followed
-for Claude Code by "Claude Code hears what's new with every message and is
-reminded to keep your tasks up to date." and for Codex by "Codex can hear
-what's new with every message and be reminded to keep your tasks up to
-date.", with Copy the request and Not now. Under them, always shown for
-Claude Code: "It's a small program on your computer that runs during your
-chats, with each message and each tool Claude Code uses. It uses Lorebay's
-sign-in. Your chat isn't sent to Lorebay. Your agent saves only what belongs
-to your work, such as tasks, results and your own words for a decision. Turn
-it off under /plugin, Installed." For Codex: "It's a small program on your
-computer that runs during your chats, with each message and each tool Codex
-uses. It reads Lorebay's sign-in, which Codex keeps, from a file or the macOS
-Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim
-renewals don't run automatically. Your chat isn't sent to Lorebay. Your agent
-saves only what belongs to your work, such as tasks, results and your own words
-for a decision. In your next chat Codex shows the plugin's hooks for you to
-review; they run only if you trust them. Ask Codex to remove it to turn it
-off." Not now closes the block until the page loads again (tracked per tool).
-The block also follows "Claude Code is connected" or "Codex is connected"
-when a wait ends. Only Claude Code and Codex get it.
+plugin, a compact single-line offer reads "{tool} plugin" with a qualified
+summary ("Brings news to every chat." for Claude Code; "News during chats
+when supported." for Codex), "Copy plugin request", and a close button
+labeled "Not now". Behind "What it does", label/value rows state Runs (on
+your computer, during chats, on each message and tool use), Uses (your
+Lorebay sign-in), Saves (tasks, results and decisions), Never sends (your
+chat), Starts (after you trust it, Codex only), On some Linux computers
+(news only when you ask, Codex only), To remove it (Ask your agent, or
+Under /plugin, Installed for Claude Code), and "Added it already? Start a
+new chat."
 
 Stories in Storybook
 
@@ -57,26 +52,28 @@ Stories in Storybook
 
 ## Connect a tool
 
-Opened from "Connect a tool ›" and "Connect another tool ›". The tools
-stand in one row, Claude, Claude Code and Codex first, and More holds the
-rest: Cursor, Copilot CLI, Gemini CLI, Antigravity (with the generic plug
-mark) and Other compatible tool. More starts open while any of those is
-picked. Nothing is picked on a first visit; later the tool the person last
-picked, or whose message they last copied, starts picked. A tool that is
-already connected goes straight to the prompt to paste.
+The Tool select lists each tool with its icon, name and a check on the
+current choice, with a second line only where it helps to choose: Claude
+("App and web"), Antigravity ("Replaces Gemini CLI", using Google's
+one-color mark), and Another tool ("With an address to copy"). Retired
+Google CLI entries stay recognized for connected agents and saved choices
+but are omitted from pickers. Nothing is picked on a first visit; later
+the tool the person last picked, or whose message they last copied, starts
+picked. A tool that is already connected goes straight to the prompt.
 
-Claude Code, Codex and Antigravity get one sentence, the message's first
-paragraph in a box with "Show the whole message ›", Copy the message, which
-always copies all of it, and three short steps.
+Claude Code, Codex and Antigravity get the setup message folded behind
+"Read the message", Copy message (which always copies all of it), and the
+waiting state.
 
 Copying the message turns on the waiting line, "Waiting for Claude Code…".
 When the tool connects, the line reads "Claude Code is connected. Go back
 and tell it you're signed in." For Codex it reads "Codex is connected. Start
 a new chat in Codex and paste the message again." For Antigravity it reads
 "Antigravity is connected. Go back to agy, press Esc and tell it you're
-signed in." The button becomes Copy the message again. A wait that runs out
-reads "Codex hasn’t connected yet." with Check connection. When the clipboard
-refuses, the message is selected above "Copy the selected message by hand."
+signed in." The button becomes Copy message. A wait that runs out reads
+"Codex hasn’t connected yet." with Check connection. When the clipboard
+refuses, the message expands and is selected above "Press Ctrl+C to copy"
+(or "Press ⌘C to copy" on macOS).
 
 Do it by hand opens the tool's own commands, each with Copy.
 
@@ -86,8 +83,8 @@ chat. The name and the address are plain text with a copy icon. "My company
 manages Claude" swaps the first two steps for asking an owner of the Claude
 organization, with Copy admin link. Once the link is copied, the steps give
 way to "Waiting for your admin" with Check connection and Copy link again.
-Every other tool under More gets the address to copy, a link to Lorebay's
-skill and the prompt to paste, as two numbered steps.
+Another tool gets the address to copy, a link to Lorebay's skill and the
+prompt to paste.
 
 "Use another server" opens a server address. While it names another server,
 the step reads "Copy the address from that server’s own page.", since the

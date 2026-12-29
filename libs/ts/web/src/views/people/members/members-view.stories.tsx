@@ -126,7 +126,7 @@ async function openReaderPreview({
     );
   }
   const dialog = await page.findByRole("alertdialog", {
-    name: "Make \u2068Priya\u2069 a reader?",
+    name: "Make \u2068Priya Nair\u2069 a reader?",
   });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -140,9 +140,15 @@ export const RoleChangeOnAPhone: Story = {
   globals: phone,
   play: async (context) => {
     const details = await openReaderPreview(context);
+    await context.userEvent.click(
+      details.getByRole("button", { name: "See what changes" }),
+    );
     await expect(
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
+    await context.userEvent.click(
+      details.getByRole("button", { name: "Back" }),
+    );
   },
 };
 
@@ -153,33 +159,17 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield.", {
-        normalizer: visibleText,
-      }),
+      dialog.getByText(/Priya Nair loses access to Rowanfield/u),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
     );
-    const page = within(context.canvasElement.ownerDocument.body);
-    const detail = within(
-      await page.findByRole("dialog", { name: "See what changes" }),
-    );
-    await expect(detail.getByText("What stops")).toBeVisible();
-    await expect(detail.getByText("Who takes over")).toBeVisible();
     await expect(
-      detail.getByText("You become the owner of 1 private space", {
+      dialog.getByText("You become the owner of 1 private space", {
         normalizer: visibleText,
       }),
     ).toBeVisible();
-    await expect(
-      detail.getByText("1 goal in 1 private space", {
-        normalizer: visibleText,
-      }),
-    ).toBeVisible();
-    await context.userEvent.click(detail.getByRole("button", { name: "Back" }));
-    await expect(
-      dialog.getByRole("button", { name: "See what changes" }),
-    ).toBeVisible();
+    await context.userEvent.click(dialog.getByRole("button", { name: "Back" }));
   },
 };
 
@@ -217,28 +207,17 @@ export const RemoveMember: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(
-        "Priya Nair loses access to Rowanfield. Agents disconnect.",
-        {
-          normalizer: visibleText,
-        },
-      ),
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
-    await expect(dialog.queryByText("What stops")).toBeNull();
-    await expect(
-      dialog.getByText("2 goals pass", { normalizer: visibleText }),
-    ).toBeVisible();
-    await context.userEvent.click(
-      dialog.getByRole("button", { name: "See what changes" }),
-    );
     for (const effect of [
       "Quill",
       "1 goal loses its agent",
       "1 task canceled",
       "1 planned task returned to Planned",
       "1 task request withdrawn",
-      "1 goal · Launch FAQ · Crew launch",
-      "1 goal in 1 private space",
+      "1 goal · Launch FAQ",
       "1 request · Crew copy review",
       "You become the owner of Crew launch and Ops & support",
       "Elena Ortiz becomes the owner of Customer research",
@@ -267,13 +246,12 @@ export const RemoveMemberNoWork: Story = {
     const dialog = await openRemoval(context);
     await expect(
       dialog.getByText(
-        "Dana Brooks loses access to Rowanfield. Work stays as a former member’s.",
+        "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
         { normalizer: visibleText },
       ),
     ).toBeVisible();
-    await expect(
-      dialog.queryByRole("button", { name: "See what changes" }),
-    ).toBeNull();
+    await expect(dialog.queryByText("What stops")).toBeNull();
+    await expect(dialog.queryByText("Who takes over")).toBeNull();
   },
 };
 
@@ -479,10 +457,10 @@ export const RoleUnanswered: Story = {
 export const RoleResumedChangedPreview: Story = {
   name: "A role change whose preview changed after sign-in",
   args: { state: "role-resumed-changed-preview", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent, args }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a reader?",
+      name: "Make \u2068Priya Nair\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();
@@ -493,17 +471,21 @@ export const RoleResumedChangedPreview: Story = {
         "What this change does is different now. Check the list above and confirm to continue.",
       ),
     ).toBeVisible();
+    await userEvent.click(
+      inside.getByRole("button", { name: "See what changes" }),
+    );
     await expect(
       inside.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();
+    if (args.phone) {
+      await userEvent.click(inside.getByRole("button", { name: "Back" }));
+    }
     await expect(
       canvas.getByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     ).toBeVisible();
-    await userEvent.click(
-      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a reader" }),
-    );
+    await userEvent.click(inside.getByRole("button", { name: "Make Reader" }));
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
 };
@@ -516,6 +498,15 @@ export const RoleResumedChangedPreviewOnAPhone: Story = {
 export const RemovalLoading: Story = {
   name: "A removal being checked",
   args: { state: "removal-loading", addressedUsername: "priya" },
+};
+export const RemovalCanceledOnlyOnAPhone: Story = {
+  name: "A removal with only canceled tasks on a phone",
+  args: {
+    state: "removal-canceled-only",
+    addressedUsername: "priya",
+    phone: true,
+  },
+  globals: phone,
 };
 export const RemovalFailed: Story = {
   name: "A removal that couldn’t be checked",
@@ -616,7 +607,7 @@ async function openLiftPreview({
     );
   }
   const dialog = await page.findByRole("alertdialog", {
-    name: "Make \u2068Priya\u2069 a member?",
+    name: "Make \u2068Priya Nair\u2069 a member?",
   });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -665,7 +656,7 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
     await expect(page.queryByRole("alertdialog")).toBeNull();
     await pick("Member", /^Reader\b/u);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a reader?",
+      name: "Make \u2068Priya Nair\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();

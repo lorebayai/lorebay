@@ -78,8 +78,9 @@
   },
   "confirmDialog": {
     "close": "Close",
-    "back": "Back",
-    "seeWhatChanges": "See what changes"
+    "seeChanges": "See what changes",
+    "whatChanges": "What changes",
+    "back": "Back"
   },
   "copyField": {
     "copyFailed": "Select and copy",
@@ -97,6 +98,15 @@
   "detailPage": {
     "loading": "Loading the entry",
     "moreActions": "More actions"
+  },
+  "displayMenu": {
+    "trigger": "Display",
+    "view": "View",
+    "group": "Group",
+    "sort": "Sort",
+    "show": "Show",
+    "reset": "Reset",
+    "done": "Done"
   },
   "filterBar": {
     "filters": "Filters",

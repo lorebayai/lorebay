@@ -940,9 +940,11 @@ here.
   title and ⋯. Questions, approvals, role changes and removals use the bottom
   sheet with a handle (no ×), not a full-screen dialog.
 - **StepUpGate.** For signed-in approvals, keep the app frame and use the one
-  560px raised card in [Every screen](#every-screen). After "Approve", the
-  password or confirmation field replaces the buttons in place while the full
-  text stays visible above it.
+  560px raised card in [Every screen](#every-screen). A Rule approval uses a
+  question title and sends "Approve" on the first press; when the server asks
+  for confirmation, the password or confirmation field replaces the buttons in
+  place while the full text stays visible above it. Settings reauthentication
+  keeps the settings page in view with one dialog or sheet.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -972,7 +974,9 @@ here.
   copy; long text keeps the main button reading "Read the rest" on a full page
   (or "Show the rest" inside a card) until seen whole. Two buttons share the
   card width equally ("Cancel" or "Decline" first, main last; stacked
-  main-first on phones).
+  main-first on phones). Account deleted uses the scoped `bare` outcome
+  layout with a 30px title, 48px primary link, and an instant language menu at
+  the foot.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
@@ -1176,14 +1180,16 @@ here.
   A quoted selection uses a sunken block with up to three visible lines.
   Chips fade and shrink on removal. Quoted blocks and reduced-motion chips
   leave immediately.
-- **Agent rows.** Mark (with tool logo), name, what it does now and one state
-  on one line. Space, tool and last seen sit in Display. An agent that asks or
-  failed stands above the list.
-- **People rows.** Face, name and role on one line (sorted by name, "You"
-  beside the reader's name, arrow at end). Email, Work, Former members and any
-  organization-only member fields sit in Display. People who haven't answered
-  stand above the list, never only in a tab. Clicking a person opens the 400px
-  panel (a screen on phone).
+- **Agent rows.** Mark (with tool logo), name and one state when something
+  waits, failed or is blocked. Rows stay quiet by default; Work (and Working
+  or Idle) and Former members sit in Display. What waits on you stands above
+  the list. Clicking an agent opens the 400px panel, whose name links to the
+  agent's page when the reader may open it.
+- **People rows.** Face, name and role on one line (reader first as "You",
+  then sorted by name or role, arrow at end). Email, Work, Former members and
+  any organization-only member fields sit in Display. People who haven't
+  answered stand above the list, never only in a tab. Clicking a person opens
+  the 400px overlay panel (a screen on phone).
 - **Audit rows.** One sentence says who did what. Dates are headings; Details
   inside the opened row holds keys and addresses.
 - **Supporting files.** The FileTile composition opens and closes its
@@ -1607,10 +1613,12 @@ here.
   to the folder that opened the level. Reduced motion makes level changes
   immediate.
 - **Display menu.** Every list shows its first facts and one Display button
-  (sliders icon) at the end of its title row; on a phone it stands inside ⋯.
-  The menu holds View, Group (such as by goal), Sort, Show and Reset, applies
-  at once and is remembered for the person and list. What waits, is late,
-  failed or blocked shows even when its fact is off.
+  (sliders icon) at the end of its title row (or inside its toolbar once
+  search and filters appear); on a phone it stands inside ⋯. The popover is
+  280px wide, aligned to the end edge. The menu holds View, Group (such as by
+  goal), Sort, Show and Reset, applies at once and is remembered for the
+  person and list. What waits, is late, failed or blocked shows even when its
+  fact is off.
 - **ListPage.** The head of a list page holds the title, one count, one
   search (over 20 rows), one filter, Display and one main button. Keep the
   filters visible when nothing matches, with a Clear button. Use skeleton rows
@@ -1727,13 +1735,21 @@ here.
   recent visits before typing. On phones, search fills the screen with Cancel
   beside the field.
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
-  one sentence (≤20 words), at most three rows (access loss, lost work and
-  costs always visible, never only behind the disclosure), and one closed line
-  "See what changes" (above buttons on computer, under buttons on phone).
+  one sentence (≤20 words), at most three rows (access loss, lost work,
+  costs, and server lines for removals or role changes always visible, never
+  only behind the disclosure), and one closed line "See what changes" (above
+  buttons on computer, under buttons on phone). Notices about a changed
+  preview or refusal stay pinned above the buttons while details scroll.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
-  opening details on a second bottom sheet with `Back`. When confirmation
-  requires typed text or a reason, the disabled label names what is missing.
+  opening details on a second bottom sheet with `Back`. Outside press cancels
+  unless the sheet is working or holds typed text (in a caller field, a reason
+  field, or type-to-confirm). Escape from the phone "What changes" view
+  returns to the question and restores focus to "See what changes"; normal
+  Escape cancels unless the sheet is working or non-dismissible. While
+  working, Cancel, Back, Escape, outside click and swipe do nothing. Leaving
+  an organization uses a sheet header with Close. When confirmation requires
+  typed text or a reason, the disabled label names what is missing.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -2422,6 +2438,9 @@ components:
   sort-control-icon: {size: 14px}
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
+  display-menu: {width: 280px}
+  space-member-row: {height: 44px}
+  space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
   sortable-list-control: {rounded: 8px}
@@ -2720,6 +2739,8 @@ components:
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
+  harness-logo-antigravity: {textColor: "#121317"}
+  harness-logo-antigravity-dark: {textColor: "#ffffff"}
   agent-mark-picker: {width: 320px, rounded: 12px}
   agent-mark-picker-option: {rounded: 8px}
   agent-quote: {backgroundColor: "color-mix(in oklab, var(--color-agent-tint-1) 14%, var(--color-surface-raised))", typography: "400 0.875rem/1.45 var(--font-instrument-sans)", rounded: "{rounded.md}", padding: 10px}
@@ -3046,7 +3067,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 600px}
+  sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3116,7 +3137,10 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
-  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-bare: {width: 412px}
+  focused-page-bare-seal: {height: 184px}
+  focused-page-bare-title: {size: 30px}
+  focused-page-sheet: {padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
@@ -3274,9 +3298,20 @@ components:
   provider-mark-sign-in: {width: 440px}
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
-  confirm-dialog: {width: 460px, padding: 20px}
+  confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
-  confirm-dialog-counted-effects: {width: 600px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
+  confirm-dialog-summary-sheet: {size: 1rem}
+  confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
+  confirm-dialog-detail: {typography: "400 0.875rem/1.45 var(--font-instrument-sans)"}
+  confirm-dialog-detail-heading: {typography: "600 0.875rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-disclosure: {typography: "500 0.9375rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-action-gap: {size: 10px}
+  confirm-dialog-section-gap: {size: 14px}
+  confirm-dialog-sheet-top: {size: 10px}
+  confirm-dialog-actions-gap: {size: 20px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
@@ -3287,7 +3322,7 @@ components:
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 22px}
+  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
   confirm-dialog-sheet-action: {height: 48px}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}

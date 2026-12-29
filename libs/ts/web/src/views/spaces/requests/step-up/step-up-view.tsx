@@ -156,6 +156,7 @@ export function Frame({
   title,
   heading,
   headingId,
+  subtitle,
   status,
   back,
   who,
@@ -165,6 +166,7 @@ export function Frame({
   title: string;
   heading?: RefObject<HTMLHeadingElement | null>;
   headingId?: string;
+  subtitle?: ReactNode;
   status?: string | false;
   back?: ReactNode;
   /** Who asks, above the title. */
@@ -189,6 +191,7 @@ export function Frame({
           {isolateValues(title)}
         </h1>
       }
+      description={subtitle}
       footer={closing}
       status={status}
     >

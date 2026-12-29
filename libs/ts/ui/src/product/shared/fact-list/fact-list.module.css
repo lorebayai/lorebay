@@ -476,8 +476,8 @@
 
 .facts[data-variant="sheet"] dd {
   margin-inline-start: auto;
-  justify-content: flex-end;
-  text-align: end;
+  justify-content: flex-start;
+  text-align: start;
 }
 
 .facts[data-variant="sheet"] .fact[data-figure] dd {
@@ -486,7 +486,7 @@
 }
 
 .facts[data-variant="sheet"] .value {
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 .facts[data-variant="sheet"] :is(dt, .value) {

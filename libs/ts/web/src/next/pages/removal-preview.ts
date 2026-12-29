@@ -179,16 +179,27 @@ export function removalImpactFromPreview(
         id: `${item.space_id}:${item.recipient?.id ?? "none"}`,
         name: item.space_name,
         count: item.count,
-        recipient: item.recipient
-          ? {
-              id: item.recipient.id,
-              name: item.recipient.name,
-              ...(item.recipient.username
-                ? { username: item.recipient.username }
-                : {}),
-            }
-          : null,
+        recipient: item.recipient?.name ?? null,
+        recipientId: item.recipient?.id ?? null,
+        ...(item.recipient?.username && {
+          recipientUsername: item.recipient.username,
+        }),
       });
+    } else if (item.kind === "goal") {
+      goals.push({
+        id: `${item.space_id}:${item.goal_id}`,
+        name: item.title,
+        spaceName: item.space_name,
+        recipient: item.recipient.name,
+        recipientId: item.recipient.id,
+        ...(item.recipient.username && {
+          recipientUsername: item.recipient.username,
+        }),
+      });
+    } else if (item.kind === "private_goals") {
+      if (item.spaces > 0 && item.goals > 0) {
+        privateGoals = { goals: item.goals, spaces: item.spaces };
+      }
     } else if (item.kind === "private_tasks") {
       if (
         item.spaces > 0 &&
@@ -216,23 +227,6 @@ export function removalImpactFromPreview(
           ...(item.unassigned > 0 && { unassigned: item.unassigned }),
           spaces: item.spaces,
         };
-      }
-    } else if (item.kind === "goal") {
-      goals.push({
-        id: `${item.space_id}:${item.goal_id}`,
-        name: item.title,
-        spaceName: item.space_name,
-        recipient: {
-          id: item.recipient.id,
-          name: item.recipient.name,
-          ...(item.recipient.username
-            ? { username: item.recipient.username }
-            : {}),
-        },
-      });
-    } else if (item.kind === "private_goals") {
-      if (item.spaces > 0 && item.goals > 0) {
-        privateGoals = { goals: item.goals, spaces: item.spaces };
       }
     } else if (item.kind === "space_owners" && item.owners.length > 0) {
       spaceOwners.push({

@@ -107,10 +107,10 @@ test("web/account/accounts: Keep a pending sign-in when the language changes", a
   });
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Checking…" })).toBeVisible();
+  await page.getByRole("button", { name: /^Language:/ }).click();
   await page
-    .getByRole("combobox", { name: "Language", exact: true })
-    .selectOption("qaa");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+    .getByRole("menuitemradio", { name: "[qaa] English", exact: true })
+    .click();
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
   await page.waitForFunction(() => "fixtureCheck" in window);
   await page.evaluate(() => {

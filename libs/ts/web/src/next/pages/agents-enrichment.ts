@@ -146,7 +146,7 @@ function requestLine(
   return undefined;
 }
 
-async function runBounded<T, R>(
+export async function runBounded<T, R>(
   items: readonly T[],
   worker: (item: T) => Promise<R>,
 ): Promise<R[]> {
