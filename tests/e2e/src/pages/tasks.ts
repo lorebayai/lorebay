@@ -132,21 +132,16 @@ export class TaskPage {
       .locator("[data-result-decision-bar]")
       .getByRole("button", { name: /checked|not run|claimed pass|failed/iu })
       .first();
-    if (await inline.isVisible()) {
-      if ((await inline.getAttribute("aria-expanded")) !== "true") {
-        await inline.click();
-      }
-      const panelId = await inline.getAttribute("aria-controls");
-      const panel = panelId
-        ? this.page.locator(`[id="${panelId}"]`)
-        : scope.locator("[data-result-decision-bar]");
-      await expect(panel).toBeVisible();
-      return panel;
+    await expect(inline).toBeVisible();
+    if ((await inline.getAttribute("aria-expanded")) !== "true") {
+      await inline.click();
     }
-    await scope.getByRole("button", { name: /^Tested,/u }).click();
-    const popover = this.page.getByRole("dialog", { name: /^Tested\b/u });
-    await expect(popover).toBeVisible();
-    return popover;
+    const panelId = await inline.getAttribute("aria-controls");
+    const panel = panelId
+      ? this.page.locator(`[id="${panelId}"]`)
+      : scope.locator("[data-result-decision-bar]");
+    await expect(panel).toBeVisible();
+    return panel;
   }
 
   async closePopover(popover: Locator): Promise<void> {
@@ -289,7 +284,11 @@ export class TaskPage {
       await bar
         .getByRole("button", { name: "Looks good", exact: true })
         .click();
-      await expect(bar).toBeHidden();
+      await expect(
+        bar.getByRole("button", {
+          name: /^(?:Looks good|Read the rest|Ask for changes)/u,
+        }),
+      ).toHaveCount(0);
       return;
     }
     const sheet = await this.openReviewSheet(version, scope);

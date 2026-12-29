@@ -52,10 +52,10 @@ export const OutlineObjectMenuPhone: Story = {
       name: /^Latest files/u,
     });
     await userEvent.click(filesToggle);
-    const shelf =
-      filesToggle.closest("section, aside, details") ??
-      page.getByRole("region", { name: /Latest files/iu });
-    const openFile = await within(shelf as HTMLElement).findByRole("button", {
+    const region = await page.findByRole("region", {
+      name: /^Latest files/iu,
+    });
+    const openFile = await within(region).findByRole("button", {
       name: /Crew FAQ/u,
     });
     await userEvent.click(openFile);

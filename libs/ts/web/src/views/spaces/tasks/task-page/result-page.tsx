@@ -56,7 +56,6 @@ import {
   unreadResultPart,
 } from "./result-read";
 import { Headline } from "./tabs";
-import { TaskFilesTab } from "./task-files-tab";
 import { renderTaskCheckpoint } from "./task-result-review";
 import { TestedContent } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
@@ -107,7 +106,13 @@ function resultItems(view: TaskView): ResultItem[] {
 }
 
 /** Brings the next ask after the current scroll position into view; past the last, the first. */
-export function AsksCount({ view }: { view: TaskView }) {
+export function AsksCount({
+  view,
+  onJump,
+}: {
+  view: TaskView;
+  onJump?: () => void;
+}) {
   const t = useTranslations();
   const nextIndex = useRef(0);
   const places = view.reading?.places ?? [];
@@ -119,6 +124,7 @@ export function AsksCount({ view }: { view: TaskView }) {
       className={css.asks}
       data-phone={view.phone || undefined}
       onClick={() => {
+        onJump?.();
         const reduced =
           document.documentElement.dataset.motion === "reduce" ||
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -131,7 +137,10 @@ export function AsksCount({ view }: { view: TaskView }) {
           view.revealInReader(targetPlace.fileId, targetPlace.blockId);
           return;
         }
-        const block = document.querySelector<HTMLElement>(
+        const reader =
+          document.querySelector<HTMLElement>("[data-review-reader]") ??
+          document;
+        const block = reader.querySelector<HTMLElement>(
           `[data-block="${CSS.escape(targetPlace.blockId)}"]`,
         );
         if (block) {
@@ -385,7 +394,7 @@ function ResultDecisionBar({
       )}
       {unavailableHidden && (
         <p className={css.checksPlain}>
-          {t("web.tasks.taskPage.notScannedForSecrets")}
+          {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
         </p>
       )}
       {view.tested.length > 0 ? (
@@ -520,12 +529,6 @@ export function ResultPage({ view }: { view: TaskView }) {
       observer.disconnect();
     };
   }, [clipPhone, view.version, view.resultFile, view.previewFile]);
-  // A finished result's supporting files share one list with the added ones, under one heading.
-  const attachments = view.files.filter(
-    ({ id, group, addedBy }) =>
-      addedBy !== undefined ||
-      (delivered && group === "support" && !found.some((tab) => tab.id === id)),
-  );
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
     ? [
@@ -558,7 +561,7 @@ export function ResultPage({ view }: { view: TaskView }) {
     : [];
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
-    if (id === SUMMARY) view.closeFilePreview();
+    if (id === SUMMARY) view.showSummary();
     else if (view.hasResultDocument(id)) view.revealInReader(id);
     else view.openFilePreview(id);
   };
@@ -625,7 +628,12 @@ export function ResultPage({ view }: { view: TaskView }) {
         position={phonePosition}
         onSelect={select}
       >
-        <AsksCount view={view} />
+        <AsksCount
+          view={view}
+          onJump={() => {
+            setPhoneExpanded(true);
+          }}
+        />
         {controls}
       </FilesRow>
     ) : null;
@@ -730,6 +738,29 @@ export function ResultPage({ view }: { view: TaskView }) {
         />
       )}
       {bodyContent}
+      {!view.compareOpen &&
+        view.result &&
+        (barShown || waitingReview) &&
+        view.result.task.result.open.length > 0 && (
+          <ResultReview
+            review={{
+              ...view.result,
+              task: {
+                ...view.result.task,
+                result: {
+                  ...view.result.task.result,
+                  decisions: [],
+                  verified: [],
+                  next: "",
+                },
+              },
+            }}
+            phone={view.phone}
+            navigation={view.navigation}
+            spaceId={view.spaceId}
+            renderCheckpoint={renderTaskCheckpoint(view)}
+          />
+        )}
       {!clipPhone && textEnd}
       <ResultDecisionBar
         view={view}
@@ -738,21 +769,6 @@ export function ResultPage({ view }: { view: TaskView }) {
           setPhoneExpanded(true);
         }}
       />
-      {!view.compareOpen &&
-        (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (
-          <TaskFilesTab
-            view={view}
-            files={attachments}
-            active
-            adding={earlier ? undefined : view.adding}
-            heading={
-              attachments.length === 0
-                ? t("web.tasks.taskPage.fileGroup", { group: "support" })
-                : undefined
-            }
-            emptyBox={false}
-          />
-        )}
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}

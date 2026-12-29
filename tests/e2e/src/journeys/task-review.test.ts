@@ -171,7 +171,11 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   );
   expect(before.review).not.toBe("accepted");
   await looksGood.click();
-  await expect(bar).toBeHidden({ timeout: 5000 });
+  await expect(
+    bar.getByRole("button", {
+      name: /^(?:Looks good|Read the rest|Ask for changes)/u,
+    }),
+  ).toHaveCount(0, { timeout: 5000 });
   const after = cliRecord<{ review: string | null }>(
     await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );

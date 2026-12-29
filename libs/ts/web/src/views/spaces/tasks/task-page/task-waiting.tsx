@@ -185,9 +185,10 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     !view.stale &&
     view.version === view.latestVersion &&
     isUnrequestedDelivery(view.scene) &&
-    (view.canAccept || canRequestReview) &&
+    (view.canAccept || view.canRequestChanges || canRequestReview) &&
     !view.verdict &&
-    !view.reviewer;
+    !view.reviewer &&
+    !view.compareOpen;
   if (alsoDecides)
     return (
       <WaitingNotice heading={t("web.tasks.alsoDecide")}>
@@ -625,10 +626,12 @@ export function ReviewStrip({
       ? reviewBarAction(view, t)
       : undefined;
   const shownAction = inlineDecision ? undefined : (bar ?? action);
+  const activeAskId = view.scene.ask?.id;
   const activeKey = view.scene.ask?.requestKey;
   const urgentFacts = view.scene.facts.filter(
     ({ id, value, figure }) =>
       (id.startsWith("wait-") || figure === "off") &&
+      (!activeAskId || id !== `wait-${activeAskId}`) &&
       (!activeKey || !value.includes(activeKey)),
   );
   return (

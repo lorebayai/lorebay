@@ -463,7 +463,7 @@ export function ReviewSheetBody({
         {!(focusedChanges && picked === "changes") && checksLine}
         {unavailableHidden && (
           <p className={css.authority}>
-            {t("web.tasks.taskPage.notScannedForSecrets")}
+            {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
           </p>
         )}
         {!(focusedChanges && picked === "changes") &&

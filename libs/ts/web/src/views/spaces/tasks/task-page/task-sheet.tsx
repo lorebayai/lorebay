@@ -24,7 +24,9 @@ export function TaskFolds({
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [activityChapter, setActivityChapter] = useState<number>();
+  const [activityChapter, setActivityChapter] = useState<number | undefined>(
+    () => view.content.history?.at(-1)?.number,
+  );
   const activityRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const choices = resultChoices(view, t);
@@ -39,7 +41,7 @@ export function TaskFolds({
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
   const previewOutsideReader = Boolean(
-    view.previewFile && !view.hasResultDocument(view.previewFile),
+    view.previewFile && !view.onResultPage(view.previewFile),
   );
   const effectiveFilesOpen = filesOpen || previewOutsideReader;
 

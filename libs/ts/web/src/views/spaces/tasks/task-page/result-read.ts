@@ -118,7 +118,7 @@ export function revealUnreadPart(
   if (view.compareOpen) view.closeCompare();
   onExpand?.();
   if (view.version === version && unread.partId) {
-    if (isResultSummaryPart(unread.partId)) view.closeFilePreview();
+    if (isResultSummaryPart(unread.partId)) view.showSummary();
     else if (view.hasResultDocument(unread.partId))
       view.revealInReader(unread.partId);
     else view.openFilePreview(unread.partId);

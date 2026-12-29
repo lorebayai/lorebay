@@ -403,11 +403,13 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
+  const activeAskId = scene.ask?.id;
   const activeKey = scene.ask?.requestKey;
   const urgentFacts = !view.historyRequest
     ? view.scene.facts.filter(
         ({ id, value, figure }) =>
           (id.startsWith("wait-") || figure === "off") &&
+          (!activeAskId || id !== `wait-${activeAskId}`) &&
           (!activeKey || !value.includes(activeKey)),
       )
     : [];
@@ -791,7 +793,21 @@ function TaskPage({
             <NoReviewerNotice view={view} />
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
-            {!resultPage && <Facts view={view} />}
+            {!resultPage ? (
+              <Facts view={view} />
+            ) : (
+              urgentFacts.length > 0 && (
+                <Facts
+                  view={{
+                    ...view,
+                    scene: {
+                      ...view.scene,
+                      facts: urgentFacts,
+                    },
+                  }}
+                />
+              )
+            )}
             {offerFollowup}
           </>
         )}

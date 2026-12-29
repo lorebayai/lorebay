@@ -1748,6 +1748,14 @@ export function useTask(
     closeFilePreview: () => {
       props.onPreviewFileChange(null);
     },
+    showSummary: () => {
+      props.onPreviewFileChange(null);
+      props.onResultFileChange("");
+      setReadingRequest((prior) => ({
+        id: ":summary",
+        token: (prior?.token ?? 0) + 1,
+      }));
+    },
     tested,
     verifiedCount: props.verifiedCount,
     canCheck,

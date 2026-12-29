@@ -351,6 +351,7 @@
     "noPreview": "No preview",
     "noTextToCompare": "No text to compare",
     "notScannedForSecrets": "Not scanned for secrets",
+    "hiddenTextScanUnavailable": "Hidden-text check unavailable.",
     "notTakenUpWhen": "Not taken up · {when} · <q></q>",
     "offTrack": "Off track",
     "offlineLastSaved": "You’re offline. This is the last saved copy.",

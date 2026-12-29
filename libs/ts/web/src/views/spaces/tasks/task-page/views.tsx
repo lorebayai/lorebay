@@ -1206,13 +1206,6 @@ export function CanceledView({
       label: t("web.tasks.taskPage.partialResultLabel"),
       detail: content.partial,
     });
-  if (content.sideEffect) {
-    rows.push({
-      icon: Layers,
-      label: t("web.tasks.taskPage.sideEffectsLabel"),
-      detail: content.sideEffect,
-    });
-  }
   if (content.replacement) {
     const { href, label, agent, harness, state } = content.replacement;
     rows.unshift({
@@ -1230,7 +1223,8 @@ export function CanceledView({
   }
   const followUp =
     view.availability === "ready" ? content.followUpPrompt : undefined;
-  if (!why && rows.length === 0 && !followUp) return null;
+  const sideEffect = content.sideEffect;
+  if (!why && !sideEffect && rows.length === 0 && !followUp) return null;
   return (
     <div className={css.now} data-phone={view.phone || undefined}>
       {why && (
@@ -1238,6 +1232,17 @@ export function CanceledView({
           actor={actor}
           harness={view.cancelReason ? undefined : content.actorHarness}
           words={why}
+        />
+      )}
+      {sideEffect && (
+        <ReasonRows
+          rows={[
+            {
+              icon: Layers,
+              label: t("web.tasks.taskPage.sideEffectsLabel"),
+              detail: sideEffect,
+            },
+          ]}
         />
       )}
       {followUp && (
