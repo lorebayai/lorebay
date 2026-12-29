@@ -203,8 +203,7 @@ export function KnowledgeReading({
   const showChangeWaiting =
     !entry.proposed &&
     (entry.changeWaiting ??
-      Boolean(entry.waitingChanges) ??
-      Boolean(waitingFlag));
+      (Boolean(entry.waitingChanges) || Boolean(waitingFlag)));
   const changeWaitingText =
     showChangeWaiting && waitingFlag
       ? t("web.library.reading.changeWaitingCount", {

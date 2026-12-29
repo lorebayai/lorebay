@@ -676,7 +676,7 @@ function isPreviewLines(items: unknown): items is string[] {
 export async function notMeKnowledgeAction(
   input: z.input<typeof notMeKnowledgeSchema>,
 ) {
-  const isMark = input.target?.kind === "mark";
+  const isMark = input.target.kind === "mark";
   return runWritableAction(
     notMeKnowledgeSchema,
     input,

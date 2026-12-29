@@ -431,7 +431,6 @@ function HealthWorkspace({
 > & {
   healthData: KnowledgeHealthViewData;
 }) {
-  const locale = useLocale();
   const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
