@@ -531,9 +531,11 @@ fn version_field(body: &Value, field: &str) -> String {
     if body["erased"].is_object() {
         return match field {
             "change" => format!(
-                "v{} erased by {} · {}",
+                "v{} erased{} · {}",
                 display_value(&body["version"]),
-                display_value(&body["erased"]["by"]["name"]),
+                body["erased"]["by"]["name"]
+                    .as_str()
+                    .map_or_else(String::new, |name| format!(" by {name}")),
                 display_time(&body["erased"]["at"])
             ),
             "version" => display_field(body, field),

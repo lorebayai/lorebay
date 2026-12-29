@@ -450,7 +450,7 @@ function mapHistoryVersion(
   if (item.erased) {
     return {
       n: item.version,
-      person: item.erased.by.name,
+      person: item.erased.by?.name ?? "",
       date: formats(locale, timeZone).date(item.erased.at, Date.now()),
       kind: "erased",
     };

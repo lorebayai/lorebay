@@ -4,9 +4,9 @@ use lorebay_core::{
     ActorChannel, Caller, DeclineReason, DisplayNameChange, EraseKnowledgeInput, KnowledgeChanges,
     KnowledgeMarkTarget, KnowledgeTarget, LibraryState, NewKnowledgeEntry, PersonRequest,
     PersonRequestContent, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request,
-    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
-    reject_person_request, submit_person_requests,
+    PersonRequestTarget, SpaceRole, SubmittedPersonRequest, VersionedKnowledgeTarget,
+    approve_person_request, erase_knowledge, mark_knowledge_up_to_date, not_me_request,
+    read_person_request, reject_person_request, submit_person_requests,
 };
 
 use chrono::{Duration, Utc};
@@ -16,9 +16,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::Snaps;
-use crate::helpers::{Fixture, SPACE, with_postgres, with_sqlite};
+use crate::helpers::{Fixture, SPACE, page, with_postgres, with_sqlite};
 use crate::knowledge::create;
 use crate::person_requests::relays::{decline, relay_state};
+use crate::person_requests::writes;
 
 #[tokio::test]
 async fn erase_knowledge_keeps_duplicate_decision_after_clearing_relay_references() {
@@ -396,11 +397,13 @@ async fn backup_restore_erased_version_restores_current_and_withdraws_proposal()
         }
         let pending = submit(f, vec![content]).await;
         let (restored, state) = snaps.take(&f.database).await;
+        let eraser = writes::person(f, "dana").await.unwrap();
+        writes::member(f, "dana", SpaceRole::Owner).await.unwrap();
         f.state
             .run_write(async |w| {
                 erase_knowledge(
                     w,
-                    &f.person,
+                    &eraser,
                     SPACE,
                     EraseKnowledgeInput {
                         target: target.clone(),
@@ -414,6 +417,7 @@ async fn backup_restore_erased_version_restores_current_and_withdraws_proposal()
             .await
             .unwrap();
         assert_eq!(snaps.replay(&restored).await, 1);
+        erased_history_without_name(&state, &f.person, target.clone()).await;
         let current = lorebay_core::read_knowledge_version(&state, &f.person, SPACE, target, 2)
             .await
             .unwrap();
@@ -463,4 +467,17 @@ async fn revised_guide(f: &Fixture) -> KnowledgeTarget {
         .await
         .unwrap();
     target
+}
+
+async fn erased_history_without_name(
+    state: &LibraryState,
+    person: &Caller,
+    target: KnowledgeTarget,
+) {
+    let history = lorebay_core::list_knowledge_versions(state, person, SPACE, target, page())
+        .await
+        .unwrap();
+    let erased = history.items[0].erased.as_ref().unwrap();
+    assert!(erased.at > 0);
+    assert!(erased.by.is_none());
 }

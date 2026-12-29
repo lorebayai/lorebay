@@ -29,7 +29,7 @@ use super::{
 pub struct KnowledgeVersion {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub erased: Option<super::KnowledgeRemoval>,
+    pub erased: Option<KnowledgeErasedVersion>,
     pub rule: bool,
     pub version: i64,
     pub kind: KnowledgeVersionKind,
@@ -46,6 +46,14 @@ pub struct KnowledgeVersion {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeErasedVersion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<PersonRequestPerson>,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -256,7 +264,7 @@ fn named_version(
     change: VersionChange,
     audience: RequestAudience,
     not_me: Option<NotMe>,
-    erased: Option<super::KnowledgeRemoval>,
+    erased: Option<KnowledgeErasedVersion>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     let taken_back = provenance.taken_back.take();
     Ok(KnowledgeVersion {
@@ -322,7 +330,7 @@ fn named_versions(
     (rows, provenance, mut erased): (
         Vec<KnowledgeVersionRow>,
         Vec<KnowledgeProvenance>,
-        HashMap<i64, super::KnowledgeRemoval>,
+        HashMap<i64, KnowledgeErasedVersion>,
     ),
     changes: Vec<VersionChange>,
     audience: RequestAudience,
@@ -358,31 +366,31 @@ async fn erased_versions(
     handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[KnowledgeVersionRow],
-) -> Result<HashMap<i64, super::KnowledgeRemoval>, KnowledgeError> {
+) -> Result<HashMap<i64, KnowledgeErasedVersion>, KnowledgeError> {
     let ids = rows
         .iter()
         .filter_map(|row| row.erased_by.map(|id| id.to_string()))
         .collect::<Vec<_>>();
     let people =
         super::people::people_with_former(handle.transaction(), &caller.tenant_id, &ids).await?;
-    rows.iter()
+    Ok(rows
+        .iter()
         .filter_map(|row| Some((row.version, row.erased_by?, row.erased_at?)))
         .map(|(number, id, at)| {
-            let (name, former) = people
+            let by = people
                 .get(&id.to_string())
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Eraser name is missing"))?;
-            Ok((
+                .map(|(name, former)| PersonRequestPerson {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    former: *former,
+                });
+            (
                 number,
-                super::KnowledgeRemoval {
-                    by: PersonRequestPerson {
-                        id: id.to_string(),
-                        name,
-                        former,
-                    },
+                KnowledgeErasedVersion {
+                    by,
                     at: super::stored::wire_time(at),
                 },
-            ))
+            )
         })
-        .collect()
+        .collect())
 }

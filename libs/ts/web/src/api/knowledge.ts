@@ -100,7 +100,7 @@ const historyVersion = z.object({
   version: z.number().int().positive(),
   kind: versionKind,
   erased: z
-    .object({ by: z.object({ name: z.string() }), at: z.string() })
+    .object({ by: z.object({ name: z.string() }).optional(), at: z.string() })
     .optional(),
   provenance: knowledgeProvenance,
   request_key: z.string().nullable(),

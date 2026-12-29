@@ -6,17 +6,17 @@ use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
-    KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
-    KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor, KnowledgeProvenance,
-    KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion,
-    KnowledgeVersionKind, KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent,
-    LibraryState, NewKnowledgeEntry, PersonRequestPerson, SubmittedPersonRequest,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, entry_comment_address, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_plain_by_id,
-    read_knowledge_version, read_space, read_submitted_person_requests, record_knowledge_reads,
-    resolve_knowledge_target_id, resolve_readable_knowledge_target_id, roll_back_knowledge_entry,
-    search_knowledge,
+    KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError, KnowledgeFilters,
+    KnowledgeListItem, KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor,
+    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
+    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
+    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry, PersonRequestPerson,
+    SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
+    read_submitted_person_requests, record_knowledge_reads, resolve_knowledge_target_id,
+    resolve_readable_knowledge_target_id, roll_back_knowledge_entry, search_knowledge,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
@@ -308,10 +308,19 @@ pub(crate) struct KnowledgeEntryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeErasedVersionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    by: Option<PersonRequestPerson>,
+    at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    erased: Option<KnowledgeRemovalResponse>,
+    erased: Option<KnowledgeErasedVersionResponse>,
     rule: bool,
     version: i64,
     kind: ApiKnowledgeVersionKind,
@@ -508,6 +517,17 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
     }
 }
 
+impl TryFrom<KnowledgeErasedVersion> for KnowledgeErasedVersionResponse {
+    type Error = ApiProblem;
+
+    fn try_from(erased: KnowledgeErasedVersion) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .by(erased.by)
+            .at(api_time(erased.at)?)
+            .build())
+    }
+}
+
 impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
     type Error = ApiProblem;
 
@@ -519,7 +539,7 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .erased(
                 version
                     .erased
-                    .map(KnowledgeRemovalResponse::try_from)
+                    .map(KnowledgeErasedVersionResponse::try_from)
                     .transpose()?,
             )
             .provenance(KnowledgeProvenanceResponse::try_from(version.provenance)?)

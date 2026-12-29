@@ -130,9 +130,11 @@ function versionWords(t: Translate, revision: EntryVersion) {
         ...writerWords,
       });
     case "erased":
-      return t("web.library.history.erasedBy", {
-        person: isolate(revision.person),
-      });
+      return revision.person
+        ? t("web.library.history.erasedBy", {
+            person: isolate(revision.person),
+          })
+        : t("web.library.history.statusErased");
     case "written":
       return t("web.library.history.written");
     default:
