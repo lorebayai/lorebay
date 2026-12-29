@@ -855,8 +855,10 @@ here.
   verification, show the original confirmation before changing the setting.
   Use one decision view with the facts before the approve and decline actions.
   It stands alone in the FocusedPage frame for step-up and opens over its
-  target in the app shell. It has a Close control and ends its actions like
-  a dialog in both.
+  target in the app shell. A Rule approval uses a question title, sends
+  Approve on the first press, and opens the password step only when asked
+  while keeping the full Rule text visible above it. It has a Close control
+  and ends its actions like a dialog in both.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -902,24 +904,28 @@ here.
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
   beneath it with a compact gap.
-  A page opened to approve with a fresh sign-in is one sheet 600px wide,
+  A page opened to approve with a fresh sign-in is one sheet 560px wide,
   with its content on one edge. Above it, one line holds Back at the start
-  and the wordmark at the end. It reads who asks, with the place and age,
-  a title that names the change, what changes, why, fact rows, Details, the
-  actions and a closing line. What changes is the only colored band, the
-  full width of the sheet. A changed value shows both readings. Facts are
-  rows with the label at the start and the value at the end, divided by
-  thin lines. The sheet holds no card or tinted box. Two actions share its
+  and the wordmark at the end. It reads who asks, a question title, one
+  sentence naming who follows it, the full text in one quiet filled area
+  (stacked Now and New blocks for a changed Rule), the asker’s reason,
+  See details, and the actions. A changed value shows both readings. Facts
+  are rows with the label at the start and the value at the end, divided by
+  thin lines. The sheet holds no card inside a card. Two actions share its
   width, the other choice first and the main action last, and one takes all
   of it; three stack full width, main first. Answers to a question are full
   width, the recommended one first. On a phone the page is the sheet: the
-  actions stack full width at the foot, main first, the second outlined. A focused Goal confirmation uses the record appearance with a
-  content-height card up to 620px wide, including on a phone. Put Back to
-  goal with the brand and retain the checks, evidence and consequences
-  above the actions.
+  actions stack full width at the foot, main first, the second outlined,
+  and reason and details open from one quiet link. A focused Goal
+  confirmation uses the record appearance with a content-height card up to
+  620px wide, including on a phone. Put Back to goal with the brand and
+  retain the checks, evidence, closing line and consequences above the
+  actions.
   Second step, authenticator recovery and Account deleted use the
   `outcome` appearance. Bring the desktop card up to the wordmark and leave
-  24px between the phone card and its actions.
+  24px between the phone card and its actions. Account deleted is the
+  scoped `bare` exception: no card, 412px column, 184px seal, 30px title,
+  48px full-width primary action, and an instant language menu at the foot.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
@@ -3468,7 +3474,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 600px}
+  dialog-divided: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}

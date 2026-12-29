@@ -143,10 +143,13 @@ the codes and I saved them.
 
 ## Account deleted
 
-The browser that deleted the account says "Your account is deleted" and
-names each organization that keeps the person's work as a former member's.
-Another browser that held the sign-in says "This account was deleted".
-Continue signs that browser out and shows "Your account is deleted".
-The completion view links to Create a new account.
+No card: a centered 412px column with the wordmark, 184px seal, 30px title
+"Your account is deleted", one sentence ("What you made stays in
+{organization}." for one organization, "What you made stays in your
+organizations." for several, or none when there are none), and a full-width
+48px "Create a new account" link. Another browser that held the sign-in
+says "This account was deleted" with "Continue" and no sentence. At the
+foot, when at least two languages are offered, a globe menu opens upward
+with Automatic first and applies the choice at once with no Save button.
 
 Story: Account deleted.
