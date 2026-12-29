@@ -478,6 +478,7 @@ const detailWords = z
   .intersection(
     z.union([
       z.object({
+        erased_at: time.optional(),
         proposals: z.array(
           z.union([requestKnowledgeReview, selectedGoalChange]),
         ),

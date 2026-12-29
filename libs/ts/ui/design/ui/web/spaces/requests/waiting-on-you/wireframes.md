@@ -13,7 +13,8 @@ seconds, including after reloading, and records when that time passes.
 Goal kinds and You can also decide sit in the same list, and the pane's ⋯
 offers Hand off… and Answer later… where the request allows them. A
 question asked with no task or goal shows its space alone, with no target
-link, and its row names its asker.
+link, and its row names its asker. An Approval to erase an entry links the
+entry by its key and path beside its space.
 
 The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,

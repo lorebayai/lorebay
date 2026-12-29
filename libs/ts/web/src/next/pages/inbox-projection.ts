@@ -406,7 +406,11 @@ export function requestView(
       ? focusTarget.kind === "knowledge"
         ? routePath("knowledge", {
             ...scoped,
-            path: history ? `${focusTarget.path}/history` : focusTarget.path,
+            path: history
+              ? `${focusTarget.path}/history`
+              : row.kind === "approval" && row.target?.kind === "entry"
+                ? row.target.id
+                : focusTarget.path,
           })
         : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
@@ -428,6 +432,10 @@ export function requestView(
     reader && row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : undefined;
+  const approvalEntryTitle =
+    row.kind === "approval" && row.target?.kind === "entry" && row.target.path
+      ? row.target.path
+      : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
       ? spaceOnlyTarget(
@@ -439,7 +447,7 @@ export function requestView(
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row, reader) ?? "",
+          title: approvalEntryTitle ?? shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
           ...(history ? { history: true } : {}),

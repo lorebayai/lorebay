@@ -1039,6 +1039,7 @@ export function RequestReference({
   const href =
     targetHref &&
     !target.history &&
+    !(request.approval && target.section === "knowledge") &&
     request.targetRequestId &&
     isReleased("focused_view", navigation.released)
       ? requestHref({ ...request, target: { ...target, href: targetHref } })
