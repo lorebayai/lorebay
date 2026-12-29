@@ -142,6 +142,8 @@ jobs:
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
         run: moon ci root:lint --downstream none
+      - name: Check Generated Docs
+        run: bash ci/docs/gen-cli.sh --check && bash ci/docs/gen-mcp.sh --check && bash ci/docs/gen-web-api.sh --check
       - name: Run Lint Checks
         if: ${{ !cancelled() }}
         run: moon exec :lint :check :plugin :stylelint --query "projectSource!~libs/ts/* && project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none

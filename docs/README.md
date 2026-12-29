@@ -20,10 +20,13 @@ written.
 - Backup and restore: not written yet. <!-- TODO(#358) -->
 - Monitoring and operations: not written yet. <!-- TODO(#358) -->
 - Security hardening: not written yet. <!-- TODO(#358) -->
-- Rules: roles and permissions, task states, keys: not written yet. <!-- TODO(#358) -->
-- CLI reference: not written yet. <!-- TODO(#358) -->
-- MCP tool reference: not written yet. <!-- TODO(#358) -->
-- Web API reference: not written yet. <!-- TODO(#358) -->
+- [Rules](rules.md): roles and permissions, task states, keys, references, and
+  short links.
+- [CLI reference](reference/cli.md): generated from `lorebay` and `lorebayd`
+  command definitions.
+- [MCP tool reference](reference/mcp.md): generated from the MCP tool catalog.
+- [Web API reference](reference/web-api.md): generated from OpenAPI route
+  definitions.
 - Connect agents: not written yet. <!-- TODO(#358) -->
 - Web guide: not written yet. <!-- TODO(#358) -->
 - Extending Lorebay: ports and the reference host: not written yet. <!-- TODO(#358) -->
