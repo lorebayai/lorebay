@@ -407,7 +407,7 @@ fn chapter(
         .filter(|(k, _)| k.0 == ch.heading.number && !omitted.contains(k))
         .collect::<Vec<_>>();
     if query.newest {
-        rows.sort_by_key(|(k, _)| Reverse((k.2, k.3)));
+        rows.sort_by_key(|(k, _)| (k.1, Reverse((k.2, k.3))));
     }
     let mut rounds = data
         .records
