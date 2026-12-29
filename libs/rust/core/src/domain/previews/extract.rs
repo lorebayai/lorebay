@@ -309,7 +309,7 @@ async fn settle_clean(
     prepared: PreparedExtract,
 ) -> Result<()> {
     let tenant = prepared.row.tenant_id.to_string();
-    let written_text = match write_texts_object(
+    let mut written_text = match write_texts_object(
         state,
         streams,
         &tenant,
@@ -334,6 +334,8 @@ async fn settle_clean(
             .await;
         }
     };
+    // `scan_extracted_office` checked every hidden run and scanned both full and visible text.
+    written_text.visibility_verified = true;
     settle_prepared_clean(
         (context, state, streams),
         job,

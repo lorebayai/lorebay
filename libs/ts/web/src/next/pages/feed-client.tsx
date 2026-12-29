@@ -49,6 +49,7 @@ import { readCardStates, useFeedMarks } from "./feed-reading";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
 import { DotValues } from "@lorebay/ui/ltr-value";
+import css from "../../views/spaces/spaces/space-content.module.css";
 
 type Space = { id: string; slug: string; name: string; archived: boolean };
 type Scope = FeedScope & { activity?: "1" };
@@ -509,7 +510,8 @@ function project(
     time: time(card.newest_at),
     unseen,
     status: state && (
-      <>
+      // One item, so the row's spacing can't push the count away from the chip.
+      <span className={css.stateCount}>
         <StateChip>
           {Object.hasOwn(feedStateKeys, state)
             ? t(feedStateKeys[state as keyof typeof feedStateKeys])
@@ -520,8 +522,12 @@ function project(
           card.lines[0]?.folded.length &&
           card.lines[0].changes.length === card.count &&
           card.lines[0].label_count !== undefined
-        ) && <> · {t("web.catchUp.feed.changeCount", { count: card.count })}</>}
-      </>
+        ) && (
+          <span>
+            {t("web.catchUp.feed.changeCount", { count: card.count })}
+          </span>
+        )}
+      </span>
     ),
     changes: card.lines.filter((line) => !line.folded.length).map(lineWords),
     folds: card.lines

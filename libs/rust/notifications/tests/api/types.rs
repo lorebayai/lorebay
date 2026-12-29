@@ -38,6 +38,46 @@ const PAT_ACCOUNT: Uuid = Uuid::from_u128(2);
 const PREFIXED_BASE: &str = "https://lorebay.example.com/team/";
 
 #[tokio::test]
+async fn spaces_changed_notifies_new_owner() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut event = member_event("member.changed", "ChangeMember", LARK, Some(SAM))?;
+        event.metadata = metadata(json!({"role": "owner"}))?;
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["You were made an Owner of Annual plans by Sam"]
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn spaces_added_notifies_new_owner() -> Result<()> {
+    for (actor, succession, sentence) in [
+        (SAM, false, "You were made an Owner of Annual plans by Sam"),
+        (LARK, true, "You were made an Owner of Annual plans"),
+    ] {
+        with_database(async |db| {
+            let directory = directory();
+            let mut event = member_event("member.added", "AddMember", LARK, Some(actor))?;
+            event.metadata = metadata(json!({"role": "owner", "owner_succession": succession}))?;
+            raise(db, &directory, &event).await?;
+            let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+            let text = render(&directory, &row, None).await?;
+            assert_eq!(text.lines, [sentence]);
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
     with_database(async |db| {
         let directory = directory();

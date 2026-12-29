@@ -713,6 +713,7 @@ const PERSON: &str = "person";
 const ROLE: &str = "role";
 /// On a role change of a person who read as a Viewer before it, so they aren't told again.
 pub(crate) const ALREADY_VIEWER: &str = "already_viewer";
+pub(crate) const ALREADY_OWNER: &str = "already_owner";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
@@ -1409,6 +1410,12 @@ async fn complete(
             agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
+            if kind == MEMBER_ADDED
+                && changed_person(event).and_then(|person| roles.get(&person))
+                    == Some(&SpaceRole::Owner)
+            {
+                event.metadata.insert(ROLE.into(), Value::from("owner"));
+            }
             member_moment(event, record.operation);
             Ok(())
         }
@@ -1569,10 +1576,13 @@ fn role_moment(roles: &Roles, event: &mut Event, operation: WriteOperation) {
     let Some(changed) = changed_person(event) else {
         return;
     };
-    // Read only to pick the recipient, and no part of the event.
     let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
+    let already_owner = event.metadata.remove(ALREADY_OWNER).is_some();
     match roles.get(&changed) {
-        Some(SpaceRole::Owner) => member_moment(event, operation),
+        Some(SpaceRole::Owner) if !already_owner => {
+            event.metadata.insert(ROLE.into(), Value::from("owner"));
+            member_moment(event, operation);
+        }
         Some(SpaceRole::Viewer) if !already_viewer => {
             event.metadata.insert(ROLE.into(), Value::from("viewer"));
             member_moment(event, operation);
@@ -2121,7 +2131,7 @@ async fn load_person_roles(
     let changed: BTreeSet<_> = events
         .iter()
         .zip(sources)
-        .filter(|(_, source)| matches!(source, Source::Record(_, MEMBER_CHANGED)))
+        .filter(|(_, source)| matches!(source, Source::Record(_, MEMBER_ADDED | MEMBER_CHANGED)))
         .filter(|(event, _)| event.metadata.get("reach") != Some(&Value::Bool(true)))
         .filter_map(|(event, _)| changed_person(event))
         .collect();

@@ -76,6 +76,7 @@ pub const OSS_TABLES: &[&str] = &[
     "rate_limit",
     "refresh_token_history",
     "render_job",
+    "restore_state",
     "scope_keys",
     "seen_change",
     "seen_position",
