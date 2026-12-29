@@ -226,8 +226,17 @@ async fn read_page(
             .await?;
         let Some(last) = rows.last() else { break };
         scan = Some((last.created_at, last.id));
+        if audience == RequestAudience::SharedChannel {
+            rows.retain(|row| row.request_id.is_some());
+        }
         let targets = read_relay_targets(tx, access, owner, places, &mut rows).await?;
-        rows.retain(|row| matches_kind(row, &targets, kind, audience));
+        if let Some(kind) = kind {
+            rows.retain(|row| {
+                row.request_id
+                    .and_then(|id| targets.requests.get(&id))
+                    .is_some_and(|request| request_wire_kind(request) == kind)
+            });
+        }
         total += rows.len() as u64;
         if let Some(key) = &marker {
             if let Some(index) = rows
@@ -245,7 +254,7 @@ async fn read_page(
         rows.truncate(remaining);
         last_visible = rows.last().map(|row| row.id).or(last_visible);
         let page =
-            project_relay_rows(tx, reader, (owner, places), (&targets, &rows), audience).await?;
+            project_relay_rows(tx, reader, (owner, places), (targets, &rows), audience).await?;
         items.extend(page);
     }
     if marker.is_some() {
@@ -267,22 +276,11 @@ async fn read_page(
     })
 }
 
-fn matches_kind(
-    row: &relay::Model,
-    targets: &RelayTargets,
-    kind: Option<&str>,
-    audience: RequestAudience,
-) -> bool {
-    let request = row.request_id.and_then(|id| targets.requests.get(&id));
-    (audience == RequestAudience::Direct || request.is_some())
-        && kind.is_none_or(|kind| request.is_some_and(|request| request_wire_kind(request) == kind))
-}
-
 async fn project_relay_rows(
     tx: &DatabaseTransaction,
     (settings, caller): (&LibrarySettings, &Caller),
     (owner, places): ((Uuid, Uuid), &HashMap<Uuid, InboxSpace>),
-    (targets, rows): (&RelayTargets, &[relay::Model]),
+    (mut targets, rows): (RelayTargets, &[relay::Model]),
     audience: RequestAudience,
 ) -> Result<Vec<RequestRead<RelayedDecisionItem>>, PersonRequestError> {
     if rows.is_empty() {
@@ -303,9 +301,19 @@ async fn project_relay_rows(
             })
             .collect();
     }
+    targets
+        .requests
+        .retain(|id, _| rows.iter().any(|row| row.request_id == Some(*id)));
+    targets.load_names(tx, owner.0, rows).await?;
     let names = relay_agent_names(tx, &caller.tenant_id, rows, &targets.requests).await?;
     let mut states = relay_not_me(tx, owner, rows, settings, Some(&targets.results)).await?;
-    let goals: Vec<_> = targets.goals.keys().copied().collect();
+    let goals = unique_ids(
+        &targets
+            .requests
+            .values()
+            .filter_map(|request| request.goal_id)
+            .collect::<Vec<_>>(),
+    );
     let pursuits = GoalPursuitRepository::builder()
         .connection(tx)
         .build()
@@ -324,7 +332,7 @@ async fn project_relay_rows(
             }
             relayed_item(
                 (row, &places[&row.space_id]),
-                (targets, &names),
+                (&targets, &names),
                 (&pursuits, settings),
                 not_me,
                 !caller.is_agent(),

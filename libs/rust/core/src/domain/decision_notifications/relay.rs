@@ -120,8 +120,9 @@ async fn read_relay_batch(
     if rows.is_empty() {
         return Ok(HashMap::new());
     }
-    let targets =
+    let mut targets =
         read_relay_targets(tx, (caller, policy), (tenant, person), &places, &mut rows).await?;
+    targets.load_names(tx, tenant, &rows).await?;
     let not_me = relay_not_me(
         tx,
         (tenant, person),
@@ -245,11 +246,6 @@ async fn read_relay_targets(
         .goal_ids(goal_ids.as_slice())
         .build();
     let erased = relay_erased_ids(tx, (caller, policy), erased_targets).await?;
-    let namespace = namespace_slugs_in(tx, &[tenant])
-        .await?
-        .remove(&tenant)
-        .unwrap_or_default();
-    let people = relay_people(tx, tenant, &requests, rows).await?;
     let targets = RelayTargets {
         requests: requests.into_iter().map(|row| (row.id, row)).collect(),
         proposals: proposals.into_iter().map(|row| (row.id, row)).collect(),
@@ -261,9 +257,9 @@ async fn read_relay_targets(
         names: ReadTargets {
             tasks: task_names,
             goals: goal_names,
-            people,
+            people: HashMap::new(),
             tenant_name: None,
-            namespace,
+            namespace: String::new(),
         },
         erased,
     };
@@ -272,6 +268,28 @@ async fn read_relay_targets(
 }
 
 impl RelayTargets {
+    async fn load_names(
+        &mut self,
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        rows: &[relay::Model],
+    ) -> Result<()> {
+        self.names.namespace = namespace_slugs_in(tx, &[tenant])
+            .await?
+            .remove(&tenant)
+            .unwrap_or_default();
+        let ids: Vec<_> = rows
+            .iter()
+            .filter_map(|row| self.requests.get(&row.request_id?))
+            .map(|request| request.requested_by)
+            .chain(rows.iter().map(|row| row.person_id))
+            .chain(rows.iter().filter_map(|row| row.voided_by))
+            .collect();
+        let erased = erased_people_ids(tx, &ids).await?;
+        self.names.people = load_people(tx, tenant, &ids, &erased).await?;
+        Ok(())
+    }
+
     fn allows(&self, row: &relay::Model) -> bool {
         let request = row.request_id.and_then(|id| self.requests.get(&id));
         if let Some(id) = row.request_id
@@ -340,22 +358,6 @@ async fn relay_erased_ids(
     let mut erased = tombstoned_ids(tx, &scopes).await?;
     erased.extend(unreadable_entries(tx, (policy, caller), targets.entries).await?);
     Ok(erased)
-}
-
-async fn relay_people(
-    tx: &DatabaseTransaction,
-    tenant: Uuid,
-    requests: &[request::Model],
-    relays: &[relay::Model],
-) -> Result<HashMap<Uuid, String>> {
-    let ids: Vec<_> = requests
-        .iter()
-        .map(|row| row.requested_by)
-        .chain(relays.iter().map(|row| row.person_id))
-        .chain(relays.iter().filter_map(|row| row.voided_by))
-        .collect();
-    let erased = erased_people_ids(tx, &ids).await?;
-    load_people(tx, tenant, &ids, &erased).await
 }
 
 async fn relay_agent_names(
