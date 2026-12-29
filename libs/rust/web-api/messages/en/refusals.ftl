@@ -75,7 +75,6 @@ web-api-validation-failed-view-choice-zoom = Choose overview, chapters or detail
 web-api-validation-failed-waiting-order = Send `due`, `oldest`, `space` or `kind`.
 web-api-validation-failed-waiting-view = Send `waiting`, `also_decide` or `relayed`.
 web-api-validation-failed-relayed-view = Send `all` or `relayed`.
-web-api-validation-failed-relayed-param = This filter is unavailable for the relayed view on this path.
 
 web-api-validation-failed-member-join-preview = { $space }'s Owners and Admins are told you joined as an Owner.
 web-api-validation-failed-member-kind = Send `person` or `agent`.

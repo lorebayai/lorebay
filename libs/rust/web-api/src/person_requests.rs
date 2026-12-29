@@ -721,6 +721,34 @@ impl RequestTaskResponse {
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceRequestsQuery {
+    /// Defaults to `all`. People and their own agents can read `relayed`.
+    view: Option<String>,
+    /// Only available in the `all` view.
+    status: Option<String>,
+    /// In the `all` view, finds requests by their own words: a question, its options
+    /// and its why; what an approval is for and its values; a result's headline; a goal's
+    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
+    /// accents don't count. Does not search the title of the task or goal, or an agent's
+    /// request to join.
+    keyword: Option<String>,
+    /// Only available in the `relayed` view.
+    agent: Option<String>,
+    /// Only available in the `relayed` view.
+    kind: Option<String>,
+    #[param(ignore)]
+    space: Option<String>,
+    #[param(ignore)]
+    order: Option<String>,
+    #[param(ignore)]
+    after: Option<String>,
+    #[param(ignore)]
+    as_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingQuery {
     /// People and their own agents can read relayed decisions.
     view: Option<String>,
@@ -730,12 +758,9 @@ pub(crate) struct WaitingQuery {
     order: Option<String>,
     after: Option<String>,
     as_of: Option<String>,
+    #[param(ignore)]
     status: Option<String>,
-    /// Finds a space's requests of every kind by their own words: a question, its options
-    /// and its why; what an approval is for and its values; a result's headline; a goal's
-    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
-    /// accents don't count. Does not search the title of the task or goal, or an agent's
-    /// request to join.
+    #[param(ignore)]
     keyword: Option<String>,
 }
 
@@ -844,16 +869,15 @@ pub(crate) struct WaitingItemResponse {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
 pub(crate) enum NamespaceWaitingResponse {
-    Relayed(RelayedDecisionsPage),
     Agent(AgentWaitingResponse),
     Inbox(InboxResponse),
     Person(WaitingResponse),
+    Relayed(RelayedDecisionsPage),
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
 pub(crate) enum SpaceRequestsResponse {
-    Relayed(RelayedDecisionsPage),
     // Distinct fields disambiguate the two response shapes when both item arrays are empty.
     #[schema(max_properties = 2)]
     All {
@@ -861,36 +885,18 @@ pub(crate) enum SpaceRequestsResponse {
         #[schema(required = true)]
         next_cursor: Option<String>,
     },
+    Relayed(RelayedDecisionsPage),
 }
 
 impl WaitingQuery {
-    fn relayed_filters(
-        self,
-        path_space: Option<String>,
-    ) -> Result<WaitingRequestFilters, ApiProblem> {
-        let params = [
+    fn relayed_filters(self) -> Result<WaitingRequestFilters, ApiProblem> {
+        refuse_fields(&[
             ("order", &self.order),
-            ("status", &self.status),
-            ("keyword", &self.keyword),
             ("after", &self.after),
             ("as_of", &self.as_of),
-        ];
-        let conflict = if path_space.is_some() && self.space.is_some() {
-            Some("space")
-        } else {
-            params
-                .into_iter()
-                .find_map(|(field, value)| value.is_some().then_some(field))
-        };
-        if let Some(field) = conflict {
-            return Err(ApiProblem::invalid(
-                field,
-                "invalid",
-                message!(messages, "web-api-validation-failed-relayed-param"),
-            ));
-        }
+        ])?;
         Ok(WaitingRequestFilters {
-            space: path_space.or(self.space),
+            space: self.space,
             agent: self.agent,
             kind: self.kind,
             ..Default::default()
@@ -1104,10 +1110,11 @@ fn create_proposal(value: ProposalRequest) -> Result<PersonRequestContent, ApiPr
     })
 }
 
-impl TryFrom<WaitingQuery> for PersonRequestFilters {
+impl TryFrom<SpaceRequestsQuery> for PersonRequestFilters {
     type Error = ApiProblem;
 
-    fn try_from(query: WaitingQuery) -> Result<Self, Self::Error> {
+    fn try_from(query: SpaceRequestsQuery) -> Result<Self, Self::Error> {
+        refuse_fields(&[("agent", &query.agent), ("kind", &query.kind)])?;
         let status = query
             .status
             .as_deref()
@@ -1420,7 +1427,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
-        WaitingQuery,
+        SpaceRequestsQuery,
     ),
     responses(
         (status = 200, body = SpaceRequestsResponse),
@@ -1442,11 +1449,23 @@ pub(crate) async fn list<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
-    ApiQuery(query): ApiQuery<WaitingQuery>,
+    ApiQuery(query): ApiQuery<SpaceRequestsQuery>,
 ) -> Result<Json<SpaceRequestsResponse>, ApiProblem> {
+    refuse_fields(&[
+        ("space", &query.space),
+        ("order", &query.order),
+        ("after", &query.after),
+        ("as_of", &query.as_of),
+    ])?;
     match query.view.as_deref() {
         Some("relayed") => {
-            let filters = query.relayed_filters(Some(path.space))?;
+            refuse_fields(&[("status", &query.status), ("keyword", &query.keyword)])?;
+            let filters = WaitingRequestFilters {
+                space: Some(path.space),
+                agent: query.agent,
+                kind: query.kind,
+                ..Default::default()
+            };
             let page =
                 list_relayed_decisions(state.library(), &caller, page_options(&page), filters)
                     .await?;
@@ -2314,8 +2333,9 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     page: PageQuery,
     ApiQuery(query): ApiQuery<WaitingQuery>,
 ) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
+    refuse_fields(&[("status", &query.status), ("keyword", &query.keyword)])?;
     if query.view.as_deref() == Some("relayed") {
-        let filters = query.relayed_filters(None)?;
+        let filters = query.relayed_filters()?;
         let page =
             list_relayed_decisions(state.library(), &caller, page_options(&page), filters).await?;
         return Ok(Json(NamespaceWaitingResponse::Relayed(page)));

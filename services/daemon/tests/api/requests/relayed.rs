@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 use crate::helpers::{
-    TEST_USERNAME, call, create_space, join_agent_in_space, list_page, login, namespace_space_path,
-    request,
+    TEST_USERNAME, assert_problem, call, create_space, join_agent_in_space, list_page,
+    list_response, login, namespace_space_path, request,
 };
 use crate::requests::answers::ask_person_question;
 use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
@@ -12,6 +12,34 @@ use crate::requests::person_requests::helpers::setup_team;
 use crate::requests::request_emails::person_id;
 
 const INBOX: &str = "/v1/namespaces/team/inbox?kind=requests";
+
+#[tokio::test]
+async fn request_lists_refuse_filters_outside_their_view() {
+    let (server, sam, _juno, _harbor, _) = setup_team().await;
+    let space = format!("{}/requests", namespace_space_path("team"));
+    let namespace = "/v1/namespaces/team/requests";
+    for (path, query) in [
+        (space.as_str(), vec![("agent", "Juno")]),
+        (&space, vec![("view", "all"), ("kind", "question")]),
+        (&space, vec![("order", "oldest")]),
+        (&space, vec![("view", "relayed"), ("keyword", "refund")]),
+        (namespace, vec![("status", "pending")]),
+        (
+            namespace,
+            vec![("view", "also_decide"), ("keyword", "refund")],
+        ),
+        (namespace, vec![("view", "inbox"), ("status", "pending")]),
+        (namespace, vec![("view", "relayed"), ("keyword", "refund")]),
+    ] {
+        assert_problem(
+            list_response(path, &server, &sam, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn list_relayed_mcp_admits_omitting_space_id() -> Result<()> {
