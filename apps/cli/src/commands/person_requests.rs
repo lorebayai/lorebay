@@ -452,7 +452,10 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
     let resolution = &request["resolution"];
-    let answered = resolution["decision"] == "answer_request";
+    let answered = matches!(
+        resolution["decision"].as_str(),
+        Some("answer_request" | "answer_goal")
+    );
     [
         ("Answer", &resolution["outcome"]),
         ("Channel", &resolution["channel"]),
