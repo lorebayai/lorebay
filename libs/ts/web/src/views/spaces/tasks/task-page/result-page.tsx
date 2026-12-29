@@ -62,7 +62,7 @@ import { TestedContent } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
-import { VersionSwitcher, resultChoices } from "./version-switcher";
+import { resultChoices } from "./version-switcher";
 import css from "./result-page.module.css";
 
 export { isResultSummaryPart, resultReadPartIds };
@@ -590,10 +590,9 @@ export function ResultPage({ view }: { view: TaskView }) {
       )
     : null;
   const controls =
-    !view.phone && (reading || hasSwitcher || canCompare) ? (
+    !view.phone && (reading || canCompare) ? (
       <span className={css.filesControls}>
         {reading && <ModeSwitch mode={mode} onChange={onMode} />}
-        <VersionSwitcher view={view} />
         {canCompare && (
           <Button
             variant="ghost"

@@ -81,7 +81,16 @@ export const PhoneVersions: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await view.findByRole("button", { name: "Version 2" }),
+      await view.findByRole("button", { name: "See details" }),
+    );
+    const drawer = await page.findByRole("dialog", { name: "Details" });
+    await userEvent.click(
+      await within(drawer).findByRole("button", {
+        name: /^Versions(?:\s|\u00b7)+\d+$/u,
+      }),
+    );
+    await userEvent.click(
+      await within(drawer).findByRole("button", { name: "Version 2" }),
     );
     await expect(page.getByText("Versions")).toBeVisible();
     await expect(
@@ -1418,8 +1427,13 @@ export const RelayedVerdictHistory: Story = {
   args: { state: "relayed-verdict" },
   play: async ({ canvas, canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const activityButton = canvas.queryByRole("button", {
+      name: /^Activity(?:\s|\u00b7)+\d+$/i,
+    });
     const historyButton = canvas.queryByRole("button", { name: /^History\b/i });
-    if (historyButton) {
+    if (activityButton) {
+      await userEvent.click(activityButton);
+    } else if (historyButton) {
       await userEvent.click(historyButton);
     } else {
       await userEvent.click(
@@ -3335,15 +3349,30 @@ export const CheckSavedAfterRetryPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function clickReviewAction(
+  canvasElement: HTMLElement,
+  userEvent: { click: (el: Element) => Promise<void> },
+) {
+  const view = within(canvasElement);
+  const page = within(canvasElement.ownerDocument.body);
+  const direct = view.queryByRole("button", { name: /^Review$/u });
+  if (direct) {
+    await userEvent.click(direct);
+    return;
+  }
+  await userEvent.click(
+    await view.findByRole("button", { name: /^More for /u }),
+  );
+  await userEvent.click(await page.findByRole("menuitem", { name: "Review" }));
+}
+
 export const DeclineDuplicate: Story = {
   name: "Decline a duplicate",
   args: { state: "served-decline-duplicate" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await view.findByRole("button", { name: /^Review$/u }),
-    );
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Duplicate of…" }),
@@ -3373,7 +3402,7 @@ export const DeclineDuplicatePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Duplicate of…" }),
@@ -3396,9 +3425,7 @@ export const SomeoneElseDecided: Story = {
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await view.findByRole("button", { name: /^Review$/u }),
-    );
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(
       await page.findByRole("radio", { name: "Looks good" }),
     );
@@ -3421,7 +3448,7 @@ export const SomeoneElseDecidedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Review/u }));
+    await clickReviewAction(canvasElement, userEvent);
     await userEvent.click(
       await page.findByRole("radio", { name: "Looks good" }),
     );

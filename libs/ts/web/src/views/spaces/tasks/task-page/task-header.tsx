@@ -211,7 +211,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               <Name name={scene.agent} harness={scene.harness} />
             </span>
           )}
-          <VersionSwitcher view={view} />
+          {!isResultPage(view) && <VersionSwitcher view={view} />}
           {isResultPage(view) && !showsReviewDock(view) && (
             <ChecksSummary view={view} />
           )}

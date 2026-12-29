@@ -661,6 +661,9 @@ export function ReviewStrip({
       ? reviewBarAction(view, t)
       : undefined;
   const shownAction = inlineDecision ? undefined : (bar ?? action);
+  const urgentFacts = view.scene.facts.filter(
+    ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+  );
   return (
     <section
       className={css.strip}
@@ -695,6 +698,17 @@ export function ReviewStrip({
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
+      {urgentFacts.length > 0 && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: urgentFacts,
+            },
+          }}
+        />
+      )}
     </section>
   );
 }

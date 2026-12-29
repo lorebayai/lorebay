@@ -827,7 +827,7 @@ export function NowView({
           Boolean(content.notices?.length) ||
           drafts.length > 0) && (
           <TaskFold
-            label={t("web.tasks.taskPage.filesTab")}
+            label={t("web.tasks.taskPage.resultSoFar")}
             count={drafts.length || undefined}
           >
             <Drafts
@@ -1141,37 +1141,50 @@ export function PlannedView({
         </ol>
       )}
       {blocks.length > 0 && (
-        <section
-          className={css.taskRefs}
-          aria-label={t("web.tasks.taskPage.blockedTasksLabel")}
+        <TaskFold
+          label={t("web.tasks.taskPage.blockedTasksLabel")}
+          count={blocks.length}
         >
-          <p>{t("web.tasks.taskPage.blockedByThisTask")}</p>
-          {blocks.map((item) => (
-            <TaskReferenceRow key={`${item.href} ${item.label}`} item={item} />
-          ))}
-        </section>
+          <section
+            className={css.taskRefs}
+            aria-label={t("web.tasks.taskPage.blockedTasksLabel")}
+          >
+            <p>{t("web.tasks.taskPage.blockedByThisTask")}</p>
+            {blocks.map((item) => (
+              <TaskReferenceRow
+                key={`${item.href} ${item.label}`}
+                item={item}
+              />
+            ))}
+          </section>
+        </TaskFold>
       )}
       {knowledge.length > 0 && (
-        <ul className={css.references}>
-          {knowledge.map((entry) => (
-            <li key={entry.label}>
-              <Link href={entry.href} className={css.reference}>
-                <Icon icon={BookOpen} className={css.rowMark} />
-                <span>
-                  <strong>{entry.label}</strong>
-                  <small>
-                    {entry.removed
-                      ? t("web.tasks.taskPage.removed")
-                      : t.rich("web.tasks.taskPage.knowledgeAgentFollows", {
-                          agent: scene.agent,
-                          bdi: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                  </small>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <TaskFold
+          label={t("web.tasks.taskPage.relatedTasks")}
+          count={knowledge.length}
+        >
+          <ul className={css.references}>
+            {knowledge.map((entry) => (
+              <li key={entry.label}>
+                <Link href={entry.href} className={css.reference}>
+                  <Icon icon={BookOpen} className={css.rowMark} />
+                  <span>
+                    <strong>{entry.label}</strong>
+                    <small>
+                      {entry.removed
+                        ? t("web.tasks.taskPage.removed")
+                        : t.rich("web.tasks.taskPage.knowledgeAgentFollows", {
+                            agent: scene.agent,
+                            bdi: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
+                    </small>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </TaskFold>
       )}
     </div>
   );

@@ -507,7 +507,6 @@ export function projectCompletedReview(
         why: [
           waiterText,
           waitAge && t("web.tasks.taskReview.ageAgo", { age: waitAge }),
-          reviewWords,
         ]
           .filter(Boolean)
           .join(" · "),

@@ -105,7 +105,7 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   const reviewer = personAt(org, 1);
   const session = await signIn(org, owner);
   const space = await spaceWith(session, `Two files ${owner.username}`, [
-    reviewer,
+    [reviewer, "contributor"],
   ]);
   const agent = await connect(org, owner, "Builder");
   await joinSpace(session, agent, space, "Builder");

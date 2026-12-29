@@ -319,12 +319,13 @@ export class TaskPage {
       exact: true,
     });
     const controls = await toggle.getAttribute("aria-controls");
+    if (!controls) {
+      throw new Error("Details toggle is missing aria-controls.");
+    }
     if ((await toggle.getAttribute("aria-expanded")) !== "true") {
       await toggle.click();
     }
-    const panel = controls
-      ? this.page.locator(`[id="${controls}"]`)
-      : this.page.locator("main");
+    const panel = this.page.locator(`[id="${controls}"]`);
     await expect(panel).toBeVisible();
     return panel;
   }
