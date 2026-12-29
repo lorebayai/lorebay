@@ -372,6 +372,7 @@ export function AuthenticatorSetupView({
     );
   return (
     <ActionDialog
+      className={styles.setupDialog}
       backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
       title={title}
@@ -913,7 +914,14 @@ export function SecurityOverlay({
           title={t.rich("web.account.security.signOut.browserTitle", {
             name: () => <bdi>{dialog.session.name}</bdi>,
           })}
-          description={t("web.account.security.signOut.browserDescription")}
+          description={
+            <>
+              {t("web.account.security.signOut.browserDescription")}{" "}
+              {t("web.account.security.sessions.signedInAt", {
+                date: dialog.session.lastSignIn,
+              })}
+            </>
+          }
           consequences={
             <>
               <ConsequenceList

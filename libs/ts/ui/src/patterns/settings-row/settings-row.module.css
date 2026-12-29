@@ -175,7 +175,7 @@
   justify-content: flex-end;
   gap: var(--space-xs);
   min-block-size: var(--space-control-md);
-  max-inline-size: min(50cqi, 100%);
+  max-inline-size: 100%;
 }
 
 .reason {
@@ -350,14 +350,14 @@
 }
 
 /* A muted action under or beside a value reads as a second value. */
-@container settings-row (width <= 440px) {
+@container settings-row (width <= 560px) {
   .row:not([data-variant="membership"]) .action {
     --button-ghost-text-color: var(--color-primary);
   }
 }
 
 /* The value's row takes a tall button's spare height, so the value stays under its label. */
-@container settings-row (width > 280px) and (width > 17rem) and (width <= 440px) {
+@container settings-row (width > 280px) and (width > 17rem) and (width <= 560px) {
   .row:is([data-variant="columns"], [data-variant="profile"]) .content {
     grid-template-rows: auto 1fr;
   }
@@ -503,7 +503,7 @@
   overflow-wrap: anywhere;
 }
 
-@container settings-row (width > 440px) {
+@container settings-row (width > 560px) {
   .row[data-variant="sign-in"] :is(.content, .activate):has(.reason) {
     padding-block: var(--space-sm);
   }
@@ -515,7 +515,7 @@
   }
 }
 
-@container settings-row (width <= 440px) {
+@container settings-row (width <= 560px) {
   .row[data-variant="sign-in"] :is(.content, .activate) {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -543,8 +543,8 @@
   }
 
   .row[data-variant="sign-in"] .value {
-    font: var(--type-body-sm);
-    line-height: 1.125rem;
+    font: var(--type-body-md);
+    line-height: 1.35;
   }
 
   .row[data-variant="sign-in"][data-stack-value] .reasonIcon {
@@ -590,7 +590,7 @@
   contain: inline-size;
 }
 
-@container settings-row (width > 440px) and (width > 27rem) {
+@container settings-row (width > 560px) and (width > 27rem) {
   :where(.rows) [data-slot="settings-row-group"],
   :where(.rows) .row:is([data-variant="profile"], [data-variant="sign-in"]),
   :where(.rows)

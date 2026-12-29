@@ -61,6 +61,7 @@ export function SignInClient({
   fresh,
   step,
   backHref,
+  signInHref,
   methods,
   emailOnly,
   providers,
@@ -80,6 +81,7 @@ export function SignInClient({
   fresh?: boolean;
   step?: SignInViewProps["step"];
   backHref?: string;
+  signInHref?: string;
   methods: AccountMethods;
   emailOnly: boolean;
   providers: readonly AccountProvider[];
@@ -133,9 +135,7 @@ export function SignInClient({
       {receipt && login ? (
         <SignInConfirmationSentView
           email={login}
-          onSignIn={() => {
-            window.location.assign(window.location.href);
-          }}
+          signInHref={signInHref}
           resend={{
             form: resendForm,
             status: pending
@@ -182,7 +182,11 @@ export function SignInClient({
             }
             resendForm={canResend ? resendForm : undefined}
             resendSentence={detail}
-            notice={refusalNotice(result, outdated)}
+            notice={
+              code === "sign_in.failed"
+                ? undefined
+                : refusalNotice(result, outdated)
+            }
             methods={methods}
             emailOnly={emailOnly}
             refused={refusedPassword(result)}

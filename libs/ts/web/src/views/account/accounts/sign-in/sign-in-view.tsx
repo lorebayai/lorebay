@@ -304,7 +304,13 @@ export function SignInView({
         step,
         ended || refusal?.kind === "ended",
       )}
-      notice={credentialsRefusal ? notice : (refusalNotice ?? notice)}
+      notice={
+        credentialsRefusal
+          ? refusalNotice
+            ? notice
+            : undefined
+          : (refusalNotice ?? notice)
+      }
       fieldAlert={credentialsRefusal ? refusalNotice : undefined}
       newAccountNotice={
         !fresh && providers.length ? newAccountNotice : undefined
@@ -375,31 +381,33 @@ export function SignInView({
         </>
       }
       footer={
-        fresh
-          ? backHref && (
-              <AccountLink href={backHref} disabled={busy !== undefined}>
-                {t("web.account.signIn.goBack")}
-              </AccountLink>
-            )
-          : !(signUpHref || onSignUp)
-            ? undefined
-            : t.rich("web.account.signIn.newToBrand", {
-                brand: t("brand"),
-                link: (children) => (
-                  <AccountLink
-                    href={signUpHref}
-                    onClick={
-                      onSignUp &&
-                      (() => {
-                        onSignUp(currentEntry);
-                      })
-                    }
-                    disabled={busy !== undefined}
-                  >
-                    {children}
-                  </AccountLink>
-                ),
-              })
+        fresh ? (
+          backHref && (
+            <AccountLink href={backHref} disabled={busy !== undefined}>
+              {t("web.account.signIn.goBack")}
+            </AccountLink>
+          )
+        ) : !(signUpHref || onSignUp) ? undefined : (
+          <span>
+            {t.rich("web.account.signIn.newToBrand", {
+              brand: t("brand"),
+              link: (children) => (
+                <AccountLink
+                  href={signUpHref}
+                  onClick={
+                    onSignUp &&
+                    (() => {
+                      onSignUp(currentEntry);
+                    })
+                  }
+                  disabled={busy !== undefined}
+                >
+                  {children}
+                </AccountLink>
+              ),
+            })}
+          </span>
+        )
       }
     >
       <AccountTextField

@@ -144,11 +144,34 @@
   gap: var(--space-sm);
 }
 
+.setupDialog[data-presentation="dialog"] {
+  inline-size: min(460px, 100%);
+}
+
 .setupGrid {
   display: grid;
-  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-lg);
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-md);
+}
+
+.setupGrid .scan {
+  justify-items: center;
+  text-align: center;
+}
+
+.setupGrid .manualRow {
+  justify-content: center;
+}
+
+.setupGrid .qrTrigger {
+  margin-inline: auto;
+}
+
+.setupGrid .codeField {
+  inline-size: 100%;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
 }
 
 /* A touch screen can't scan its own QR code, and without script Copy can't copy the key. */
@@ -249,18 +272,6 @@
 .recoveryLead {
   margin: 0;
   text-align: center;
-}
-
-@container (width < 30rem) {
-  .setupGrid {
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-  }
-
-  .setupGrid .codeField {
-    border-block-start: var(--space-border) solid var(--color-outline-subtle);
-    padding-block-start: var(--space-sm);
-  }
 }
 
 @media (width <= 640px), (pointer: coarse) and (height <= 500px) {

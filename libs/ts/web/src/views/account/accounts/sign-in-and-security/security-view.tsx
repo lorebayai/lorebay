@@ -377,10 +377,10 @@ export function SecurityView({
               >
                 {orderedBrowsers.map((browser) => {
                   const shortDate = browser.lastSignInShort;
+                  const hasShort =
+                    shortDate !== undefined && shortDate !== browser.lastSignIn;
                   const expandable =
-                    !phone &&
-                    shortDate !== undefined &&
-                    shortDate !== browser.lastSignIn;
+                    hasShort && (!phone || Boolean(browser.current));
                   return (
                     <SettingsRow
                       key={browser.id}
@@ -390,20 +390,19 @@ export function SecurityView({
                       }
                       value={
                         <span className={styles.browserFacts}>
-                          {browser.current && (
+                          {browser.current ? (
                             <strong>
                               {t("web.account.security.sessions.thisBrowser")}
                             </strong>
+                          ) : null}
+                          {!(phone && browser.current) && (
+                            <span>
+                              {t("web.account.security.sessions.signedInAt", {
+                                date: hasShort ? shortDate : browser.lastSignIn,
+                              })}
+                            </span>
                           )}
-                          <span>
-                            {t("web.account.security.sessions.signedInAt", {
-                              date:
-                                phone || !expandable
-                                  ? browser.lastSignIn
-                                  : shortDate,
-                            })}
-                          </span>
-                          {expandable && (
+                          {(expandable || (phone && browser.current)) && (
                             <Disclosure>
                               <DisclosureTrigger
                                 variant="inline"
@@ -413,7 +412,10 @@ export function SecurityView({
                               </DisclosureTrigger>
                               <DisclosurePanel>
                                 <span className={styles.sessionExactTime}>
-                                  {browser.lastSignIn}
+                                  {t(
+                                    "web.account.security.sessions.signedInAt",
+                                    { date: browser.lastSignIn },
+                                  )}
                                 </span>
                               </DisclosurePanel>
                             </Disclosure>

@@ -331,6 +331,7 @@ async function SettingsSecurityPage() {
         }
         requiredBy={state?.requiredBy[0]}
         codeRule={host.secondStepCodeRules?.(locale).authenticator}
+        codeFormat={host.secondStepCodeRules?.(locale).authenticatorFormat}
       />
     </>
   );

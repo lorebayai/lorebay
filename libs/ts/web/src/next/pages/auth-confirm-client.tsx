@@ -76,6 +76,7 @@ export function AuthConfirmClient({
   action,
   kind,
   newLinkHref,
+  signInHref,
   newAccount,
 }: {
   action: (
@@ -84,6 +85,7 @@ export function AuthConfirmClient({
   ) => Promise<ConfirmResult>;
   kind: ConfirmationKind;
   newLinkHref?: string;
+  signInHref?: string;
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
@@ -109,6 +111,7 @@ export function AuthConfirmClient({
     return (
       <DeadLink
         href={newLinkHref}
+        signInHref={signInHref}
         newAccount={newAccount}
         signedIn={refusal.signedIn}
       />
@@ -161,14 +164,22 @@ export function AuthConfirmClient({
 
 function DeadLink({
   href,
+  signInHref,
   newAccount,
   signedIn,
 }: {
   href?: string;
+  signInHref?: string;
   newAccount?: NewAccount;
   signedIn?: boolean;
 }) {
-  if (!newAccount) return <ExpiredEmailLinkView href={href} />;
+  if (!newAccount)
+    return (
+      <ExpiredEmailLinkView
+        href={href}
+        signInHref={signedIn ? undefined : signInHref}
+      />
+    );
   if (signedIn)
     return (
       <ExpiredEmailLinkView newerEmail continueHref={newAccount.continueHref} />

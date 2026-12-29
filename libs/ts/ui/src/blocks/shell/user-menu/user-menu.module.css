@@ -428,9 +428,8 @@
   grid-column: 2;
   grid-row: 2;
   min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   line-height: 1.3;

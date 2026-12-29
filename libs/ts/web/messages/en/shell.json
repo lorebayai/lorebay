@@ -249,7 +249,7 @@
     "help": "Help",
     "pluginCommands": "Plugin commands",
     "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}",
-    "notificationSummary": "{requestEnabled, select, true {Waiting on you} other {Request emails off}} · {digestFrequency, select, off {Summary email off} weekly {weekly summary email at {time}} other {daily summary email at {time}}}"
+    "notificationSummary": "{requestEnabled, select, true {Requests} other {Requests off}} · {digestFrequency, select, off {Digest off} weekly {Weekly {time}} other {Daily {time}}}"
   },
   "pinUndo": {
     "undo": "Undo",

@@ -1,7 +1,14 @@
 .language {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
   min-inline-size: 0;
-  gap: var(--space-sm);
+}
+
+.language > [role="status"] {
+  flex-basis: 100%;
 }
 
 .languageSlot {

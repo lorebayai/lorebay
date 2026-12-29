@@ -295,8 +295,17 @@ function Preferences({
     );
   }
 
+  const scheduleNotice =
+    compact && scheduleOpen && email && saveError ? (
+      <div className={styles.saveNotice}>
+        <Notice tone="danger" role="alert">
+          {saveError}
+        </Notice>
+      </div>
+    ) : null;
   const scheduleControls = email && digest && digest.enabled && (
-    <div className={compact ? styles.scheduleSheet : styles.schedule}>
+    <div className={styles.scheduleSheet}>
+      {scheduleNotice}
       <span id={frequencyId}>
         {t("web.catchUp.notificationSettings.howOften")}
       </span>
@@ -372,7 +381,7 @@ function Preferences({
             })}
           </p>
         )}
-        {email && saveError && (
+        {email && saveError && !(compact && scheduleOpen) && (
           <div className={styles.saveNotice}>
             <Notice tone="danger" role="alert">
               {saveError}
@@ -412,14 +421,93 @@ function Preferences({
               <SettingsRow
                 label={t("web.catchUp.notificationSettings.howOften")}
                 value={`${frequencyLabel}, ${digestTime(digest.time, locale)}`}
-                hint={digest.timeZone}
                 onActivate={() => {
                   setScheduleOpen(true);
                 }}
                 activateDisabled={disabled}
               />
             ) : (
-              <SettingsRow empty value={scheduleControls} />
+              <>
+                <SettingsRow
+                  label={
+                    <span id={frequencyId}>
+                      {t("web.catchUp.notificationSettings.howOften")}
+                    </span>
+                  }
+                  value={
+                    <Select
+                      value={digest.frequency}
+                      disabled={disabled}
+                      onValueChange={(value) => {
+                        if (value === "daily" || value === "weekly")
+                          changeDigest({ frequency: value });
+                      }}
+                    >
+                      <SelectTrigger
+                        className={styles.control}
+                        aria-labelledby={frequencyId}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectList>
+                          <SelectItem value="daily">
+                            {t("web.catchUp.notificationSettings.daily")}
+                          </SelectItem>
+                          <SelectItem value="weekly">
+                            {t("web.catchUp.notificationSettings.weekly")}
+                          </SelectItem>
+                        </SelectList>
+                      </SelectContent>
+                    </Select>
+                  }
+                />
+                <SettingsRow
+                  label={
+                    <span id={timeId}>
+                      {t("web.catchUp.notificationSettings.time")}
+                    </span>
+                  }
+                  value={
+                    <div className={styles.timeValue}>
+                      <Select
+                        value={String(digest.time)}
+                        disabled={disabled}
+                        onValueChange={(value) => {
+                          const next = Number(value);
+                          if (
+                            Number.isInteger(next) &&
+                            next >= 0 &&
+                            next < 1440
+                          ) {
+                            changeDigest({ time: next });
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          className={styles.control}
+                          aria-labelledby={timeId}
+                          aria-describedby={zoneId}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectList>
+                            {digestHours.map((minutes) => (
+                              <SelectItem key={minutes} value={String(minutes)}>
+                                {digestTime(minutes, locale)}
+                              </SelectItem>
+                            ))}
+                          </SelectList>
+                        </SelectContent>
+                      </Select>
+                      <p id={zoneId} className={styles.zoneInline}>
+                        {digest.timeZone}
+                      </p>
+                    </div>
+                  }
+                />
+              </>
             )}
             <ToggleSetting
               label={t("web.catchUp.notificationSettings.skipQuietDays")}
@@ -510,7 +598,6 @@ function Preferences({
             <div className={styles.previewRow}>
               <Button
                 ref={previewTriggerRef}
-                className={compact ? styles.previewButtonPhone : undefined}
                 size={compact ? "touch" : "page-action"}
                 variant="secondary"
                 onClick={() => {

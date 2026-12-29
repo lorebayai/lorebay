@@ -112,6 +112,13 @@ const Page = withAuthPageRetry(async function SignInPage() {
   const released = releasedSurfaces(discovery);
   const { bot_check: config } = discovery.capabilities;
   const botCheck = await documentBotCheck(methods.password ? config : null);
+  const rawSignInHref = releasedEntryAddress("sign_in", released, next);
+  const signInHref = (() => {
+    if (!rawSignInHref || !fresh) return rawSignInHref;
+    const target = new URL(rawSignInHref);
+    target.searchParams.set("fresh", "1");
+    return target.href;
+  })();
   return (
     <SignedOutLanguage show={await showsLanguagePicker(access.viewer)}>
       <SignInClient
@@ -125,6 +132,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
         fresh={fresh}
         step={askedStep(url.searchParams)}
         backHref={fresh ? pageBefore(next) : undefined}
+        signInHref={signInHref}
         methods={methods}
         emailOnly={emailSignInOnly(discovery)}
         providers={providers}
