@@ -76,27 +76,66 @@ fn fit_body(
         cuts.rounds += 1;
         body = render(&cuts);
     }
-    while body.chars() > budget && cuts.objects < render::oldest_objects(data).len() {
-        cuts.objects += 1;
-        body = render(&cuts);
-    }
-    while body.chars() > budget && cuts.dead_ends < data.dead_ends.len() {
-        cuts.dead_ends += 1;
-        body = render(&cuts);
-    }
     if body.chars() <= budget {
         return body;
+    }
+    if let Some(fitted) = search_cut(
+        &render,
+        &mut cuts,
+        (render::oldest_objects(data).len(), budget),
+        |c, n| c.objects = n,
+    ) {
+        return fitted;
+    }
+    if let Some(fitted) = search_cut(
+        &render,
+        &mut cuts,
+        (data.dead_ends.len(), budget),
+        |c, n| c.dead_ends = n,
+    ) {
+        return fitted;
     }
     cuts.check_words = true;
     body = render(&cuts);
-    while body.chars() > budget && cuts.checks < data.header.goal.checks.len() {
-        cuts.checks += 1;
-        body = render(&cuts);
-    }
     if body.chars() <= budget {
         return body;
     }
+    if let Some(fitted) = search_cut(
+        &render,
+        &mut cuts,
+        (data.header.goal.checks.len(), budget),
+        |c, n| c.checks = n,
+    ) {
+        return fitted;
+    }
     fit_free(data, render, cuts, budget)
+}
+
+fn search_cut(
+    render: &impl Fn(&Cuts) -> Marked,
+    cuts: &mut Cuts,
+    (max, budget): (usize, usize),
+    set: impl Fn(&mut Cuts, usize),
+) -> Option<Marked> {
+    if max == 0 {
+        return None;
+    }
+    set(cuts, max);
+    if render(cuts).chars() > budget {
+        return None;
+    }
+    let (mut low, mut high) = (1, max);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        set(cuts, mid);
+        if render(cuts).chars() <= budget {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    set(cuts, low);
+    Some(render(cuts))
 }
 
 fn fit_free(
