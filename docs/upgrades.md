@@ -25,24 +25,28 @@ work**.
 3. Download and verify the new release bundle and archives (`SHA256SUMS`;
    optional `gh attestation verify` requires GitHub CLI):
 
-   - **Native:** save your supplied inputs (`--users`, certificate and key)
-     before running `python3 -B deploy/native/install.py uninstall`. Extract
-     the new release bundle and follow
-     [deploy/native/README.md](../deploy/native/README.md) with the target
-     `--version`, matching archives (`lorebayd` and `lorebay-web`), and a
-     **new empty `--data` path** (the installer refuses a nonempty directory
-     and does not overwrite another installed version).
+   - **Native:** copy your persistent `--users` input and a protected copy of
+     the **active** TLS certificate and key targeted by
+     `/etc/nginx/lorebay-tls/live/` outside `/etc/nginx/lorebay-tls/`
+     (certificate replacement updates `live` without changing the original
+     inputs, and uninstall deletes `/etc/nginx/lorebay-tls/`). Run
+     `python3 -B deploy/native/install.py uninstall`, extract the new release
+     bundle, and follow [deploy/native/README.md](../deploy/native/README.md)
+     with the target `--version`, matching archives (`lorebayd` and
+     `lorebay-web`), the saved active TLS pair, and a **new empty `--data`
+     path** (the installer refuses a nonempty directory and does not overwrite
+     another installed version).
    - **Docker Compose:** extract the new release bundle so you get its
-     `deploy/docker/compose.yml` and matching `deploy/common/` nginx files.
-     Confirm both `lorebayd` and `web` image tags match the target release,
-     point `DATA_DIRECTORY` in `/srv/lorebay.env` at a **new empty local
-     directory** (and use an unused `storage.root` / S3 prefix or bucket), then
-     validate and start:
-
-     ```bash
-     docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml config --quiet
-     docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml up -d --wait
-     ```
+     `deploy/docker/compose.yml` and matching `deploy/common/` nginx files, and
+     confirm both `lorebayd` and `web` image tags match the target release.
+     Point `DATA_DIRECTORY` in `/srv/lorebay.env` at a **new empty local
+     directory** (and use an unused `storage.root` / S3 prefix or bucket),
+     then open a **clean shell** (or refresh exported variables, because shell
+     exports override `--env-file`). Follow the fresh-install ownership checks
+     and startup commands in
+     [deploy/docker/README.md](../deploy/docker/README.md) and confirm the
+     effective `/data` bind points to the new empty directory owned by
+     `65532:65532` with mode `0700` before starting.
 
 4. Verify both readiness and API discovery return HTTP `200`:
 
@@ -57,8 +61,9 @@ work**.
    command).
 
 5. Recreate accounts: with `users_file` set, startup recreates them and ensures
-   `server_admins` are org admins; without `users_file`, startup creates missing
-   `server_admins` accounts and prints setup links on stdout.
+   `server_admins` are org admins; without `users_file` and with
+   `org.bootstrap` enabled, startup creates missing `server_admins` accounts
+   and prints setup links on stdout.
 
 ## Schema checks at startup
 
