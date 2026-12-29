@@ -1,16 +1,18 @@
+use std::fmt::Write as _;
 use std::ops::Range;
 
+use lorebay_types::sha256_hex;
 use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::fold_letters;
 
-// Shared-start matching requires at least this many shared leading chars across servers.
+// Servers must agree on these thresholds so pagination scores match across a fleet.
+const WHOLE_WORD_MAX_CHARS: usize = 2;
 const SHARED_START_MIN_CHARS: usize = 4;
-// At most this many trailing chars may differ on either word in a shared-start match.
 const SHARED_START_MAX_DIFF_CHARS: usize = 3;
-// Word-count field width in the packed sort key (handles up to 1,048,575 distinct words).
-const SCORE_SHIFT: u32 = 20;
+// Word-count field width in the packed sort key (up to 65,535 distinct words per field).
+const SCORE_SHIFT: u32 = 16;
 const SCORE_FIELD_MAX: i64 = (1 << SCORE_SHIFT) - 1;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,11 +27,34 @@ pub(super) struct SearchHit {
     pub id: Uuid,
 }
 
+impl SearchHit {
+    pub(super) fn encode_cursor(self, digest: &str) -> String {
+        format!("{}:{digest}", self.sort_key)
+    }
+
+    pub(super) fn parse_cursor(raw: &str, id: Uuid) -> Option<(Self, String)> {
+        let (score, digest) = raw.split_once(':')?;
+        let sort_key = score.parse().ok()?;
+        let valid_digest = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+        valid_digest.then_some((Self { sort_key, id }, digest.to_owned()))
+    }
+}
+
+/// Fingerprints the ordered match list so rank-changing edits invalidate old cursors.
+pub(super) fn hits_digest(hits: &[SearchHit]) -> String {
+    let mut raw = String::with_capacity(hits.len() * 50);
+    for hit in hits {
+        let _ = writeln!(raw, "{}:{}", hit.sort_key, hit.id);
+    }
+    sha256_hex(&raw)
+}
+
 pub(super) struct SearchTerm {
     chars: usize,
     cjk: bool,
     needle: String,
     shared_start: bool,
+    whole_word: bool,
     word: String,
 }
 
@@ -37,6 +62,7 @@ impl SearchTerm {
     fn new(word: String) -> Self {
         let chars = word.chars().count();
         let cjk = contains_cjk(&word);
+        let whole_word = !cjk && chars <= WHOLE_WORD_MAX_CHARS;
         let shared_start =
             !cjk && chars >= SHARED_START_MIN_CHARS && word.chars().any(char::is_alphabetic);
         let needle = if shared_start {
@@ -52,12 +78,14 @@ impl SearchTerm {
             cjk,
             needle,
             shared_start,
+            whole_word,
             word,
         }
     }
 
-    pub(super) fn find_span(&self, haystack: &str) -> Option<Range<usize>> {
-        self.find_match(haystack).map(|(_, span)| span)
+    pub(super) fn find_snippet_match(&self, haystack: &str) -> Option<(bool, Range<usize>)> {
+        self.find_match(haystack)
+            .map(|(kind, span)| (kind == MatchKind::Plain, span))
     }
 
     fn best_in(&self, haystack: &str) -> Option<MatchKind> {
@@ -83,7 +111,7 @@ impl SearchTerm {
     }
 
     fn check_at(&self, haystack: &str, at: usize) -> Option<(MatchKind, usize)> {
-        if self.cjk {
+        if self.cjk || (!self.whole_word && !self.shared_start) {
             return Some((MatchKind::Plain, at + self.word.len()));
         }
         if !is_boundary(haystack[..at].chars().rev()) {
@@ -146,7 +174,8 @@ impl KnowledgeSearch {
             near += usize::from(near_hit.is_some());
             plain += usize::from(kind == MatchKind::Plain);
         }
-        (matched > 0).then(|| pack_sort_key(matched, near, plain))
+        let all_plain = plain == self.terms.len();
+        (matched > 0).then(|| pack_sort_key(all_plain, matched, near, plain))
     }
 
     /// Picks the best matched word found only in the body, for snippet display.
@@ -167,11 +196,12 @@ impl KnowledgeSearch {
     }
 }
 
-fn pack_sort_key(matched: usize, near: usize, plain: usize) -> i64 {
+fn pack_sort_key(all_plain: bool, matched: usize, near: usize, plain: usize) -> i64 {
+    let exact = i64::from(all_plain);
     let m = (matched as i64).min(SCORE_FIELD_MAX);
     let n = (near as i64).min(SCORE_FIELD_MAX);
     let p = (plain as i64).min(SCORE_FIELD_MAX);
-    -((m << (SCORE_SHIFT * 2)) | (n << SCORE_SHIFT) | p)
+    -((exact << (SCORE_SHIFT * 3)) | (m << (SCORE_SHIFT * 2)) | (n << SCORE_SHIFT) | p)
 }
 
 /// Splits `text_folded` into `(summary_folded, body_folded)` using the raw summary's line count.
@@ -264,6 +294,7 @@ fn contains_cjk(word: &str) -> bool {
             ch,
             '\u{1100}'..='\u{11FF}'
                 | '\u{3005}'
+                | '\u{3007}'
                 | '\u{3040}'..='\u{312F}'
                 | '\u{3130}'..='\u{318F}'
                 | '\u{31A0}'..='\u{31FF}'
@@ -279,22 +310,19 @@ fn contains_cjk(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::fold_letters;
+
     use super::{KnowledgeSearch, MatchKind, split_search_words, split_summary};
 
     #[test]
     fn knowledge_search_splits_words_and_summaries() {
         assert_eq!(
-            split_search_words("When is the doctor's / doctor\u{2019}s 'quoted' dogs' fridge?"),
-            [
-                "when",
-                "is",
-                "the",
-                "doctor's",
-                "doctor\u{2019}s",
-                "quoted",
-                "dogs",
-                "fridge"
-            ]
+            split_search_words("When is the doctor's 'quoted' dogs' fridge?"),
+            ["when", "is", "the", "doctor's", "quoted", "dogs", "fridge"]
+        );
+        assert_eq!(
+            split_search_words("doctor\u{2019}s"),
+            [fold_letters("doctor\u{2019}s")]
         );
         assert_eq!(
             split_search_words("% _ \\ ??? \u{200B}"),
@@ -314,9 +342,11 @@ mod tests {
             ("a", "a cat", Some(MatchKind::Plain)),
             ("a", "cat", None),
             ("is", "this", None),
-            ("the", "other", None),
-            ("cat", "cats", None),
+            ("the", "other", Some(MatchKind::Plain)),
+            ("cat", "cats", Some(MatchKind::Plain)),
             ("cats", "cat", None),
+            ("api", "api\u{4ED5}\u{69D8}", Some(MatchKind::Plain)),
+            ("2026", "2026\u{5E74}\u{5EA6}", Some(MatchKind::Plain)),
             ("card", "discard", None),
             ("cards", "company card", Some(MatchKind::Form)),
             ("card", "company cards", Some(MatchKind::Form)),
@@ -338,20 +368,33 @@ mod tests {
                 "\u{524D}\u{6771}\u{4EAC}\u{5F8C}",
                 Some(MatchKind::Plain),
             ),
+            (
+                "\u{3007}\u{3007}",
+                "\u{3007}\u{3007}\u{793E}",
+                Some(MatchKind::Plain),
+            ),
         ] {
             let search = KnowledgeSearch::new(query);
             assert_eq!(search.terms[0].best_in(text), expected, "{query} in {text}");
         }
+    }
 
+    #[test]
+    fn knowledge_search_prefers_exact_full_matches_and_spans() {
         let card = KnowledgeSearch::new("card");
-        assert_eq!(card.terms[0].find_span("discard a card here"), Some(10..14));
+        assert_eq!(
+            card.terms[0].find_snippet_match("discard a card here"),
+            Some((true, 10..14))
+        );
         let limits = KnowledgeSearch::new("limits");
         assert_eq!(
-            limits.terms[0].find_span("preliminary limit and limits"),
-            Some(22..28)
+            limits.terms[0].find_snippet_match("preliminary limit and limits"),
+            Some((true, 22..28))
         );
-        assert_eq!(limits.terms[0].find_span("preliminary limit"), Some(12..17));
-
+        let emp = KnowledgeSearch::new("employee employer");
+        let single_near = emp.score("a", "employee\nother", 0).unwrap();
+        let both_body = emp.score("b", "notes\nemployee and employer", 0).unwrap();
+        assert!(both_body < single_near);
         let multi = KnowledgeSearch::new("when is the fridge cleared");
         let fridge = multi.score("a", "notes\nthe fridge is cleared", 0).unwrap();
         let filler = multi.score("b", "when is the\nbody", 0).unwrap();

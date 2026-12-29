@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use lorebay_core::{
     Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    LibraryState, PageOptions, search_knowledge,
+    KnowledgeTarget, LibraryState, PageOptions, VersionedKnowledgeTarget, move_knowledge_entry,
+    search_knowledge,
 };
 
 use super::super::declined_duplicates::RefuseReadTarget;
@@ -32,6 +33,12 @@ async fn search_knowledge_finds_entry_from_whole_question() {
 async fn search_knowledge_matches_word_forms_through_shared_start() {
     with_postgres(assert_shared_start).await;
     with_sqlite(async |fixture, _| assert_shared_start(fixture).await).await;
+}
+
+#[tokio::test]
+async fn search_knowledge_invalidates_cursor_after_move() {
+    with_postgres(assert_cursor_invalidated_after_move).await;
+    with_sqlite(async |fixture, _| assert_cursor_invalidated_after_move(fixture).await).await;
 }
 
 #[tokio::test]
@@ -122,6 +129,48 @@ async fn assert_shared_start(fixture: &Fixture) {
             "a/cards".to_owned(),
             Some("Keep each limit current.".to_owned())
         )]
+    );
+}
+
+async fn assert_cursor_invalidated_after_move(fixture: &Fixture) {
+    fixture.space().await;
+    let first = seed(fixture, "finance/refund-invoice", "Notes", "Refund invoice").await;
+    seed(fixture, "guides/notes", "Notes", "Refund invoice").await;
+    let state = released(fixture, None);
+    let filters = KnowledgeFilters::search("refund invoice".to_owned(), None).unwrap();
+    let options = PageOptions::builder().page_size(1_u64).cursor(None).build();
+    let page1 = search_knowledge(&state, &fixture.person, SPACE, options, filters.clone())
+        .await
+        .unwrap();
+    assert_eq!(page1.items[0].path, "finance/refund-invoice");
+    let cursor = page1.next_cursor.expect("next cursor");
+    state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(first.id)?, 1)?,
+                "finance/refund".to_owned(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let page2 = search_knowledge(
+        &state,
+        &fixture.person,
+        SPACE,
+        PageOptions::builder()
+            .page_size(1_u64)
+            .cursor(Some(cursor))
+            .build(),
+        filters,
+    )
+    .await;
+    assert!(
+        matches!(page2, Err(KnowledgeError::InvalidCursor)),
+        "{page2:?}"
     );
 }
 

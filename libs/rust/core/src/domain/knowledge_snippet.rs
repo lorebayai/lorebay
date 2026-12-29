@@ -8,26 +8,39 @@ use crate::fold_letters;
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
     matching_snippet_by(content, characters, |folded| {
-        folded.find(word).map(|at| at..at + word.len())
+        folded.find(word).map(|at| (true, at..at + word.len()))
     })
 }
 
-/// The passage of `content` around the span `find_span` picks in a folded line.
+/// The passage of `content` around the best span `find_match` picks, preferring the first exact
+/// match (`true`) over any earlier partial match (`false`).
 pub(super) fn matching_snippet_by(
     content: &str,
     characters: usize,
-    find_span: impl Fn(&str) -> Option<Range<usize>>,
+    find_match: impl Fn(&str) -> Option<(bool, Range<usize>)>,
 ) -> Option<String> {
-    let (line, span) = content.lines().find_map(|line| {
-        let (folded, pieces) = fold_with_pieces(line);
-        let span = find_span(&folded)?;
-        if span.start >= span.end {
-            return None;
+    let mut fallback = None;
+    let mut chosen = None;
+    for line in content.lines() {
+        let folded = fold_letters(line);
+        let Some((exact, _)) = find_match(&folded) else {
+            continue;
+        };
+        if exact {
+            chosen = Some(line);
+            break;
         }
-        let first = pieces.iter().rfind(|(start, _)| *start <= span.start)?;
-        let last = pieces.iter().rfind(|(start, _)| *start < span.end)?;
-        Some((line, first.1.start..last.1.end))
-    })?;
+        fallback.get_or_insert(line);
+    }
+    let line = chosen.or(fallback)?;
+    let (folded, pieces) = fold_with_pieces(line);
+    let (_, span) = find_match(&folded)?;
+    if span.start >= span.end {
+        return None;
+    }
+    let first = pieces.iter().rfind(|(start, _)| *start <= span.start)?;
+    let last = pieces.iter().rfind(|(start, _)| *start < span.end)?;
+    let span = first.1.start..last.1.end;
     let before = line[..span.start].chars().count();
     let length = line[span].chars().count();
     // A long match leaves less room, or none, for the words before it.
@@ -71,7 +84,7 @@ fn joins_previous(character: char) -> bool {
 mod tests {
     use crate::fold_letters;
 
-    use super::matching_snippet;
+    use super::{matching_snippet, matching_snippet_by};
 
     #[test]
     fn matching_snippet_keeps_the_match_in_the_passage() {
@@ -103,5 +116,12 @@ mod tests {
             assert_eq!(snippet, Some(expected), "{typed}");
         }
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);
+        let exact = matching_snippet_by("Card payments\nKeep cards secure", 40, |folded| {
+            folded
+                .find("cards")
+                .map(|at| (true, at..at + 5))
+                .or_else(|| folded.find("card").map(|at| (false, at..at + 4)))
+        });
+        assert_eq!(exact.as_deref(), Some("Keep cards secure"));
     }
 }

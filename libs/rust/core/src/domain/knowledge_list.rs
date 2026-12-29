@@ -15,14 +15,14 @@ use crate::{CallTarget, Caller, KNOWLEDGE_SEARCH_SURFACE, LibraryState, TargetKi
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_path;
-use super::knowledge_search::{KnowledgeSearch, SearchHit};
+use super::knowledge_search::{KnowledgeSearch, SearchHit, hits_digest};
 use super::knowledge_snippet::matching_snippet_by;
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
 
-// Bumped when keyword search switched to coverage-first ranking with integer+UUID keysets.
+// Keyword cursors carry (sort_key, hits_digest, entry_id), distinct from folder text cursors.
 const KEYWORD_CURSOR_VERSION: u16 = 3;
 const FOLDER_CURSOR_VERSION: u16 = 1;
 
@@ -147,21 +147,28 @@ async fn list_by_keyword(
     options: &PageOptions,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
     let search = KnowledgeSearch::new(keyword);
-    if search.is_empty() {
-        return Ok(Page {
-            items: Vec::new(),
-            next_cursor: None,
-        });
-    }
     let after_hit = match after {
-        Some(ListCursor::Keyword(hit)) => Some(hit),
+        Some(ListCursor::Keyword(hit, digest)) => Some((hit, digest)),
         _ => None,
     };
-    let mut rows = search_rows(
+    if search.is_empty() {
+        return if after_hit.is_some() {
+            Err(KnowledgeError::InvalidCursor)
+        } else {
+            Ok(Page {
+                items: Vec::new(),
+                next_cursor: None,
+            })
+        };
+    }
+    let (mut rows, digest) = search_rows(
         (context.state, context.caller),
         handle,
         (context.space, context.filters.prefix.as_deref()),
-        (&search, after_hit),
+        (
+            &search,
+            after_hit.as_ref().map(|(hit, d)| (*hit, d.as_str())),
+        ),
         options.page_size + 1,
     )
     .await?;
@@ -170,7 +177,7 @@ async fn list_by_keyword(
     let next_cursor = rows
         .last()
         .filter(|_| has_more)
-        .map(|(hit, _)| encode_keyset(binding, SortKey::Integer(hit.sort_key), hit.id));
+        .map(|(hit, _)| encode_keyset(binding, SortKey::Text(hit.encode_cursor(&digest)), hit.id));
     let listed = Listed::new(
         context.filters,
         Some(&search),
@@ -237,20 +244,60 @@ pub async fn search_knowledge(
 
 enum ListCursor {
     Folder(String),
-    Keyword(SearchHit),
+    Keyword(SearchHit, String),
 }
 
-/// Streams and ranks keyword matches, checking visibility in `RESULT_BATCH` chunks.
+/// Streams and ranks keyword matches, validates any cursor digest, and fetches one readable page.
 async fn search_rows(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     (space, prefix): (&space::Model, Option<&str>),
-    (search, after): (&KnowledgeSearch, Option<SearchHit>),
+    (search, after): (&KnowledgeSearch, Option<(SearchHit, &str)>),
     limit: u64,
-) -> Result<Vec<(SearchHit, KnowledgeSearchRow)>, KnowledgeError> {
+) -> Result<(Vec<(SearchHit, KnowledgeSearchRow)>, String), KnowledgeError> {
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
+    let hits = score_hits(&repository, space, prefix, search).await?;
+    let digest = hits_digest(&hits);
+    if let Some((_, expected)) = after
+        && digest != expected
+    {
+        return Err(KnowledgeError::InvalidCursor);
+    }
+    let after_hit = after.map(|(hit, _)| hit);
+    let eligible: Vec<SearchHit> = hits
+        .into_iter()
+        .filter(|hit| after_hit.is_none_or(|cursor| *hit > cursor))
+        .collect();
+    let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut chosen = Vec::new();
+    for chunk in eligible.chunks(RESULT_BATCH) {
+        chosen.extend(filter_readable((state, caller), handle, space, chunk).await?);
+        if chosen.len() >= wanted {
+            chosen.truncate(wanted);
+            break;
+        }
+    }
+    let ids: Vec<Uuid> = chosen.iter().map(|hit| hit.id).collect();
+    let fetched = repository
+        .search_rows_by_ids(&space.tenant_id.to_string(), &space.id.to_string(), &ids)
+        .await?;
+    let mut by_id: HashMap<Uuid, KnowledgeSearchRow> =
+        fetched.into_iter().map(|row| (row.id, row)).collect();
+    let rows = chosen
+        .into_iter()
+        .filter_map(|hit| by_id.remove(&hit.id).map(|row| (hit, row)))
+        .collect();
+    Ok((rows, digest))
+}
+
+async fn score_hits(
+    repository: &KnowledgeRepository<'_, sea_orm::DatabaseTransaction>,
+    space: &space::Model,
+    prefix: Option<&str>,
+    search: &KnowledgeSearch,
+) -> Result<Vec<SearchHit>, KnowledgeError> {
     let mut hits = Vec::new();
     repository
         .visit_search_texts((space.tenant_id, space.id), prefix, |row| {
@@ -259,39 +306,16 @@ async fn search_rows(
                 .summary
                 .as_deref()
                 .map_or(0, |summary| summary.bytes().filter(|&b| b == b'\n').count());
-            let Some(sort_key) = search.score(&row.name_folded, text, summary_newlines) else {
-                return;
-            };
-            let hit = SearchHit {
-                sort_key,
-                id: row.id,
-            };
-            if after.is_none_or(|cursor| hit > cursor) {
-                hits.push(hit);
+            if let Some(sort_key) = search.score(&row.name_folded, text, summary_newlines) {
+                hits.push(SearchHit {
+                    sort_key,
+                    id: row.id,
+                });
             }
         })
         .await?;
     hits.sort_unstable();
-    let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
-    let tenant = space.tenant_id.to_string();
-    let space_id = space.id.to_string();
-    let mut kept = Vec::new();
-    for chunk in hits.chunks(RESULT_BATCH) {
-        let visible = filter_readable((state, caller), handle, space, chunk).await?;
-        fetch_visible_hits(
-            &repository,
-            (&tenant, &space_id),
-            &visible,
-            wanted,
-            &mut kept,
-        )
-        .await?;
-        if kept.len() >= wanted {
-            kept.truncate(wanted);
-            return Ok(kept);
-        }
-    }
-    Ok(kept)
+    Ok(hits)
 }
 
 async fn filter_readable(
@@ -319,33 +343,6 @@ async fn filter_readable(
         .collect())
 }
 
-async fn fetch_visible_hits(
-    repository: &KnowledgeRepository<'_, sea_orm::DatabaseTransaction>,
-    (tenant, space_id): (&str, &str),
-    visible: &[SearchHit],
-    wanted: usize,
-    kept: &mut Vec<(SearchHit, KnowledgeSearchRow)>,
-) -> Result<(), KnowledgeError> {
-    let mut offset = 0;
-    while offset < visible.len() && kept.len() < wanted {
-        let take = (wanted - kept.len()).min(visible.len() - offset);
-        let batch = &visible[offset..offset + take];
-        offset += take;
-        let ids: Vec<Uuid> = batch.iter().map(|hit| hit.id).collect();
-        let fetched = repository
-            .search_rows_by_ids(tenant, space_id, &ids)
-            .await?;
-        let mut by_id: HashMap<Uuid, KnowledgeSearchRow> =
-            fetched.into_iter().map(|row| (row.id, row)).collect();
-        kept.extend(
-            batch
-                .iter()
-                .filter_map(|&hit| by_id.remove(&hit.id).map(|row| (hit, row))),
-        );
-    }
-    Ok(())
-}
-
 fn decode_knowledge_cursor(
     caller: &Caller,
     space: &str,
@@ -370,10 +367,11 @@ fn decode_knowledge_cursor(
         return Ok((binding, None));
     };
     let after = match (keyword.is_some(), position.sort_key) {
-        (true, SortKey::Integer(sort_key)) => ListCursor::Keyword(SearchHit {
-            sort_key,
-            id: position.id,
-        }),
+        (true, SortKey::Text(raw)) => {
+            let (hit, digest) =
+                SearchHit::parse_cursor(&raw, position.id).ok_or(KnowledgeError::InvalidCursor)?;
+            ListCursor::Keyword(hit, digest)
+        }
         (false, SortKey::Text(after)) if !after.is_empty() => ListCursor::Folder(after),
         _ => return Err(KnowledgeError::InvalidCursor),
     };
@@ -473,6 +471,8 @@ impl<'a> Listed<'a> {
         let body = fold_letters(content);
         let term = search.snippet_term(&name, &summary, &body)?;
         let characters = self.settings.core.knowledge_snippet_characters.get();
-        matching_snippet_by(content, characters, |folded| term.find_span(folded))
+        matching_snippet_by(content, characters, |folded| {
+            term.find_snippet_match(folded)
+        })
     }
 }

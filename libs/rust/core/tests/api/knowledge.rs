@@ -660,7 +660,7 @@ async fn list_knowledge_matches_keyword_when_case_or_accent_differs() {
 async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     fixture.space().await;
     for (name, summary, content) in [
-        ("BUILD \u{00C4}", "First", "Body"),
+        ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
         ("Other", "BUILD \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
     ] {
