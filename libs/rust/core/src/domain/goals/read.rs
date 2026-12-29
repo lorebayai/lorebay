@@ -876,6 +876,9 @@ pub(in crate::domain) async fn summaries_with_updates(
                 .get(&row.id)
                 .map(|proposed| proposal_reason(proposed, presentation))
                 .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
+            let health_read = health_reads
+                .get(&row.id)
+                .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -888,13 +891,7 @@ pub(in crate::domain) async fn summaries_with_updates(
                 health: summary_health(
                     updates,
                     (&row, pursuer.as_ref()),
-                    (
-                        instead,
-                        health_reads
-                            .get(&row.id)
-                            .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?,
-                        state.read_time(),
-                    ),
+                    (instead, health_read, state.read_time()),
                 )?,
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
