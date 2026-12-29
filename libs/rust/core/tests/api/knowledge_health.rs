@@ -322,7 +322,7 @@ async fn seed_excluded_move_sources(fixture: &Fixture, target: &str) {
         .await
         .unwrap();
     assert!(matches!(proposal, KnowledgeWriteOutcome::Proposed(_)));
-    let other = mk_space(&fixture.state, &fixture.person, "Other").await;
+    let other = mk_space(&fixture.state, &fixture.person, "other").await;
     let input = NewKnowledgeEntry::new("index".to_owned(), None, "Other index".to_owned(), content)
         .unwrap();
     fixture
