@@ -584,23 +584,21 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         let query = self.selected(selection).filter(self.waited_on_person());
         let picks = self.picks(&query).await?;
         let decided_at = effective_decided_at(self.now, &picks);
-        let query = query.filter(effective_request_status(self.now, &picks).eq("resolved"));
+        let status = effective_request_status(self.now, &picks);
         let rows = query
             .clone()
+            .filter(status.clone().is_in(["resolved", "withdrawn"]))
             .filter(Expr::expr(decided_at.clone()).gte(stored_time(preview_cutoff)?))
             .order_by_desc(decided_at.clone())
             .order_by_desc(Column::Id)
             .limit(limit)
             .all(self.connection)
             .await?;
-        let count = if limit.is_none() && preview_cutoff == today {
-            rows.len() as u64
-        } else {
-            query
-                .filter(Expr::expr(decided_at).gte(stored_time(today)?))
-                .count(self.connection)
-                .await?
-        };
+        let count = query
+            .filter(status.eq("resolved"))
+            .filter(Expr::expr(decided_at).gte(stored_time(today)?))
+            .count(self.connection)
+            .await?;
         Ok((rows, count))
     }
 
@@ -633,7 +631,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         let decided = effective_decided_at(self.now, &picks);
         let shown_at: SimpleExpr = Expr::case(
             Expr::expr(status.clone())
-                .eq("resolved")
+                .is_in(["resolved", "withdrawn"])
                 .and(Expr::expr(decided.clone()).lte(as_of)),
             Expr::expr(decided.clone()),
         )
@@ -650,7 +648,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 )
                 .add(
                     Condition::all()
-                        .add(Expr::expr(status).eq("resolved"))
+                        .add(Expr::expr(status).is_in(["resolved", "withdrawn"]))
                         .add(Expr::expr(decided).gte(cutoff))
                         .add(self.waited_on_person()),
                 ),

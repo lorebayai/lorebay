@@ -538,6 +538,13 @@ export function resolutionOutcome(
   row: InboxRequest,
   reader: string | undefined,
 ): Outcome | undefined {
+  if (row.state === "withdrawn") {
+    const message =
+      row.reason ??
+      row.cause?.replaceAll("_", " ") ??
+      t("web.requestProjection.notice.askerWithdrew");
+    return { verb: "Withdrawn", answer: "", message, channel: "" };
+  }
   const resolution = row.resolution;
   if (!resolution) return;
   const { decision, by, outcome } = resolution;
@@ -692,6 +699,23 @@ export function requestRowActivity(
               count: openCount,
             })
           : request.question,
+    };
+  }
+  if (row.state === "withdrawn") {
+    const at = row.decided_at ?? row.asked_at;
+    return {
+      ...item,
+      waiting: undefined,
+      actor: row.decided_by ?? undefined,
+      actorIsYou: undefined,
+      noteKind: undefined,
+      note: outcome?.message ?? "",
+      minutes: (now - Date.parse(at)) / minute,
+      receipt: {
+        verb: "Withdrawn",
+        text: outcome?.message ?? "",
+        channel: "",
+      },
     };
   }
   if (!row.resolution || !item.receipt) {

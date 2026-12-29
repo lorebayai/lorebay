@@ -119,7 +119,11 @@ function updateKind(kind: string | undefined) {
 }
 
 function requestTime(row: InboxRequest) {
-  return row.resolution?.resolved_at ?? row.asked_at;
+  return (
+    row.resolution?.resolved_at ??
+    (row.state === "withdrawn" ? row.decided_at : undefined) ??
+    row.asked_at
+  );
 }
 
 function compareInstants(a: string, b: string): number {

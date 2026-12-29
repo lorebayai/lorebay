@@ -18,6 +18,7 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::person_requests::{is_party, withhold_change_words};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, check_active_person, read_operation_allowed,
     readable_space_roles, tenant_space,
@@ -397,7 +398,7 @@ async fn resolved_items(
     }
     let decider_ids: Vec<String> = rows
         .iter()
-        .filter(|row| row.status == "resolved")
+        .filter(|row| row.status == "resolved" || row.status == "withdrawn")
         .filter_map(|row| row.decided_by.map(|id| id.to_string()))
         .collect();
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
@@ -419,13 +420,21 @@ async fn resolved_items(
                 request,
             });
         }
-        let decided_by = row
-            .decided_by
-            .and_then(|id| names.get(&id.to_string()).cloned())
-            .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
+        let decided_by = if row.status == "withdrawn" {
+            let mut read = row.clone();
+            withhold_change_words(&mut read, is_party(caller, row));
+            read.decided_by
+                .and_then(|id| names.get(&id.to_string()).cloned())
+        } else {
+            Some(
+                row.decided_by
+                    .and_then(|id| names.get(&id.to_string()).cloned())
+                    .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?,
+            )
+        };
         Ok(ResolvedWaitingRequest {
             request,
-            decided_by: Some(decided_by),
+            decided_by,
             decided_at: wire_time(
                 row.decided_at.ok_or_else(|| {
                     DbErr::Type("Resolved request has no decision time".to_owned())
