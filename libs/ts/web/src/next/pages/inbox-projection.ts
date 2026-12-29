@@ -542,7 +542,7 @@ export function resolutionOutcome(
     const message =
       row.reason ??
       row.cause?.replaceAll("_", " ") ??
-      t("web.requestProjection.notice.askerWithdrew");
+      t("web.catchUp.inbox.askerWithdrew");
     return { verb: "Withdrawn", answer: "", message, channel: "" };
   }
   const resolution = row.resolution;

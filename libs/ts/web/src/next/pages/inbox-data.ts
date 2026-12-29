@@ -393,7 +393,7 @@ export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
   includeTitle = true,
-) {
+): Promise<InboxRequest> {
   const { id: request, space } = subject;
   const inbox = includeTitle ? true : undefined;
   const row = space

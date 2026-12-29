@@ -266,6 +266,7 @@
     "kindGoalDecision": "Goal decision",
     "focusUnavailable": "This record is unavailable.",
     "requestClosed": "This request is no longer open.",
+    "askerWithdrew": "The asker withdrew this request.",
     "writeUnavailable": "{brand} couldn’t get the result of this change.",
     "saveFailed": "{brand} couldn’t save this change.",
     "yourDecision": "Your decision",

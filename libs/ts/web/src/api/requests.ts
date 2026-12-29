@@ -338,7 +338,7 @@ const withdrawn = row.extend({
   reason: z.string().nullable().optional(),
   reason_code: z.string().nullable().optional(),
   cause: z.string().nullable().optional(),
-  decided_at: time.optional(),
+  decided_at: time.nullable().optional(),
   decided_by: z.string().nullable().optional(),
 });
 const closedRow = z.union([resolved, withdrawn]);
