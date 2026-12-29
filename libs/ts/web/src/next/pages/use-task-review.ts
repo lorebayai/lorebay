@@ -512,6 +512,16 @@ export function useTaskReview(
     clearDecidedNow: () => {
       setDecidedNow(false);
     },
+    clearTakenBackConflict: (version: number) => {
+      setDecidedNow(false);
+      setVerdictState((prior) =>
+        prior?.taskId === source.task &&
+        prior.version === version &&
+        prior.conflict?.kind === "already_decided"
+          ? undefined
+          : prior,
+      );
+    },
     conflict: activeConflict,
     decisionError: activeError,
     clearError: () => {

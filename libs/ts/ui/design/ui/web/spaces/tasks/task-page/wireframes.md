@@ -190,6 +190,8 @@ The Details sheet shows the same history with the quotes and take-back marks.
 
 The version switcher sits at the end of the files row on a computer, after Changes | Whole file and before Compare. It is named `Version N` and opens a popover of version rows newest first. Each row is bold `Version N` over `attempt N · review state · date`, with a check on the row on screen. Moving to an earlier version shows a neutral notice above the result, `Reading version 1 · version 2 is the latest`, with a ghost `Back to version 2`; Check this stays available only on the latest version.
 
+If the selected result cannot be read, the task title and version picker stay available with the read error and **Try again**.
+
 Story: Versions.
 
 ## Phone, versions

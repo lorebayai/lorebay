@@ -267,6 +267,7 @@ export function useResultVersions(
   tab: TaskPageViewProps["tab"] = "result",
   timeZone = "UTC",
   revalidate?: { id: string; version: number },
+  invalidatedVersion?: number,
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -279,11 +280,19 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const freshRows = read.stale ? [] : read.rows;
+  const freshRows = read.stale
+    ? []
+    : invalidatedVersion === undefined
+      ? read.rows
+      : read.rows.filter(({ version }) => version !== invalidatedVersion);
   const choices = resultChoices(t, locale, task, freshRows, timeZone);
   const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
-  const [failure, setFailure] = useState<{ version: number; words: string }>();
+  const [failure, setFailure] = useState<{
+    version: number;
+    select: boolean;
+    words: string;
+  }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(
     "idle",
   );
@@ -353,12 +362,9 @@ export function useResultVersions(
     task.state === "done" && (chosen === undefined || chosen === newest);
   const chosenSavedVersion = preferFreshDone ? undefined : chosen;
   const rawChosenRow =
-    chosenSavedVersion === undefined ||
-    read.stale ||
-    loading !== undefined ||
-    failure?.version === chosenSavedVersion
-      ? undefined
-      : read.rows.find(({ version }) => version === chosenSavedVersion);
+    loading === undefined
+      ? freshRows.find(({ version }) => version === chosenSavedVersion)
+      : undefined;
 
   function applyRowVerifiedPatch(
     row: TaskResultVersion | undefined,
@@ -529,7 +535,8 @@ export function useResultVersions(
             stale: false,
           });
           setFailure({
-            version: select ? version : (chosenSavedVersion ?? version),
+            version,
+            select,
             words: t("web.tasks.taskPage.versionNotFound", { version }),
           });
           break;
@@ -540,7 +547,8 @@ export function useResultVersions(
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
       setFailure({
-        version: select ? version : (chosenSavedVersion ?? version),
+        version,
+        select,
         words: t("web.tasks.taskPage.versionLoadFailed", { version }),
       });
     } finally {
@@ -647,9 +655,10 @@ export function useResultVersions(
 
   const versionPage: TaskPageViewProps["versionPage"] = {
     loading,
+    unavailable: chosenSavedVersion !== undefined && selectedRow === undefined,
     error: failure?.words,
     onRetry: () => {
-      if (failure) void onChoose(failure.version);
+      if (failure) void onChoose(failure.version, failure.select);
     },
   };
 

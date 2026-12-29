@@ -53,19 +53,21 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
           {back}
         </TaskLink>
       )}
-      <span className={css.phoneHeaderActions}>
-        {hasDetails(view) && (
-          <IconButton
-            icon={Info}
-            label={t("web.tasks.taskPage.detailsTab")}
-            size="touch"
-            onClick={() => {
-              view.setDetailsOpen(true);
-            }}
-          />
-        )}
-        <TitleTools view={view} phoneHeader />
-      </span>
+      {!view.versionPage?.unavailable && (
+        <span className={css.phoneHeaderActions}>
+          {hasDetails(view) && (
+            <IconButton
+              icon={Info}
+              label={t("web.tasks.taskPage.detailsTab")}
+              size="touch"
+              onClick={() => {
+                view.setDetailsOpen(true);
+              }}
+            />
+          )}
+          <TitleTools view={view} phoneHeader />
+        </span>
+      )}
     </div>
   );
 }

@@ -706,7 +706,11 @@ export const notMeTask = {
     confirm: z.literal(true).optional(),
     preview: z.array(z.string()).optional(),
   }),
-  answer: z.object({ outcome: z.literal("done") }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    task_id: taskId,
+    decision: z.uuidv7(),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

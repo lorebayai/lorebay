@@ -294,6 +294,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   versionPage?: {
     /** The version being read. */
     loading?: number;
+    unavailable?: boolean;
     error?: string;
     onRetry: () => void;
   };

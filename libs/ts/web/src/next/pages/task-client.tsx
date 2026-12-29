@@ -283,6 +283,7 @@ export function TaskClient({
       : tab,
     clock.timeZone,
     waitingForTakeBack ? undefined : lastTakeBack,
+    waitingForTakeBack ? lastTakeBack.version : undefined,
   );
   const completed = selectedRow !== undefined || task.state === "done";
   const shown = result;
@@ -738,7 +739,7 @@ export function TaskClient({
         setTakenBack((prior) => new Set(prior).add(id));
         setLastTakeBack({ base: first, version: picked.version, id });
         setVerdictOverride(undefined);
-        review.clearDecidedNow();
+        review.clearTakenBackConflict(picked.version);
         setNotMePreview(undefined);
         refresh();
         return;
