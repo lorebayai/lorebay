@@ -321,6 +321,54 @@ async fn goal_health_silent_pursuer_fires_at_threshold() {
     .await;
 }
 
+#[tokio::test]
+async fn goal_health_keeps_checkpoint_activity_after_task_takeover() {
+    databases(async |f| {
+        f.space().await;
+        let clock = clock();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(lorebay_core::TaskSettings {
+                claim_lease: Duration::from_secs(2 * DAY),
+                ..Default::default()
+            }),
+            ..Gates::default()
+        });
+        set_rules_goal(f, &state, "2026-12-31", "daily").await;
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Release work", Some("G-1")).await;
+        clock.advance(DAY);
+        state
+            .run_write(async |w| {
+                lorebay_core::add_checkpoint(
+                    w,
+                    &f.agent,
+                    target(&task),
+                    lorebay_core::NewCheckpoint {
+                        headline: "Release prepared".to_owned().try_into().unwrap(),
+                        body: None,
+                        steps: None,
+                        result: None,
+                        spend: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let other = f.agent_named(&f.agent, "Replacement").await;
+        clock.advance(2 * DAY + 1);
+        state
+            .run_write(async |w| lorebay_core::take_over_task(w, &other, target(&task)).await)
+            .await
+            .unwrap();
+        assert_rule(&state, &f.person, ("G-1", "written nothing"), false).await;
+        clock.advance(DAY - 1);
+        tick(&state).await;
+        assert_rule(&state, &f.person, ("G-1", "written nothing"), true).await;
+    })
+    .await;
+}
+
 async fn question_on_goal(
     f: &Fixture,
     state: &LibraryState,

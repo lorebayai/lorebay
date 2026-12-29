@@ -514,7 +514,7 @@ fn record_source<C: ColumnTrait>(
         .to_owned()
 }
 
-fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
+fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 6] {
     use crate::entity::{
         space_goal_finding as finding, space_goal_plan as plan, space_goal_round as round,
         space_goal_spend_report as spend, space_goal_update as update,
@@ -551,5 +551,32 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
             (S::GoalId, S::AgentId, S::CreatedAt, S::TenantId),
             scope,
         ),
+        checkpoint_records(tenant, goals),
     ]
+}
+
+fn checkpoint_records(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
+    use crate::entity::{space_checkpoint as checkpoint, space_task as task};
+    use checkpoint::Column as C;
+    use task::Column as T;
+    Query::select()
+        .column((task::Entity, T::GoalId))
+        .column((checkpoint::Entity, C::AgentId))
+        .expr_as(
+            Expr::col((checkpoint::Entity, C::CreatedAt)).max(),
+            Alias::new("at"),
+        )
+        .from(task::Entity)
+        .join(
+            JoinType::InnerJoin,
+            checkpoint::Entity,
+            Expr::col((checkpoint::Entity, C::TaskId))
+                .equals((task::Entity, T::Id))
+                .and(Expr::col((checkpoint::Entity, C::TenantId)).eq(tenant)),
+        )
+        .and_where(Expr::col((task::Entity, T::TenantId)).eq(tenant))
+        .and_where(Expr::col((task::Entity, T::GoalId)).is_in(goals.iter().copied()))
+        .group_by_col((task::Entity, T::GoalId))
+        .group_by_col((checkpoint::Entity, C::AgentId))
+        .to_owned()
 }
