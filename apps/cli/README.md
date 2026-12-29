@@ -76,12 +76,11 @@ sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
-`request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
-Approving a join opens the browser (`--no-wait` exits 5). Approvals return a
-browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
-Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
-agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
-cover the namespace. Request IDs need no space; `open` checks requests first.
+`request approve` can use the last review for an unedited approval. Edits require `--version` (the `approval_version` from `request show --json`) or `--hash`. With `--hash`, use the request ID or review the request first.
+Both approval commands can edit a single Knowledge creation or change with `--path`, `--name` (empty clears it), `--summary`, `--content`, or `--content-file` (`--body-file`).
+Approving a join opens the browser (`--no-wait` exits 5). Approvals return a browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
+Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`; agents use session keys.
+`request list`, `agent ok`, `goal list` and `feed list` cover the namespace. Request IDs need no space; `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.
