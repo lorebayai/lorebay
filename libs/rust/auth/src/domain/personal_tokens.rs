@@ -255,9 +255,9 @@ fn record(write: &mut Write<'_>, caller: &Caller, operation: WriteOperation, row
     );
 }
 
-fn validate(input: &NewToken) -> Result<i64, PersonalTokenError> {
+fn validate(input: &NewToken, name_length: usize) -> Result<i64, PersonalTokenError> {
     if input.name.is_empty()
-        || input.name.len() > 64
+        || input.name.len() > name_length
         || !input
             .name
             .bytes()
@@ -373,7 +373,7 @@ async fn create_new(
     (input, keyed): (&NewToken, &KeyedWrite),
     (owner, read_only): ((Uuid, Uuid), bool),
 ) -> Result<CreatedToken, PersonalTokenError> {
-    let days = validate(input)?;
+    let days = validate(input, state.settings.token_name_length)?;
     if input.can == TokenGrant::ReadWrite && read_only {
         return Err(PersonalTokenError::ViewerReadOnly);
     }
