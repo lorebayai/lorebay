@@ -324,6 +324,7 @@ async fn member_person_id(http: &Http, space: &Space, username: &str) -> Result<
     loop {
         let mut query = form_urlencoded::Serializer::new(String::new());
         query.append_pair("kind", "person");
+        query.append_pair("limit", "100");
         if let Some(cursor) = &cursor {
             query.append_pair("cursor", cursor);
         }
