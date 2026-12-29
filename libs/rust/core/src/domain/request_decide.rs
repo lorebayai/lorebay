@@ -2659,7 +2659,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
 pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str {
     match row.resolution_decision.as_deref() {
         Some("approve_goal" | "approve_request" | "ok_agent") => "Approved",
-        Some("accept_task") => "Accepted",
+        Some("accept_goal" | "accept_task") => "Accepted",
         Some("answer_goal") => "Answered",
         Some("confirm_goal") => "Confirmed",
         Some("not_yet_goal") => "Not yet",
@@ -2676,7 +2676,7 @@ pub(super) fn relay_outcome(
     relay: &space_request_relay::Model,
 ) -> String {
     match relay.operation.as_str() {
-        "accept_task" => "Accepted".into(),
+        "accept_goal" | "accept_task" => "Accepted".into(),
         "answer_goal" => "Answered".into(),
         "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
             message!(
@@ -2695,6 +2695,7 @@ pub(super) fn relay_outcome(
         "confirm_goal" => "Confirmed".into(),
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
+        "offer_goal" => "Offered".into(),
         "return_task" => "Returned".into(),
         "decline_goal" if request.reverses_decision.is_some() => "Dismissed".into(),
         "decline_request" if request.kind == "question" => "Dismissed".into(),
