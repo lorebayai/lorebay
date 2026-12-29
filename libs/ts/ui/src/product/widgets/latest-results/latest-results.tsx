@@ -37,8 +37,6 @@ import {
   FileThumbnail,
   type FileThumbnailPreview,
 } from "../../files/file-thumbnail";
-import type { FileKind } from "../../files/file-thumbnail/cover";
-import { FileListRow } from "../../files/file-list-row/file-list-row";
 import { FileShelf } from "../../files/file-shelf";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
@@ -195,34 +193,6 @@ function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
       size: file.facts,
     }
   );
-}
-
-function fileCoverKind(kind: string): FileKind {
-  const key = kind.trim().toLowerCase();
-  if (key.includes("sheet") || key.includes("csv") || key.includes("excel")) {
-    return "sheet";
-  }
-  if (
-    key.includes("image") ||
-    key.includes("photo") ||
-    key.includes("png") ||
-    key.includes("jpg") ||
-    key.includes("svg")
-  ) {
-    return "image";
-  }
-  if (
-    key.includes("presentation") ||
-    key.includes("slide") ||
-    key.includes("deck")
-  ) {
-    return "deck";
-  }
-  if (key.includes("video")) return "video";
-  if (key.includes("link")) return "link";
-  if (key.includes("archive") || key.includes("zip")) return "archive";
-  if (key.includes("pdf")) return "pdf";
-  return "document";
 }
 
 function ResultCard({ result }: { result: LatestResult }) {
@@ -406,10 +376,6 @@ export function LatestResults({
     return newest;
   });
   const displayed = sorted.slice(0, limit);
-  const single =
-    variant === "cover-shelf" && displayed.length === 1
-      ? displayed[0]
-      : undefined;
   const empty = {
     kind: "empty",
     message: t("ui.widgets.latestResults.empty"),
@@ -512,80 +478,33 @@ export function LatestResults({
     >
       {ready && variant === "cover-shelf" && (
         <>
-          {single ? (
-            <ul className={styles.singleResult} role="list" aria-label={title}>
-              <FileListRow
-                id={single.id}
-                title={single.title}
-                description={
-                  <span className={styles.singleDescription}>
-                    <AgentMark {...single.agent} nested />
-                    {size !== "phone" && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span dir="auto">{single.file.name}</span>
-                      </>
-                    )}
-                  </span>
-                }
-                cover={{
-                  kind: fileCoverKind(single.file.kind),
-                  image:
-                    single.file.preview?.kind === "image" &&
-                    "src" in single.file.preview
-                      ? single.file.preview.src
-                      : undefined,
-                }}
-                mark={
-                  single.review === "to-review"
+          {hasCards && (
+            <FileShelf
+              title={title}
+              variant="deliveries"
+              items={displayed.map((result) => ({
+                id: result.id,
+                title: result.title,
+                note: size === "phone" ? undefined : result.file.name,
+                preview: fallbackPreview(result.file),
+                author: <AgentMark {...result.agent} nested />,
+                state:
+                  result.review === "to-review"
                     ? (resolveStatusLabel(t, {
                         object: "review",
                         state: "to-review",
                       })?.label ?? undefined)
-                    : undefined
-                }
-                markTone={
-                  single.review === "to-review" ? "to-review" : undefined
-                }
-                phone={size === "phone"}
-                onOpen={
-                  onOpenResult
-                    ? () => {
-                        onOpenResult(single);
-                      }
-                    : undefined
-                }
-              />
-            </ul>
-          ) : (
-            hasCards && (
-              <FileShelf
-                title={title}
-                variant="deliveries"
-                items={displayed.map((result) => ({
-                  id: result.id,
-                  title: result.title,
-                  note: size === "phone" ? undefined : result.file.name,
-                  preview: fallbackPreview(result.file),
-                  author: <AgentMark {...result.agent} nested />,
-                  state:
-                    result.review === "to-review"
-                      ? (resolveStatusLabel(t, {
-                          object: "review",
-                          state: "to-review",
-                        })?.label ?? undefined)
-                      : undefined,
-                  stateTone:
-                    result.review === "to-review" ? "to-review" : undefined,
-                  href: result.href,
-                  onOpen: onOpenResult
-                    ? () => {
-                        onOpenResult(result);
-                      }
                     : undefined,
-                }))}
-              />
-            )
+                stateTone:
+                  result.review === "to-review" ? "to-review" : undefined,
+                href: result.href,
+                onOpen: onOpenResult
+                  ? () => {
+                      onOpenResult(result);
+                    }
+                  : undefined,
+              }))}
+            />
           )}
           {points && hasArrivals && (
             <div className={styles.fileArrivals}>
