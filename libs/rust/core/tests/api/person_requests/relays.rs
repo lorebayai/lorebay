@@ -54,6 +54,9 @@ fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (Librar
         },
     );
     gates.caller = Some(resolver);
+    gates
+        .personal_context_erasure
+        .get_or_insert_with(|| fixture.personal_context_erasure.clone());
     let state = fixture.state_with(gates);
     let agent = Caller {
         agent_sign_in_id: Some(id),
