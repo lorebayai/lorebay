@@ -285,7 +285,10 @@ pub enum CallerError {
         name: String,
         at: String,
     },
-    TokenHeld(Message),
+    TokenHeld {
+        name: Option<String>,
+        reason: Message,
+    },
     TokenRevoked {
         name: String,
     },
@@ -324,7 +327,7 @@ impl CallerError {
             Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
             Self::TokenExpired { .. } => "token.expired",
-            Self::TokenHeld(_) => "token.held",
+            Self::TokenHeld { .. } => "token.held",
             Self::TokenRevoked { .. } => "token.revoked",
             Self::TokenStopped { .. } => "token.stopped",
             Self::TokenWaiting { .. } => "token.waiting",
@@ -383,7 +386,7 @@ impl CallerError {
             Self::TokenRevoked { name } => {
                 message!(messages, "token-revoked", name = Value::Text(name.clone()))
             }
-            Self::TokenHeld(reason) => reason.clone(),
+            Self::TokenHeld { name, reason } => token_held(name.as_deref(), reason),
             Self::TokenWaiting { name, whom } => token_waiting(name, whom),
             Self::TokenStopped { name, reason } => message!(
                 messages,
@@ -393,6 +396,18 @@ impl CallerError {
             ),
             Self::TokensOff => message!(messages, "token-off"),
         }
+    }
+}
+
+fn token_held(name: Option<&str>, reason: &Message) -> Message {
+    match name {
+        Some(name) => message!(
+            messages,
+            "token-held",
+            name = Value::Text(name.into()),
+            reason = Value::Message(reason.clone())
+        ),
+        None => reason.clone(),
     }
 }
 

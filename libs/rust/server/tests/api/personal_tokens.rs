@@ -259,7 +259,13 @@ async fn existing_token_is_held_only_while_policy_holds_it() {
     let refused = read(internal, bearer, "", 403).await;
     assert_eq!(refused["code"], "token.held");
     assert_eq!(refused["exit_code"], 3);
-    assert_eq!(refused["detail"], message!(messages, "ref-hold").english());
+    assert_eq!(
+        refused["detail"],
+        format!(
+            "Token report-bot is held: {}, so this call was refused.",
+            message!(messages, "ref-hold").english()
+        )
+    );
     let profile = json_call(
         internal,
         ("GET", "/v1/me/profile"),
@@ -271,7 +277,10 @@ async fn existing_token_is_held_only_while_policy_holds_it() {
     assert_eq!(profile["code"], "token.held");
     let tokens = read(internal, &alice, "/tokens", 200).await;
     assert_eq!(tokens["items"][0]["state"], "held");
-    assert_eq!(tokens["items"][0]["reason"], refused["detail"]);
+    assert_eq!(
+        tokens["items"][0]["reason"],
+        message!(messages, "ref-hold").english()
+    );
     policy.held.store(false, Ordering::SeqCst);
     read(internal, bearer, "", 200).await;
     let tokens = read(internal, &alice, "/tokens", 200).await;

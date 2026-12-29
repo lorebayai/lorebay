@@ -2642,9 +2642,11 @@ fn check_space_less_allowance(
     }
     match allowance {
         Allowance::Allowed => Ok(()),
-        Allowance::TokenHeld(reason) => {
-            Err(NamedAgentError::Caller(CallerError::TokenHeld(reason.clone())).into())
-        }
+        Allowance::TokenHeld(reason) => Err(NamedAgentError::Caller(CallerError::TokenHeld {
+            name: None,
+            reason: reason.clone(),
+        })
+        .into()),
         Allowance::Refused(refusal) => {
             Err(NamedAgentError::Caller(CallerError::Refused(refusal.clone())).into())
         }

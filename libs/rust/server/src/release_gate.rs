@@ -290,7 +290,7 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::TokenRevoked { .. }
             | CallerError::TokenStopped { .. }
             | CallerError::TokenWaiting { .. }
-            | CallerError::TokenHeld(_)
+            | CallerError::TokenHeld { .. }
             | CallerError::TokensOff
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),

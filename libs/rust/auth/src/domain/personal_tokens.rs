@@ -141,7 +141,13 @@ async fn create_in(
         Allowance::Allowed => None,
         Allowance::Hold(held) => Some(held),
         Allowance::Refused(refusal) => return Err(CallerError::Refused(refusal).into()),
-        Allowance::TokenHeld(reason) => return Err(CallerError::TokenHeld(reason).into()),
+        Allowance::TokenHeld(reason) => {
+            return Err(CallerError::TokenHeld {
+                name: Some(input.name.clone()),
+                reason,
+            }
+            .into());
+        }
     };
     let (owner, read_only) = lock_owner(write, caller).await?;
     if let Claim::Recorded(outcome) = &claim {
@@ -392,7 +398,11 @@ async fn checked_identity(
         .build();
     let call = verification_call(&caller);
     if let Allowance::TokenHeld(reason) = parts.caller_policy.allow(tx, &call).await? {
-        return Err(CallerError::TokenHeld(reason).into());
+        return Err(CallerError::TokenHeld {
+            name: Some(row.name.clone()),
+            reason,
+        }
+        .into());
     }
     Ok(Some(token))
 }

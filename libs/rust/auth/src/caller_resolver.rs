@@ -365,7 +365,7 @@ async fn verify_for_audience(
                             | CallerError::TokenRevoked { .. }
                             | CallerError::TokenStopped { .. }
                             | CallerError::TokenWaiting { .. }
-                            | CallerError::TokenHeld(_)
+                            | CallerError::TokenHeld { .. }
                             | CallerError::TokensOff
                     );
                 let hide_off_internal = matches!(caller_error, CallerError::SessionEnded)
