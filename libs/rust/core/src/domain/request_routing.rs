@@ -263,7 +263,11 @@ pub(crate) async fn pass_ineligible_requests(
         },
     )
     .await
-    .map_err(|error| anyhow::anyhow!("{error}"))
+    .map_err(|error| match error {
+        SpaceMemberError::Internal(err) => err,
+        SpaceMemberError::Database(err) => err.into(),
+        other => other.into(),
+    })
 }
 
 /// Moves or ends a removed or lowered member's open requests, refusing if a named recipient
@@ -529,7 +533,7 @@ async fn plan_named_removal_assignment(
         (row.waits_on, Some(recipient), Some(lead)),
         (cause, None),
     )
-    .map_err(|error| SpaceMemberError::Internal(anyhow::anyhow!("{error}")))
+    .map_err(|error| SpaceMemberError::Internal(error.into()))
 }
 
 type PassingExtras = (
