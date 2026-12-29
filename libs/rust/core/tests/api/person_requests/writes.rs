@@ -3790,7 +3790,7 @@ async fn archived_rule_writes(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn shared_task_waiting_refusal_uses_request_id_address() {
+async fn shared_task_resume_refusal_uses_request_id_address() {
     let check = async |f: &Fixture| {
         f.space().await;
         let asked = super::questions::hold_question(f, &f.person).await.unwrap();
@@ -3800,17 +3800,16 @@ async fn shared_task_waiting_refusal_uses_request_id_address() {
             task_id: asked.request.from_task_id.as_ref().unwrap().expose(),
         };
         for (state, concealed) in [(&state, true), (&f.state, false)] {
-            let input = lorebay_core::NewCheckpoint::builder()
-                .headline(
-                    lorebay_core::CheckpointHeadline::try_from("Progress".to_owned()).unwrap(),
-                )
-                .body(None)
-                .steps(None)
+            let input = TaskChanges::builder()
+                .title(None)
+                .state(Some(lorebay_core::TaskState::Working))
+                .result(None)
                 .build();
             let error = state
-                .run_write(async |w| add_checkpoint(w, &f.agent, task, input).await)
+                .run_write(async |w| change_task(w, &f.agent, task, input).await)
                 .await
                 .unwrap_err();
+            assert_eq!(error.code(), "task.state_invalid");
             let words = error.to_string();
             assert_eq!(words.contains("R-"), !concealed, "{words}");
             if concealed {
