@@ -1584,7 +1584,7 @@ mod tests {
         let space_slugs = HashMap::from([(space_id, "annual-plans".into())]);
         let pursuits = HashMap::from([(pursuit.id, pursuit)]);
         let goals = HashMap::from([(goal.id, goal)]);
-        let (names, tasks, plans, flips, requests) = Default::default();
+        let (names, tasks, files, plans, flips, requests) = Default::default();
         let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
             Default::default();
         let (headlines, agents, plan_agents) = Default::default();
@@ -1593,6 +1593,7 @@ mod tests {
             names: &names,
             space_slugs: &space_slugs,
             tasks: &tasks,
+            files: &files,
             goals: &goals,
             plans: &plans,
             pursuits: &pursuits,

@@ -332,7 +332,7 @@ pub async fn notification_names_in(
     names.extend(fetch!(c, st, ids, Id, [Id, Name], NameRow));
     names.extend(fetch!(c, sgoal, ids, Id, [Id, Title], NameRow));
     for chunk in ids.chunks(READ_BATCH) {
-        let rows: Vec<(Uuid, Option<String>, Option<String>, Option<String>)> = saf::Entity::find()
+        let rows: Vec<FileNameRow> = saf::Entity::find()
             .select_only()
             .columns([
                 saf::Column::Id,
@@ -374,6 +374,7 @@ const MEMBER_ACTIVE_STATE: &str = "active";
 pub(super) const READ_BATCH: usize = 500;
 pub(super) const TOMBSTONE_BATCH: usize = READ_BATCH / 2;
 
+type FileNameRow = (Uuid, Option<String>, Option<String>, Option<String>);
 type GoalObjectRow = (Uuid, Uuid, Uuid, String, String);
 type IdPair = (Uuid, Uuid);
 type IdTriple = (Uuid, Uuid, Uuid);
