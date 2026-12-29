@@ -7,6 +7,7 @@ import {
   focusedKnowledgeBatch,
   focusedLongApproval,
   focusedOpsSpace,
+  focusedPassedOnQuestion,
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
@@ -711,4 +712,25 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
     ).toBeEnabled();
   },
+};
+
+export const PassedOnPage: Story = {
+  name: "Standalone request page · passed on after departure",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedPassedOnQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+  },
+};
+
+export const PassedOnPagePhone: Story = {
+  name: "Phone · standalone passed on after departure",
+  args: {
+    ...PassedOnPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
