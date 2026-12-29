@@ -277,11 +277,11 @@ this section wins.
 
 1. **One question, one sentence, three facts.** Everything else waits behind one closed line ("See
    what changes").
-2. **Buttons always sit in the same place:** bottom of the sheet; from 600px up, side by side,
-   equally wide, edge to edge when labels fit (stacking main-first if a label wraps, and below 600px
-   as a bottom sheet — see Phones below).
-3. **Two widths (from 600px up):** 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. Below 600px, dialogs rise as full-width bottom sheets.
+2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
+   by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
+   phone: main button on top (see Phones below).
+3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
+   sharing both edges. On a phone: a sheet from the bottom, as wide as the screen.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -512,7 +512,7 @@ button labels only.
 | --- | --- |
 | `display-lg` | Welcome and empty-workspace screens. |
 | `home-sentence` | Unused legacy token. |
-| `headline-lg` | Legacy page-title token (do not use it to set the 28px/22px target sizes). |
+| `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
@@ -532,7 +532,7 @@ button labels only.
 | `mono-xs` | Axis labels and the smallest data marks in figures. |
 | `mono-label` | Eyebrows, set in capitals. |
 
-- On desktop, page titles are 28px (Home and Space Overview included); on a
+- On a computer, page titles are 28px (Home and Space Overview included); on a
   phone, single-object page titles are 22px serif (tab pages carry no title
   under the tab).
 - Fraunces appears in `display-lg`, `headline-lg` and `headline-md`. Enable
@@ -586,8 +586,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Search (not a dialog) | 640px |
   | Sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
 
-- On desktop, Home and Space Overview open with a 28px title (phone tabs show
-  no title under the tab), what waits, and at most three figure cards. All
+- On a computer, Home and Space Overview open with a 28px title (phone tabs
+  show no title under the tab), what waits, and at most three figure cards. All
   cards share one size with nothing to choose (no wide card, no size picker):
   two columns, three from 1600px, four cards on at first, no empty card. On a
   phone, cards become one-line rows (icon, name, one short fact, arrow) and
@@ -1294,8 +1294,8 @@ here.
   health bar (14px) and health word; extra counts live in Display or the
   opened space. On phones, show one flat line with identity, health word and
   count.
-- **Home and Overview cards.** On desktop, Home and Space Overview open with a
-  28px title (phone tabs show no title under the tab), what waits, and at most
+- **Home and Overview cards.** On a computer, Home and Space Overview open with
+  a 28px title (phone tabs show no title under the tab), what waits, and at most
   three figure cards. All cards have the same size with nothing to choose (no
   S/M/L picker, no wide card). Two columns, three from 1600px, four cards on
   at first so there is no hole, and no empty card. "Edit layout" (grid icon)
@@ -1476,9 +1476,9 @@ here.
   its target and baseline, and its provenance opens with a Target tag. A
   judgment check's opens with its decider, such as "Dana decides", or with the
   person deciding in their place, such as "Priya decides in Dana's place".
-  Place the named state and its mark inline with the wording on the closed row
-  (truncate the wording with `…`; show the full wording and provenance on
-  expansion). Newer readings and other people's
+  One line at every width on the closed row: wording (ends with `…`), state,
+  and mark at the end; opening the row shows the whole wording and where it
+  comes from. Newer readings and other people's
   judgment findings sit in muted lines inside the opened row. A target check
   draws TargetReadings when opened. Expansion shows what proof to look for and
   the latest finding in a sunken well, including any evidence link. The check
@@ -1497,9 +1497,10 @@ here.
   or tap. The reading that sets the state is the emphasized point, so it
   stays visible at any density. Never fill between baseline and target,
   and never print a percent. With no reading on the current wording, draw
-  only the two lines. List earlier readings below in words, newest first, each
-  in the unit it was recorded in (exact version numbers live in Details on the
-  check). The figure takes the latest 100
+  only the two lines. A changed target is a mark on the chart, its version in
+  Details. List earlier readings below in words, newest first, each in the unit
+  it was recorded in (no "Version N" headings; exact versions live in Details
+  on the check). The figure takes the latest 100
   readings, and the one that sets the state when it is older; when it is
   given a count of older ones left out, end with a muted line, such as
   "and 12 earlier readings". A visually hidden list carries the page's
@@ -1714,13 +1715,13 @@ here.
   edge under a field. Immediate choices have no Save button except where they
   start to incur a cost. List rows, page headers and toolbars keep their buttons
   at the end.
-- **Dialogs.** From 600px up, two widths only: 460px (questions, one-field
-  editors, one choice, small public page) and 560px (reading, approving, copy
-  panels, two or more choices to compare). Centered in the window with a 24px
-  edge on `surface-raised` with `shadow-float`, hairlines and at most one quiet
-  filled area for text to read or copy — no card inside a card. Center text
-  only when there are no rows and no fields. Below 600px, a dialog is a sheet
-  from the bottom, as wide as the screen (20px edge).
+- **Dialogs.** Follow [Every screen](#every-screen) (from 600px up, 460px for
+  questions, one-field editors, one choice and small public pages, or 560px for
+  reading, approving, copy panels and two or more choices to compare; centered
+  with a 24px edge on `surface-raised` with `shadow-float` over `scrim`,
+  hairlines and at most one quiet filled area; no card inside a card). Center
+  text only when there are no rows and no fields. Below 600px, a dialog is a
+  sheet from the bottom, as wide as the screen (20px edge), main button on top.
 - **CommandPalette.** Search is not a dialog in this rule: it is the one
   window of 640px over the page and scrim, opening and closing instantly with
   recent visits before typing. On phones, search fills the screen with Cancel
