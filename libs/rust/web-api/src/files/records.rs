@@ -5,8 +5,9 @@ use axum::{Json, extract::State};
 use lorebay_core::{
     AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
     FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, RankedSpaceFile,
-    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage,
-    list_space_files, list_space_files_ranked, read_space_file,
+    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, TaskFileGroup,
+    get_file_storage, list_space_file_tasks, list_space_files, list_space_files_ranked,
+    read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_messages::message;
@@ -578,6 +579,71 @@ pub(crate) async fn read<S: WebApiState>(
         .await?
         .try_into()?,
     ))
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileTasksQuery {
+    /// Optional chosen task key or random ID to resolve even when outside the newest page.
+    pub(super) task: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct FileTasksResponse {
+    items: Vec<FileTaskResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<FileTaskResponse>,
+}
+
+impl From<SpaceFileTasks> for FileTasksResponse {
+    fn from(tasks: SpaceFileTasks) -> Self {
+        Self {
+            items: tasks.items.into_iter().map(Into::into).collect(),
+            selected: tasks.selected.map(Into::into),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+    operation_id = "list_space_file_tasks",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        PageQuery,
+        FileTasksQuery,
+    ),
+    responses(
+        (status = 200, body = FileTasksResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn tasks<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    page: PageQuery,
+    ApiQuery(query): ApiQuery<FileTasksQuery>,
+) -> Result<Json<FileTasksResponse>, ApiProblem> {
+    let found = list_space_file_tasks(
+        state.library(),
+        &caller,
+        &path.space,
+        page_options(&page),
+        query.task.as_deref(),
+    )
+    .await?;
+    Ok(Json(found.into()))
 }
 
 #[utoipa::path(

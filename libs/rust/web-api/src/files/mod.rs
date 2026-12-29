@@ -117,6 +117,10 @@ fn download_routes<S: WebApiState>() -> Router<S> {
                 get(records::storage::<S>),
             )
             .route(
+                "/namespaces/{namespace}/spaces/{space}/files/tasks",
+                get(records::tasks::<S>),
+            )
+            .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}",
                 get(records::read::<S>),
             ),
