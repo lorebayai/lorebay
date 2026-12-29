@@ -12,11 +12,40 @@
   text-align: start;
 }
 
-.spaces :is(h2, legend) {
+.spaces h2 {
   margin: 0 0 var(--space-2xs);
   padding: 0;
   color: var(--color-on-surface);
   font: var(--type-label-md);
+}
+
+.openSpaces {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  text-align: start;
+}
+
+.openSpaces summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  cursor: pointer;
+  font: var(--type-label-lg);
+  list-style: none;
+}
+
+.openSpaces summary::-webkit-details-marker {
+  display: none;
+}
+
+.openSpaces summary svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.openSpaces[open] summary svg {
+  transform: rotate(180deg);
 }
 
 .spaces ul {

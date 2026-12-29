@@ -4,21 +4,21 @@ Storybook draws these frames under **Account / Accounts / Setup link**.
 
 ## Offer
 
-The standalone card names the organization in the heading and shows the
-role, expiration, and signed-in address when available. Accept joins at
-the role shown. An original link for the person's verified address
-accepts by ID. An unaddressed link or confirm link accepts with its code.
+The standalone frame shows the organization mark and asks whether to join.
+The role, signed-in address when available, and exact expiration appear below.
+Accept joins at the role shown. An original link for the person's verified
+address accepts by ID. An unaddressed link or confirm link accepts with its code.
 
 ## Offer on a phone
 
-The facts fit on one card and Accept fills the card's action row.
+The facts share one column and Accept fills its action row.
 
 ## Offer with spaces
 
-Included spaces show their names and roles in a read-only list. Open
-spaces have labeled checkboxes and show their join roles. All start
-unchecked. Accept joins with only the Open spaces chosen and remains
-available when none are chosen.
+Included spaces show their names and roles in a read-only list. A closed
+Open spaces row gives the number of optional spaces. Opening it shows
+labeled checkboxes with the join roles. All start unchecked. Accept joins
+with the included spaces and the Open spaces chosen.
 
 ## Offer with spaces on a phone
 
@@ -32,8 +32,9 @@ appears when the link offers spaces for it.
 
 ## Offer changed
 
-The card shows the server's sentence above the refreshed offer, keeping
-only selections still offered. Accept uses the displayed revision.
+The card shows the server's sentence above the refreshed offer and opens
+the Open spaces row for review. Only selections still offered remain
+checked. Accept uses the displayed revision.
 
 ## Offer changed on a phone
 
