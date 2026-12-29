@@ -223,6 +223,8 @@ export function ChangeToDecide({
     details?: ReactNode;
     /** Omits the outer sunken band when the diff itself draws Now and New blocks. */
     stacked?: boolean;
+    /** Uses the neutral sunken surface for the Rule text band. */
+    quiet?: boolean;
     /** Moves a new entry's summary into Details as About. */
     hideSummary?: boolean;
     /** Folds the reason and details into a bottom sheet on phones. */
@@ -283,6 +285,8 @@ export function ChangeToDecide({
         <>
           {sheet.stacked ? (
             <div className={css.stackedChange}>{bodyContent}</div>
+          ) : sheet.quiet ? (
+            <div className={css.quietBand}>{bodyContent}</div>
           ) : (
             <SheetBand>{bodyContent}</SheetBand>
           )}

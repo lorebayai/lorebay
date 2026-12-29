@@ -1102,6 +1102,7 @@ export function KnowledgeProposal({
         ...rawFacts,
         goesIn: undefined,
         effects: undefined,
+        title: !before ? undefined : rawFacts.title,
         rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
       }
     : rawFacts;
@@ -1146,6 +1147,7 @@ export function KnowledgeProposal({
                 ...sheet,
                 heading: ruleSheetHeading,
                 stacked: stackedRuleDiff,
+                quiet: eligibleRuleSheet,
                 hideSummary: eligibleRuleSheet && !before,
                 phone: eligibleRuleSheet ? phone : undefined,
                 disclosureLabel: sheetLabels?.seeDetails,

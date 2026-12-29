@@ -105,7 +105,7 @@ const tools = [
   "Claude",
   "Codex",
   "Cursor",
-  "Other compatible tool",
+  "Another tool",
 ];
 const healthDefaults = [
   {

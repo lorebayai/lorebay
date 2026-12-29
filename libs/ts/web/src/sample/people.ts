@@ -167,9 +167,8 @@ export function joinTools(
     messageTool("codex", origin, address),
     added("cursor", "Cursor"),
     added("copilot-cli", "Copilot CLI"),
-    added("gemini-cli", "Gemini CLI"),
     messageTool("antigravity", origin, address),
-    added("other", "Other compatible tool"),
+    added("other", "Another tool"),
   ];
 }
 

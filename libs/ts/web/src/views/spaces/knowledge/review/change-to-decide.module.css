@@ -61,6 +61,15 @@
   min-inline-size: 0;
 }
 
+.quietBand {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
 .phoneDetails.phoneDetails {
   justify-self: start;
   padding-inline: 0;

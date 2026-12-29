@@ -226,7 +226,7 @@ function SpacePicker({
           >
             <SelectValue>{target.name}</SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle={t("web.connectAi.join.space")}>
+          <SelectContent align="end" sheetTitle={t("web.connectAi.join.space")}>
             <SelectList>
               {targets.map(({ id, name }) => (
                 <SelectItem key={id} value={id}>
@@ -256,9 +256,17 @@ function toolDetail(t: Translate, id: string) {
   }
 }
 
-function ToolRowIdentity({ id, label }: { id: string; label: string }) {
+function ToolRowIdentity({
+  id,
+  label,
+  detail,
+}: {
+  id: string;
+  label: string;
+  detail?: string;
+}) {
   return (
-    <span className={styles.toolIdentity}>
+    <span className={styles.toolIdentity} data-described={Boolean(detail) || undefined}>
       {id === "other" ? (
         <Plug size={18} aria-hidden="true" />
       ) : (
@@ -270,7 +278,14 @@ function ToolRowIdentity({ id, label }: { id: string; label: string }) {
           size="header"
         />
       )}
-      <span className={styles.toolLabelText}>{label}</span>
+      {detail ? (
+        <span className={styles.toolItemText}>
+          <span className={styles.toolLabelText}>{label}</span>
+          <span className={styles.toolItemDetail}>{detail}</span>
+        </span>
+      ) : (
+        <span className={styles.toolLabelText}>{label}</span>
+      )}
     </span>
   );
 }
@@ -316,16 +331,19 @@ function ToolSelect({
             )}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent sheetTitle={t("web.connectAi.join.tool")}>
+        <SelectContent align="end" sheetTitle={t("web.connectAi.join.tool")}>
           <SelectList>
             {tools.map((item) => (
               <SelectItem
                 key={item.id}
                 value={item.id}
                 label={item.label}
-                description={toolDetail(t, item.id)}
               >
-                <ToolRowIdentity id={item.id} label={item.label} />
+                <ToolRowIdentity
+                  id={item.id}
+                  label={item.label}
+                  detail={toolDetail(t, item.id)}
+                />
               </SelectItem>
             ))}
           </SelectList>
