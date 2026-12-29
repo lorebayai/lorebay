@@ -82,3 +82,5 @@ web-api-validation-failed-member-role = Send `owner`, `admin`, `contributor` or 
 web-api-validation-failed-space-role = Invalid space role
 space-name-changed =
     .title = Space name changed
+
+web-api-file-delete-confirm = Its contents will be deleted for good.

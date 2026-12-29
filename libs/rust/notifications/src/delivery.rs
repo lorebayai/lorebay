@@ -2,12 +2,15 @@ use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use sea_orm::{ActiveEnum, ConnectionTrait, DbErr, DeriveActiveEnum, EnumIter, Set};
+use sea_orm::{
+    ActiveEnum, ColumnTrait, ConnectionTrait, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
+    PaginatorTrait, QueryFilter, Set,
+};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::notification_delivery::{ActiveModel, Model};
+use crate::entity::notification_delivery::{ActiveModel, Column, Entity, Model};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::{EmailClass, EmailSettings, NotificationClass};
 
@@ -79,6 +82,14 @@ pub async fn list_deliveries(
         .into_iter()
         .map(DeliveryIntent::try_from)
         .collect()
+}
+
+/// Counts pending send records, including those claimed for a delivery attempt.
+pub async fn count_waiting_sends(connection: &impl ConnectionTrait) -> Result<u64, DbErr> {
+    Entity::find()
+        .filter(Column::State.eq(DeliveryState::Pending.to_value()))
+        .count(connection)
+        .await
 }
 
 pub(crate) const ACCOUNT_RECIPIENT: &str = "account";

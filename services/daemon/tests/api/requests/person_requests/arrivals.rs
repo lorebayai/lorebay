@@ -11,7 +11,8 @@ use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, assert_problem, authorize_for, authorize_for_client_with, call,
     call_error, confirm_agent_join, create_password_session_for, create_password_session_ok,
     create_space, create_space_with_slug, join_agent_in_space, list_page, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    namespace_path, namespace_space_path, read_request_card, request, two_people,
+    two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
@@ -299,6 +300,51 @@ async fn approval_arrival_names_decided_change_in_open_request() {
 }
 
 #[tokio::test]
+async fn request_card_read_leaves_other_approval_for_next_agent_call() {
+    let (server, _, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let asked = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"action":"Publish the route","session_id":"reading"}),
+    )
+    .await;
+    approve_space_request(&server, server.space_id(), &asked).await;
+    let session = json!("reading");
+    let card = read_request_card(
+        &server,
+        &agent,
+        json!({"request_id":question["id"],"session_id":session}),
+    )
+    .await;
+    assert_eq!(card["id"], question["id"]);
+    assert!(card.get("arrived").is_none(), "{card}");
+    let next = call(
+        &server,
+        &agent,
+        "list_spaces",
+        json!({"session_id":session}),
+    )
+    .await;
+    assert_eq!(next["arrived"]["items"][0]["request_id"], asked["id"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn request_card_read_leaves_approved_request_unpicked() {
+    let (server, _, agent) = fixture().await;
+    let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
+    let args = json!({"request_id":asked["id"],"agent_id":asked["requester_agent_id"],"session_id":"asking"});
+    let card = read_request_card(&server, &agent, args.clone()).await;
+    assert_eq!(card["resolution"]["decision"], "approve_request");
+    assert!(card["receipts"]["picked_up_at"].is_null(), "{card}");
+    let read = call(&server, &agent, "get_request", args).await;
+    assert!(read["receipts"]["picked_up_at"].is_string(), "{read}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn archive_approval_reaches_asking_agent_once() {
     let (server, _, agent) = fixture().await;
     let asked = approve_archive_ask(&server, &agent, server.space_id()).await;
@@ -473,8 +519,8 @@ async fn seen_archive_answer_acknowledges_earlier_archive_answer() {
     join_agent_in_space(&server, &owner, &agent, second, "Arrival agent").await;
     let first_ask = ask_to_archive(&server, &agent, server.space_id()).await;
     let second_ask = ask_to_archive(&server, &agent, second).await;
-    approve_archive(&server, server.space_id(), &first_ask).await;
-    approve_archive(&server, second, &second_ask).await;
+    approve_space_request(&server, server.space_id(), &first_ask).await;
+    approve_space_request(&server, second, &second_ask).await;
     let arrived = list_arrivals_mcp(&server, &agent, "fresh", None).await;
     let items = arrived["items"].as_array().unwrap();
     assert_eq!(items.len(), 2, "{arrived}");
@@ -526,7 +572,7 @@ async fn archived_approval_is_not_found_in_another_namespace() {
 
 async fn approve_archive_ask(server: &Server, agent: &Value, space: &str) -> Value {
     let request = ask_to_archive(server, agent, space).await;
-    approve_archive(server, space, &request).await;
+    approve_space_request(server, space, &request).await;
     request
 }
 
@@ -536,7 +582,7 @@ async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
     asked["request"].clone()
 }
 
-async fn approve_archive(server: &Server, space: &str, request: &Value) {
+async fn approve_space_request(server: &Server, space: &str, request: &Value) {
     let path = format!(
         "{}/requests/{}/approve",
         namespace_space_path(space),
