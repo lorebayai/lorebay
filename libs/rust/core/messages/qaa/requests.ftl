@@ -11,6 +11,8 @@ work-end-no-change = [qaa] No change was made. { $holds ->
     [in-org] [qaa] { $name } is already in { $place }.
     [member] [qaa] { $name } is already a member of { $place }.
     [not-member] [qaa] { $name } is no longer a member of { $place }.
+    [person-removed] [qaa] The person is already removed.
+    [person-change] [qaa] The person already has that name and role.
     [out] [qaa] The agent is already out of this space.
     [role] [qaa] { $name } already has the { $role } role in { $place }.
     [settings] [qaa] { $name } already has these settings.

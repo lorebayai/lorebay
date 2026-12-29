@@ -506,6 +506,8 @@ agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
+So are people: `remove_person` with `person`, and `change_person` with `person`
+and `name` or `role`, take no `space_id`.
 `add_person` with `name`, plus `username` for a new person or `id` when several
 people share the name, adds a person to the organization and takes no
 `space_id`; `lorebay person add` in your shell raises the same Approval.
