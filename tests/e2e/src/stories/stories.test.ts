@@ -128,7 +128,10 @@ async function checkStory(
           clipped = true;
           break;
         }
-        if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        if (
+          style.display !== "contents" &&
+          (style.overflowX !== "visible" || style.overflowY !== "visible")
+        ) {
           const rect = el.getBoundingClientRect();
           if (style.overflowX !== "visible") {
             clipLeft = Math.max(clipLeft, rect.left);
