@@ -658,3 +658,111 @@ export function ComparedDiff({
     </div>
   );
 }
+
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/u).filter(Boolean).length;
+}
+
+function removalOnlyWordCount(rows: readonly DiffRow[]): number {
+  let removed = 0;
+  for (const row of rows) {
+    if (row.kind === "added") return 0;
+    if (row.kind === "removed") {
+      removed += wordCount(row.block.text);
+      continue;
+    }
+    if (row.kind === "changed") {
+      for (const span of row.spans) {
+        if ("same" in span) continue;
+        if (span.added.trim()) return 0;
+        removed += wordCount(span.removed);
+      }
+    }
+  }
+  return removed;
+}
+
+export function StackedDiff({
+  rows,
+  entries,
+  headingLevel,
+}: Omit<BodyProps, "context" | "onReveal">) {
+  const t = useTranslations();
+  const { number } = useFormats();
+  const top = topDepth(
+    rows.flatMap((row) =>
+      row.kind === "changed"
+        ? [row.before, row.after]
+        : row.kind === "unchanged"
+          ? row.blocks
+          : [row.block],
+    ),
+  );
+  const removedOnly = removalOnlyWordCount(rows);
+  const renderSide = (side: "before" | "after") =>
+    rows.map((row, index) => {
+      if (
+        (side === "before" && row.kind === "added") ||
+        (side === "after" && row.kind === "removed")
+      ) {
+        return null;
+      }
+      if (row.kind === "unchanged") {
+        return (
+          <MarkdownBody
+            key={index}
+            review
+            markdown={blockMarkdown(row.blocks)}
+            entries={entries}
+            headingLevel={headingLevel}
+            topDepth={top}
+          />
+        );
+      }
+      return (
+        <Redline
+          key={index}
+          row={row}
+          side={side}
+          entries={entries}
+          headingLevel={headingLevel}
+          top={top}
+        />
+      );
+    });
+  return (
+    <div
+      className={styles.stacked}
+      aria-label={t("ui.diffView.diffView.beforeAndAfter")}
+    >
+      <div className={styles.stackedBlock}>
+        <div className={styles.stackedHead}>
+          <span className={styles.stackedLabel}>
+            {t("ui.diffView.diffView.now")}
+          </span>
+        </div>
+        <div className={cx(markdown.view, markdown.body, styles.prose)}>
+          {renderSide("before")}
+        </div>
+      </div>
+      <div className={styles.stackedBlock}>
+        <div className={styles.stackedHead}>
+          <span className={styles.stackedLabel}>
+            {t("ui.diffView.diffView.new")}
+          </span>
+          {removedOnly > 0 && (
+            <span className={styles.stackedCount}>
+              {t("ui.diffView.diffView.wordsRemoved", {
+                count: removedOnly,
+                formatted: number(removedOnly, { useGrouping: false }),
+              })}
+            </span>
+          )}
+        </div>
+        <div className={cx(markdown.view, markdown.body, styles.prose)}>
+          {renderSide("after")}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -24,6 +24,7 @@ export function StepUpShell({
   model,
   title,
   headingId,
+  subtitle,
   kind = "rule",
   online,
   allDecided,
@@ -36,6 +37,7 @@ export function StepUpShell({
   model: StepUpShared;
   title: string;
   headingId?: string;
+  subtitle?: ReactNode;
   kind?: "rule" | "goal";
   online: boolean;
   allDecided: boolean;
@@ -121,6 +123,7 @@ export function StepUpShell({
     <Frame
       title={title}
       headingId={headingId}
+      subtitle={subtitle}
       back={
         <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
       }
@@ -132,11 +135,13 @@ export function StepUpShell({
             requestKey: model.requestKey ?? undefined,
             target: model.target,
           }}
+          compactRule={kind === "rule"}
           showTargetKey={kind === "goal"}
           navigation={navigation}
         />
       }
       closing={
+        kind === "goal" &&
         model.hears && (
           <span dir="auto">
             {model.hears.kind === "both"

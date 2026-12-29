@@ -54,3 +54,16 @@
   margin-inline: calc(-1 * var(--space-2xs));
   padding: var(--space-2xs);
 }
+
+.stackedChange {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.phoneDetails.phoneDetails {
+  justify-self: start;
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

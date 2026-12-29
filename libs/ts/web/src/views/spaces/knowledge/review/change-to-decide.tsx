@@ -1,5 +1,16 @@
 "use client";
 
+import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  DialogTrigger,
+} from "@lorebay/ui/dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import {
   Disclosure,
@@ -7,9 +18,11 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
+import { Icon } from "@lorebay/ui/icon";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { SheetBand } from "@lorebay/ui/sheet-band";
+import { ChevronRight } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import css from "./change-to-decide.module.css";
@@ -63,6 +76,15 @@ export function topLevelText(t: Translate) {
 
 export function writtenForText(t: Translate, version: number) {
   return t("web.knowledge.writtenFor", { version });
+}
+
+export function sheetDetailLabels(t: Translate) {
+  return {
+    about: t("web.knowledge.about"),
+    folder: t("web.knowledge.folder"),
+    seeDetails: t("web.knowledge.seeDetails"),
+    whyAndDetails: t("web.knowledge.whyAndDetails"),
+  };
 }
 
 function renderSentence(sentence: ReactNode) {
@@ -199,6 +221,14 @@ export function ChangeToDecide({
     rows?: readonly Fact[];
     underRows?: ReactNode;
     details?: ReactNode;
+    /** Omits the outer sunken band when the diff itself draws Now and New blocks. */
+    stacked?: boolean;
+    /** Moves a new entry's summary into Details as About. */
+    hideSummary?: boolean;
+    /** Folds the reason and details into a bottom sheet on phones. */
+    phone?: boolean;
+    disclosureLabel?: string;
+    phoneLabel?: string;
   };
   /** Read sentinels that sit after everything the person must read. */
   end?: ReactNode;
@@ -216,29 +246,49 @@ export function ChangeToDecide({
   ) : (
     children
   );
+  const bodyContent = (
+    <>
+      {kindLine && <p className={css.kindLine}>{kindLine}</p>}
+      {sheet?.heading}
+      {body}
+      {!sheet?.hideSummary &&
+        (summaryLine ??
+          (facts.summary && (
+            <SummaryDiff summary={facts.summary} className={css.summaryDiff} />
+          )))}
+      {attachments}
+      <Facts {...facts} hideSummary separateEffects />
+      {end}
+    </>
+  );
+  const detailsBody = (details || sheet?.details) && (
+    <div className={css.details}>
+      {details}
+      {sheet?.details}
+    </div>
+  );
+  const phoneSheet = Boolean(sheet?.phone && (sheet.why || quote || detailsBody));
+  const triggerLabel =
+    sheet?.disclosureLabel ??
+    (sheet ? t("web.knowledge.seeDetails") : t("web.knowledge.details"));
+  const phoneTriggerLabel = sheet?.phoneLabel ?? t("web.knowledge.whyAndDetails");
   return (
     <div className={css.change}>
       {context && <p className={css.context}>{context}</p>}
       {notices}
       {sheet ? (
         <>
-          <SheetBand>
-            {kindLine && <p className={css.kindLine}>{kindLine}</p>}
-            {sheet.heading}
-            {body}
-            {summaryLine ??
-              (facts.summary && (
-                <SummaryDiff
-                  summary={facts.summary}
-                  className={css.summaryDiff}
-                />
-              ))}
-            {attachments}
-            <Facts {...facts} hideSummary separateEffects />
-            {end}
-          </SheetBand>
-          {sheet.why}
-          {quote}
+          {sheet.stacked ? (
+            <div className={css.stackedChange}>{bodyContent}</div>
+          ) : (
+            <SheetBand>{bodyContent}</SheetBand>
+          )}
+          {!phoneSheet && (
+            <>
+              {sheet.why}
+              {quote}
+            </>
+          )}
           {sheet.rows && sheet.rows.length > 0 && (
             <FactList variant="sheet" facts={sheet.rows} />
           )}
@@ -254,16 +304,41 @@ export function ChangeToDecide({
           {end}
         </>
       )}
-      {(details || sheet?.details) && (
-        <Disclosure defaultOpen={detailsOpen}>
-          <DisclosureTrigger>{t("web.knowledge.details")}</DisclosureTrigger>
-          <DisclosurePanel>
-            <div className={css.details}>
-              {details}
-              {sheet?.details}
-            </div>
-          </DisclosurePanel>
-        </Disclosure>
+      {phoneSheet ? (
+        <Dialog presentation="sheet">
+          <DialogTrigger
+            render={
+              <Button variant="ghost" size="sm" className={css.phoneDetails} />
+            }
+          >
+            <span>{phoneTriggerLabel}</span>
+            <Icon icon={ChevronRight} />
+          </DialogTrigger>
+          <DialogBackdrop />
+          <DialogContent layout="divided">
+            <DialogTitle>{phoneTriggerLabel}</DialogTitle>
+            <DialogBody>
+              <div className={css.details}>
+                {sheet?.why}
+                {quote}
+                {details}
+                {sheet?.details}
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <DialogClose render={<Button variant="secondary" size="touch" />}>
+                {t("web.knowledge.back")}
+              </DialogClose>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        detailsBody && (
+          <Disclosure defaultOpen={detailsOpen}>
+            <DisclosureTrigger>{triggerLabel}</DisclosureTrigger>
+            <DisclosurePanel>{detailsBody}</DisclosurePanel>
+          </Disclosure>
+        )
       )}
     </div>
   );

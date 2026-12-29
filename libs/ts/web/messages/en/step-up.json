@@ -1,5 +1,6 @@
 {
   "approveUnknown": "{brand} didn’t get an answer. Try again to check if it was recorded.",
+  "asked": "Asked",
   "back": "Back",
   "decidedStale": "No longer applies",
   "hears": "{name} hears what you decide.",
@@ -9,9 +10,11 @@
   "openerCli": "Opened from the command line",
   "openerTool": "Opened from {tool}",
   "passwordLabel": "Password",
+  "positionOf": "{position} of {total}",
   "recordedRefreshFailed": "Your decision was recorded, but this page couldn’t refresh. Reload to see the latest state.",
   "refreshUnavailable": "Couldn’t refresh this request. Reload to check the latest state.",
   "reload": "Reload",
+  "request": "Request",
   "signInMissing": "Couldn’t confirm that sign-in here. Check this request first.",
   "signInOtherAccount": "You signed in as someone else, so nothing was recorded.",
   "signInTooLong": "That sign-in took too long, so nothing was recorded.",

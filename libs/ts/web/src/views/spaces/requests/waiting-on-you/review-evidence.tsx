@@ -62,6 +62,7 @@ import {
   actInText,
   actText,
   ChangeToDecide,
+  sheetDetailLabels,
   topLevelText,
   writtenForText,
   type ChangeAct,
@@ -913,6 +914,7 @@ export function KnowledgeProposal({
   declineDrafts,
   around,
   sheet,
+  ruleSheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
@@ -922,6 +924,8 @@ export function KnowledgeProposal({
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
   sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
+  /** Explicit approval-eligibility signal for the streamlined Rule approval sheet. */
+  ruleSheet?: { eligible: boolean; heading?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1023,8 +1027,18 @@ export function KnowledgeProposal({
       !saidRow.test(row) &&
       (entry || !row.startsWith("Removes ")),
   );
+  const eligibleRuleSheet = Boolean(sheet && ruleSheet?.eligible);
+  // A move, rename or Rule-flag change can leave text_changed false, so the Rule sheet still shows entry.body.
   const showsNewText =
-    !before || (change.text_changed && !body && !spacing.length);
+    !before ||
+    (change.text_changed && !body && !spacing.length) ||
+    (eligibleRuleSheet && !body && !spacing.length && !tooLarge && Boolean(entry));
+  const showsRemovalBody =
+    eligibleRuleSheet &&
+    !entry &&
+    !body &&
+    !tooLarge &&
+    Boolean(proposal.previousBody);
   const act: ChangeAct = !before
     ? "new"
     : !entry
@@ -1066,15 +1080,38 @@ export function KnowledgeProposal({
   );
   const isNewRule = !before && Boolean(entry?.rule);
   const kindLine =
-    sheet && spaceName
+    sheet && spaceName && !eligibleRuleSheet
       ? actInText(t, act, spaceName, { newRule: isNewRule })
       : undefined;
-  const facts = proposalFacts(proposal, {
+  const rawFacts = proposalFacts(proposal, {
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
-    newRuleShown: Boolean(kindLine && isNewRule),
+    newRuleShown: Boolean((kindLine && isNewRule) || eligibleRuleSheet),
   });
+  const movedFolder = eligibleRuleSheet ? rawFacts.goesIn : undefined;
+  const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
+  const movedSummary =
+    eligibleRuleSheet && !before ? entry?.summary : undefined;
+  const facts: ChangeFacts = eligibleRuleSheet
+    ? {
+        ...rawFacts,
+        goesIn: undefined,
+        effects: undefined,
+        rule:
+          rawFacts.rule === "changes" ? undefined : rawFacts.rule,
+      }
+    : rawFacts;
+  const stackedRuleDiff = Boolean(eligibleRuleSheet && before && body);
+  const ruleSheetHeading = eligibleRuleSheet ? (
+    ruleSheet?.heading ??
+    ((entry?.name ?? before?.name) ? (
+      <p dir="auto">
+        <strong>{entry?.name ?? before?.name}</strong>
+      </p>
+    ) : undefined)
+  ) : undefined;
+  const sheetLabels = eligibleRuleSheet ? sheetDetailLabels(t) : undefined;
   const isRule = Boolean(proposal.rule_change || entry?.rule);
   const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
@@ -1100,7 +1137,59 @@ export function KnowledgeProposal({
       <ChangeToDecide
         kindLine={kindLine}
         ruleText={isRule}
-        sheet={sheet}
+        sheet={
+          sheet
+            ? {
+                ...sheet,
+                heading: ruleSheetHeading,
+                stacked: stackedRuleDiff,
+                hideSummary: eligibleRuleSheet && !before,
+                phone: eligibleRuleSheet ? phone : undefined,
+                disclosureLabel: sheetLabels?.seeDetails,
+                phoneLabel: sheetLabels?.whyAndDetails,
+                details:
+                  movedSummary || movedFolder || movedEffects.length > 0 ? (
+                    <>
+                      {(movedSummary ||
+                        movedFolder ||
+                        movedEffects.length > 0) && (
+                        <FactList
+                          variant="sheet"
+                          facts={[
+                            ...(movedSummary
+                              ? [
+                                  {
+                                    id: "about",
+                                    label: sheetLabels?.about ?? "",
+                                    value: <span dir="auto">{movedSummary}</span>,
+                                  },
+                                ]
+                              : []),
+                            ...(movedFolder
+                              ? [
+                                  {
+                                    id: "folder",
+                                    label: sheetLabels?.folder ?? "",
+                                    value: <span dir="auto">{movedFolder}</span>,
+                                  },
+                                ]
+                              : []),
+                            ...movedEffects.map((effect, index) => ({
+                              id: `effect-${index}`,
+                              label: "",
+                              value: <span dir="auto">{effect}</span>,
+                            })),
+                          ]}
+                        />
+                      )}
+                      {sheet.details}
+                    </>
+                  ) : (
+                    sheet.details
+                  ),
+              }
+            : undefined
+        }
         attachments={
           <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         }
@@ -1251,6 +1340,15 @@ export function KnowledgeProposal({
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
           ))}
+        {showsRemovalBody && proposal.previousBody && (
+          <MarkdownView
+            markdown={proposal.previousBody}
+            entries={entries}
+            headingLevel={sub}
+            topDepth="first"
+            variant="review"
+          />
+        )}
         {tooLarge && !!proposal.previousBody && (
           <EvidenceSection
             {...section}
@@ -1272,6 +1370,7 @@ export function KnowledgeProposal({
             title=""
             entries={entries}
             changes={[{ byline: null, body }]}
+            layout={stackedRuleDiff ? "stacked" : "inline"}
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
             header="legend"

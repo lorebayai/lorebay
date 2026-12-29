@@ -412,6 +412,10 @@
   text-align: start;
 }
 
+.page[data-appearance="sheet"] .description {
+  text-align: start;
+}
+
 .page[data-appearance="sheet"] .footer {
   justify-items: center;
   color: var(--color-on-surface-muted);

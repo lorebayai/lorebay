@@ -2,14 +2,16 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { FactList } from "@lorebay/ui/fact-list";
 import {
   isTextRead,
   ReadFirstButton,
   showRest,
   TextEnd,
 } from "@lorebay/ui/read-first";
-import { isolateValues } from "@lorebay/ui/ltr-value";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -30,7 +32,7 @@ import {
   type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
 import { ruleStepUpReadKey } from "../read-first-keys";
-import { SheetDetails } from "./evidence";
+import { SheetDetails, TargetLink } from "./evidence";
 import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
@@ -55,7 +57,7 @@ export type RuleStepUpViewProps = {
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
   onReload?: () => void;
-  onOpenConfirm: (changeId: string) => void;
+  onOpenConfirm?: (changeId: string) => void;
   onCloseConfirm: (changeId: string) => void;
   onPasswordChange: (changeId: string, password: string) => void;
   onApprove: (change: RuleStepUpOpenChange) => void;
@@ -81,7 +83,6 @@ export function RuleStepUpView({
   navigation,
   onRetryOnline,
   onReload,
-  onOpenConfirm,
   onCloseConfirm,
   onPasswordChange,
   onApprove,
@@ -106,13 +107,47 @@ export function RuleStepUpView({
   const askerName = model.asker.name;
   const headingId = `${idBase}-heading`;
   const opener = useOpenerLine(model.opener);
-  const openerDetails = opener && <p>{opener}</p>;
+  const requestFacts = [
+    ...(model.age
+      ? [
+          {
+            id: "asked",
+            label: t("web.stepUp.asked"),
+            value: <bdi>{model.age}</bdi>,
+          },
+        ]
+      : []),
+    {
+      id: "request",
+      label: t("web.stepUp.request"),
+      value: (
+        <>
+          <TargetLink
+            target={model.target}
+            showKey={false}
+            navigation={navigation}
+          />
+          {model.requestKey && (
+            <>
+              {" · "}
+              <LtrValue>{model.requestKey}</LtrValue>
+            </>
+          )}
+        </>
+      ),
+    },
+  ];
+  const openerDetails = (
+    <>
+      <FactList variant="sheet" facts={requestFacts} />
+      {opener && <p>{opener}</p>}
+    </>
+  );
   const single = model.changes.length === 1 ? model.changes[0] : undefined;
 
-  /** One open change is named by what approving does to it. */
-  function titleFor({ proposal }: RuleStepUpOpenChange) {
+  function actFor({ proposal }: RuleStepUpOpenChange) {
     const { before, change } = proposal;
-    const act = !before
+    return !before
       ? "new"
       : !change.entry
         ? "removal"
@@ -123,19 +158,27 @@ export function RuleStepUpView({
           : change.entry.rule
             ? "becomes"
             : "edit";
-    const name = change.entry?.name ?? before?.name ?? "";
-    return t("web.requestStepUp.titleOne", {
-      act,
-      name: `\u2068${name}\u2069`,
+  }
+
+  function questionFor(change: RuleStepUpOpenChange) {
+    return t("web.requestStepUp.question", { act: actFor(change) });
+  }
+
+  function followsFor(change: RuleStepUpOpenChange) {
+    return t.rich("web.requestStepUp.follows", {
+      act: actFor(change),
+      space: () => <bdi>{model.target.space}</bdi>,
     });
   }
+
   const title = !single
     ? t("web.requestStepUp.dialog.titleMultiple", {
         count: Math.max(1, model.changes.length),
       })
     : single.kind === "open"
-      ? titleFor(single)
+      ? questionFor(single)
       : single.title;
+  const subtitle = single?.kind === "open" ? followsFor(single) : undefined;
   const heading = (change: { title: string }, id?: string) =>
     !single && (
       <h2 id={id} className={ruleCss.changeTitle} dir="auto">
@@ -164,6 +207,7 @@ export function RuleStepUpView({
       model={model}
       title={title}
       headingId={headingId}
+      subtitle={subtitle}
       online={online}
       allDecided={allDecided}
       refreshFailed={refreshFailed}
@@ -256,14 +300,33 @@ export function RuleStepUpView({
           model.requestId,
           change,
         );
+        const ruleName =
+          change.proposal.change.entry?.name ??
+          change.proposal.before?.name ??
+          change.title;
+        const question = questionFor(change);
+        const groupLabel = t("web.requestStepUp.dialog.groupLabel", {
+          question,
+          name: `\u2068${ruleName}\u2069`,
+        });
+        const SubHeading = single ? "h2" : "h3";
 
         return (
           <section
             key={change.id}
             ref={bindCard(change.id)}
             className={ruleCss.change}
+            role="group"
+            aria-label={groupLabel}
           >
-            {heading(change, titleId)}
+            {!single && (
+              <div className={ruleCss.batchHead}>
+                <h2 id={titleId} className={ruleCss.changeTitle} dir="auto">
+                  {question}
+                </h2>
+                <p className={ruleCss.batchFollows}>{followsFor(change)}</p>
+              </div>
+            )}
             <div
               id={evidenceId}
               role="region"
@@ -282,13 +345,17 @@ export function RuleStepUpView({
                     named: true,
                     why: change.rationale ?? undefined,
                   }}
+                  ruleSheet={{ eligible: canConfirm }}
                   sheet={{
                     why: change.rationale && (
                       <figure className={css.claim}>
                         <figcaption>
-                          {t("web.requestStepUp.dialog.claim", {
-                            name: askerName,
-                          })}
+                          <span aria-hidden="true">{askerName}: </span>
+                          <VisuallyHidden>
+                            {t("web.requestStepUp.dialog.claim", {
+                              name: askerName,
+                            })}
+                          </VisuallyHidden>
                         </figcaption>
                         <blockquote>
                           <q dir="auto">{isolateValues(change.rationale)}</q>
@@ -312,37 +379,44 @@ export function RuleStepUpView({
                 {t("web.requestStepUp.dialog.readOnly")}
               </p>
             ) : card.mode === "declining" ? (
-              <ReasonForm
-                form={{
-                  label: t("web.requestStepUp.dialog.declineNote"),
-                  variant: "optional",
-                  options: declineKnowledge(t),
-                  submit: t("web.requestStepUp.dialog.declineSubmit"),
-                }}
-                phone={phone}
-                actionSize="page-action"
-                footer={SheetActions}
-                focused={{ disabled }}
-                disabled={disabled}
-                error={resolveDeclineError(t, card.declineError)}
-                onClearError={() => {
-                  onClearDeclineError(change.id);
-                }}
-                send={(reason, value) => {
-                  pendingFocusRef.current = {
-                    changeId: change.id,
-                    target: "settled",
-                  };
-                  onDecline(change, reason, value);
-                }}
-                cancel={() => {
-                  pendingFocusRef.current = {
-                    changeId: change.id,
-                    target: "decline",
-                  };
-                  onCloseDecline(change.id);
-                }}
-              />
+              <div className={ruleCss.confirmForm}>
+                <SubHeading className={ruleCss.confirmTitle}>
+                  {t("web.requestStepUp.dialog.declineTitle")}
+                </SubHeading>
+                <ReasonForm
+                  form={{
+                    label: t("web.requestStepUp.dialog.declineNote", {
+                      name: askerName,
+                    }),
+                    variant: "optional",
+                    options: declineKnowledge(t),
+                    submit: t("web.requestStepUp.dialog.declineSubmit"),
+                  }}
+                  phone={phone}
+                  actionSize="page-action"
+                  footer={SheetActions}
+                  focused={{ disabled }}
+                  disabled={disabled}
+                  error={resolveDeclineError(t, card.declineError)}
+                  onClearError={() => {
+                    onClearDeclineError(change.id);
+                  }}
+                  send={(reason, value) => {
+                    pendingFocusRef.current = {
+                      changeId: change.id,
+                      target: "settled",
+                    };
+                    onDecline(change, reason, value);
+                  }}
+                  cancel={() => {
+                    pendingFocusRef.current = {
+                      changeId: change.id,
+                      target: "decline",
+                    };
+                    onCloseDecline(change.id);
+                  }}
+                />
+              </div>
             ) : card.mode === "confirming" && canConfirm ? (
               <form
                 className={ruleCss.confirmForm}
@@ -361,12 +435,17 @@ export function RuleStepUpView({
                 }}
               >
                 {card.needsPassword && (
-                  <StepUpPassword
-                    value={card.password}
-                    onChange={(value) => {
-                      onPasswordChange(change.id, value);
-                    }}
-                  />
+                  <>
+                    <SubHeading className={ruleCss.confirmTitle}>
+                      {t("web.requestStepUp.dialog.approveWithPassword")}
+                    </SubHeading>
+                    <StepUpPassword
+                      value={card.password}
+                      onChange={(value) => {
+                        onPasswordChange(change.id, value);
+                      }}
+                    />
+                  </>
                 )}
                 <SheetActions>
                   <ReadFirstButton
@@ -374,10 +453,11 @@ export function RuleStepUpView({
                     type="submit"
                     variant="primary"
                     size="page-action"
+                    loading={card.pending}
                     disabled={disabled}
                     focusableWhenDisabled
                   >
-                    {t("web.requestStepUp.dialog.approveRule")}
+                    {t("web.requestStepUp.dialog.approve")}
                   </ReadFirstButton>
                   <Button
                     type="button"
@@ -404,19 +484,20 @@ export function RuleStepUpView({
                     type="button"
                     variant="primary"
                     size="page-action"
+                    loading={card.pending}
                     disabled={disabled}
                     focusableWhenDisabled
                     data-continue-action=""
                     onClick={() => {
-                      if (!isTextRead(readKey)) return;
+                      if (disabled || !isTextRead(readKey)) return;
                       pendingFocusRef.current = {
                         changeId: change.id,
-                        target: "confirm",
+                        target: "settled",
                       };
-                      onOpenConfirm(change.id);
+                      onApprove(change);
                     }}
                   >
-                    {t("web.requestStepUp.dialog.continueToApproval")}
+                    {t("web.requestStepUp.dialog.approve")}
                   </ReadFirstButton>
                 )}
                 {change.canDecline && (
@@ -449,7 +530,9 @@ export function RuleStepUpView({
         );
       })}
       {!model.changes.some(({ kind }) => kind === "open") && (
-        <SheetDetails>{openerDetails}</SheetDetails>
+        <SheetDetails label={t("web.knowledge.seeDetails")}>
+          {openerDetails}
+        </SheetDetails>
       )}
     </StepUpShell>
   );

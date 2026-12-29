@@ -91,6 +91,7 @@ export function Provenance({
   request,
   showRequestKey = true,
   showTargetKey = true,
+  compactRule = false,
   navigation,
 }: {
   request: Pick<
@@ -99,32 +100,52 @@ export function Provenance({
   >;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
+  /** Draws the compact Rule approval asker header, moving key, link and age into Details. */
+  compactRule?: boolean;
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
   const { asker, age, requestKey, target } = request;
+  const identity = (
+    <span className={css.author}>
+      {asker.kind === "agent" ? (
+        <AgentMark
+          name={asker.name}
+          bareName={asker.bareName}
+          harness={asker.harness}
+          tone={asker.tone}
+        />
+      ) : (
+        <>
+          <PersonMark person={asker} />
+          <strong>{asker.name}</strong>
+        </>
+      )}
+    </span>
+  );
+
+  if (compactRule) {
+    return (
+      <div className={css.whoCompact}>
+        <p className={css.contextCompact}>
+          {t.rich("web.requestReview.shared.asksForApproval", {
+            who: () => identity,
+          })}
+        </p>
+        {target.space && (
+          <span className={css.spaceLine}>
+            <bdi>{target.space}</bdi>
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={css.who}>
       <p className={css.context}>
         {t.rich("web.requestReview.shared.asks", {
-          who: () => (
-            <span className={css.author}>
-              {asker.kind === "agent" ? (
-                <AgentMark
-                  name={asker.name}
-                  bareName={asker.bareName}
-                  harness={asker.harness}
-                  tone={asker.tone}
-                />
-              ) : (
-                <>
-                  <PersonMark person={asker} />
-                  <strong>{asker.name}</strong>
-                </>
-              )}
-            </span>
-          ),
+          who: () => identity,
         })}
         {showRequestKey && requestKey && (
           <>
@@ -155,13 +176,19 @@ export function Provenance({
 }
 
 /** A sheet's last row, for what a decision doesn't turn on. */
-export function SheetDetails({ children }: { children?: ReactNode }) {
+export function SheetDetails({
+  label,
+  children,
+}: {
+  label?: string;
+  children?: ReactNode;
+}) {
   const t = useTranslations();
   if (!children) return null;
   return (
     <Disclosure>
       <DisclosureTrigger>
-        {t("web.requestReview.shared.details")}
+        {label ?? t("web.requestReview.shared.details")}
       </DisclosureTrigger>
       <DisclosurePanel>
         <div className={css.details}>{children}</div>
