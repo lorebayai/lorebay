@@ -199,24 +199,9 @@ pub(super) async fn review_edits(
 ) -> Result<(Option<Draft>, EditReview), GoalError> {
     let version = super::change_proposal::version(tx, request).await?;
     let Some(value) = version.draft else {
-        if edit.has_edits() {
-            return Err(super::input::invalid(
-                "edit",
-                lorebay_messages::message!(messages, "core-validation-failed-goal-drop-edit"),
-            ));
-        }
         return Ok((
             None,
-            EditReview {
-                difference: super::change_proposal::drop_lines(
-                    goal,
-                    version.drop_reason.as_deref().ok_or(GoalError::NotFound)?,
-                ),
-                effects: super::change_proposal::drop_effects(context, goal).await?,
-                preview: None,
-                requires_step_up: false,
-                edit_hash: None,
-            },
+            drop_review(context, goal, version.drop_reason.as_deref(), edit).await?,
         ));
     };
     let mut original: Draft = serde_json::from_value(value).map_err(anyhow::Error::from)?;
@@ -256,6 +241,30 @@ pub(super) async fn review_edits(
             edit_hash,
         },
     ))
+}
+
+async fn drop_review(
+    context: (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    drop_reason: Option<&str>,
+    edit: &GoalEdits,
+) -> Result<EditReview, GoalError> {
+    if edit.has_edits() {
+        return Err(super::input::invalid(
+            "edit",
+            lorebay_messages::message!(messages, "core-validation-failed-goal-drop-edit"),
+        ));
+    }
+    Ok(EditReview {
+        difference: super::change_proposal::drop_lines(
+            goal,
+            drop_reason.ok_or(GoalError::NotFound)?,
+        ),
+        effects: super::change_proposal::drop_effects(context, goal).await?,
+        preview: None,
+        requires_step_up: false,
+        edit_hash: None,
+    })
 }
 
 pub(super) async fn repeats_edits(
