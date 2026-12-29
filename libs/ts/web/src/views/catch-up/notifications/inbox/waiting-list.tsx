@@ -256,8 +256,7 @@ export function WaitingList({
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
-              view.resolvedFilter === "relayed" ||
-                view.head?.resolved === undefined
+              view.resolvedFilter === "relayed" || !view.head?.resolved
                 ? undefined
                 : t("web.catchUp.inbox.resolvedToday", {
                     count: countLabel(t, fmt, view.head.resolved),
@@ -309,8 +308,11 @@ export function WaitingList({
                     const channelLabel = item.receipt?.channel
                       ? lowerInitial(item.receipt.channel)
                       : undefined;
+                    const channelCode = item.receipt?.channelCode;
                     const showActor =
                       Boolean(item.actor) &&
+                      channelCode !== "chat_relay" &&
+                      channelCode !== "cli_relay" &&
                       !(channelLabel && /relayed by /iu.test(channelLabel));
                     return (
                       <QueueRow

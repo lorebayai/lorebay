@@ -965,7 +965,7 @@ function relayedKind(item: RelayedDecisionItem): ActivityKind {
     case "result":
       return "Result";
     case "proposal":
-      return "Knowledge";
+      return item.target?.kind === "goal" ? "Goal decision" : "Knowledge";
     case "achievement":
     case "blocked":
     case "blocked_goal":
@@ -1044,6 +1044,7 @@ export function relayedDecisionActivity(
           })
         : (distinctOutcome ?? ""),
     channel,
+    channelCode: current.channel_code ?? undefined,
     attribution,
     ...(allowReverse ? receiptReversal(target) : {}),
   };

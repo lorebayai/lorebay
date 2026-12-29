@@ -884,6 +884,7 @@ export function InboxStory({
                     text: "",
                     closingDecision: "Include the FAQ",
                     channel: `in chat, relayed by ${lark.name}`,
+                    channelCode: "chat_relay",
                     takeBack: {
                       operation: "not_me_request",
                       targetId: "01948b10-0000-7000-8000-000000000031",
@@ -916,6 +917,7 @@ export function InboxStory({
                     text: `by ${world.me.name} (Not me)`,
                     closingDecision: `Taken back by ${world.me.name} (Not me)`,
                     channel: `in chat, relayed by ${scoutAgent.name}`,
+                    channelCode: "chat_relay",
                   },
                 },
               ]
@@ -943,6 +945,7 @@ export function InboxStory({
                     text: "",
                     closingDecision: "",
                     channel: `in chat, relayed by ${quill.name}`,
+                    channelCode: "chat_relay",
                     takeBack: {
                       operation: "not_me_knowledge",
                       targetId: "01948b10-0000-7000-8000-000000000099",
@@ -1270,7 +1273,13 @@ export function InboxStory({
         settledChanges={settled}
         addressedActivity={addressed}
         updates={activities}
-        head={state === "resolved" ? { resolved: 8 } : undefined}
+        head={
+          state === "resolved"
+            ? { resolved: 8 }
+            : resolved.length === 0
+              ? { resolved: 0 }
+              : undefined
+        }
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
