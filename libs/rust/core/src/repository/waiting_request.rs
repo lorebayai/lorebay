@@ -152,11 +152,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
             .to_owned();
         let membership = Column::SpaceId.in_subquery(memberships);
+        let pending_approval = Condition::all()
+            .add(Column::Status.eq("pending"))
+            .add(Column::Kind.eq("agent_join"))
+            .add(self.approval(true));
         let allowed = match self.access {
             WaitingAccess::EligibleSponsor => Condition::all().add(membership),
             WaitingAccess::Person => Condition::any()
                 .add(membership)
-                .add(self.approval(false))
+                .add(pending_approval)
                 .add(Column::SpaceId.is_null()),
         };
         Entity::find()
