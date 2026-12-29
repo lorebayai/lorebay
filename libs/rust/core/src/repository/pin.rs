@@ -75,6 +75,21 @@ impl PinLockRepository<'_> {
 pub(crate) struct PinRepository<'a>(pub &'a DatabaseTransaction);
 
 impl PinRepository<'_> {
+    pub async fn at_version(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        version: Uuid,
+    ) -> Result<Vec<pin::Model>, DbErr> {
+        pin::Entity::find()
+            .filter(pin::Column::TenantId.eq(tenant))
+            .filter(pin::Column::SpaceId.eq(space))
+            .filter(pin::Column::VersionId.eq(version))
+            .order_by_asc(pin::Column::Place)
+            .all(self.0)
+            .await
+    }
+
     pub async fn by_target(
         &self,
         space: Uuid,
@@ -127,17 +142,6 @@ impl PinRepository<'_> {
             .into_tuple()
             .all(self.0)
             .await
-    }
-
-    pub async fn delete_for_file(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
-        use pin::Column::{TargetId, TargetKind};
-        self.delete_matching(
-            space,
-            Expr::col(TargetId)
-                .eq(id)
-                .and(Expr::col(TargetKind).is_in(["file", "link"])),
-        )
-        .await
     }
 
     pub async fn delete_for_entry(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {

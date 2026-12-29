@@ -123,7 +123,6 @@ pub(super) enum TaskAction {
     CompletePersonFile,
     Decline,
     Delete,
-    DeleteAgentFile,
     File,
     PlanChild,
     RegisterAgentFile,
@@ -444,9 +443,24 @@ async fn check_named_party(
 }
 
 async fn waiting_error(
-    connection: &DatabaseTransaction,
+    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
+    caller: &Caller,
     task: &Model,
 ) -> Result<TaskAccessError, TaskAccessError> {
+    let Some(state) = state else {
+        return Ok(TaskAccessError::Waiting {
+            requests: String::new(),
+        });
+    };
+    let concealed = super::request_reads::conceals_request_details(state, connection, caller)
+        .await
+        .map_err(|error| {
+            error
+                .downcast::<crate::CallerError>()
+                .map_or_else(TaskAccessError::Internal, |error| {
+                    TaskAccessError::Space(SpaceAccessError::Caller(error))
+                })
+        })?;
     let rows = PersonRequestRepository::builder()
         .connection(connection)
         .build()
@@ -455,6 +469,23 @@ async fn waiting_error(
             super::request_decide::live_database_now(connection).await?,
         )
         .await?;
+    if concealed {
+        let ids = rows
+            .iter()
+            .map(|row| (row.id, row.space_id))
+            .collect::<Vec<_>>();
+        let addresses = super::request_reads::request_id_addresses(
+            connection,
+            &state.settings().web_base,
+            &caller.tenant_id,
+            &ids,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        return Ok(TaskAccessError::Waiting {
+            requests: addresses.join(", "),
+        });
+    }
     let requests = rows
         .iter()
         .filter_map(|row| {
@@ -494,7 +525,7 @@ pub(super) async fn display_error(
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        return waiting_error(connection, task).await;
+        return waiting_error((connection, Some(state)), caller, task).await;
     }
     if matches!(error, TaskAccessError::ClaimLapsed(_)) {
         return lapsed_error((state, connection), caller, task).await;
@@ -623,7 +654,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile | TaskAction::File
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::File
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
@@ -1014,8 +1045,7 @@ async fn lock_task(
         _ => LockType::Update,
     };
     match (handle, action) {
-        (OperationHandle::Write(..), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
+        (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
         (OperationHandle::Write(..), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()

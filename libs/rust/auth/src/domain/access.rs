@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::slice::from_ref;
 use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
@@ -8,6 +9,7 @@ use lorebay_core::{
     lock_tenant_for_write, namespace_name, person_by_id, person_matches_identity,
     require_live_tenant, tenants_by_id,
 };
+use lorebay_messages::{Value, message};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
@@ -28,6 +30,7 @@ use super::token::{Claims, TokenKind};
 use crate::Settings;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent, agent_sign_in};
+use crate::messages;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::session::SessionRepository;
@@ -1132,47 +1135,48 @@ pub(super) async fn departed_sponsor(
     reason: &str,
     words: &lorebay_core::ServerWords,
 ) -> Result<AccessError, AccessError> {
-    let tenant = tenants_by_id(transaction, &[sign_in.tenant_id.to_string()])
+    let id = sign_in.tenant_id.to_string();
+    let tenant = tenants_by_id(transaction, from_ref(&id))
         .await?
-        .remove(&sign_in.tenant_id.to_string())
+        .remove(&id)
         .ok_or(AccessError::Unauthorized)?;
-    let sponsor = person_by_id(
-        transaction,
-        &sign_in.tenant_id.to_string(),
-        &sign_in.sponsor_person_id.to_string(),
-    )
-    .await?
-    .ok_or(AccessError::Unauthorized)?;
+    let sponsor = person_by_id(transaction, &id, &sign_in.sponsor_person_id.to_string())
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
     let subject = carried_agent_subject(transaction, sign_in).await?;
-    let kind = tenant_kind(transaction, &sign_in.tenant_id.to_string()).await?;
-    let namespace = namespace_name(kind, tenant.name).name;
     if account_has_active_person(transaction, sign_in.account_id, sign_in.tenant_id).await? {
+        let kind = tenant_kind(transaction, &id).await?;
+        let namespace = namespace_name(kind, tenant.name).name;
         let sponsor = sponsor.name;
         return Ok(AccessError::AgentSponsorDeparted(format!(
             "{sponsor} is back in {namespace}. To come back, {sponsor} reconnects Lorebay in this tool, then pastes a join prompt."
         )));
     }
-    let action = if reason == "left" || sponsor.left {
-        "left"
-    } else {
-        "was removed from"
-    };
     let bring_back = words.render(
         lorebay_core::ServerWordPlace::DepartedSponsorBringBack,
         &lorebay_core::ServerWordsInput::builder()
             .sponsor(&sponsor.name)
-            .tenant(&namespace)
+            .tenant("the organization")
             .build(),
     );
-    let tail = if bring_back.is_empty() {
-        ".".to_owned()
-    } else {
-        format!("; {bring_back}")
-    };
-    Ok(AccessError::AgentSponsorDeparted(format!(
-        "{} {action} {}. {subject} can't work there now{tail}",
-        sponsor.name, namespace
-    )))
+    let departure = message!(
+        messages,
+        "departed-sponsor-no-access",
+        left = Value::Text(
+            if reason == "left" || sponsor.left {
+                "yes"
+            } else {
+                "no"
+            }
+            .into()
+        ),
+        sponsor = Value::Text(sponsor.name),
+        agent = Value::Text(subject),
+    )
+    .english();
+    Ok(AccessError::AgentSponsorDeparted(
+        format!("{departure} {bring_back}").trim_end().to_owned(),
+    ))
 }
 
 async fn carried_agent_subject(

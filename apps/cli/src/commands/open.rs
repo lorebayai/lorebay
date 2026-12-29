@@ -195,16 +195,20 @@ async fn task_file_record(
     file_record(space, &id, version).await
 }
 
-fn file_later_version(outcome: Outcome, version: Option<i64>) -> Outcome {
+fn file_later_version(mut outcome: Outcome, version: Option<i64>) -> Outcome {
     let Some(version) = version else {
         return outcome;
     };
     let latest = outcome.body["versions"].as_array().and_then(|versions| {
         versions
             .iter()
+            .filter(|entry| entry["tombstone"].is_null())
             .filter_map(|entry| entry["number"].as_i64())
             .max()
     });
+    if let Some(latest) = latest {
+        outcome.body[LATEST_VERSION] = json!(latest);
+    }
     later_version(outcome, latest, version)
 }
 

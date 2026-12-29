@@ -826,7 +826,7 @@ async fn join_name(
     Ok((name, inferred))
 }
 
-fn join_notice(
+pub(super) fn join_notice(
     answer: &mut NamedJoin,
     departure: Option<lorebay_core::ConsumedDeparture>,
 ) -> Option<String> {

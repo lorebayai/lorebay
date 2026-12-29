@@ -151,9 +151,11 @@ async fn format_agent_waiting(
     let tail = settings
         .server_words
         .render(ServerWordPlace::InboxTail, &input);
+    let concealed =
+        super::request_reads::conceals_request_details(state, transaction, caller).await?;
     let candidates = requests
         .into_iter()
-        .map(|request| worded_request(request, &input, generic));
+        .map(|request| worded_request(request, &input, (generic, concealed)));
     let mut waiting = fill_waiting(candidates, readable, elsewhere, agent_name, tail)?;
     waiting.arrival_floor_seq = arrival_floor_seq;
     Ok(waiting)
@@ -339,14 +341,18 @@ pub(super) fn generic_request_notice(address: &str, status: PersonRequestStatus)
 pub(super) fn worded_request(
     mut item: PersonRequestListItem,
     words: &ServerWordsInput,
-    generic: bool,
+    (generic, concealed): (bool, bool),
 ) -> (WaitingRequest, String) {
     let (address, _) = generic_waiting_sentence(
         &words.host,
         (&words.namespace, &words.namespace_id),
         item.space.as_ref().map(|space| space.slug.as_str()),
         &item.id,
-        item.key.as_deref(),
+        if concealed {
+            Some(item.id.as_str())
+        } else {
+            item.key.as_deref()
+        },
     );
     let line = if generic {
         generic_request_notice(&address, item.status)

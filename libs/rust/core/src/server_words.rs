@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use lorebay_messages::{Value, message};
 use lorebay_types::{Released, Surface};
 use typed_builder::TypedBuilder;
+
+use crate::messages;
 
 type Renderer = Arc<dyn Fn(&ServerWordsInput) -> Option<String> + Send + Sync>;
 
@@ -144,9 +147,12 @@ impl ServerWords {
                 "{} isn't in a space yet. {} can bring it into one with that space's join prompt.",
                 input.agent, input.sponsor
             ),
-            ServerWordPlace::DepartedSponsorBringBack => {
-                format!("a Server admin can add {} back.", input.sponsor)
-            }
+            ServerWordPlace::DepartedSponsorBringBack => message!(
+                messages,
+                "departed-sponsor-bring-back",
+                sponsor = Value::Text(input.sponsor.clone()),
+            )
+            .english(),
             ServerWordPlace::FirstSpaceNextStep if input.sponsor_can_create_spaces => format!(
                 "You're in no space yet. Ask {} what they want to work on, then make a space for it with create_space. If they paste a space's join prompt, join that space instead.",
                 input.sponsor

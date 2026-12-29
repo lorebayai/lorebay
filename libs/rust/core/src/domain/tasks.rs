@@ -18,7 +18,6 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -31,7 +30,7 @@ use super::people::{people_names, people_with_former, person_by_id, person_by_us
 use super::person_request_apply::StepUpWait;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::request_reads::{conceals_request_details, waiting_notice};
+use super::request_reads::{task_request_words, waiting_notice};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
@@ -3038,20 +3037,6 @@ async fn full_task_names(
     let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
     let person_former = former.contains(&task.person_id.to_string());
     Ok((names, person_former))
-}
-
-pub(super) async fn task_request_words(
-    (state, tx): (&LibraryState, &DatabaseTransaction),
-    caller: &Caller,
-) -> Result<Option<ServerWordsInput>, TaskError> {
-    if !conceals_request_details(state, tx, caller).await? {
-        return Ok(None);
-    }
-    Ok(Some(
-        waiting_words_input(state.settings(), tx, caller, "")
-            .await
-            .map_err(anyhow::Error::from)?,
-    ))
 }
 
 pub(super) fn conceal_task_request(
