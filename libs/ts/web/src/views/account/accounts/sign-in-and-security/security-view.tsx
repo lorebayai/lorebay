@@ -98,28 +98,29 @@ function SignInMethodRow({
   const t = useTranslations();
   const { method, value, set, change, blockedReason } = entry;
   const label = securityMethodLabel(method, t);
-  const action = change && (
+  const triggerChange = () => {
+    if (method.kind === "password")
+      onOpen({ kind: "password", isNew: change === "set" });
+    else if (change === "link" || change === "unlink")
+      onOpen({ kind: "provider", provider: method.provider, change });
+  };
+  const actionLabel =
+    method.kind === "password"
+      ? change === "set"
+        ? t("web.account.security.actions.setPassword")
+        : t("web.account.security.actions.changePassword")
+      : t(
+          change === "link"
+            ? "web.account.security.actions.linkLabel"
+            : "web.account.security.actions.unlinkLabel",
+          { name: isolate(label) },
+        );
+  const action = !phone && change && (
     <Button
-      size={phone ? "touch" : "page-action"}
+      size="page-action"
       variant="ghost"
-      aria-label={
-        method.kind === "password"
-          ? change === "set"
-            ? t("web.account.security.actions.setPassword")
-            : t("web.account.security.actions.changePassword")
-          : t(
-              change === "link"
-                ? "web.account.security.actions.linkLabel"
-                : "web.account.security.actions.unlinkLabel",
-              { name: isolate(label) },
-            )
-      }
-      onClick={() => {
-        if (method.kind === "password")
-          onOpen({ kind: "password", isNew: change === "set" });
-        else if (change === "link" || change === "unlink")
-          onOpen({ kind: "provider", provider: method.provider, change });
-      }}
+      aria-label={actionLabel}
+      onClick={triggerChange}
     >
       {change === "set"
         ? t("web.account.security.actions.setPasswordMore")
@@ -155,6 +156,10 @@ function SignInMethodRow({
       value={reading}
       variant="sign-in"
       stackValue={phone}
+      onActivate={phone && change && !blockedReason ? triggerChange : undefined}
+      activateLabel={
+        phone && change && !blockedReason ? actionLabel : undefined
+      }
       {...(blockedReason ? { reason: blockedReason } : { action })}
     />
   );
@@ -213,27 +218,24 @@ export function SecurityView({
           (browser) => !browser.current,
         );
         const scrollBrowsers = phone && liveBrowsers.length > 5;
-        const ways =
-          methods.length > 0 ? (
-            <section
-              className={styles.section}
-              aria-label={t("web.account.security.waysToSignIn")}
-            >
-              <SettingsTray>
-                <SettingsRows>
-                  {methods.map((entry) => (
-                    <SignInMethodRow
-                      key={entry.key ?? securityMethodKey(entry.method)}
-                      entry={entry}
-                      phone={phone}
-                      onOpen={openChange}
-                    />
-                  ))}
-                </SettingsRows>
-              </SettingsTray>
-            </section>
-          ) : null;
-        const step = showSecondStep && (
+        const methodRows = methods.length > 0 && (
+          <section
+            className={styles.group}
+            aria-label={t("web.account.security.waysToSignIn")}
+          >
+            <SettingsRows>
+              {methods.map((entry) => (
+                <SignInMethodRow
+                  key={entry.key ?? securityMethodKey(entry.method)}
+                  entry={entry}
+                  phone={phone}
+                  onOpen={openChange}
+                />
+              ))}
+            </SettingsRows>
+          </section>
+        );
+        const twoStepRows = showSecondStep && (
           <div
             ref={
               section === "two-step" && !activeDialog ? focusSection : undefined
@@ -243,39 +245,47 @@ export function SecurityView({
             role="group"
             aria-label={t("web.account.security.twoStep.heading")}
           >
-            <SettingsTray
-              description={
-                required
-                  ? t("web.account.security.twoStep.requiredBy", {
-                      org: isolate(required),
-                    })
-                  : undefined
-              }
-            >
-              <SettingsRows>
-                <SettingsRow
-                  variant="sign-in"
-                  label={t("web.account.security.twoStep.authenticatorApp")}
-                  value={
-                    authenticator ? (
-                      <span className={styles.onState}>
-                        <span className={styles.onDot} aria-hidden="true" />
-                        <span>
-                          {t("web.account.security.twoStep.onSince", {
-                            date: authenticator.since,
-                          })}
-                        </span>
+            {required && (
+              <p className={styles.requiredNote}>
+                {t("web.account.security.twoStep.requiredBy", {
+                  org: isolate(required),
+                })}
+              </p>
+            )}
+            <SettingsRows>
+              <SettingsRow
+                variant="sign-in"
+                label={t("web.account.security.twoStep.authenticatorApp")}
+                value={
+                  authenticator ? (
+                    <span className={styles.onState}>
+                      <span className={styles.onDot} aria-hidden="true" />
+                      <span>
+                        {t("web.account.security.twoStep.onSince", {
+                          date: authenticator.since,
+                        })}
                       </span>
-                    ) : (
-                      t("web.account.security.twoStep.off")
-                    )
-                  }
-                  action={
+                    </span>
+                  ) : (
+                    t("web.account.security.twoStep.off")
+                  )
+                }
+                onActivate={
+                  phone
+                    ? () => {
+                        openChange({
+                          kind: authenticator ? "remove" : "setup",
+                        });
+                      }
+                    : undefined
+                }
+                action={
+                  phone ? undefined : (
                     <Button
-                      size={phone ? "touch" : "page-action"}
+                      size="page-action"
                       loading={setupStarting}
                       variant={
-                        phone || authenticator
+                        authenticator
                           ? "ghost"
                           : activeDialog
                             ? "secondary"
@@ -291,19 +301,28 @@ export function SecurityView({
                         ? t("web.account.security.twoStep.removeMore")
                         : t("web.account.security.twoStep.setUpMore")}
                     </Button>
+                  )
+                }
+              />
+              {authenticator && (
+                <SettingsRow
+                  variant="sign-in"
+                  label={t("web.account.security.twoStep.backupCodes")}
+                  value={t("web.account.security.twoStep.backupCodesLeft", {
+                    count: authenticator.backupCodesLeft,
+                    total: format.number(10),
+                  })}
+                  onActivate={
+                    phone
+                      ? () => {
+                          openChange({ kind: "new" });
+                        }
+                      : undefined
                   }
-                />
-                {authenticator && (
-                  <SettingsRow
-                    variant="sign-in"
-                    label={t("web.account.security.twoStep.backupCodes")}
-                    value={t("web.account.security.twoStep.backupCodesLeft", {
-                      count: authenticator.backupCodesLeft,
-                      total: format.number(10),
-                    })}
-                    action={
+                  action={
+                    phone ? undefined : (
                       <Button
-                        size={phone ? "touch" : "page-action"}
+                        size="page-action"
                         variant="ghost"
                         onClick={() => {
                           openChange({ kind: "new" });
@@ -311,13 +330,29 @@ export function SecurityView({
                       >
                         {t("web.account.security.twoStep.newCodesMore")}
                       </Button>
-                    }
-                  />
-                )}
-              </SettingsRows>
-            </SettingsTray>
+                    )
+                  }
+                />
+              )}
+            </SettingsRows>
           </div>
         );
+        const ways =
+          methodRows || twoStepRows ? (
+            <SettingsTray>
+              {required ? (
+                <>
+                  {twoStepRows}
+                  {methodRows}
+                </>
+              ) : (
+                <>
+                  {methodRows}
+                  {twoStepRows}
+                </>
+              )}
+            </SettingsTray>
+          ) : null;
         const where = (
           <div
             ref={
@@ -344,7 +379,9 @@ export function SecurityView({
                 {orderedBrowsers.map((browser) => {
                   const shortDate = browser.lastSignInShort;
                   const expandable =
-                    shortDate !== undefined && shortDate !== browser.lastSignIn;
+                    !phone &&
+                    shortDate !== undefined &&
+                    shortDate !== browser.lastSignIn;
                   return (
                     <SettingsRow
                       key={browser.id}
@@ -361,7 +398,10 @@ export function SecurityView({
                           )}
                           <span>
                             {t("web.account.security.sessions.signedInAt", {
-                              date: expandable ? shortDate : browser.lastSignIn,
+                              date:
+                                phone || !expandable
+                                  ? browser.lastSignIn
+                                  : shortDate,
                             })}
                           </span>
                           {expandable && (
@@ -381,10 +421,28 @@ export function SecurityView({
                           )}
                         </span>
                       }
+                      onActivate={
+                        phone && !browser.current
+                          ? () => {
+                              openChange({
+                                kind: "sign-out-browser",
+                                session: browser,
+                              });
+                            }
+                          : undefined
+                      }
+                      activateLabel={
+                        phone && !browser.current
+                          ? t(
+                              "web.account.security.sessions.signOutBrowserLabel",
+                              { name: isolate(browser.name) },
+                            )
+                          : undefined
+                      }
                       action={
-                        browser.current ? undefined : (
+                        phone || browser.current ? undefined : (
                           <Button
-                            size={phone ? "touch" : "page-action"}
+                            size="page-action"
                             variant="ghost"
                             aria-label={t(
                               "web.account.security.sessions.signOutBrowserLabel",
@@ -468,7 +526,6 @@ export function SecurityView({
             )}
             {required ? (
               <>
-                {step}
                 {ways}
                 {where}
               </>
@@ -476,12 +533,10 @@ export function SecurityView({
               <>
                 {where}
                 {ways}
-                {step}
               </>
             ) : (
               <>
                 {ways}
-                {step}
                 {where}
               </>
             )}

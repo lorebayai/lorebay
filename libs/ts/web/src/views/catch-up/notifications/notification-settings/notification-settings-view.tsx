@@ -27,6 +27,7 @@ import {
   Dialog,
   DialogBackdrop,
   DialogBody,
+  DialogClose,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -52,6 +53,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -232,10 +234,20 @@ function Preferences({
     serverAlwaysSent !== undefined
       ? serverAlwaysSent.trim()
       : t("web.catchUp.notificationSettings.defaultAlwaysSent");
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const timeId = useId();
   const frequencyId = useId();
   const zoneId = useId();
   const locale = useLocale();
+  const showMuted = mutes && mutedItems.length > 0;
+  const showAlwaysSent = email && Boolean(alwaysSentText);
+  const showSecondaryCard =
+    showMuted || showAlwaysSent || Boolean(activePreferences);
+  const frequencyLabel = digest
+    ? digest.frequency === "weekly"
+      ? t("web.catchUp.notificationSettings.weekly")
+      : t("web.catchUp.notificationSettings.daily")
+    : "";
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -283,13 +295,76 @@ function Preferences({
     );
   }
 
+  const scheduleControls = email && digest && digest.enabled && (
+    <div className={compact ? styles.scheduleSheet : styles.schedule}>
+      <span id={frequencyId}>
+        {t("web.catchUp.notificationSettings.howOften")}
+      </span>
+      <Select
+        value={digest.frequency}
+        disabled={disabled}
+        onValueChange={(value) => {
+          if (value === "daily" || value === "weekly")
+            changeDigest({ frequency: value });
+        }}
+      >
+        <SelectTrigger className={styles.control} aria-labelledby={frequencyId}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectList>
+            <SelectItem value="daily">
+              {t("web.catchUp.notificationSettings.daily")}
+            </SelectItem>
+            <SelectItem value="weekly">
+              {t("web.catchUp.notificationSettings.weekly")}
+            </SelectItem>
+          </SelectList>
+        </SelectContent>
+      </Select>
+      <span id={timeId}>{t("web.catchUp.notificationSettings.time")}</span>
+      <Select
+        value={String(digest.time)}
+        disabled={disabled}
+        onValueChange={(value) => {
+          const next = Number(value);
+          if (Number.isInteger(next) && next >= 0 && next < 1440) {
+            changeDigest({ time: next });
+          }
+        }}
+      >
+        <SelectTrigger
+          className={styles.control}
+          aria-labelledby={timeId}
+          aria-describedby={zoneId}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectList>
+            {digestHours.map((minutes) => (
+              <SelectItem key={minutes} value={String(minutes)}>
+                {digestTime(minutes, locale)}
+              </SelectItem>
+            ))}
+          </SelectList>
+        </SelectContent>
+      </Select>
+      <p id={zoneId}>{digest.timeZone}</p>
+    </div>
+  );
+
   return (
     <div
       className={styles.layout}
       data-compact={compact || undefined}
       data-without-email={!email || undefined}
     >
-      <SettingsTray>
+      <SettingsTray
+        description={
+          email ? t("web.catchUp.notificationSettings.description") : undefined
+        }
+      >
         {!email && (
           <p ref={noEmail} tabIndex={-1} className={styles.noEmail}>
             {t("web.catchUp.notificationSettings.noEmail", {
@@ -307,6 +382,9 @@ function Preferences({
         {activePreferences && (
           <ToggleSetting
             label={t("web.catchUp.notificationSettings.requestEmailsLabel")}
+            description={t(
+              "web.catchUp.notificationSettings.requestEmailsDescription",
+            )}
             checked={requestEmails}
             disabled={disabled}
             onChange={(checked) => {
@@ -330,72 +408,19 @@ function Preferences({
         )}
         {email && digest && digest.enabled && (
           <>
-            <SettingsRow
-              empty
-              value={
-                <div className={styles.schedule}>
-                  <span id={frequencyId}>
-                    {t("web.catchUp.notificationSettings.howOften")}
-                  </span>
-                  <Select
-                    value={digest.frequency}
-                    disabled={disabled}
-                    onValueChange={(value) => {
-                      if (value === "daily" || value === "weekly")
-                        changeDigest({ frequency: value });
-                    }}
-                  >
-                    <SelectTrigger
-                      className={styles.control}
-                      aria-labelledby={frequencyId}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectList>
-                        <SelectItem value="daily">
-                          {t("web.catchUp.notificationSettings.daily")}
-                        </SelectItem>
-                        <SelectItem value="weekly">
-                          {t("web.catchUp.notificationSettings.weekly")}
-                        </SelectItem>
-                      </SelectList>
-                    </SelectContent>
-                  </Select>
-                  <span id={timeId}>
-                    {t("web.catchUp.notificationSettings.time")}
-                  </span>
-                  <Select
-                    value={String(digest.time)}
-                    disabled={disabled}
-                    onValueChange={(value) => {
-                      const next = Number(value);
-                      if (Number.isInteger(next) && next >= 0 && next < 1440) {
-                        changeDigest({ time: next });
-                      }
-                    }}
-                  >
-                    <SelectTrigger
-                      className={styles.control}
-                      aria-labelledby={timeId}
-                      aria-describedby={zoneId}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectList>
-                        {digestHours.map((minutes) => (
-                          <SelectItem key={minutes} value={String(minutes)}>
-                            {digestTime(minutes, locale)}
-                          </SelectItem>
-                        ))}
-                      </SelectList>
-                    </SelectContent>
-                  </Select>
-                  <p id={zoneId}>{digest.timeZone}</p>
-                </div>
-              }
-            />
+            {compact ? (
+              <SettingsRow
+                label={t("web.catchUp.notificationSettings.howOften")}
+                value={`${frequencyLabel}, ${digestTime(digest.time, locale)}`}
+                hint={digest.timeZone}
+                onActivate={() => {
+                  setScheduleOpen(true);
+                }}
+                activateDisabled={disabled}
+              />
+            ) : (
+              <SettingsRow empty value={scheduleControls} />
+            )}
             <ToggleSetting
               label={t("web.catchUp.notificationSettings.skipQuietDays")}
               checked={digest.skipQuiet}
@@ -406,93 +431,107 @@ function Preferences({
             />
           </>
         )}
-        {mutes && mutedItems.length > 0 && (
-          <Fold
-            label={t("web.catchUp.notificationSettings.mutedItems")}
-            initiallyOpen={initialDisclosure === "muted"}
-          >
-            <ul className={styles.muteList}>
-              {mutedItems.map((item) => (
-                <li key={item.id}>
-                  {item.kind === "agent" ? (
-                    <AgentMark
-                      variant="plain"
-                      name={item.name}
-                      harness={item.harness}
-                      tone={item.tone}
-                      nested
-                      description={item.label}
-                    />
-                  ) : (
-                    <div className={styles.muteGoal}>
-                      <Tile icon={Target} size="sm" />
-                      <div>
-                        <strong>{item.name}</strong>
-                        <p>{item.key}</p>
+      </SettingsTray>
+      {showSecondaryCard && (
+        <SettingsTray>
+          {showMuted && (
+            <Fold
+              label={t("web.catchUp.notificationSettings.mutedItems")}
+              initiallyOpen={initialDisclosure === "muted"}
+            >
+              <ul className={styles.muteList}>
+                {mutedItems.map((item) => (
+                  <li key={item.id}>
+                    {item.kind === "agent" ? (
+                      <AgentMark
+                        variant="plain"
+                        name={item.name}
+                        harness={item.harness}
+                        tone={item.tone}
+                        nested
+                        description={item.label}
+                      />
+                    ) : (
+                      <div className={styles.muteGoal}>
+                        <Tile icon={Target} size="sm" />
+                        <div>
+                          <strong>{item.name}</strong>
+                          <p>{item.key}</p>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  <Button
-                    ref={(button) => {
-                      if (button) unmuteButtons.current.set(item.id, button);
-                      else unmuteButtons.current.delete(item.id);
-                    }}
-                    size={compact ? "touch" : "lg"}
-                    variant="ghost"
-                    aria-label={t(
-                      "web.catchUp.notificationSettings.unmuteAria",
-                      { name: `\u2068${item.name}\u2069` },
                     )}
-                    disabled={disabled}
-                    onBlur={() => {
-                      if (unmuteFocus.current?.id === item.id)
-                        unmuteFocus.current = null;
-                    }}
-                    onClick={(event) => {
-                      unmute(item, event.currentTarget);
-                    }}
-                  >
-                    {t("web.catchUp.notificationSettings.unmute")}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            {feedHref && (
-              <Link
-                href={feedHref}
-                onClick={(event) => {
-                  followRouteLink(event, feedHref, navigation.onNavigate);
+                    <Button
+                      ref={(button) => {
+                        if (button) unmuteButtons.current.set(item.id, button);
+                        else unmuteButtons.current.delete(item.id);
+                      }}
+                      size={compact ? "touch" : "lg"}
+                      variant="ghost"
+                      aria-label={t(
+                        "web.catchUp.notificationSettings.unmuteAria",
+                        { name: `\u2068${item.name}\u2069` },
+                      )}
+                      disabled={disabled}
+                      onBlur={() => {
+                        if (unmuteFocus.current?.id === item.id)
+                          unmuteFocus.current = null;
+                      }}
+                      onClick={(event) => {
+                        unmute(item, event.currentTarget);
+                      }}
+                    >
+                      {t("web.catchUp.notificationSettings.unmute")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              {feedHref && (
+                <Link
+                  href={feedHref}
+                  onClick={(event) => {
+                    followRouteLink(event, feedHref, navigation.onNavigate);
+                  }}
+                >
+                  {t("web.catchUp.notificationSettings.muteMore")}
+                </Link>
+              )}
+            </Fold>
+          )}
+          {showAlwaysSent && (
+            <Fold
+              label={t("web.catchUp.notificationSettings.alwaysSent")}
+              initiallyOpen={initialDisclosure === "always-sent"}
+              summaryRef={alwaysSent}
+            >
+              <p>{alwaysSentText}</p>
+            </Fold>
+          )}
+          {activePreferences && (
+            <div className={styles.previewRow}>
+              <Button
+                ref={previewTriggerRef}
+                className={compact ? styles.previewButtonPhone : undefined}
+                size={compact ? "touch" : "page-action"}
+                variant="secondary"
+                onClick={() => {
+                  onPreviewOpenChange(true);
                 }}
               >
-                {t("web.catchUp.notificationSettings.muteMore")}
-              </Link>
-            )}
-          </Fold>
-        )}
-        {email && alwaysSentText && (
-          <Fold
-            label={t("web.catchUp.notificationSettings.alwaysSent")}
-            initiallyOpen={initialDisclosure === "always-sent"}
-            summaryRef={alwaysSent}
-          >
-            <p>{alwaysSentText}</p>
-          </Fold>
-        )}
-        {activePreferences && (
-          <div className={styles.previewRow}>
-            <Button
-              ref={previewTriggerRef}
-              size={compact ? "touch" : "page-action"}
-              variant="secondary"
-              onClick={() => {
-                onPreviewOpenChange(true);
-              }}
-            >
-              {t("web.catchUp.notificationSettings.previewEmail")}
-            </Button>
-          </div>
-        )}
-      </SettingsTray>
+                {t("web.catchUp.notificationSettings.previewEmail")}
+              </Button>
+            </div>
+          )}
+        </SettingsTray>
+      )}
+      {compact && email && digest && digest.enabled && (
+        <SettingsSheet
+          title={t("web.catchUp.notificationSettings.howOften")}
+          open={scheduleOpen}
+          onOpenChange={setScheduleOpen}
+        >
+          {scheduleControls}
+        </SettingsSheet>
+      )}
       {!activePreferences ? null : compact ? (
         <SettingsSheet
           title={t("web.catchUp.notificationSettings.emailPreviewTitle")}
@@ -520,10 +559,11 @@ function Preferences({
             className={styles.previewDialog}
             finalFocus={() => previewTriggerRef?.current ?? null}
           >
-            <DialogHeader>
+            <DialogHeader className={styles.previewHeader}>
               <DialogTitle>
                 {t("web.catchUp.notificationSettings.emailPreviewTitle")}
               </DialogTitle>
+              <DialogClose />
             </DialogHeader>
             <DialogBody>
               <EmailPreview

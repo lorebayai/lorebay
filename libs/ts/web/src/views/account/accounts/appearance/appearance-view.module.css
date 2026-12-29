@@ -5,7 +5,13 @@
 }
 
 .languageSlot {
-  padding-block: var(--space-xs);
+  padding-block: var(--space-sm) var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.languageSlot:first-child {
+  border-block-start: 0;
+  padding-block-start: var(--space-xs);
 }
 
 .language h2 {

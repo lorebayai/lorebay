@@ -83,7 +83,11 @@ export function LanguageForm({
             </option>
           ))}
         </NativeSelect>
-        {autoSubmit ? <noscript>{saveButton}</noscript> : saveButton}
+        {autoSubmit && !refusal ? (
+          <noscript>{saveButton}</noscript>
+        ) : (
+          saveButton
+        )}
       </div>
       {refusal && (
         <Notice tone="warning" role="status">

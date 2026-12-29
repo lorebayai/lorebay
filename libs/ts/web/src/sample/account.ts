@@ -67,6 +67,7 @@ export const sixProviders = [
 
 export const setupData: AuthenticatorSetup = {
   codeRule: authenticatorCodeRule,
+  codeFormat: "six-digits",
   key: "JBSWY3DPEHPK3PXP",
   qrPayload: "https://example.invalid/lorebay-authenticator-preview",
 };

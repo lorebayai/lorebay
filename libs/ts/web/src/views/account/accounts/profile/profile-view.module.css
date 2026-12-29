@@ -33,6 +33,31 @@
   inset-inline-end: 0;
 }
 
+.menuZoneItem {
+  display: grid;
+  gap: 2px;
+}
+
+.menuZoneValue {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.savedZone {
+  margin: 0;
+  padding-block-start: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.record[data-hidden] {
+  display: none;
+}
+
+.record:not([data-hidden]) ~ .record:not([data-hidden]) {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .deleteAction {
   color: var(--color-danger);
 }
@@ -107,8 +132,7 @@
   text-align: end;
 }
 
-.rows,
-.record + .record {
+.rows {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 

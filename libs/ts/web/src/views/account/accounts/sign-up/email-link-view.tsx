@@ -105,6 +105,14 @@ export function EmailSentView({
           )
         ) : undefined
       }
+      footer={
+        before || after ? (
+          <div className={styles.lines}>
+            {before}
+            {after}
+          </div>
+        ) : undefined
+      }
       status={
         resend?.status === "sent"
           ? t("web.account.emailLink.sentAgain")
@@ -122,12 +130,10 @@ export function EmailSentView({
           next: resendId,
         })}
       />
-      {(resend || before || after) && (
+      {(resend || challengeField) && (
         <div className={styles.lines}>
           {challengeField}
           {resend && <ChallengeStatus challenge={challenge} />}
-          {before}
-          {after}
         </div>
       )}
     </AccountFocused>

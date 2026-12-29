@@ -1,4 +1,6 @@
 "use client";
+import { Button } from "@lorebay/ui/button";
+import { Plus } from "lucide-react";
 import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
@@ -490,6 +492,7 @@ export function SecondStepStory({ state }: Args) {
         if (verification.kind === "locked") setDestination(accountLinks.signIn);
         else setVerification({ kind: "ready" });
       }}
+      authenticatorFormat="six-digits"
       codeRules={{
         authenticator: authenticatorCodeRule,
         backup: "Enter one of your saved backup codes.",
@@ -1293,6 +1296,35 @@ export function TokensStory({ state }: Args) {
       state={sideState}
       screen="tokens"
       title="Tokens"
+      count={tokens.length}
+      headerAction={
+        sideState !== "offline" && tokens.length > 0 ? (
+          <Button
+            size="page-action"
+            variant={activeDialog ? "secondary" : "primary"}
+            leadingIcon={Plus}
+            onClick={() => {
+              setDialog({
+                kind: "create",
+                draft: {
+                  ...tokenDraftFor(state),
+                  ...(signedIn && {
+                    namespace:
+                      namespaces.find(({ id }) => id === frame.namespace.id)
+                        ?.id ??
+                      namespaces[0]?.id ??
+                      signedIn.personal,
+                  }),
+                  name: "",
+                },
+                needsFreshSignIn: !fresh,
+              });
+            }}
+          >
+            New token
+          </Button>
+        ) : undefined
+      }
     >
       {(compact, guard) => (
         <TokensView
@@ -1300,6 +1332,7 @@ export function TokensStory({ state }: Args) {
           guardChange={guard}
           frame={mountedFrame}
           state={sideState}
+          hideToolbarAction
           onRetry={restore}
           onBack={restore}
           tokens={tokens}

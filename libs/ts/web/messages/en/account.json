@@ -383,6 +383,7 @@
       "scanQr": "Scan with your authenticator app",
       "enterKey": "Enter this key",
       "orEnterKey": "Or enter this key",
+      "cantScan": "Can’t scan it?",
       "copyKey": "Copy setup key",
       "showQr": "Show the QR code",
       "scanOtherDevice": "Scan it from another device.",
@@ -487,8 +488,6 @@
       "read": "Read",
       "write": "Read and write"
     },
-    "rowDescription": "{reach}, {access, select, read {read} other {read and write}}",
-    "rowDescriptionReason": "{reach}, {access, select, read {read} other {read and write}} · {reason}",
     "reference": {
       "link": "What a token can read and write",
       "intro": "A token acts in one org, your own or one you’ve joined. You can limit it to one space you’re in.",
@@ -611,6 +610,7 @@
       "update": "Update time zone",
       "dismiss": "Dismiss"
     },
+    "savedZone": "Current time zone: {zone}",
     "export": {
       "label": "Export",
       "value": "Your personal spaces",

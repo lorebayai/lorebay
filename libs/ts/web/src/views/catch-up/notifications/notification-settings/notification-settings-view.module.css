@@ -16,6 +16,41 @@
   inline-size: min(560px, 100%);
 }
 
+.previewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.scheduleSheet {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.scheduleSheet > span {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.scheduleSheet > span:not(:first-child) {
+  margin-block-start: var(--space-xs);
+}
+
+.scheduleSheet > p {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.scheduleSheet .control {
+  --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
+
+  inline-size: 100%;
+  min-block-size: var(--time-field-height);
+}
+
 .option {
   display: flex;
   align-items: center;
@@ -80,6 +115,14 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.previewRow:first-child {
+  border-block-start: 0;
+}
+
+.previewButtonPhone {
+  inline-size: 100%;
+}
+
 .saveNotice {
   padding-block: var(--space-xs) var(--space-md);
 }
@@ -96,14 +139,12 @@
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.stickyPreview {
-  position: sticky;
-  inset-block-start: var(--space-lg);
-  align-self: start;
-}
-
 .fold {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.fold:first-child {
+  border-block-start: 0;
 }
 
 .fold summary {

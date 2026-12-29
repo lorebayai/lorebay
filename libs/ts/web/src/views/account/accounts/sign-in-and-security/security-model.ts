@@ -33,6 +33,8 @@ export type AuthenticatorSetup = {
   key: string;
   qrPayload?: string;
   codeRule?: string;
+  /** Uses the six-cell code input only when the account store enforces six digits. */
+  codeFormat?: "six-digits";
   authenticatorHref?: string;
   qrOpen?: boolean;
   verification?: CodeFeedback;

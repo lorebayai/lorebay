@@ -60,11 +60,15 @@
   font: var(--type-body-sm);
 }
 
+.words > span:empty {
+  display: none;
+}
+
 .end {
   display: grid;
-  grid-template-columns: minmax(8em, max-content) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-items: start;
+  justify-items: end;
   gap: var(--space-xs);
   color: var(--color-on-surface-muted);
 }
@@ -106,7 +110,7 @@
 
   .end {
     grid-column: 2;
-    justify-content: start;
+    justify-items: start;
   }
 }
 
