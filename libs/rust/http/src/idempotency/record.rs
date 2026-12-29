@@ -108,6 +108,8 @@ pub enum Claim {
 }
 
 /// A recorded outcome and any additional erasures that must be journaled before replay.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct RecordedRun {
     pub outcome: RecordedOutcome,
     pub additional_erasures: Vec<Uuid>,

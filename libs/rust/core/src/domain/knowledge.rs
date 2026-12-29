@@ -1292,17 +1292,24 @@ pub(super) async fn apply_direct_change(
     .await?;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
+    record_entry_version(write, caller, operation, (&entry, &version));
+    named_entry((write.state(), caller), write.handle(), entry, version).await
+}
+
+pub(super) fn record_entry_version(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    (entry, version): (&entry::Model, &version::Model),
+) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
-    let version_id = version.id;
-    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     write.record_metadata(
         operation,
         &caller.tenant_id,
         vec![refs],
-        [("version_id".into(), serde_json::json!(version_id))].into(),
+        [("version_id".into(), serde_json::json!(version.id))].into(),
     );
-    Ok(result)
 }
 
 /// Whether the write still has to lock the tasks of the batches a held Not me would reopen.

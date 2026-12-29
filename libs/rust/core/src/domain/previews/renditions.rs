@@ -308,7 +308,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(file) = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .lock_by_id(job.file_id)
+        .in_tenant_by_id((job.tenant_id, job.file_id), true)
         .await?
     else {
         return Ok(None);
@@ -316,7 +316,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(version) = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .by_id(job.version_id, true)
+        .in_tenant_by_id((job.tenant_id, job.version_id), true)
         .await?
     else {
         return Ok(None);

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{PurgeClass, StorageError};
-use sea_orm::{Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -221,11 +221,16 @@ pub(super) async fn complete_knowledge_file(
     }
     let target = KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
     let access = knowledge_write_entry(write, caller, &space, &target, SpaceWriteLock::Share).await;
-    let parent = file_parent(write.transaction(), candidate.file_id, true).await?;
+    let parent = file_parent(
+        write.transaction(),
+        (candidate.tenant_id, candidate.file_id),
+        true,
+    )
+    .await?;
     let row = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(candidate.id, true)
+        .in_tenant_by_id((candidate.tenant_id, candidate.id), true)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_store_owner_pub(caller, &row)?;
@@ -311,7 +316,7 @@ async fn land_knowledge_file(
             removed: Vec::new(),
         })
     };
-    let file = file_parent(write.transaction(), file.id, false).await?;
+    let file = file_parent(write.transaction(), (file.tenant_id, file.id), false).await?;
     super::previews::create_jobs(
         write.transaction(),
         (file.id, row.version_number.ok_or(AgentFileError::NotFound)?),
@@ -568,9 +573,9 @@ pub(super) async fn publish_entry_files(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
     ids: &[Uuid],
-) -> Result<Vec<file::Model>, AgentFileError> {
+) -> Result<bool, AgentFileError> {
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(false);
     }
     let repository = AgentFileRepository::builder().connection(tx).build();
     let rows = repository
@@ -581,7 +586,7 @@ pub(super) async fn publish_entry_files(
         .filter_map(|row| row.knowledge_reserved_name.clone())
         .collect();
     let versions = FileVisibility::load(tx, &rows).await?;
-    let mut published = Vec::new();
+    let mut published = false;
     for row in rows.into_iter().filter(|row| {
         ids.contains(&row.id) && row.knowledge_name.is_none() && versions.visible(row)
     }) {
@@ -594,7 +599,8 @@ pub(super) async fn publish_entry_files(
         model.knowledge_reserved_name = Set(Some(name.clone()));
         model.knowledge_name = Set(Some(name.clone()));
         model.file_name = Set(Some(name));
-        published.push(repository.update(model).await?);
+        repository.update(model).await?;
+        published = true;
     }
     Ok(published)
 }
@@ -609,15 +615,13 @@ pub(super) async fn remove_entry_files(
         return Ok(());
     }
     let person = require_stored_id(caller.person_id())?;
-    let rows = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .in_tenant(entry.tenant_id, ids)
-        .await?
-        .into_iter()
-        .filter(|row| row.knowledge_id == Some(entry.id))
-        .collect::<Vec<_>>();
-    let versions = FileVisibility::load(write.transaction(), &rows).await?;
+    let (rows, versions) = lock_attachments_for_removal(
+        write.transaction(),
+        entry.tenant_id,
+        ids,
+        Condition::all().add(file::Column::KnowledgeId.eq(entry.id)),
+    )
+    .await?;
     for file in rows {
         let Some(version) = versions
             .version(file.id)
@@ -662,16 +666,11 @@ async fn end_tenant_proposal_files(
     removers: &HashMap<(Uuid, Uuid), Uuid>,
 ) -> Result<(), AgentFileError> {
     let ids = removers.keys().map(|&(_, id)| id).collect::<Vec<_>>();
-    let files = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let rows = files
-        .in_tenant(tenant, &ids)
-        .await?
-        .into_iter()
-        .filter(|file| file.knowledge_name.is_none())
-        .collect::<Vec<_>>();
-    let versions = FileVisibility::load(write.transaction(), &rows).await?;
+    let pending = Condition::all()
+        .add(file::Column::ProposalId.is_not_null())
+        .add(file::Column::KnowledgeName.is_null());
+    let (rows, versions) =
+        lock_attachments_for_removal(write.transaction(), tenant, &ids, pending).await?;
     for file in rows.iter().filter(|file| versions.visible(file)) {
         let Some(actor) = file.proposal_id.and_then(|id| removers.get(&(id, file.id))) else {
             continue;
@@ -680,6 +679,23 @@ async fn end_tenant_proposal_files(
         erase_knowledge_file_version(write, version, *actor).await?;
     }
     Ok(())
+}
+
+async fn lock_attachments_for_removal(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    ids: &[Uuid],
+    selection: Condition,
+) -> Result<(Vec<file::Model>, FileVisibility), DbErr> {
+    // Rendition workers claim the file before the version. Keep both locks through cleanup
+    // so the locations we read include any rendition committed by a worker already finishing.
+    let rows = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_in_tenant(tenant, ids, selection)
+        .await?;
+    let versions = FileVisibility::load_locked(tx, &rows).await?;
+    Ok((rows, versions))
 }
 
 async fn erase_knowledge_file_version(
@@ -757,6 +773,8 @@ pub(super) async fn resolve_kept_files(
     Ok(())
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct ReviewFile {
     pub(super) file: KnowledgeProposalEntryFile,
     pub(super) live: bool,

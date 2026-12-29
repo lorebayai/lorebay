@@ -35,6 +35,8 @@ use crate::{
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
 // agent or person.
 type Members = BTreeMap<(Uuid, Uuid), (Uuid, Option<String>)>;
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct Names {
     records: BTreeMap<&'static str, BTreeMap<Uuid, String>>,
     files: BTreeMap<(Uuid, Uuid), String>,

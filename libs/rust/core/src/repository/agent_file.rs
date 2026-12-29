@@ -458,6 +458,20 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub(crate) async fn in_tenant_by_id(
+        &self,
+        (tenant, id): (Uuid, Uuid),
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id));
+        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::LinkToken.eq(token))
@@ -492,6 +506,27 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.all(self.connection).await
+    }
+
+    pub(crate) async fn lock_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        selection: Condition,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for ids in super::unique_uuids(ids).chunks(super::RESULT_BATCH) {
+            let mut query = Entity::find()
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .filter(selection.clone())
+                .order_by_asc(Column::Id);
+            if self.connection.get_database_backend() == DbBackend::Postgres {
+                query = query.lock_exclusive();
+            }
+            rows.extend(query.all(self.connection).await?);
+        }
+        Ok(rows)
     }
 
     pub async fn in_space(
@@ -696,17 +731,22 @@ pub(crate) fn published_attachment_condition() -> Condition {
 }
 
 pub(crate) fn readable_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
-    proposal_attachment_condition(person, roles, true)
+    proposal_attachment_condition(person, roles, AttachmentAccess::Pending)
 }
 
 pub(crate) fn review_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
-    proposal_attachment_condition(person, roles, false)
+    proposal_attachment_condition(person, roles, AttachmentAccess::History)
+}
+
+enum AttachmentAccess {
+    History,
+    Pending,
 }
 
 fn proposal_attachment_condition(
     person: Uuid,
     (leads, contributors): (&[Uuid], &[Uuid]),
-    pending_only: bool,
+    access: AttachmentAccess,
 ) -> Condition {
     use proposal::Column as Proposal;
     let readable = Condition::any()
@@ -736,9 +776,10 @@ fn proposal_attachment_condition(
                 .equals((Entity, Column::ProposalId)),
         )
         .filter(readable)
-        .apply_if(pending_only.then_some("pending"), |query, status| {
-            query.filter(Proposal::Status.eq(status))
-        })
+        .apply_if(
+            matches!(access, AttachmentAccess::Pending).then_some("pending"),
+            |query, status| query.filter(Proposal::Status.eq(status)),
+        )
         .into_query();
     published_attachment_condition().add(
         Condition::all()

@@ -1078,6 +1078,18 @@ impl FileVisibility {
         Self::with_versions(tx, files, versions).await
     }
 
+    pub(super) async fn load_locked(
+        tx: &DatabaseTransaction,
+        files: &[space_agent_file::Model],
+    ) -> Result<Self, DbErr> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .lock_latest_for_files(files)
+            .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
     async fn with_versions(
         tx: &impl ConnectionTrait,
         files: &[space_agent_file::Model],

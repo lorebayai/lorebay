@@ -437,7 +437,8 @@ pub async fn read_started_agent_file(
             store_target(None, file_id),
             async |handle| {
                 let row = authorized_started_store(handle, caller, file_id).await?;
-                let parent = file_parent(handle.transaction(), row.file_id, false).await?;
+                let parent =
+                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), false).await?;
                 if !is_scrubbed_removed_goal_file(&parent, &row) {
                     check_store_owner(caller, &row)?;
                     check_scopes(handle.transaction(), &row).await?;
@@ -718,7 +719,7 @@ async fn settle_knowledge_report_refusal(
         write.finish_without_record();
         return Ok(None);
     }
-    let parent = file_parent(tx, candidate.file_id, false).await?;
+    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), false).await?;
     if let Some(at) = &report.at {
         check_store_path(tx, caller, at, &parent).await?;
     }
@@ -1632,7 +1633,7 @@ async fn persist_completed_file(
     RenderJobRepository::builder()
         .connection(transaction)
         .build()
-        .delete_extract_for_version(row.id)
+        .delete_extract_for_version(row.tenant_id, row.id)
         .await?;
     let mut parent = parent.into_active_model();
     parent.latest_version = Set(row.version_number);
@@ -2078,7 +2079,8 @@ pub async fn resolve_upload_report_target(
                     return Err(AgentFileError::NotFound);
                 }
                 check_store_owner(caller, &row)?;
-                let parent = file_parent(handle.transaction(), row.file_id, false).await?;
+                let parent =
+                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), false).await?;
                 check_store_path(handle.transaction(), caller, &at, &parent).await?;
                 Ok((row.space_id.to_string(), row.file_id.to_string()))
             },
@@ -2801,11 +2803,16 @@ async fn queue_version_locations(
     class: PurgeClass,
     (deadline, now): (SystemTime, DateTime<FixedOffset>),
 ) -> Result<(), AgentFileError> {
-    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let mut by_tenant = BTreeMap::<_, Vec<_>>::new();
+    for row in rows {
+        by_tenant.entry(row.tenant_id).or_default().push(row.id);
+    }
     let jobs = RenderJobRepository::builder().connection(tx).build();
-    let renditions = jobs.recorded_locations_for_versions(&ids).await?;
-    queue_rendition_bytes(tx, &renditions, class, now).await?;
-    jobs.delete_for_versions(&ids).await?;
+    for (tenant, ids) in by_tenant {
+        let renditions = jobs.recorded_locations_for_versions(tenant, &ids).await?;
+        queue_rendition_bytes(tx, &renditions, class, now).await?;
+        jobs.delete_for_versions(tenant, &ids).await?;
+    }
     let mut locations = Vec::new();
     for row in rows.iter().filter(|row| row.erased_at.is_none()) {
         let original = row
@@ -3086,7 +3093,7 @@ async fn checked_store(
         .await
         .map_err(SpaceAccessError::from)?;
     let candidate = store_row(tx, caller, store).await?;
-    let parent = file_parent(tx, candidate.file_id, false).await?;
+    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), false).await?;
     if let Some(at) = at {
         check_store_path(tx, caller, at, &parent).await?;
     }
@@ -3180,7 +3187,7 @@ async fn lock_store(
     let tx = handle.transaction();
     let lock = matches!(handle, OperationHandle::Write(..));
     let parent = if lock {
-        file_parent(tx, parent.id, true).await?
+        file_parent(tx, (candidate.tenant_id, parent.id), true).await?
     } else {
         parent
     };
@@ -3190,7 +3197,9 @@ async fn lock_store(
             .lock_for_completion(&candidate, parent.latest_version)
             .await?
     } else {
-        versions.by_id(candidate.id, lock).await?
+        versions
+            .in_tenant_by_id((candidate.tenant_id, candidate.id), lock)
+            .await?
     }
     .ok_or(AgentFileError::NotFound)?;
     Ok((parent, row))
@@ -3267,24 +3276,23 @@ async fn store_row(
     AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .by_id(id, false)
+        .in_tenant_by_id((tenant, id), false)
         .await?
-        .filter(|row| row.tenant_id == tenant && row.restored_from.is_none())
+        .filter(|row| row.restored_from.is_none())
         .ok_or(AgentFileError::NotFound)
 }
 
 pub(super) async fn file_parent(
     tx: &DatabaseTransaction,
-    id: Uuid,
+    (tenant, id): (Uuid, Uuid),
     lock: bool,
 ) -> Result<file::Model, AgentFileError> {
-    let repo = AgentFileRepository::builder().connection(tx).build();
-    let parent = if lock {
-        repo.lock_by_id(id).await?
-    } else {
-        repo.by_id(id).await?
-    };
-    parent.ok_or(AgentFileError::NotFound)
+    AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .in_tenant_by_id((tenant, id), lock)
+        .await?
+        .ok_or(AgentFileError::NotFound)
 }
 
 async fn checked_content(
@@ -3820,7 +3828,7 @@ pub(in crate::domain) async fn end_store(
     RenderJobRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_extract_for_version(row.id)
+        .delete_extract_for_version(row.tenant_id, row.id)
         .await?;
     let origin = if operation == WriteOperation::EndAbandonedStores {
         StorageOrigin::EndAbandonedStores
@@ -4167,11 +4175,16 @@ async fn reserve_extracted_text(
     lock_tenant_for_write(write.transaction(), tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    file_parent(write.transaction(), candidate.file_id, true).await?;
+    file_parent(
+        write.transaction(),
+        (candidate.tenant_id, candidate.file_id),
+        true,
+    )
+    .await?;
     let row = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(candidate.id, true)
+        .in_tenant_by_id((candidate.tenant_id, candidate.id), true)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(write.transaction(), &row).await?;

@@ -68,7 +68,25 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn by_id(&self, id: Uuid, lock: bool) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id);
+        self.one_version(Entity::find_by_id(id), lock).await
+    }
+
+    pub(crate) async fn in_tenant_by_id(
+        &self,
+        (tenant, id): (Uuid, Uuid),
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id));
+        self.one_version(query, lock).await
+    }
+
+    async fn one_version(
+        &self,
+        mut query: Select<Entity>,
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
         if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
@@ -273,6 +291,17 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.latest_matching(files, Entity::find()).await
     }
 
+    pub(crate) async fn lock_latest_for_files(
+        &self,
+        files: &[file::Model],
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        let mut query = Entity::find().order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        self.latest_matching(files, query).await
+    }
+
     pub(crate) async fn latest_without_renditions(
         &self,
         files: &[file::Model],
@@ -379,6 +408,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         if let Some(number) = previous {
             ids.extend(
                 Entity::find()
+                    .filter(Column::TenantId.eq(candidate.tenant_id))
                     .filter(Column::FileId.eq(candidate.file_id))
                     .filter(Column::VersionNumber.eq(number))
                     .filter(supersedable_versions())
@@ -390,7 +420,11 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             );
         }
         Ok(self
-            .lock_ids(ids)
+            .lock_matching(
+                Condition::all()
+                    .add(Column::TenantId.eq(candidate.tenant_id))
+                    .add(Column::Id.is_in(ids)),
+            )
             .await?
             .into_iter()
             .find(|row| row.id == candidate.id))
@@ -513,9 +547,12 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn lock_ids(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::Id.is_in(ids))
-            .order_by_asc(Column::Id);
+        self.lock_matching(Condition::all().add(Column::Id.is_in(ids)))
+            .await
+    }
+
+    async fn lock_matching(&self, condition: Condition) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find().filter(condition).order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
