@@ -124,7 +124,7 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
         super::tasks::try_plan(
             &t.state,
             (&t.quill, SPACE),
-            &parent.key,
+            parent.task_id.expose(),
             "Planned work",
             None,
         )
@@ -354,7 +354,7 @@ async fn outline_changes_return_a_task_that_was_canceled() {
         let task = super::tasks::try_plan(
             &t.state,
             (&t.quill, SPACE),
-            &parent.key,
+            parent.task_id.expose(),
             "Planned work",
             None,
         )
