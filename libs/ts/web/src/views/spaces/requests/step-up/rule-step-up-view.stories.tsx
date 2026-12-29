@@ -384,32 +384,28 @@ export const HeldEditPhone: Story = {
 
 const movedRuleModel = {
   ...sampleRuleStepUp.handbookChange,
-  changes: sampleRuleStepUp.handbookChange.changes.map((change) =>
-    change.kind === "open" && change.proposal.change.entry
-      ? {
-          ...change,
-          proposal: {
-            ...change.proposal,
-            placement: "Moves to Pricing (1), after Annual billing",
-            before: {
-              name: change.proposal.change.entry.name,
-              path: "policies/crew-plan-claims",
-              summary: change.proposal.change.entry.summary,
-              rule: true,
-            },
-            change: {
-              ...change.proposal.change,
-              text_changed: false,
-              difference: [],
-              entry: {
-                ...change.proposal.change.entry,
-                path: "pricing/crew-plan-claims",
-              },
-            },
-          },
-        }
-      : change,
-  ),
+  changes: sampleRuleStepUp.handbookChange.changes.map((change) => ({
+    ...change,
+    proposal: {
+      ...change.proposal,
+      placement: "Moves to Pricing (1), after Annual billing",
+      before: {
+        name: change.proposal.change.entry.name,
+        path: "policies/crew-plan-claims",
+        summary: change.proposal.change.entry.summary,
+        rule: true,
+      },
+      change: {
+        ...change.proposal.change,
+        text_changed: false,
+        difference: [],
+        entry: {
+          ...change.proposal.change.entry,
+          path: "pricing/crew-plan-claims",
+        },
+      },
+    },
+  })),
 };
 
 export const MovedRule: Story = {
