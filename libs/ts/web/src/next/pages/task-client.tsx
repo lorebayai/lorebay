@@ -835,18 +835,18 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
-        initialDetails={
-          phone &&
-          detailsDecision?.earlier &&
-          detailsDecision.id === notMeTarget?.id
-        }
+        initialDetails={Boolean(
+          phone && detailsDecision && detailsDecision.id === notMeTarget?.id,
+        )}
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}
         historyPage={historyPage}
         canAct={canAct}
         quietPrompt={sponsorQuestion.prompt(task, shortLink)}
-        quietSponsor={sponsorQuestion.action(task)}
+        quietSponsor={sponsorQuestion.action(task, {
+          variant: phone ? "primary" : "ghost",
+        })}
         readOnly={Boolean(space.closed)}
         canCancelTask={canCancel}
         offer={{

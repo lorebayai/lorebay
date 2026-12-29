@@ -90,7 +90,7 @@ pub async fn add_request_reminders(
     if !open_reminder_spaces(write, &row).await? {
         return Ok(Some(id));
     }
-    try_emit_reminder(write, row, (now_ms, now)).await?;
+    try_emit_reminder(write, row, now).await?;
     Ok(Some(id))
 }
 
@@ -115,7 +115,7 @@ async fn open_reminder_spaces(
 async fn try_emit_reminder(
     write: &mut Write<'_>,
     row: space_person_request::Model,
-    (now_ms, now): (i64, DateTime<Utc>),
+    now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let eligible = row.status == "pending"
         && row.reminded_at.is_none()
@@ -130,7 +130,7 @@ async fn try_emit_reminder(
         write.finish_without_record();
         return Ok(());
     }
-    let (due, due_before_release) = reminder_status(write, &repo, &row, (now_ms, now)).await?;
+    let (due, due_before_release) = reminder_status(write, &repo, &row, now).await?;
     if !due {
         write.finish_without_record();
         return Ok(());
@@ -166,7 +166,7 @@ async fn reminder_status(
     write: &Write<'_>,
     repo: &PersonRequestRepository<'_, DatabaseTransaction>,
     row: &space_person_request::Model,
-    (now_ms, now): (i64, DateTime<Utc>),
+    now: DateTime<Utc>,
 ) -> Result<(bool, bool), DbErr> {
     let settings = write.request_settings();
     let since = now - settings.typical_wait_history;
@@ -179,14 +179,14 @@ async fn reminder_status(
     let tx = write.transaction();
     let episodes = request_hold_episodes(tx, row).await?;
     let created_ms = wire_time(row.created_at);
-    let elapsed_ms = episodes.active_elapsed(created_ms, now_ms) as f64;
+    let elapsed_ms = question_wait_ms(row.created_at, now, &episodes);
     if elapsed_ms <= threshold_ms {
         return Ok((false, false));
     }
     let due_before_release = restore_released_at(tx).await?.is_some_and(|released_at| {
-        let released_ms = released_at.to_utc().timestamp_millis();
-        released_ms >= created_ms
-            && episodes.active_elapsed(created_ms, released_ms) as f64 > threshold_ms
+        let released_at = released_at.to_utc();
+        released_at.timestamp_millis() >= created_ms
+            && question_wait_ms(row.created_at, released_at, &episodes) > threshold_ms
     });
     Ok((true, due_before_release))
 }
@@ -270,4 +270,12 @@ async fn reminder_fact_names(
         );
     }
     Ok(names)
+}
+
+pub(super) fn question_wait_ms(
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    now: DateTime<Utc>,
+    episodes: &super::space_hold::HoldEpisodes,
+) -> f64 {
+    episodes.active_elapsed(wire_time(created_at), now.timestamp_millis()) as f64
 }

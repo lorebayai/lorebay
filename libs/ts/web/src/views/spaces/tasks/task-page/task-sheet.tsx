@@ -244,6 +244,7 @@ export function SeeDetailsLine({ view }: { view: TaskView }) {
     <button
       type="button"
       className={css.foldTrigger}
+      data-see-details=""
       onClick={() => {
         view.setDetailsOpen(true);
       }}

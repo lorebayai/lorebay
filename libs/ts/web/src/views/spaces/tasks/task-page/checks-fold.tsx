@@ -25,6 +25,8 @@ export function ChecksFold({
   onOpenChange,
   lead,
   className,
+  triggerVariant = "row",
+  triggerClassName,
   children,
 }: {
   states: readonly CheckPipState[];
@@ -35,6 +37,8 @@ export function ChecksFold({
   onOpenChange?: (open: boolean) => void;
   lead?: ReactNode;
   className?: string;
+  triggerVariant?: "row" | "detail";
+  triggerClassName?: string;
   children?: ReactNode;
 }) {
   const hasChecks = states.length > 0;
@@ -54,7 +58,12 @@ export function ChecksFold({
           defaultOpen={defaultOpen ?? states.includes("failed")}
           onOpenChange={onOpenChange}
         >
-          <DisclosureTrigger variant="row" className={css.checksTrigger}>
+          <DisclosureTrigger
+            variant={triggerVariant}
+            className={[css.checksTrigger, triggerClassName]
+              .filter(Boolean)
+              .join(" ")}
+          >
             <span className={css.checksInline}>
               <CheckPipsTrack variant="task" states={ordered} />
               <span>{summary}</span>
