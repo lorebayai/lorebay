@@ -286,9 +286,9 @@ pub(crate) enum GoalCommand {
     AskSponsor {
         #[command(flatten)]
         target: GoalReference,
-        #[arg(long)]
+        #[arg(long, help = "Agent pursuing or holding work under the goal")]
         agent: String,
-        #[arg(long)]
+        #[arg(long, help = "Question for the sponsor")]
         words: String,
     },
     /// Read a goal's compact bearings.
