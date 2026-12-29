@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -200,20 +200,23 @@ pub(crate) fn is_agent_clocks() -> bool {
     AGENT_CLOCKS.get().is_some()
 }
 
-pub(crate) fn clock_text(at: DateTime<FixedOffset>, format: &str) -> String {
-    if is_agent_clocks() {
-        format!("{} UTC", at.with_timezone(&Utc).format(format))
-    } else {
-        at.with_timezone(&Local).format(format).to_string()
-    }
-}
-
 pub(crate) fn display_time(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
             |_| raw.clone(),
-            |time| clock_text(time, "%b %-d, %-I:%M %p"),
+            |time| {
+                if is_agent_clocks() {
+                    format!(
+                        "{} UTC",
+                        time.with_timezone(&Utc).format("%b %-d, %-I:%M %p")
+                    )
+                } else {
+                    time.with_timezone(&Local)
+                        .format("%b %-d, %-I:%M %p")
+                        .to_string()
+                }
+            },
         ),
         value => value.to_string(),
     }

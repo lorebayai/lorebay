@@ -36,8 +36,8 @@ use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
-    Listing, api_path, content, display_field, display_time, display_value, format_age,
-    is_agent_clocks, list_page, namespaces, next_page, page_outcome, person_name, read_page,
+    Listing, api_path, content, display_field, display_time, display_value, format_age, list_page,
+    namespaces, next_page, page_outcome, person_name, read_page,
 };
 
 // The server's words for this channel are a place, so they follow the name with no separator.
@@ -1857,14 +1857,9 @@ fn append_channel(line: &mut String, channel: &str) {
 }
 
 fn utc_clock(timestamp: &str) -> Option<String> {
-    DateTime::parse_from_rfc3339(timestamp).ok().map(|at| {
-        let shape = if is_agent_clocks() {
-            "%-I:%M %p UTC"
-        } else {
-            "%-I:%M %p"
-        };
-        at.with_timezone(&Utc).format(shape).to_string()
-    })
+    DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p UTC").to_string())
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {

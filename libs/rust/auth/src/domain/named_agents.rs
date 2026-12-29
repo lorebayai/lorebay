@@ -3950,15 +3950,20 @@ async fn finish_join(
     )
     .await?;
     if !matches!(intent.allowance, Allowance::Refused(_)) {
-        write
-            .charge_agent_write(
-                (named.tenant_id, named.sponsor_person_id),
-                &named.id.to_string(),
-                &named.name,
-            )
-            .await??;
+        charge_agent(write, &named).await?;
     }
     Box::pin(attach_and_admit(write, caller, named, intent)).await
+}
+
+async fn charge_agent(write: &mut Write<'_>, agent: &agent::Model) -> Result<(), NamedAgentError> {
+    write
+        .charge_agent_write(
+            (agent.tenant_id, agent.sponsor_person_id),
+            &agent.id.to_string(),
+            &agent.name,
+        )
+        .await??;
+    Ok(())
 }
 
 /// A run is one agent's sign-in, so no join code gives it another.
@@ -4026,13 +4031,7 @@ async fn rename_join(
     {
         return Err(NamedAgentError::InvalidName(sentence));
     }
-    write
-        .charge_agent_write(
-            (target.tenant_id, target.sponsor_person_id),
-            &target.id.to_string(),
-            &target.name,
-        )
-        .await??;
+    charge_agent(write, target).await?;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -4099,13 +4098,7 @@ async fn continue_named_join(
     }
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
         if !matches!(intent.allowance, Allowance::Refused(_)) {
-            write
-                .charge_agent_write(
-                    (named.tenant_id, named.sponsor_person_id),
-                    &named.id.to_string(),
-                    &named.name,
-                )
-                .await??;
+            charge_agent(write, &named).await?;
         }
         return Box::pin(attach_and_admit(write, caller, named, intent)).await;
     }
@@ -4117,13 +4110,7 @@ async fn continue_named_join(
     if named.refusal_code.is_some() && history.is_empty() && same_tool_name(&named, connection) {
         if carried.is_empty() {
             if !matches!(intent.allowance, Allowance::Refused(_)) {
-                write
-                    .charge_agent_write(
-                        (named.tenant_id, named.sponsor_person_id),
-                        &named.id.to_string(),
-                        &named.name,
-                    )
-                    .await??;
+                charge_agent(write, &named).await?;
             }
             return Box::pin(attach_and_admit(write, caller, named, intent)).await;
         }

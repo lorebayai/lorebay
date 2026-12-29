@@ -495,11 +495,8 @@ pub(super) async fn put_down(
         let error = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        return Err(
-            display_error((write.state(), write.transaction()), caller, row, error)
-                .await?
-                .into(),
-        );
+        let context = (write.state(), write.transaction());
+        return Err(display_error(context, caller, row, error).await?.into());
     }
     let lapsed = current_claim(write, row, now)
         .await?
@@ -509,15 +506,24 @@ pub(super) async fn put_down(
         !caller.is_agent() && lapsed && Some(row.person_id) == stored_id(caller.person_id());
     if !own && !by_hand {
         let error = TaskAccessError::NotHolder(Message::default());
-        return Err(
-            display_error((write.state(), write.transaction()), caller, row, error)
-                .await?
-                .into(),
-        );
+        let context = (write.state(), write.transaction());
+        return Err(display_error(context, caller, row, error).await?.into());
     }
     let before = current_flags(write, row, now).await?;
     record_state_change(row, caller, now)?;
-    clear_claim(row);
+    row.state = "planned".to_owned();
+    row.holder = None;
+    row.holding_sign_in_id = None;
+    row.holding_session_key = None;
+    row.claim_lapses_at = None;
+    row.claim_lease_started_at = None;
+    row.claim_lapsed_at = None;
+    row.lapsed_holder = None;
+    StoredReason::set_task(None, row);
+    row.quiet = false;
+    if let Some(planner) = row.planner_person_id {
+        row.person_id = planner;
+    }
     flag_event(write, &caller.tenant_id, row, &before, now).await?;
     *row = row
         .clone()
@@ -538,22 +544,6 @@ pub(super) async fn put_down(
         now,
     )?;
     Ok(())
-}
-
-fn clear_claim(row: &mut task::Model) {
-    row.state = "planned".to_owned();
-    row.holder = None;
-    row.holding_sign_in_id = None;
-    row.holding_session_key = None;
-    row.claim_lapses_at = None;
-    row.claim_lease_started_at = None;
-    row.claim_lapsed_at = None;
-    row.lapsed_holder = None;
-    StoredReason::set_task(None, row);
-    row.quiet = false;
-    if let Some(planner) = row.planner_person_id {
-        row.person_id = planner;
-    }
 }
 
 pub(super) async fn check_live_claim(

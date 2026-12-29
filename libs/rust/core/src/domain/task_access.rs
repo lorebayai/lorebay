@@ -218,15 +218,19 @@ pub(super) async fn check_cancel_task(
     Ok((task, descendants))
 }
 
+fn required_state(access: OperationAccess<'_>) -> Result<&LibraryState, TaskAccessError> {
+    access
+        .state()
+        .ok_or_else(|| TaskAccessError::Internal(anyhow::anyhow!("Task check requires state")))
+}
+
 async fn checked_task(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
     goal_lock: GoalLock<'_>,
 ) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
-    let state = access
-        .state()
-        .ok_or_else(|| TaskAccessError::Internal(anyhow::anyhow!("Task check requires state")))?;
+    let state = required_state(access)?;
     let (task, role, goals, descendants) =
         check_task_party_with_goal(access, state, caller, check, goal_lock).await?;
     if let OperationAccess::Write(write) = access {
@@ -249,9 +253,7 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
-    let state = access
-        .state()
-        .ok_or_else(|| TaskAccessError::Internal(anyhow::anyhow!("Task check requires state")))?;
+    let state = required_state(access)?;
     let (task, role, _, _) =
         check_task_party_with_goal(access, state, caller, check, GoalLock::None).await?;
     Ok((task, role))
@@ -443,15 +445,10 @@ async fn check_named_party(
 }
 
 async fn waiting_error(
-    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
+    (state, connection): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
     task: &Model,
 ) -> Result<TaskAccessError, TaskAccessError> {
-    let Some(state) = state else {
-        return Ok(TaskAccessError::Waiting {
-            requests: String::new(),
-        });
-    };
     let concealed = super::request_reads::conceals_request_details(state, connection, caller)
         .await
         .map_err(|error| {
@@ -525,7 +522,7 @@ pub(super) async fn display_error(
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        return waiting_error((connection, Some(state)), caller, task).await;
+        return waiting_error((state, connection), caller, task).await;
     }
     if matches!(error, TaskAccessError::ClaimLapsed(_)) {
         return lapsed_error((state, connection), caller, task).await;

@@ -1832,14 +1832,6 @@ pub struct MembershipPage<'a> {
     pub visibility: Option<crate::SpaceVisibility>,
 }
 
-struct AgentWriteLimit {
-    owner: (Uuid, Uuid),
-    agent: String,
-    limit: u32,
-    retry_after: Duration,
-    retry_at: ApiTime,
-}
-
 pub struct Write<'a> {
     pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
@@ -2382,6 +2374,7 @@ impl<'a> Write<'a> {
     }
 
     /// Charges one named-agent write, after authorization and before domain mutations.
+    /// `owner` is `(tenant_id, sponsor_person_id)` for the verified tenant and charged agent's sponsor.
     pub async fn charge_agent_write(
         &mut self,
         owner: (Uuid, Uuid),
@@ -2490,13 +2483,15 @@ impl<'a> Write<'a> {
                     .release_reservation(reservation)
                     .await?;
             }
-            return Ok(Err(AgentWriteLimit {
-                owner,
-                agent: agent_name.to_owned(),
-                limit: writes.get(),
-                retry_after,
-                retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
-            }));
+            return Ok(Err(AgentWriteLimit::builder()
+                .owner(owner)
+                .agent(agent_name)
+                .limit(writes.get())
+                .retry_after(retry_after)
+                .retry_at(ApiTime(DateTime::<Utc>::from(
+                    self.state.clock.now() + retry_after,
+                )))
+                .build()));
         }
         self.write_limit_charged = true;
         self.rate_limit_reservation = hit.reservation.map(|reservation| AgentWriteReservation {
@@ -3932,6 +3927,16 @@ impl LibraryState {
             .require_fresh_sign_in_in_transaction(transaction, caller, ask)
             .await
     }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AgentWriteLimit {
+    owner: (Uuid, Uuid),
+    agent: String,
+    limit: u32,
+    retry_after: Duration,
+    retry_at: ApiTime,
 }
 
 #[derive(Eq, PartialEq)]
