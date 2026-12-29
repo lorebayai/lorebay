@@ -189,14 +189,18 @@ function addressChange(
   added: string,
   side: Side,
   entries?: Entries,
+  reveal?: boolean,
 ) {
   const text = side === "before" ? removed : added;
   const shown = wholeLink(text);
+  const label = shown?.label ?? "";
   return (
     <>
       {shown?.image || !shown?.label
-        ? reviewProse(shown?.label ?? "")
-        : renderMarkdownInline(text, entries, { review: true })}
+        ? reveal
+          ? reviewText(label)
+          : reviewProse(label)
+        : renderMarkdownInline(text, entries, { review: true, reveal })}
       {side !== "after" && (
         <DiffMark kind="removal">
           {reviewAddress(wholeLink(removed)?.target ?? removed)}
@@ -323,7 +327,13 @@ function Redline({
         {"same" in span ? (
           render(span.same)
         ) : span.addressOnly ? (
-          addressChange(span.removed, span.added, side, entries)
+          addressChange(
+            span.removed,
+            span.added,
+            side,
+            entries,
+            discloseInvisible,
+          )
         ) : (
           <>
             {side !== "after" && span.removed && (

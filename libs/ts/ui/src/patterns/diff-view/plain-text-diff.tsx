@@ -17,7 +17,8 @@ type TextPair = {
 };
 
 export type PlainTextDiffProps = (
-  TextPair | { marked: readonly DifferenceLine[]; dir: "ltr" | "auto" }
+  | TextPair
+  | { marked: readonly DifferenceLine[]; dir: "ltr" | "auto"; csv?: boolean }
 ) & {
   className?: string;
   side: "before" | "after";
@@ -72,6 +73,7 @@ export function PlainTextDiff(props: PlainTextDiffProps) {
           text: reviewText(text, false, true).replaceAll("\t", "[U+0009]"),
         })),
         diffCells,
+        props.csv,
       )
     : diffLines(props.before, props.after, diffCells);
   const beforeSide = props.side === "before";

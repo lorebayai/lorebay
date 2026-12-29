@@ -6,7 +6,11 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
 import { bareAddress, linkDestinationEnd } from "./link-destination";
-import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
+import {
+  losesMarkdownSpacing,
+  parseMarkdown,
+  type MarkdownBlock,
+} from "./parse-markdown";
 import {
   drawsNothing,
   hasFenceMetadata,
@@ -339,9 +343,10 @@ export function MarkdownBody({
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
-  const lines = discloseAddresses
-    ? markdown.replace(/\r\n?/gu, "\n").split("\n")
-    : undefined;
+  const lines =
+    discloseAddresses || reveal
+      ? markdown.replace(/\r\n?/gu, "\n").split("\n")
+      : undefined;
   const render = (text: string) =>
     discloseAddresses && drawsNothing(text)
       ? reviewText(text)
@@ -354,15 +359,23 @@ export function MarkdownBody({
     topDepth === "first"
       ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)
       : topDepth;
+  if (reveal && blocks.length === 0 && losesMarkdownSpacing(markdown, blocks))
+    return (
+      <pre className={styles.wrapCode} dir="ltr">
+        <code>{reviewSource(markdown)}</code>
+      </pre>
+    );
   return blocks.map((block, index) => {
     if (lines) {
       const source = lines
-        .slice(block.line, blocks[index + 1]?.line)
+        .slice(reveal && index === 0 ? 0 : block.line, blocks[index + 1]?.line)
         .join("\n")
-        .trimEnd();
+        .replace(reveal ? /[ \t\n]+$/u : /\s+$/u, "");
       if (
-        sourceSyntax.test(source) ||
-        (block.kind === "code" && hasFenceMetadata(source))
+        (reveal && losesMarkdownSpacing(source, [block])) ||
+        (discloseAddresses &&
+          (sourceSyntax.test(source) ||
+            (block.kind === "code" && hasFenceMetadata(source))))
       ) {
         return (
           <pre className={styles.wrapCode} dir="ltr" key={block.line}>

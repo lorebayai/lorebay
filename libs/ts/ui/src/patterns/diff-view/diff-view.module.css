@@ -29,6 +29,10 @@
   min-inline-size: 0;
 }
 
+.header[hidden] {
+  display: none;
+}
+
 .top,
 .title,
 .byline {

@@ -3,7 +3,10 @@ import {
   linkDestinationEnd,
   wholeLink,
 } from "../markdown-view/link-destination";
-import { parseMarkdown } from "../markdown-view/parse-markdown";
+import {
+  losesMarkdownSpacing,
+  parseMarkdown,
+} from "../markdown-view/parse-markdown";
 import type { DifferenceLine } from "./difference";
 import {
   fenceMetadata,
@@ -150,7 +153,7 @@ function blockKind(line: string): BlockKind {
   return "paragraph";
 }
 
-function blocks(markdown: string): Block[] {
+function blocks(markdown: string, discloseInvisible: boolean): Block[] {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const result: Block[] = [];
   let cursor = 0;
@@ -160,7 +163,11 @@ function blocks(markdown: string): Block[] {
     current = lines[cursor]
   ) {
     const start = cursor++;
-    if (!current.trim()) continue;
+    if (
+      !current.trim() &&
+      !(discloseInvisible && losesMarkdownSpacing(current))
+    )
+      continue;
     const kind = blockKind(current);
 
     if (kind === "code") {
@@ -230,6 +237,9 @@ const sourceWord = new RegExp(
 );
 const proseWord = `(!?)\\[[^\\[\\]]*\\]\\(|${bareAddress}|${word.source}`;
 
+const plainWords = (text: string): string[] => text.match(word) ?? [];
+const csvWords = (text: string) => text.split(/(,)/u).flatMap(plainWords);
+
 // A link is one token, ending where the reader ends it.
 function markdownWords(text: string) {
   const words = new RegExp(proseWord, "giu");
@@ -257,7 +267,7 @@ function wordDiff(
   before: string,
   after: string,
   budget: AlignmentBudget,
-  words = (text: string): string[] => text.match(word) ?? [],
+  words = plainWords,
 ): Span[] {
   const markdown = words === markdownWords;
   const left = words(before);
@@ -330,24 +340,37 @@ export type LineRow =
   | { kind: "unchanged" | "added" | "removed"; text: string }
   | { kind: "changed"; spans: Span[] };
 
+function appendChangedLines(
+  rows: LineRow[],
+  before: readonly string[],
+  after: readonly string[],
+  budget: AlignmentBudget,
+  words?: typeof plainWords,
+) {
+  for (let index = 0; index < Math.max(before.length, after.length); index++) {
+    const left = before[index];
+    const right = after[index];
+    if (left !== undefined && right !== undefined)
+      rows.push({
+        kind: "changed",
+        spans: wordDiff(left, right, budget, words),
+      });
+    else if (left !== undefined) rows.push({ kind: "removed", text: left });
+    else if (right !== undefined) rows.push({ kind: "added", text: right });
+  }
+}
+
 export function markedLineDiff(
   lines: readonly DifferenceLine[],
   cells = maxAlignmentCells,
+  csv = false,
 ): LineRow[] {
   const budget = { remaining: cells };
   const rows: LineRow[] = [];
   let before: string[] = [];
   let after: string[] = [];
   const flush = () => {
-    if (!before.length && !after.length) return;
-    for (let i = 0; i < Math.max(before.length, after.length); i++) {
-      const left = before[i];
-      const right = after[i];
-      if (left !== undefined && right !== undefined)
-        rows.push({ kind: "changed", spans: wordDiff(left, right, budget) });
-      else if (left !== undefined) rows.push({ kind: "removed", text: left });
-      else if (right !== undefined) rows.push({ kind: "added", text: right });
-    }
+    appendChangedLines(rows, before, after, budget, csv ? csvWords : undefined);
     before = [];
     after = [];
   };
@@ -389,14 +412,12 @@ export function diffLines(
   let i = 0;
   let j = 0;
   for (const match of matches) {
-    while (i < match.before || j < match.after) {
-      const left = i < match.before ? before[i++] : undefined;
-      const right = j < match.after ? after[j++] : undefined;
-      if (left !== undefined && right !== undefined)
-        rows.push({ kind: "changed", spans: wordDiff(left, right, budget) });
-      else if (left !== undefined) rows.push({ kind: "removed", text: left });
-      else if (right !== undefined) rows.push({ kind: "added", text: right });
-    }
+    appendChangedLines(
+      rows,
+      before.slice(i, match.before),
+      after.slice(j, match.after),
+      budget,
+    );
     const same = before[match.before];
     if (same !== undefined) rows.push({ kind: "unchanged", text: same });
     i = match.before + 1;
@@ -418,7 +439,11 @@ function drawnCells(block: Block) {
     : block.source;
 }
 
-function visibleBlock(block: Block, other?: Block): Block {
+function visibleBlock(
+  block: Block,
+  other: Block | undefined,
+  discloseInvisible: boolean,
+): Block {
   const marker = (block: Block) =>
     block.kind === "code"
       ? fenceMetadata(block.source).join("\n")
@@ -426,6 +451,7 @@ function visibleBlock(block: Block, other?: Block): Block {
         ? block.source.split("\n")[1]
         : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
   return sourceSyntax.test(block.source) ||
+    (discloseInvisible && losesMarkdownSpacing(block.source)) ||
     // The table parser splits at an escaped pipe too.
     (block.kind === "table" && block.source.includes("\\|")) ||
     !block.text.trim() ||
@@ -446,10 +472,11 @@ export function diffMarkdown(
   previous: string,
   next: string,
   cells = maxAlignmentCells,
+  discloseInvisible = false,
 ) {
   const budget = { remaining: cells };
-  const before = blocks(previous);
-  const after = blocks(next);
+  const before = blocks(previous, discloseInvisible);
+  const after = blocks(next, discloseInvisible);
   const matches = matchingItems(
     before.map(({ source }) => source),
     after.map(({ source }) => source),
@@ -464,8 +491,8 @@ export function diffMarkdown(
     while (i < match.before || j < match.after) {
       const old = i < match.before ? before[i] : undefined;
       const next = j < match.after ? after[j] : undefined;
-      const left = old && visibleBlock(old, next);
-      const right = next && visibleBlock(next, old);
+      const left = old && visibleBlock(old, next, discloseInvisible);
+      const right = next && visibleBlock(next, old, discloseInvisible);
       if (
         left &&
         right &&

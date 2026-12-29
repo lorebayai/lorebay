@@ -16,7 +16,7 @@
   align-items: center;
   gap: 6px;
   min-inline-size: 0;
-  min-block-size: var(--space-control-md);
+  min-block-size: var(--fold-row-control-height, var(--space-control-md));
   padding: var(--space-2xs) 6px var(--space-2xs) 0;
   border: 0;
   border-radius: var(--radius-md);

@@ -50,8 +50,8 @@ export interface DiffViewProps {
   discloseInvisible?: boolean;
   surface?: "card" | "embedded";
   headingLevel?: 1 | 2 | 3;
-  /** `legend` leaves the path, title and byline to the text around the diff. */
-  header?: "full" | "legend";
+  /** `legend` shows the change key. `none` leaves the heading to the surrounding view. */
+  header?: "full" | "legend" | "none";
   className?: string;
 }
 
@@ -170,9 +170,9 @@ export function DiffView({
   const rows = useMemo(
     () =>
       before !== undefined && after !== undefined
-        ? diffMarkdown(before, after, diffCells)
+        ? diffMarkdown(before, after, diffCells, discloseInvisible)
         : [],
-    [before, after, diffCells],
+    [before, after, diffCells, discloseInvisible],
   );
   const canStepEarlier = index > 0;
   const canStepLater = index + 1 < changes.length;
@@ -224,7 +224,7 @@ export function DiffView({
     headingLevel === 1 ? 2 : headingLevel === 2 ? 3 : 4;
   const content = (
     <div className={styles.content}>
-      <header className={styles.header}>
+      <header className={styles.header} hidden={header === "none"}>
         <div className={styles.top} data-variant={header}>
           {header === "full" && <p className={styles.path}>{path}</p>}
           <span className={styles.legend} aria-hidden="true">
