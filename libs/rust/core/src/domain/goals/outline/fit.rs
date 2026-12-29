@@ -95,8 +95,24 @@ fn fit_body(
     if body.chars() <= budget {
         return body;
     }
-    cuts.free = Some(usize::MAX);
-    let longest = data.header.goal.goal.title.chars().count().max(200);
+    fit_free(data, render, cuts, budget)
+}
+
+fn fit_free(
+    data: &Loaded,
+    render: impl Fn(&Cuts) -> Marked,
+    mut cuts: Cuts,
+    budget: usize,
+) -> Marked {
+    let longest = data
+        .periods
+        .iter()
+        .flat_map(|ch| &ch.periods)
+        .filter_map(|p| p.finish_reason.as_ref())
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(200)
+        .max(200);
     let (mut low, mut high) = (1, longest);
     cuts.free = Some(1);
     if render(&cuts).chars() > budget {
