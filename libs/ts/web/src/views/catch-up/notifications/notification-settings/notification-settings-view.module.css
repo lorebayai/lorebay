@@ -6,10 +6,14 @@
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(252px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-lg) clamp(var(--space-md), 4cqi, var(--space-2xl));
+  gap: var(--space-lg);
   min-inline-size: 0;
+}
+
+.previewDialog[data-presentation="dialog"] {
+  inline-size: min(560px, 100%);
 }
 
 .option {
@@ -72,7 +76,7 @@
 }
 
 .previewRow {
-  padding-block-start: var(--space-sm);
+  padding-block: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 

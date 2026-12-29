@@ -1327,9 +1327,8 @@ export function TokensStory({ state }: Args) {
                       ...tokenDraftFor(state),
                       ...(signedIn && {
                         namespace:
-                          namespaces.find(
-                            ({ id }) => id === frame.settingsNamespace?.slug,
-                          )?.id ??
+                          namespaces.find(({ id }) => id === frame.namespace.id)
+                            ?.id ??
                           namespaces[0]?.id ??
                           signedIn.personal,
                       }),

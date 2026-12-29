@@ -336,10 +336,7 @@ function TokensBody({
         data-open={Boolean(selected) || undefined}
       >
         <div className={styles.groups}>
-          <SettingsTray
-            heading={t("web.account.tokens.personalTokens")}
-            trayClassName={compact ? styles.flatTray : undefined}
-          >
+          <SettingsTray>
             {search && tokens.length > 0 && (
               <div className={styles.search}>
                 <SearchField

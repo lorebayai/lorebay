@@ -40,6 +40,31 @@
   font-weight: 600;
 }
 
+.onState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.onDot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-dot-success);
+}
+
+.sessionDetailsTrigger.sessionDetailsTrigger {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.sessionExactTime {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .codeField label,
 .scan > p:first-child,
 .manual[data-alone] > span,

@@ -125,6 +125,7 @@ export type SettingsFrameProps = SettingsFrameData & {
   screen?: SettingsScreen;
   composition?: "shell" | "organization";
   title: string;
+  count?: number;
   description?: ReactNode;
   headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
   hideHeading?: boolean;
@@ -160,6 +161,7 @@ export function SettingsFrame({
   screen,
   composition = "shell",
   title,
+  count,
   description,
   settingsNamespace,
   personalLinks,
@@ -394,16 +396,7 @@ export function SettingsFrame({
         hidePhoneWorkspaceFooter={index !== null}
         area="settings"
         title={unavailable ? undefined : t("web.shell.pageNames.settings")}
-        breadcrumb={
-          unavailable
-            ? undefined
-            : {
-                ancestors: [],
-                prefix: t("web.shell.pageNames.settings"),
-                current: title,
-              }
-        }
-        hideDesktopHeader={unavailable}
+        hideDesktopHeader
         scrollPhoneWorkspace
         scrollDesktopNavigation
         accountLinks={{ personal }}
@@ -434,6 +427,7 @@ export function SettingsFrame({
                   title={
                     inlineIndex ? t("web.shell.pageNames.settings") : title
                   }
+                  count={inlineIndex ? undefined : count}
                   description={inlineIndex ? undefined : description}
                   headerAction={
                     !inlineIndex

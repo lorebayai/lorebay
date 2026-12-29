@@ -12,7 +12,7 @@ export class ProfileSettingsPage {
   async open(): Promise<void> {
     await this.page.goto(at(this.web, "settings/profile").href);
     await expect(
-      this.page.getByRole("heading", { name: "Your profile", exact: true }),
+      this.page.getByRole("heading", { name: "Profile", exact: true }),
     ).toBeVisible();
   }
 

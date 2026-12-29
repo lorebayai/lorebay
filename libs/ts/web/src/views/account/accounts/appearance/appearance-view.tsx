@@ -12,7 +12,6 @@ import {
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { SettingsTray } from "@lorebay/ui/tray";
-import { Palette } from "lucide-react";
 import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { AccountPage, type AccountPageProps } from "../account-page";
@@ -162,10 +161,7 @@ export function AppearanceView({
                 </div>
               </RadioGroup>
             </section>
-            <SettingsTray
-              heading={t("web.account.appearance.readingAndMotion")}
-              icon={Palette}
-            >
+            <SettingsTray>
               <SettingsRows>
                 <SettingsRow
                   label={t("web.account.appearance.motion")}
@@ -228,7 +224,6 @@ export function AppearanceView({
         );
         return (
           <>
-            {languageForm}
             {saveState === "refused" && (
               <div className={styles.feedback}>
                 <Notice tone="warning" role="status">
@@ -248,6 +243,11 @@ export function AppearanceView({
             {themeReleased
               ? themeAndReading
               : shortcuts && <Card size="tight">{shortcuts}</Card>}
+            {languageForm && (
+              <SettingsTray>
+                <div className={styles.languageSlot}>{languageForm}</div>
+              </SettingsTray>
+            )}
             {isReleased("single_key_shortcuts", page.frame.released) &&
               page.frame.singleKeyShortcutsRefused && (
                 <div className={styles.feedback}>

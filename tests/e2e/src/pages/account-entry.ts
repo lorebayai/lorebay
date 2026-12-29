@@ -24,7 +24,7 @@ export class SignUpPage {
   async expectOffered(hosted: boolean): Promise<void> {
     await expect(
       this.page.getByRole("heading", {
-        name: "Create your Lorebay account",
+        name: "Create your account",
         exact: true,
       }),
     ).toBeVisible();

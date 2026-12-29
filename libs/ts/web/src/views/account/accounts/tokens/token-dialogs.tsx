@@ -2,6 +2,11 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
@@ -36,11 +41,14 @@ export function TokenForm({
   const scopeId = useId();
   const [draft, setDraft] = useState(dialog.draft);
   const [nameMissing, setNameMissing] = useState(false);
-  const { namespace, restriction, allowed } = tokenDraftPolicy(
+  const { namespace, space, restriction, allowed } = tokenDraftPolicy(
     draft,
     namespaces,
   );
   const allSpaces = t("web.account.tokens.form.allSpaces");
+  const reachSummary = namespace
+    ? `${namespace.name} · ${draft.space ? (space?.name ?? t("web.account.tokens.fresh.unavailable")) : allSpaces}`
+    : t("web.account.tokens.fresh.unavailable");
   const message =
     dialog.error ??
     (allowed ? undefined : t("web.account.tokens.form.reviewPolicy"));
@@ -115,56 +123,11 @@ export function TokenForm({
             </FieldError>
           )}
         </Field>
-        <Field>
-          <FieldLabel>{t("web.account.tokens.facts.actsIn")}</FieldLabel>
-          <Choice
-            label={t("web.account.tokens.facts.actsIn")}
-            value={draft.namespace}
-            choices={namespaces.map(({ id, name }) => ({
-              value: id,
-              label: name,
-            }))}
-            onChange={(id) => {
-              const selection = namespaces.find((record) => record.id === id);
-              if (!selection || id === draft.namespace) return;
-              update({
-                namespace: id,
-                space: "",
-                expiry: selection.expiries.some(
-                  (item) => item.id === draft.expiry,
-                )
-                  ? draft.expiry
-                  : "",
-                scope: selection.readOnlyReason ? "read" : draft.scope,
-              });
-            }}
-          />
-        </Field>
+        <p className={styles.reachSummary} data-token-reach="">
+          <bdi>{reachSummary}</bdi>
+        </p>
         {namespace && (
           <>
-            <Field>
-              <FieldLabel>{t("web.account.tokens.facts.space")}</FieldLabel>
-              <Choice
-                label={t("web.account.tokens.facts.space")}
-                value={draft.space}
-                choices={[
-                  { value: "", label: allSpaces },
-                  ...namespace.spaces.map(({ id, name }) => ({
-                    value: id,
-                    label: name,
-                  })),
-                ]}
-                onChange={(id) => {
-                  update({
-                    space: id,
-                    scope: namespace.spaces.find((item) => item.id === id)
-                      ?.readOnlyReason
-                      ? "read"
-                      : draft.scope,
-                  });
-                }}
-              />
-            </Field>
             <Field>
               <FieldLabel id={scopeId} render={<span />}>
                 {t("web.account.tokens.facts.can")}
@@ -219,6 +182,67 @@ export function TokenForm({
             )}
           </>
         )}
+        <Disclosure defaultOpen={!allowed || undefined}>
+          <DisclosureTrigger variant="detail">
+            {t("web.account.tokens.form.organizationAndSpaces")}
+          </DisclosureTrigger>
+          <DisclosurePanel>
+            <div className={styles.scopeFields}>
+              <Field>
+                <FieldLabel>{t("web.account.tokens.facts.actsIn")}</FieldLabel>
+                <Choice
+                  label={t("web.account.tokens.facts.actsIn")}
+                  value={draft.namespace}
+                  choices={namespaces.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  }))}
+                  onChange={(id) => {
+                    const selection = namespaces.find(
+                      (record) => record.id === id,
+                    );
+                    if (!selection || id === draft.namespace) return;
+                    update({
+                      namespace: id,
+                      space: "",
+                      expiry: selection.expiries.some(
+                        (item) => item.id === draft.expiry,
+                      )
+                        ? draft.expiry
+                        : "",
+                      scope: selection.readOnlyReason ? "read" : draft.scope,
+                    });
+                  }}
+                />
+              </Field>
+              {namespace && (
+                <Field>
+                  <FieldLabel>{t("web.account.tokens.facts.space")}</FieldLabel>
+                  <Choice
+                    label={t("web.account.tokens.facts.space")}
+                    value={draft.space}
+                    choices={[
+                      { value: "", label: allSpaces },
+                      ...namespace.spaces.map(({ id, name }) => ({
+                        value: id,
+                        label: name,
+                      })),
+                    ]}
+                    onChange={(id) => {
+                      update({
+                        space: id,
+                        scope: namespace.spaces.find((item) => item.id === id)
+                          ?.readOnlyReason
+                          ? "read"
+                          : draft.scope,
+                      });
+                    }}
+                  />
+                </Field>
+              )}
+            </div>
+          </DisclosurePanel>
+        </Disclosure>
       </form>
     </ActionDialog>
   );

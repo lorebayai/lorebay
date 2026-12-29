@@ -2,10 +2,9 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
 import { SettingsRows } from "@lorebay/ui/settings-row";
-import { Tray } from "@lorebay/ui/tray";
+import { SettingsTray } from "@lorebay/ui/tray";
 
 import { ActionDialog } from "../../shell/dialog-parts";
 import { SettingsSection } from "../../shell/settings-section";
@@ -34,13 +33,11 @@ export function ExportPanel({
 }) {
   return (
     <>
-      <Tray>
-        <Card size="tight" className={css.rows}>
-          <SettingsRows>
-            <ExportRowFrame row={row} compact={compact} />
-          </SettingsRows>
-        </Card>
-      </Tray>
+      <SettingsTray cardClassName={css.rows} cardSize="tight">
+        <SettingsRows>
+          <ExportRowFrame row={row} compact={compact} />
+        </SettingsRows>
+      </SettingsTray>
       {dialog && (
         <ActionDialog
           title={dialog.title}

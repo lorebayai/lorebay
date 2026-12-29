@@ -121,6 +121,19 @@
   min-inline-size: 0;
 }
 
+.reachSummary {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.scopeFields {
+  display: grid;
+  gap: var(--space-md);
+  padding-block-start: var(--space-xs);
+}
+
 .verificationField {
   margin-block-start: var(--space-md);
 }

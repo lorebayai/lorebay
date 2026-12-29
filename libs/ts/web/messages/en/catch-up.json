@@ -117,12 +117,9 @@
   "notificationSettings": {
     "loading": "Loading notification preferences",
     "defaultAlwaysSent": "Security notices, answers to your requests and changes to your access, your exports and copies of decisions recorded in your name.",
-    "heading": "Email preferences",
-    "description": "These choices apply everywhere.",
     "previewEmail": "Preview email",
     "noEmail": "This {brand} server doesn't support email.",
     "requestEmailsLabel": "Request emails",
-    "requestEmailsDescription": "When off, requests still show in Inbox and summary emails.",
     "sendDigest": "Summary email",
     "howOften": "How often",
     "daily": "Daily",

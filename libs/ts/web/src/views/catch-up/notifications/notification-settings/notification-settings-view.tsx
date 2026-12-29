@@ -23,6 +23,14 @@ import { SettingsTray } from "@lorebay/ui/tray";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
@@ -38,7 +46,7 @@ import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { Tile } from "@lorebay/ui/tile";
-import { Bell, ChevronDown, Target } from "lucide-react";
+import { ChevronDown, Target } from "lucide-react";
 import {
   useContext,
   useId,
@@ -172,13 +180,6 @@ function LoadingSettings({ compact }: { compact: boolean }) {
           </div>
         ))}
       </Card>
-      {!compact && (
-        <Card className={styles.skeletonMail} aria-hidden="true">
-          {Array.from({ length: 5 }, (_, line) => (
-            <Skeleton key={line} />
-          ))}
-        </Card>
-      )}
     </div>
   );
 }
@@ -288,14 +289,7 @@ function Preferences({
       data-compact={compact || undefined}
       data-without-email={!email || undefined}
     >
-      <SettingsTray
-        icon={Bell}
-        heading={t("web.catchUp.notificationSettings.heading")}
-        trayClassName={compact ? styles.flatTray : undefined}
-        description={
-          email ? t("web.catchUp.notificationSettings.description") : undefined
-        }
-      >
+      <SettingsTray>
         {!email && (
           <p ref={noEmail} tabIndex={-1} className={styles.noEmail}>
             {t("web.catchUp.notificationSettings.noEmail", {
@@ -313,9 +307,6 @@ function Preferences({
         {activePreferences && (
           <ToggleSetting
             label={t("web.catchUp.notificationSettings.requestEmailsLabel")}
-            description={t(
-              "web.catchUp.notificationSettings.requestEmailsDescription",
-            )}
             checked={requestEmails}
             disabled={disabled}
             onChange={(checked) => {
@@ -487,11 +478,11 @@ function Preferences({
             <p>{alwaysSentText}</p>
           </Fold>
         )}
-        {compact && activePreferences && (
+        {activePreferences && (
           <div className={styles.previewRow}>
             <Button
               ref={previewTriggerRef}
-              size="touch"
+              size={compact ? "touch" : "page-action"}
               variant="secondary"
               onClick={() => {
                 onPreviewOpenChange(true);
@@ -519,17 +510,33 @@ function Preferences({
           />
         </SettingsSheet>
       ) : (
-        <div className={styles.stickyPreview}>
-          <EmailPreview
-            mode={mode}
-            preferences={activePreferences}
-            example={example}
-            recipient={recipient}
-            caption
-            base={base}
-            navigation={navigation}
-          />
-        </div>
+        <Dialog
+          presentation="dialog"
+          open={previewOpen}
+          onOpenChange={onPreviewOpenChange}
+        >
+          <DialogBackdrop />
+          <DialogContent
+            className={styles.previewDialog}
+            finalFocus={() => previewTriggerRef?.current ?? null}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {t("web.catchUp.notificationSettings.emailPreviewTitle")}
+              </DialogTitle>
+            </DialogHeader>
+            <DialogBody>
+              <EmailPreview
+                mode={mode}
+                preferences={activePreferences}
+                example={example}
+                recipient={recipient}
+                base={base}
+                navigation={navigation}
+              />
+            </DialogBody>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

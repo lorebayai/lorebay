@@ -16,6 +16,8 @@ export type BrowserSession = {
   id: string;
   name: string;
   lastSignIn: string;
+  /** Short day label shown in closed session rows; exact `lastSignIn` opens on request. */
+  lastSignInShort?: string;
   current?: boolean;
   mobile?: boolean;
   live?: boolean;

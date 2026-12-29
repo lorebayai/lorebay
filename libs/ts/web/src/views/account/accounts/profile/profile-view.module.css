@@ -2,6 +2,41 @@
   min-inline-size: 0;
 }
 
+.cards {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.phoneIdentity {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs) var(--space-md);
+}
+
+.phoneIdentity .avatar {
+  grid-row: auto;
+}
+
+.phoneIdentity .photoAction {
+  grid-column: auto;
+  grid-row: auto;
+  justify-self: center;
+}
+
+.phoneMenuWrap {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.deleteAction {
+  color: var(--color-danger);
+}
+
 .refusedDownload {
   margin-block-end: var(--space-md);
 }
@@ -75,6 +110,10 @@
 .rows,
 .record + .record {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.profile[data-compact] .rows {
+  border-block-start: 0;
 }
 
 .editor {

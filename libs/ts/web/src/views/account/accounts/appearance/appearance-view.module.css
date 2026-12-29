@@ -4,6 +4,10 @@
   gap: var(--space-sm);
 }
 
+.languageSlot {
+  padding-block: var(--space-xs);
+}
+
 .language h2 {
   margin: 0;
   font: var(--type-label-lg);
