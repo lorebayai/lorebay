@@ -115,11 +115,14 @@ async fn outline_newest_reverses_chapters_and_rounds() {
 }
 
 #[tokio::test]
-async fn outline_freezes_closed_counts_and_checks_before_canceling_tasks() {
+async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
-        goal_parent(&t.state, &t.quill, "Launch parent").await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        super::tasks::try_plan(&t.state, (&t.quill, SPACE), &parent.key, "Planned work", None)
+            .await
+            .unwrap();
         record(&t, &t.dana, "C-1", pass()).await;
         send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
             .await
@@ -129,7 +132,7 @@ async fn outline_freezes_closed_counts_and_checks_before_canceling_tasks() {
             .await
             .unwrap();
         assert_eq!(before.chapters[0].checks[0].state, "passed");
-        assert_eq!(before.chapters[0].tasks.open, 1);
+        assert_eq!(before.chapters[0].tasks.open, 2);
         drop_key(&t.state, &f.person, "G-1").await;
         let after = outline(&t.state, &f.person, at("G-1"), input)
             .await
@@ -138,11 +141,15 @@ async fn outline_freezes_closed_counts_and_checks_before_canceling_tasks() {
             serde_json::to_value(&before.chapters).unwrap(),
             serde_json::to_value(&after.chapters).unwrap()
         );
+        assert_eq!(
+            format!("{:?}", before.objects),
+            format!("{:?}", after.objects)
+        );
         let input = Input::builder().order(Some(Text("newest".into()))).build();
         let ended = outline(&t.state, &f.person, at("G-1"), input)
             .await
             .unwrap();
-        assert_eq!(ended.chapters[0].tasks.open, 0);
+        assert_eq!(ended.chapters[0].tasks.open, 1);
     })
     .await;
 }
