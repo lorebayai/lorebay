@@ -58,7 +58,7 @@ pub(in crate::domain) async fn not_me_offer(
             .map_err(anyhow::Error::from)?;
         parent = reopen_offer(write, row.clone(), relay.person_id).await?;
     } else if withdraw {
-        withdraw_offer(write, &row, message!(messages, "goal-offer-taken-back")).await?;
+        withdraw_offer(write, &row, crate::StoredReason::coded("request_withdrawn.goal_offer", message!(messages, "request-withdrawn-goal-offer"))).await?;
         parent = PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()
@@ -159,7 +159,7 @@ pub(in crate::domain) async fn reopen_offer(
         crate::StoredReason::set_request(
             &crate::StoredReason::coded(
                 "request_withdrawn.goal_offer_superseded",
-                message!(messages, "goal-offer-superseded"),
+                message!(messages, "request-withdrawn-goal-offer-superseded"),
             ),
             &mut row,
         );

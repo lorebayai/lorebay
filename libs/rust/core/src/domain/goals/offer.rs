@@ -468,10 +468,9 @@ pub(in crate::domain) async fn withdraw_owned_offers(
             withdraw_offer(
                 write,
                 &row,
-                message!(
-                    messages,
-                    "goal-offer-owner-withdrawn",
-                    goal = MessageValue::Text(super::change::goal_key(goal))
+                crate::StoredReason::coded(
+                    "request_withdrawn.goal_offer_owner",
+                    message!(messages, "request-withdrawn-goal-offer-owner", goal = MessageValue::Text(super::change::goal_key(goal))),
                 ),
             )
             .await?;
@@ -483,9 +482,8 @@ pub(in crate::domain) async fn withdraw_owned_offers(
 pub(super) async fn withdraw_offer(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    reason: lorebay_messages::Message,
+    reason: crate::StoredReason,
 ) -> anyhow::Result<()> {
-    let reason = crate::StoredReason::coded("request_withdrawn.goal_offer", reason);
     withdraw_offer_rows(
         write,
         &row.tenant_id.to_string(),

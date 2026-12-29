@@ -255,6 +255,10 @@ async fn not_me_offer_withdraws_open_offer_and_keeps_accepted_offer() {
                 .unwrap()
                 .goal;
             assert!(read.waiting.is_empty());
+            if !accepted {
+                let request = read_person_request(&r.state, &r.sam, SPACE, &offered.waiting[0].expect_full().request.key).await.unwrap();
+                assert_eq!(request.reason.as_deref(), Some("The person who made this offer took it back."));
+            }
             assert_eq!(
                 read.owner.id.to_string(),
                 if accepted {

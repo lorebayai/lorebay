@@ -459,7 +459,7 @@ async fn withdraw_returned_offers(
                 "request_withdrawn.already_owns_goal",
                 message!(
                     messages,
-                    "goal-offer-already-owns-reason",
+                    "request-withdrawn-already-owns-goal",
                     name = MessageValue::Text(name.clone())
                 ),
             )
