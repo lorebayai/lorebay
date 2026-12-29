@@ -1,17 +1,24 @@
 use std::iter::once;
 
+use chrono::{DateTime, Local};
 use serde_json::Value;
 
 use crate::output::{self, Field};
 
-use super::display_value;
 use super::goals::attributed_text;
 use super::tasks::multiline_indent;
+use super::{display_value, person_name};
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
 pub(super) fn words_fields(request: &Value) -> Vec<Field> {
     let words = &request["words"];
-    let mut fields = if words["question"].is_string() {
+    let mut fields = if let Some(erased_at) = words["erased_at"].as_str() {
+        let date = DateTime::parse_from_rfc3339(erased_at).map_or_else(
+            |_| output::safe(erased_at),
+            |at| at.with_timezone(&Local).format("%b %-d").to_string(),
+        );
+        vec![Field::SingleLine("Knowledge", format!("Erased · {date}"))]
+    } else if words["question"].is_string() {
         question_fields(words)
     } else if words["action"].is_string() {
         approval_fields(words)
@@ -119,7 +126,8 @@ fn check_fields(words: &Value) -> Vec<Field> {
 
 fn asker_field(request: &Value) -> Field {
     if request["asker"]["kind"] != "agent" {
-        return Field::SingleLine("Asked by", display_value(&request["requested_by"]));
+        let left = request["asker"]["former"] == true;
+        return Field::SingleLine("Asked by", person_name(&request["requested_by"], left));
     }
     let agent = request["asker"]["name"]
         .as_str()
@@ -166,9 +174,12 @@ fn question_fields(words: &Value) -> Vec<Field> {
 }
 
 fn approval_fields(words: &Value) -> Vec<Field> {
-    let mut fields: Vec<_> = text_field("Asks to do, in its own words", &words["action"])
-        .into_iter()
-        .collect();
+    let label = if words["server_worded"] == true {
+        "Asks to"
+    } else {
+        "Asks to do, in its own words"
+    };
+    let mut fields: Vec<_> = text_field(label, &words["action"]).into_iter().collect();
     let values = words["values"]
         .as_array()
         .into_iter()

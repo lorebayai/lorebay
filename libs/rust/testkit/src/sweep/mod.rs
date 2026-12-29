@@ -50,36 +50,75 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     } else {
         None
     };
-    account::accounts(server, &fixture, &mut ledger).await?;
-    extra::consent(server, &fixture, &mut ledger).await?;
-    extra::hand_off(server, &fixture, &personal_a, &mut ledger).await?;
-    extra::metadata(server, &fixture.personal_a, &mut ledger).await?;
+    finish_sweep(
+        server,
+        &fixture,
+        &personal_a,
+        (org_target, None),
+        &mut ledger,
+    )
+    .await?;
+    Ok(ledger)
+}
+
+/// Runs the shared sweep using a caller-created second organization for cross-org isolation.
+pub async fn run_with_peer_org(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    org_b: &OrgHandle,
+) -> Result<Ledger> {
+    let mut ledger = Ledger::new();
+    let personal_a = provision(server, &fixture.alice, &fixture.personal_a).await?;
+    let personal_b = provision(server, &fixture.bob, &fixture.personal_b).await?;
+    foreign_calls(server, &personal_a, &personal_b, &mut ledger).await?;
+    let org_a = fixture.org_a.as_ref().context("missing org_a")?;
+    let target_a = provision(server, &fixture.alice, org_a).await?;
+    let target_b = provision(server, &fixture.carol, org_b).await?;
+    account::shared_org(server, fixture, &target_a).await?;
+    foreign_calls(server, &target_a, &target_b, &mut ledger).await?;
+    let org_target = Some((org_a.clone(), target_a));
+    finish_sweep(
+        server,
+        fixture,
+        &personal_a,
+        (org_target, Some(org_b)),
+        &mut ledger,
+    )
+    .await?;
+    Ok(ledger)
+}
+
+async fn finish_sweep(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    personal_a: &Target,
+    (org_target, peer_org): (Option<(OrgHandle, Target)>, Option<&OrgHandle>),
+    ledger: &mut Ledger,
+) -> Result<()> {
+    account::accounts(server, fixture, peer_org, ledger).await?;
+    extra::consent(server, fixture, ledger).await?;
+    extra::hand_off(server, fixture, personal_a, ledger).await?;
+    extra::metadata(server, &fixture.personal_a, ledger).await?;
     let cli = server
         .host
         .mint_token(&fixture.bob, &fixture.personal_b, AuthKind::CliDevice)
         .await?;
-    extra::previews(
-        server,
-        &personal_a,
-        [&cli, &fixture.bob.browser],
-        &mut ledger,
-    )
-    .await?;
-    host_cases(server, &fixture, &mut ledger).await?;
-    mcp::complete(server, &fixture.personal_a, &personal_a.agent, &ledger).await?;
+    extra::previews(server, personal_a, [&cli, &fixture.bob.browser], ledger).await?;
+    host_cases(server, fixture, ledger).await?;
+    mcp::complete(server, &fixture.personal_a, &personal_a.agent, ledger).await?;
     if let Some((org, target)) = &org_target {
-        same_space::run(server, &fixture, org, target, &mut ledger).await?;
-        archived::run(server, &fixture, target, &mut ledger).await?;
+        same_space::run(server, fixture, org, target, ledger).await?;
+        archived::run(server, fixture, target, ledger).await?;
         for (tenant_wide, name, agent) in [
             (false, "Space under review", "space-review-agent"),
             (true, "Tenant under review", "tenant-review-agent"),
         ] {
             let held = routes::provision_named(server, &fixture.alice, org, (name, agent)).await?;
-            held::run(server, &fixture, &held, tenant_wide, &mut ledger).await?;
+            held::run(server, fixture, &held, tenant_wide, ledger).await?;
         }
     }
-    routes::openapi_complete(server, &ledger).await?;
-    Ok(ledger)
+    routes::openapi_complete(server, ledger).await?;
+    Ok(())
 }
 
 /// Records host cases only after each driver's assertions have completed.
@@ -244,6 +283,7 @@ macro_rules! isolation_sweep {
             ApproveGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve"),
             DeclineGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline"),
             ProposeGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/propose"),
+            ProposeGoalChange => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes"),
             ConfirmGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"),
             NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
@@ -257,6 +297,7 @@ macro_rules! isolation_sweep {
             ReleaseGoal => $crate::IsolationWriteDriver::Tool("release_goal"),
             ReopenGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen"),
             ChangeGoalHealth => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            AddFileTexts => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             AddRenditions => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             SetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals"),
             AddPin => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/pins"),
@@ -333,6 +374,7 @@ macro_rules! isolation_sweep {
             DeleteUnusedClients => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DisconnectAgent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DisconnectSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            EraseKnowledge => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history"),
             RemoveComment => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text"),
             EditComment => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
@@ -368,6 +410,7 @@ macro_rules! isolation_sweep {
             NotMeKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/not-me"),
             DismissKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss"),
             NotMeRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me"),
+            NotMeTask => $crate::IsolationWriteDriver::Tool("not_me_task"),
             RejectPersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline"),
             RemoveAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RemoveMember => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
@@ -390,6 +433,7 @@ macro_rules! isolation_sweep {
             ApproveRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve"),
             AskApproval => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval"),
             AskQuestion => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/ask"),
+            AskSponsor => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor"),
             DeclineRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline"),
             RecordRequestPickup => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             MarkRequestOpened => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

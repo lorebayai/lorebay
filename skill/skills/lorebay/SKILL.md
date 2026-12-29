@@ -25,10 +25,10 @@ file or entry, give them its `short_link` from the answer. When the server
 answers "This Lorebay server doesn't support <feature>.", say that sentence as
 written and never work around it.
 
-When your person asks for a change no tool makes, such as who is in the
-organization or their organization role, give them the web address of the page
-that does it (Lorebay's introduction names it), not an approval, which changes
-nothing.
+When your person asks for a change no tool makes, such as removing a person
+from the organization or changing their organization role, give them the web
+address of the page that does it (Lorebay's introduction names it), not an
+approval, which changes nothing.
 
 Never use the person's sign-in or personal token, on the CLI or anywhere else.
 Run the `lorebay` CLI only while `lorebay status` names you as the agent;
@@ -326,10 +326,12 @@ A call that gets no answer, a server error (`server.internal` or
 `server.timeout`) or an unauthorized answer (`401`) counts as the server being
 unreachable; a refusal with any other code does not.
 
-Give each write a new `idempotency_key`. When a write gets no answer or a
-server error, repeat it once with the same key and arguments before you count
-the server as unreachable. On `idempotency.in_progress`, wait a moment and
-send the same call again. Never use a key for another write.
+Give each write a new `idempotency_key`. When a read or a write gets no answer
+or a server error, repeat it once, a write with the same key and arguments,
+before you count the server as unreachable. On `server.timeout`, wait the
+`Retry-After` time, or one second if you see none, before you repeat the call.
+On `idempotency.in_progress`, wait a moment and send the same call again.
+Never use a key for another write.
 
 ## When pursuing a goal
 
@@ -355,6 +357,9 @@ version. It never means the goal is achieved.
 Call `propose_goal` only when your person asks for a goal: quote their words,
 mark what you inferred, and add no budget they didn't state. When it is
 approved, ask them whether to work on it.
+
+Never change a goal's terms yourself: propose it with `propose_goal_change`.
+When a change goes stale, read the goal and propose again.
 
 ## When stopping and ending
 
@@ -454,6 +459,8 @@ follow practice 13.
   `change_task`. `done` means you report the work done, not that it is accepted.
   For work for a goal or for someone other than your person, name a reviewer
   outside your party, or ask for review without naming one.
+  A result after a return automatically goes to the person who requested changes
+  if they can still review. Otherwise it follows the usual review routing.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
   `review_task` after ending `done` (leaving `reviewer` out rotates among
   outside space leads); only the task's agent or sponsor may ask,
@@ -498,10 +505,17 @@ agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
+`add_person` with `name`, plus `username` for a new person or `id` when several
+people share the name, adds a person to the organization and takes no
+`space_id`; `lorebay person add` in your shell raises the same Approval.
 It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
 task: keep yours open or end it by the normal rules, and don't cancel it
 because the Approval waits.
+
+A space's Knowledge is the person's to erase, never yours: for
+`erase_knowledge` pass `entry` with `name`, the entry's name exactly.
+Only an Owner of the space can approve it, and nothing is erased until they do.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link

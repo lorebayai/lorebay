@@ -62,6 +62,9 @@ pub(crate) struct LinkRecordResponse {
     audience: Option<ApiLinkAudience>,
     recorded_for_person_id: String,
     recorded_for_name: String,
+    /// Present only when the person has left or was removed from the tenant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    recorded_for_former: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -158,6 +161,7 @@ impl TryFrom<AgentFileLink> for LinkRecordResponse {
             audience: link.audience.map(Into::into),
             recorded_for_person_id: link.recorded_for_person_id,
             recorded_for_name: link.recorded_for_name,
+            recorded_for_former: link.recorded_for_former,
         })
     }
 }

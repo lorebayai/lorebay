@@ -74,6 +74,12 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   }
 
   const namespaces = "namespaces" in request ? request.namespaces : [];
+  const requested = singleQuery(url.searchParams, "namespace");
+  const initialNamespace =
+    requested && !("step" in request)
+      ? namespaces.find((org) => org.id === requested || org.slug === requested)
+          ?.id
+      : undefined;
   const webBase = new URL(host.bases.web);
   const webRoot = `${webBase.host}${webBase.pathname.replace(/\/+$/u, "")}`;
   const t = await getTranslations();
@@ -87,6 +93,7 @@ const Page = withAuthPageRetry(async function CliCodePage() {
       email={profile?.email ?? undefined}
       expires={request.expires_at}
       step={"step" in request ? request.step : undefined}
+      initialNamespace={initialNamespace}
       namespaces={namespaces.map((org) => ({
         id: org.id,
         name: namespaceName(t, org),

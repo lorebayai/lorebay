@@ -12,6 +12,7 @@ use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
 use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use lorebay_problem::Problem;
+use lorebay_renderer::{PreviewKind, RenditionKind};
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
     ObjectKind, Part, PartBounds, PurgeClass, PurgeFunction, PurgeRequest, PurgeStep, Root, Scope,
@@ -25,12 +26,14 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set}
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
+use tokio::time::{Instant, sleep};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
     agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
+    version_record_id,
 };
 use super::file_gone::{
     FILE_GONE_REMOVED, erased_values, erased_values_with_by, gone_code, gone_line, pick_tombstone,
@@ -41,6 +44,8 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::pins::purge_file_version_pins;
 use super::previews::queue_rendition_bytes;
+use super::previews::{pending_job, rendition_name};
+use super::request_decide::database_now;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space,
     check_space_membership, local_viewer_refusal, tenant_space,
@@ -66,10 +71,10 @@ use crate::repository::{
     TenantRepository, active_space_holds,
 };
 use crate::{
-    AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError, Entitlements, EventLog,
-    FileStreams, FileVersionState, LibraryState, NewAgentFile, OperationHandle, PART_MIN_SIZE,
-    StorageOrigin, TargetKind, TaskTarget, UPLOADS_SURFACE, Write, WriteOperation,
-    lock_tenant_for_write, messages,
+    ActorChannel, AgentFileCompleted, AgentFileError, CallTarget, Caller, CallerError,
+    Entitlements, EventLog, FileStreams, FileVersionState, LibraryState, NewAgentFile,
+    OperationHandle, PART_MIN_SIZE, PersonSignInLookup, StorageOrigin, TargetKind, TaskTarget,
+    TenantError, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -127,6 +132,13 @@ pub struct PreparedReport<'a> {
     report: StoreReport<'a>,
     reported_at: i64,
     content: Option<PreparedVersion>,
+    attempt_id: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ExtractFence {
+    Attempt(Uuid),
+    Lapsed,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -173,6 +185,7 @@ pub struct AgentFileStore {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_id: Option<String>,
     pub upload: String,
+    pub state: &'static str,
     pub declared_size: u64,
     pub received: u64,
     pub expires_at: i64,
@@ -584,13 +597,21 @@ pub async fn prepare_agent_file_report<'a>(
         Err(error) => return Err(error),
     };
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
-    let content = if row.completed_at.is_some() {
-        None
+    if row.completed_at.is_some() {
+        return Ok(PreparedReport {
+            report,
+            reported_at,
+            content: None,
+            attempt_id: None,
+        });
+    }
+    finish_object(streams, &row).await?;
+    let name = stored_name(&parent)?;
+    if is_office_extract_upload(state, name) {
+        prepare_office_extract_report(state, caller, report, reported_at).await
     } else {
-        finish_object(streams, &row).await?;
-        let name = stored_name(&parent)?;
         let bytes = version_bytes(streams, &row).await?;
-        Some(
+        let content = Some(
             scan_and_prepare_text(
                 state,
                 streams,
@@ -603,13 +624,14 @@ pub async fn prepare_agent_file_report<'a>(
                 },
             )
             .await?,
-        )
-    };
-    Ok(PreparedReport {
-        report,
-        reported_at,
-        content,
-    })
+        );
+        Ok(PreparedReport {
+            report,
+            reported_at,
+            content,
+            attempt_id: None,
+        })
+    }
 }
 
 async fn refuse_goal_report_store(
@@ -692,18 +714,195 @@ pub async fn complete_agent_file(
     caller: &Caller,
     prepared: PreparedReport<'_>,
 ) -> Result<AgentFileCompleted, AgentFileError> {
-    let PreparedReport {
-        report,
-        reported_at,
-        content,
-    } = prepared;
+    let attempt_id = prepared.attempt_id;
     write
         .begin_operation(
             caller,
             WriteOperation::CompleteAgentFile,
-            store_target(report.at.as_ref(), report.store),
+            store_target(prepared.report.at.as_ref(), prepared.report.store),
         )
         .await??;
+    complete_agent_file_body(
+        write,
+        caller,
+        prepared,
+        attempt_id.map(ExtractFence::Attempt),
+    )
+    .await
+}
+
+pub(super) async fn complete_office_extract(
+    state: &LibraryState,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+    goal_id: Option<Uuid>,
+) -> Result<(), AgentFileError> {
+    if caller.is_agent() {
+        state
+            .run_retrying_write(async |write| {
+                complete_agent_file(write, caller, prepared.clone()).await
+            })
+            .await?;
+        return Ok(());
+    }
+    let fence = prepared.attempt_id.map(ExtractFence::Attempt);
+    let target_store = prepared.report.store.to_owned();
+    if let Some(goal_id) = goal_id {
+        return complete_fenced_person_goal_extract(state, caller, prepared, (goal_id, fence))
+            .await;
+    }
+    complete_fenced_person_extract(state, caller, prepared, (&target_store, fence)).await
+}
+
+enum FencedPersonStep<'a> {
+    Goal(Uuid, PreparedReport<'a>, Option<ExtractFence>),
+    Refusal(
+        &'a StoreReport<'a>,
+        (&'a str, Option<Value>),
+        Option<ExtractFence>,
+    ),
+    Task(PreparedReport<'a>, Option<ExtractFence>),
+}
+
+enum FencedPersonOutcome {
+    Done,
+    GoalRefused(AgentFileError),
+    Refused(Box<(version::Model, bool)>),
+}
+
+async fn run_fenced_person_write(
+    state: &LibraryState,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+    step: &FencedPersonStep<'_>,
+) -> Result<FencedPersonOutcome, AgentFileError> {
+    let reruns = state.settings().core.write_tries;
+    crate::retry_stale_plan(
+        reruns,
+        || async {
+            let mut current = caller.clone();
+            for attempt in 0..=reruns {
+                let outcome = state
+                    .run_write(async |write| {
+                        let live = match begin_fenced_person_settlement(
+                            write, &current, operation, target,
+                        )
+                        .await?
+                        {
+                            Ok(live) => live,
+                            Err(refreshed) => return Err(FencedStep::RefreshCaller(refreshed)),
+                        };
+                        run_fenced_step(write, &live, step)
+                            .await
+                            .map_err(FencedStep::Failed)
+                    })
+                    .await;
+                match outcome {
+                    Ok(completed) => return Ok(completed),
+                    Err(FencedStep::RefreshCaller(refreshed)) if attempt < reruns => {
+                        current = refreshed;
+                    }
+                    Err(FencedStep::RefreshCaller(_)) => {
+                        return Err(AgentFileError::Access(SpaceAccessError::StalePlan.into()));
+                    }
+                    Err(FencedStep::Failed(error)) => return Err(error),
+                }
+            }
+            Err(AgentFileError::Access(SpaceAccessError::StalePlan.into()))
+        },
+        is_stale_plan,
+    )
+    .await
+}
+
+async fn run_fenced_step(
+    write: &mut Write<'_>,
+    live: &Caller,
+    step: &FencedPersonStep<'_>,
+) -> Result<FencedPersonOutcome, AgentFileError> {
+    match step {
+        FencedPersonStep::Task(prepared, fence) => {
+            complete_agent_file_body(write, live, prepared.clone(), *fence).await?;
+            Ok(FencedPersonOutcome::Done)
+        }
+        FencedPersonStep::Goal(goal_id, prepared, fence) => {
+            let store_id = stored_id(prepared.report.store).ok_or(AgentFileError::NotFound)?;
+            let row = store_row(write.transaction(), live, prepared.report.store).await?;
+            let outcome = super::goals::complete_goal_file_fenced(
+                write,
+                live,
+                (*goal_id, row.file_id, store_id),
+                (prepared.reported_at, prepared.content.clone(), *fence),
+            )
+            .await
+            .map_err(goal_preflight_error)?;
+            Ok(match outcome {
+                super::goals::GoalFileCommit::Committed(_) => FencedPersonOutcome::Done,
+                super::goals::GoalFileCommit::Refused(error) => {
+                    FencedPersonOutcome::GoalRefused(goal_preflight_error(error))
+                }
+            })
+        }
+        FencedPersonStep::Refusal(report, refusal, fence) => {
+            let outcome =
+                end_scan_refusal_body(write, live, report, (refusal.0, refusal.1.clone()), *fence)
+                    .await?;
+            Ok(FencedPersonOutcome::Refused(Box::new(outcome)))
+        }
+    }
+}
+
+async fn complete_fenced_person_extract(
+    state: &LibraryState,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+    (target_store, fence): (&str, Option<ExtractFence>),
+) -> Result<(), AgentFileError> {
+    run_fenced_person_write(
+        state,
+        caller,
+        WriteOperation::CompleteAgentFile,
+        store_target(None, target_store),
+        &FencedPersonStep::Task(prepared, fence),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn complete_fenced_person_goal_extract(
+    state: &LibraryState,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+    (goal_id, fence): (Uuid, Option<ExtractFence>),
+) -> Result<(), AgentFileError> {
+    let goal_str = goal_id.to_string();
+    match run_fenced_person_write(
+        state,
+        caller,
+        WriteOperation::AddFinding,
+        CallTarget::Object(TargetKind::Goal, &goal_str),
+        &FencedPersonStep::Goal(goal_id, prepared, fence),
+    )
+    .await?
+    {
+        FencedPersonOutcome::GoalRefused(error) => Err(error),
+        FencedPersonOutcome::Done | FencedPersonOutcome::Refused(_) => Ok(()),
+    }
+}
+
+async fn complete_agent_file_body(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    prepared: PreparedReport<'_>,
+    fence: Option<ExtractFence>,
+) -> Result<AgentFileCompleted, AgentFileError> {
+    let PreparedReport {
+        report,
+        reported_at,
+        content,
+        ..
+    } = prepared;
     let (task, parent, row) = checked_store(
         write.access(),
         caller,
@@ -732,7 +931,14 @@ pub async fn complete_agent_file(
     }
     check_file_report((write.state(), write.handle()), &task, caller).await?;
     check_report_name(&parent, &row)?;
-    publish_prepared_file(write, caller, (task, parent, row), reported_at, content).await
+    publish_prepared_file(
+        write,
+        caller,
+        (task, parent, row),
+        (reported_at, fence),
+        content,
+    )
+    .await
 }
 
 fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), AgentFileError> {
@@ -742,15 +948,404 @@ fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), A
     Ok(())
 }
 
+enum FencedStep {
+    Failed(AgentFileError),
+    RefreshCaller(Caller),
+}
+
+impl From<AgentFileError> for FencedStep {
+    fn from(error: AgentFileError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<anyhow::Error> for FencedStep {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+enum OfficePoll {
+    Committed,
+    JobMissing,
+    Pending,
+}
+
+struct ExtractCallerColumns {
+    agent_sign_in_id: Option<Uuid>,
+    person_sign_in_id: Option<Uuid>,
+    agent_session_key: Option<String>,
+    channel: Option<&'static str>,
+}
+
+fn is_stale_plan(error: &AgentFileError) -> bool {
+    matches!(
+        error,
+        AgentFileError::Access(TaskAccessError::Space(SpaceAccessError::StalePlan))
+    )
+}
+
+fn is_office_extract_upload(state: &LibraryState, name: &str) -> bool {
+    state
+        .settings()
+        .preview_kinds
+        .contains(&PreviewKind::Office)
+        && matches!(
+            file_scan::classify_file_kind(name),
+            "document" | "slides" | "spreadsheet"
+        )
+}
+
+async fn check_open_report_store(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    (task, parent, row): (Option<&space_task::Model>, &file::Model, &version::Model),
+) -> Result<(), AgentFileError> {
+    if let Some(task) = task {
+        check_file_report((state, handle), task, caller).await?;
+        check_report_name(parent, row)?;
+    } else if parent.goal_id.is_some() {
+        super::goals::preflight_goal_file_report((state, handle), caller, parent, row)
+            .await
+            .map_err(goal_preflight_error)?;
+    }
+    Ok(())
+}
+
+async fn prepare_office_extract_report<'a>(
+    state: &LibraryState,
+    caller: &Caller,
+    report: StoreReport<'a>,
+    reported_at: i64,
+) -> Result<PreparedReport<'a>, AgentFileError> {
+    match try_prepare_office_extract_report(state, caller, &report).await {
+        Ok(()) => Ok(PreparedReport {
+            report,
+            reported_at,
+            content: None,
+            attempt_id: None,
+        }),
+        Err(AgentFileError::GoalRefused { code, detail }) => {
+            let err = AgentFileError::GoalRefused { code, detail };
+            if let Some(ended) = refuse_goal_report_store(state, caller, &report, err).await? {
+                return Err(ended);
+            }
+            let (_, row) = read_report_store(state, caller, &report).await?;
+            report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
+            if row.completed_at.is_some() {
+                Ok(PreparedReport {
+                    report,
+                    reported_at,
+                    content: None,
+                    attempt_id: None,
+                })
+            } else {
+                Err(AgentFileError::InProgress)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn try_prepare_office_extract_report(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<(), AgentFileError> {
+    if insert_extract_job(state, caller, report).await? {
+        wait_for_office_extract(state, caller, report).await?;
+    }
+    Ok(())
+}
+
+async fn insert_extract_job(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<bool, AgentFileError> {
+    let caller_columns = extract_caller_columns(caller)?;
+    state
+        .run_retrying_write(async |write| {
+            write
+                .begin_operation(
+                    caller,
+                    WriteOperation::CompleteAgentFile,
+                    store_target(report.at.as_ref(), report.store),
+                )
+                .await??;
+            let (task, parent, row) = checked_store(
+                write.access(),
+                caller,
+                report.at.as_ref(),
+                report.store,
+                StoreCheck::Complete,
+            )
+            .await?;
+            report_ready(
+                &row,
+                caller,
+                &write.state().settings().catalogs,
+                report.sent,
+            )?;
+            if row.completed_at.is_some() {
+                write.finish_without_record();
+                return Ok::<_, AgentFileError>(false);
+            }
+            check_open_report_store(
+                (write.state(), write.handle()),
+                caller,
+                (task.as_ref(), &parent, &row),
+            )
+            .await?;
+            let kind = file_scan::classify_file_kind(stored_name(&parent)?);
+            let now = database_now(write.transaction()).await?;
+            let mut job = pending_job(
+                &row,
+                version_record_id(&row)?,
+                now,
+                (kind, rendition_name(RenditionKind::Extract)),
+            );
+            job.size = Set(i64::try_from(received(&row)?).map_err(|_| StorageError::Corrupt)?);
+            job.agent_sign_in_id = Set(caller_columns.agent_sign_in_id);
+            job.person_sign_in_id = Set(caller_columns.person_sign_in_id);
+            job.agent_session_key = Set(caller_columns.agent_session_key.clone());
+            job.channel = Set(caller_columns.channel.map(str::to_owned));
+            RenderJobRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .insert_pending(vec![job])
+                .await?;
+            write.finish_without_record();
+            Ok(true)
+        })
+        .await
+}
+
+fn extract_caller_columns(caller: &Caller) -> Result<ExtractCallerColumns, AgentFileError> {
+    if caller.is_agent() {
+        let sign_in = caller
+            .agent_sign_in_id
+            .as_deref()
+            .and_then(stored_id)
+            .ok_or(CallerError::InvalidSession)?;
+        let channel = match caller.channel {
+            Some(ActorChannel::WebApi) => Some("web_api"),
+            Some(ActorChannel::Mcp) => Some("mcp"),
+            None => None,
+            Some(ActorChannel::Web | ActorChannel::Cli) => {
+                return Err(CallerError::InvalidSession.into());
+            }
+        };
+        return Ok(ExtractCallerColumns {
+            agent_sign_in_id: Some(sign_in),
+            person_sign_in_id: None,
+            agent_session_key: caller.agent_session_key.clone(),
+            channel,
+        });
+    }
+    let sign_in = person_store_sign_in(caller)?;
+    let channel = match caller.channel {
+        Some(ActorChannel::Web) => Some("web"),
+        Some(ActorChannel::Cli) => Some("cli"),
+        None => None,
+        Some(ActorChannel::WebApi | ActorChannel::Mcp) => {
+            return Err(CallerError::InvalidSession.into());
+        }
+    };
+    Ok(ExtractCallerColumns {
+        agent_sign_in_id: None,
+        person_sign_in_id: Some(sign_in),
+        agent_session_key: None,
+        channel,
+    })
+}
+
+async fn wait_for_office_extract(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<(), AgentFileError> {
+    let deadline = Instant::now() + state.settings().core.report_wait;
+    let poll = state.settings().core.paces.office_report_poll;
+    loop {
+        match poll_office_extract_once(state, caller, report).await? {
+            OfficePoll::Committed => return Ok(()),
+            OfficePoll::JobMissing => return Err(AgentFileError::InProgress),
+            OfficePoll::Pending => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(AgentFileError::InProgress);
+                }
+                sleep(poll.min(remaining)).await;
+            }
+        }
+    }
+}
+
+async fn poll_office_extract_once(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<OfficePoll, AgentFileError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(report.at.as_ref(), report.store),
+            async |handle| {
+                let (task, parent, row) = checked_store(
+                    OperationAccess::Read(handle),
+                    caller,
+                    report.at.as_ref(),
+                    report.store,
+                    StoreCheck::Report,
+                )
+                .await?;
+                report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
+                if row.completed_at.is_some() {
+                    return Ok::<_, AgentFileError>(OfficePoll::Committed);
+                }
+                check_open_report_store((state, handle), caller, (task.as_ref(), &parent, &row))
+                    .await?;
+                let has_job = is_store_scanning(handle.transaction(), row.id).await?;
+                Ok(if has_job {
+                    OfficePoll::Pending
+                } else {
+                    OfficePoll::JobMissing
+                })
+            },
+        )
+        .await
+}
+
+fn person_sign_in_lookup(caller: &Caller) -> Result<PersonSignInLookup, AgentFileError> {
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let person = require_stored_id(&caller.person_id)?;
+    let sign_in = person_store_sign_in(caller)?;
+    Ok(PersonSignInLookup::builder()
+        .tenant_id(tenant_id)
+        .sign_in(sign_in)
+        .person(person)
+        .channel(caller.channel)
+        .build())
+}
+
+async fn is_store_scanning(tx: &DatabaseTransaction, version_id: Uuid) -> Result<bool, DbErr> {
+    Ok(RenderJobRepository::builder()
+        .connection(tx)
+        .build()
+        .for_version(version_id)
+        .await?
+        .into_iter()
+        .any(|job| job.rendition_kind == rendition_name(RenditionKind::Extract)))
+}
+
+fn resolver_error(error: anyhow::Error) -> AgentFileError {
+    let error = match error.downcast::<CallerError>() {
+        Ok(caller) => return AgentFileError::Caller(caller),
+        Err(error) => error,
+    };
+    match error.downcast::<TenantError>() {
+        Ok(tenant) => AgentFileError::Tenant(tenant),
+        Err(error) => AgentFileError::Internal(error),
+    }
+}
+
+async fn begin_fenced_person_settlement(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+) -> Result<Result<Caller, Caller>, AgentFileError> {
+    let planned_space_id = write
+        .begin_operation_deferring_allowance(caller, operation, target)
+        .await??;
+    let lookup = person_sign_in_lookup(caller)?;
+    let mut fresh = write
+        .state()
+        .lock_person_authority(write.transaction(), lookup)
+        .await
+        .map_err(resolver_error)?
+        .ok_or(CallerError::SessionEnded)?;
+    if !same_authority(&fresh, caller) {
+        fresh.sign_in_device = caller.sign_in_device.clone();
+        return Ok(Err(fresh));
+    }
+    write
+        .allow_write(&fresh, operation, planned_space_id.as_deref(), None)
+        .await??;
+    let account_id = require_stored_id(
+        fresh
+            .account_id
+            .as_deref()
+            .ok_or(CallerError::SessionEnded)?,
+    )?;
+    let device = write
+        .state()
+        .lock_person_sign_in(write.transaction(), account_id, lookup)
+        .await
+        .map_err(resolver_error)?
+        .ok_or(CallerError::SessionEnded)?;
+    fresh.sign_in_device = device;
+    write.act_as(&fresh);
+    Ok(Ok(fresh))
+}
+
+fn same_authority(left: &Caller, right: &Caller) -> bool {
+    left.org_role == right.org_role
+        && left.account_id == right.account_id
+        && left.tenant_id == right.tenant_id
+        && left.tenant_kind == right.tenant_kind
+        && left.person_id == right.person_id
+        && left.person_sign_in_id == right.person_sign_in_id
+        && left.channel == right.channel
+}
+
+pub(in crate::domain) async fn check_extract_fence(
+    write: &Write<'_>,
+    version_id: Uuid,
+    fence: ExtractFence,
+) -> Result<bool, AgentFileError> {
+    let tx = write.transaction();
+    let jobs = RenderJobRepository::builder().connection(tx).build();
+    let Some(job) = jobs
+        .for_version(version_id)
+        .await?
+        .into_iter()
+        .find(|job| job.rendition_kind == rendition_name(RenditionKind::Extract))
+    else {
+        return Ok(false);
+    };
+    let Some(locked) = jobs.lock(job.id).await? else {
+        return Ok(false);
+    };
+    let now = database_now(tx).await?.fixed_offset();
+    Ok(match fence {
+        ExtractFence::Attempt(attempt) => {
+            locked.state == "pending" && locked.attempt_id == Some(attempt)
+        }
+        ExtractFence::Lapsed => {
+            locked.state == "pending"
+                && locked.attempts >= write.state().settings().core.preview_tries
+                && locked.claimed_until.is_some_and(|until| until < now)
+        }
+    })
+}
+
 async fn publish_prepared_file(
     write: &mut Write<'_>,
     caller: &Caller,
     (mut task, parent, row): (space_task::Model, file::Model, version::Model),
-    reported_at: i64,
+    (reported_at, fence): (i64, Option<ExtractFence>),
     content: Option<PreparedVersion>,
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
+    if let Some(fence) = fence
+        && !check_extract_fence(write, row.id, fence).await?
+    {
+        return Err(AgentFileError::StoreEnded);
+    }
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
@@ -857,6 +1452,11 @@ async fn persist_completed_file(
         versions.supersede_latest(parent.id, previous).await?;
     }
     let row = versions.update(row).await?;
+    RenderJobRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_extract_for_version(row.id)
+        .await?;
     let mut parent = parent.into_active_model();
     parent.latest_version = Set(row.version_number);
     parent.agent_id = Set(row.agent_id);
@@ -1021,7 +1621,7 @@ pub async fn get_agent_file_download(
         .await
 }
 
-/// Reads a completed file version with extracted text and hidden-run count for scanned kinds, or metadata and download address otherwise.
+/// Reads a completed file version with its extracted text and hidden-run count (never for an SVG), or metadata and download address otherwise.
 pub async fn read_agent_file(
     state: &LibraryState,
     streams: &FileStreams,
@@ -1122,7 +1722,13 @@ pub(super) async fn read_file_detail(
     if let Some(erased) = erased_version(tx, row.as_ref()).await? {
         return Ok((FileDetailBody::Erased(erased), None));
     }
-    let text_ref = row.as_ref().map(scanned_text_ref).transpose()?.flatten();
+    let kind = parent
+        .file_name
+        .as_deref()
+        .map(file_scan::classify_file_kind);
+    // An SVG's extract is empty, so a read keeps the text its author gave.
+    let text_row = row.as_ref().filter(|_| kind != Some("svg"));
+    let text_ref = text_row.map(scanned_text_ref).transpose()?.flatten();
     let detail = file_detail(state, tx, caller, parent.clone(), row.as_ref()).await?;
     Ok((FileDetailBody::Live(Box::new(detail)), text_ref))
 }
@@ -1291,6 +1897,8 @@ async fn store_answer(
         .and_then(stored_id)
         .map(|sign_in| format!("&key={}", upload_key(state, id, sign_in)))
         .unwrap_or_default();
+    let scanning = is_store_scanning(handle.transaction(), id).await?;
+    let store_state = if scanning { "scanning" } else { "open" };
     Ok(AgentFileStore {
         removed: Vec::new(),
         id: id.to_string(),
@@ -1308,6 +1916,7 @@ async fn store_answer(
         goal_id: None,
         check_id: None,
         upload: format!("{address}?store={id}{key}"),
+        state: store_state,
         declared_size: stored_declared_size(row)?,
         received: received(row)?,
         expires_at: stored_expires_at(row)?,
@@ -2750,63 +3359,111 @@ async fn claim_part(
     Ok((Claim::Upload(upload, number), adopted))
 }
 
-async fn end_scan_refusal(
-    state: &LibraryState,
-    streams: &FileStreams,
+pub(super) async fn end_scan_refusal(
+    (state, streams): (&LibraryState, &FileStreams),
     caller: &Caller,
     report: &StoreReport<'_>,
     error: AgentFileError,
+    fence: Option<ExtractFence>,
 ) -> Result<bool, AgentFileError> {
-    let row = state
-        .run_retrying_write(async |write| {
-            write
-                .begin_operation(
-                    caller,
-                    WriteOperation::RefuseAgentFile,
-                    store_target(report.at.as_ref(), report.store),
-                )
-                .await??;
-            let (_, _, row) = checked_store(
-                write.access(),
-                caller,
-                report.at.as_ref(),
-                report.store,
-                StoreCheck::Part,
-            )
-            .await?;
-            if row.completed_at.is_some() || row.refused_at.is_some() {
-                write.finish_without_record();
-                return Ok::<_, AgentFileError>(row);
-            }
-            let values = match &error {
-                AgentFileError::SecretFound { detail }
-                | AgentFileError::ScanUnfinished { detail } => detail.values().map(Value::Object),
-                _ => None,
-            };
-            end_store(
-                write,
-                &row,
-                &caller.tenant_id,
-                (error.code(), values),
-                WriteOperation::RefuseAgentFile,
-            )
-            .await?;
-            Ok(row)
-        })
-        .await?;
+    let values = match &error {
+        AgentFileError::SecretFound { detail } | AgentFileError::ScanUnfinished { detail } => {
+            detail.values().map(Value::Object)
+        }
+        _ => None,
+    };
+    let refusal = (error.code(), values);
+    let (row, ended_now) = if fence.is_some() && !caller.is_agent() {
+        end_fenced_person_refusal(state, caller, report, refusal, fence).await?
+    } else {
+        state
+            .run_retrying_write(async |write| {
+                write
+                    .begin_operation(
+                        caller,
+                        WriteOperation::RefuseAgentFile,
+                        store_target(report.at.as_ref(), report.store),
+                    )
+                    .await??;
+                end_scan_refusal_body(write, caller, report, refusal, fence).await
+            })
+            .await?
+    };
     if row.completed_at.is_some() {
         return Ok(row.scanned == Some(true));
     }
-    if let Some(storage_key) = row.storage_key.as_deref()
+    if (ended_now || row.refused_at.is_some())
+        && let Some(storage_key) = row.storage_key.as_deref()
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(if row.refused_at.is_some() {
         ended_store_error(&row, caller, &state.settings().catalogs)
+    } else if fence.is_some() && !ended_now {
+        AgentFileError::StoreEnded
     } else {
         error
     })
+}
+
+async fn end_fenced_person_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+    refusal: (&str, Option<Value>),
+    fence: Option<ExtractFence>,
+) -> Result<(version::Model, bool), AgentFileError> {
+    match run_fenced_person_write(
+        state,
+        caller,
+        WriteOperation::RefuseAgentFile,
+        store_target(report.at.as_ref(), report.store),
+        &FencedPersonStep::Refusal(report, refusal, fence),
+    )
+    .await?
+    {
+        FencedPersonOutcome::Refused(outcome) => Ok(*outcome),
+        FencedPersonOutcome::Done | FencedPersonOutcome::GoalRefused(_) => {
+            Err(AgentFileError::StoreEnded)
+        }
+    }
+}
+
+async fn end_scan_refusal_body(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+    refusal: (&str, Option<Value>),
+    fence: Option<ExtractFence>,
+) -> Result<(version::Model, bool), AgentFileError> {
+    let (_, _, row) = checked_store(
+        write.access(),
+        caller,
+        report.at.as_ref(),
+        report.store,
+        StoreCheck::Part,
+    )
+    .await?;
+    if row.completed_at.is_some() || row.refused_at.is_some() {
+        write.finish_without_record();
+        return Ok((row, false));
+    }
+    if let Some(fence) = fence
+        && !check_extract_fence(write, row.id, fence).await?
+    {
+        write.finish_without_record();
+        return Ok((row, false));
+    }
+    end_store(
+        write,
+        &row,
+        &caller.tenant_id,
+        refusal,
+        WriteOperation::RefuseAgentFile,
+    )
+    .await?;
+    Ok((row, true))
 }
 
 async fn end_oversized(
@@ -2932,6 +3589,11 @@ pub(in crate::domain) async fn end_store(
         .build()
         .update(model)
         .await?;
+    RenderJobRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_extract_for_version(row.id)
+        .await?;
     let origin = if operation == WriteOperation::EndAbandonedStores {
         StorageOrigin::EndAbandonedStores
     } else {
@@ -3004,6 +3666,7 @@ pub(super) struct PreparedText {
     pub(super) plain_size: u64,
     pub(super) hidden_runs: u64,
     pub(super) lines: Option<u64>,
+    pub(super) visibility_verified: bool,
 }
 
 pub(super) struct EncodedText {
@@ -3057,6 +3720,7 @@ pub(super) async fn write_sealed_text(
     )
     .await?;
     Ok(PreparedText {
+        visibility_verified: false,
         location,
         plain_size: encoded.plain_size,
         hidden_runs: encoded.hidden_runs,
@@ -3189,13 +3853,20 @@ async fn scan_and_prepare_text(
         .map_err(anyhow::Error::from)?;
     let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
         (
-            end_scan_refusal(state, streams, caller, report, error).await?,
+            end_scan_refusal((state, streams), caller, report, error, None).await?,
             None,
         )
     } else if let Some(text) = outcome.extracted {
         (
             true,
-            write_texts_object(state, streams, caller, (input.row, input.name), text).await?,
+            write_texts_object(
+                state,
+                streams,
+                &caller.tenant_id,
+                (input.row, input.name),
+                text,
+            )
+            .await?,
         )
     } else {
         (false, None)
@@ -3207,10 +3878,28 @@ async fn scan_and_prepare_text(
     })
 }
 
-async fn write_texts_object(
+pub(super) fn new_extract_report<'a>(
+    report: StoreReport<'a>,
+    reported_at: i64,
+    attempt_id: Uuid,
+    (hash, extracted): (String, Option<PreparedText>),
+) -> PreparedReport<'a> {
+    PreparedReport {
+        report,
+        reported_at,
+        content: Some(PreparedVersion {
+            hash,
+            scanned: true,
+            extracted,
+        }),
+        attempt_id: Some(attempt_id),
+    }
+}
+
+pub(super) async fn write_texts_object(
     state: &LibraryState,
     streams: &FileStreams,
-    caller: &Caller,
+    tenant_id: &str,
     (row, name): (&version::Model, &str),
     extracted: file_scan::ExtractedText,
 ) -> Result<Option<PreparedText>, AgentFileError> {
@@ -3220,13 +3909,13 @@ async fn write_texts_object(
         &streams.root,
         &Scope {
             kind: ScopeKind::Tenant,
-            id: require_stored_id(&caller.tenant_id)?,
+            id: require_stored_id(tenant_id)?,
         },
         ObjectKind::Texts,
         Uuid::now_v7(),
     )?;
     let reserved = state
-        .run_write(async |write| reserve_extracted_text(write, caller, row, &location).await)
+        .run_write(async |write| reserve_extracted_text(write, tenant_id, row, &location).await)
         .await?;
     if !reserved {
         return Ok(None);
@@ -3238,12 +3927,12 @@ async fn write_texts_object(
 
 async fn reserve_extracted_text(
     write: &mut Write<'_>,
-    caller: &Caller,
+    tenant_id: &str,
     candidate: &version::Model,
     location: &Location,
 ) -> Result<bool, AgentFileError> {
     write.begin_server_operation_as(WriteOperation::CompleteAgentFile)?;
-    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+    lock_tenant_for_write(write.transaction(), tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
     file_parent(write.transaction(), candidate.file_id, true).await?;
@@ -3288,7 +3977,7 @@ pub(super) fn scanned_text_ref(
     Ok(Some((location, size, scope_chain(row)?)))
 }
 
-async fn read_texts_object(
+pub(super) async fn read_texts_object(
     streams: &FileStreams,
     key: &ScopeKey,
     location: &Location,
@@ -3631,10 +4320,15 @@ pub(in crate::domain) async fn publish_goal_file(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, row): (file::Model, version::Model),
-    (check_name, reported_at, content): (String, i64, PreparedVersion),
+    (check_name, reported_at, content, fence): (String, i64, PreparedVersion, Option<ExtractFence>),
 ) -> Result<(file::Model, version::Model), AgentFileError> {
     let location = version_location(stored_key(&row)?)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(&row)?).await?;
+    if let Some(fence) = fence
+        && !check_extract_fence(write, row.id, fence).await?
+    {
+        return Err(AgentFileError::StoreEnded);
+    }
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
@@ -3677,6 +4371,8 @@ pub(in crate::domain) async fn goal_store_answer(
     (parent, row): (&file::Model, &version::Model),
 ) -> Result<AgentFileStore, AgentFileError> {
     let upload = goal_upload_address(handle, caller, parent, row, state).await?;
+    let scanning = is_store_scanning(handle.transaction(), row.id).await?;
+    let store_state = if scanning { "scanning" } else { "open" };
     Ok(AgentFileStore::builder()
         .id(row.id.to_string())
         .key(format_key(KeyKind::File, parent.number))
@@ -3693,6 +4389,7 @@ pub(in crate::domain) async fn goal_store_answer(
         .goal_id(parent.goal_id.map(|id| id.to_string()))
         .check_id(parent.check_id.map(|id| id.to_string()))
         .upload(upload)
+        .state(store_state)
         .declared_size(stored_declared_size(row)?)
         .received(received(row)?)
         .expires_at(stored_expires_at(row)?)

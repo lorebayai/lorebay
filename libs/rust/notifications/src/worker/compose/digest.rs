@@ -256,6 +256,7 @@ impl DeliveryWorker {
             let context = RenderContext {
                 comment: digest_comment(facts, limit),
                 decision: facts.decision.clone(),
+                goal: facts.goal.clone(),
                 space_paths: row_paths(&space_paths, &update, facts),
                 names: with_moment_facts(&update.row.type_key, facts.names.clone(), kept),
                 proposal: digest_proposal(facts.proposal.as_ref(), limit),
@@ -850,7 +851,7 @@ fn digest_proposal(proposal: Option<&ProposalFacts>, limit: usize) -> Option<Pro
         ProposalFacts::Declined { why } => {
             email_quote(why, limit).map(|why| ProposalFacts::Declined { why })
         }
-        approved @ ProposalFacts::Approved { .. } => Some(approved.clone()),
+        facts @ (ProposalFacts::Approved { .. } | ProposalFacts::TakenBack) => Some(facts.clone()),
     }
 }
 

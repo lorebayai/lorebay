@@ -235,6 +235,7 @@ pub(crate) async fn pass_ineligible_requests(
 ) -> anyhow::Result<()> {
     let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+    clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
@@ -289,6 +290,48 @@ pub(crate) async fn pass_ineligible_requests(
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
     end_lost_keeping(write, tenant, spaces, person).await
+}
+
+async fn clear_lost_held_edits(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    spaces: &[Uuid],
+    person: Uuid,
+) -> anyhow::Result<()> {
+    if spaces.is_empty() {
+        return Ok(());
+    }
+    let tenant_id = require_stored_id(tenant)?;
+    let cap = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(tenant, &person.to_string())
+        .await?
+        .and_then(|row| row.space_role_cap);
+    let lost: Vec<Uuid> = if matches!(cap.as_deref(), Some("contributor" | "viewer")) {
+        spaces.to_vec()
+    } else {
+        let kept: HashSet<Uuid> = MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .person_roles_in_spaces(person, spaces)
+            .await?
+            .into_iter()
+            .filter(|(_, role)| matches!(role.as_str(), "owner" | "admin"))
+            .map(|(space, _)| space)
+            .collect();
+        spaces
+            .iter()
+            .copied()
+            .filter(|space| !kept.contains(space))
+            .collect()
+    };
+    KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .clear_held_edits_in_spaces(tenant_id, person, &lost)
+        .await?;
+    Ok(())
 }
 
 async fn settle_passing_request(
@@ -545,7 +588,7 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" {
         return Some(goal_recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
@@ -844,7 +887,9 @@ async fn take_back_lost_holds(
     .await?;
     let reopened: Vec<Uuid> = pending
         .iter()
-        .filter(|row| was_resolved.contains(&row.id) && row.status == "pending")
+        .filter(|row| {
+            row.kind == "achievement" && was_resolved.contains(&row.id) && row.status == "pending"
+        })
         .filter_map(|row| row.goal_id)
         .collect();
     super::goals::refresh_reopened_many(write, &reopened).await?;
@@ -1026,7 +1071,11 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement" | "goal_proposal" | "approval" | "question"
+                            "achievement"
+                                | "goal_proposal"
+                                | "goal_change"
+                                | "approval"
+                                | "question"
                         ) || request.reverses_decision.is_some()
                             || member.account_id != request.requested_by)))
         })
@@ -1038,7 +1087,7 @@ async fn proposal_goal_owners(
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
     let ids: Vec<_> = pending
         .iter()
-        .filter(|r| r.kind == "goal_proposal")
+        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
         .filter_map(|r| r.goal_id)
         .collect();
     Ok(GoalRepository::builder()

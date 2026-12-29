@@ -90,15 +90,15 @@ export function TakeBack({
         const raw = await onTakeBack().catch(thrownWrite);
         if (!raw) return;
         const refused =
-          raw.kind === "refused"
+          "messageKey" in raw
             ? {
-                kind: "refused" as const,
+                kind: raw.kind,
                 message: refusalText(t, raw) ?? raw.message,
               }
             : raw;
         setOutcome(refused);
         // A rejected action keeps the dialog open over its outcome.
-        throw new Error(refused.message);
+        throw new Error("message" in refused ? refused.message : undefined);
       }}
     >
       <OutcomeLine outcome={outcome} />

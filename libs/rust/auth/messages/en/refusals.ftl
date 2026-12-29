@@ -22,6 +22,7 @@ agent-sign-in-too-many-connects =
     .title = Too many tool connection starts
 account-confirm-mismatch = Type { $target } to delete your account.
     .title = Confirmation mismatch
+account-delete-step-up-page-unsupported = This Lorebay server doesn't serve the step-up page that deleting an account takes.
 auth-access-role-not-allowed-agents = Only Owners and Admins of { $org } read every agent.
 auth-agent-join-waiting-space-less = Nothing was connected. A new agent needs an OK first, and only joining a space asks for it.
 auth-agent-sign-in-ended = This connection ended. Connect the tool again.

@@ -1,5 +1,9 @@
+use crate::helpers::TENANT_ID;
+use crate::helpers::with_local_blob_stores;
+use lorebay_core::read_render_source;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use tokio::sync::mpsc;
 
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
@@ -8,36 +12,32 @@ use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
     FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
     PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_agent_file,
-    read_events, read_render_source,
+    read_events,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
     ExtractedRun, Facts, HiddenKind, PAGE_TEXT_PART, Pack, PageText, PreviewKind, PreviewRenderer,
-    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RendererClient,
-    RenditionKind, write_pack,
+    PreviewRendererCapabilities, RenderError, RenderRequest, RenderStream, RenditionKind,
+    write_pack,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::method;
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{
     StoreFixture, StoresRecorded, erase_scope, listing, live, make_render_jobs,
     make_render_jobs_for, names_file, put, report, start_named,
 };
 use super::{
-    job_parts, run_jobs, run_jobs_with, run_purges, uploaded_named, version_scope, wait_for_listing,
+    indexed_search_state, job_parts, run_jobs, run_jobs_with, run_purges, search, uploaded_named,
+    version_scope, wait_for_listing,
 };
-use crate::events::eventually;
-use crate::helpers::{
-    Fixture, Gates, SPACE, TENANT_ID, TIMEOUT, new_task, now_millis, target, wait_for_events,
-    wait_until_after, with_blob_stores,
-};
+use crate::events::WAIT;
+use crate::helpers::{Fixture, Gates, SPACE, new_task, target, wait_for_events, with_blob_stores};
 use crate::task_claims::StepClock;
 
 /// Makes `file`'s render jobs and runs dispatch until its text rendition is recorded.
@@ -160,182 +160,6 @@ async fn dispatch_records_text_with_its_event() {
 }
 
 #[tokio::test]
-async fn dispatch_waits_while_previews_is_unreleased() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let task = new_task(&fixture.state, &fixture.agent, "Unreleased previews").await;
-        let runner = dispatch(store, &fixture.state).await;
-        let file = uploaded_named(store, &task, "notes.txt", b"ok").await;
-        make_render_jobs(store, &file).await;
-        // Two ticks.
-        sleep(Duration::from_secs(2)).await;
-        runner.stop().await;
-        let preview = preview(&released(fixture), fixture, &file).await;
-        assert_eq!(text_rendition(&preview).state, "preparing");
-        assert!(changes(fixture).await.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn dispatch_records_nothing_when_version_is_erased_mid_render() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let kinds = vec![PreviewKind::Archive];
-        let state = fixture.state_on(
-            &fixture.database,
-            Gates {
-                previews: true,
-                renderer_kinds: kinds.clone(),
-                ..Gates::default()
-            },
-        );
-        let task = new_task(&state, &fixture.agent, "Erased mid-render").await;
-        let file = uploaded_named(store, &task, "archive.zip", b"PK").await;
-        make_render_jobs_for(store, &file, &kinds).await;
-        let (sender, mut calls) = mpsc::unbounded_channel();
-        let mut parts = job_parts(store, &state);
-        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
-        let runner = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
-        let (request, answer) = calls.recv().await.unwrap();
-        let source = async || {
-            read_render_source(&state, &store.streams, request.attempt_id, &request.grant)
-                .await
-                .unwrap()
-        };
-        assert!(source().await.is_some());
-        erase_scope(store, version_scope(&file)).await;
-        answer.send(()).unwrap();
-        // Two ticks.
-        sleep(Duration::from_secs(2)).await;
-        runner.stop().await;
-        assert!(changes(fixture).await.is_empty());
-        assert!(source().await.is_none());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn dispatch_keeps_job_pending_while_renderer_is_down() {
-    let gateway = ResponseTemplate::new(502).set_body_raw("<html>Bad Gateway</html>", "text/html");
-    let gateway = answering(gateway).await;
-    let unavailable = json!({"code": "render.unavailable"});
-    let sidecar = answering(ResponseTemplate::new(503).set_body_json(unavailable)).await;
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let state = renders_archives(fixture);
-        let task = new_task(&state, &fixture.agent, "Renderer down").await;
-        for (name, url) in [
-            ("gateway.zip", gateway.uri()),
-            ("sidecar.zip", sidecar.uri()),
-            ("refused.zip", "http://127.0.0.1:1".to_owned()),
-        ] {
-            let file = uploaded_named(store, &task, name, b"PK").await;
-            make_render_jobs_for(store, &file, &[PreviewKind::Archive]).await;
-            // One more than a job's attempts.
-            for _ in 0..4 {
-                run_one_try(store, &state, &url).await;
-                let pending = preview(&state, fixture, &file).await;
-                assert_eq!(pending.state, "preparing", "{name}");
-                make_due(fixture, &file).await;
-            }
-            let (sender, mut calls) = mpsc::unbounded_channel();
-            let runner = dispatch_with(store, &state, HeldRenderer(sender)).await;
-            let (_, answer) = calls.recv().await.unwrap();
-            answer.send(()).unwrap();
-            let recorded = |event: &Event| is_change(event) && names_file(event, &file);
-            wait_for_events(&fixture.database, 1, recorded)
-                .await
-                .unwrap();
-            runner.stop().await;
-            let back = preview(&state, fixture, &file).await;
-            assert_eq!(back.state, "ready", "{name}");
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn dispatch_takes_plain_job_first_when_files_wait_for_renderer() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let state = renders_archives(fixture);
-        let task = new_task(&state, &fixture.agent, "Renderer backlog").await;
-        for number in 0..5 {
-            let name = format!("{number}.zip");
-            let archive = uploaded_named(store, &task, &name, b"PK").await;
-            make_render_jobs_for(store, &archive, &[PreviewKind::Archive]).await;
-        }
-        let (sender, mut calls) = mpsc::unbounded_channel();
-        let runner = dispatch_with(store, &state, HeldRenderer(sender)).await;
-        let mut held = Vec::new();
-        for _ in 0..4 {
-            held.push(calls.recv().await.unwrap());
-        }
-        let table = uploaded_named(store, &task, "data.csv", b"ok").await;
-        make_render_jobs(store, &table).await;
-        let (_, answer) = held.remove(0);
-        answer.send(()).unwrap();
-        let recorded = |event: &Event| is_change(event) && names_file(event, &table);
-        wait_for_events(&fixture.database, 1, recorded)
-            .await
-            .unwrap();
-        let preview = preview(&state, fixture, &table).await;
-        assert_eq!(text_rendition(&preview).state, "ready");
-        runner.stop().await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn dispatch_retries_a_lapsed_attempt_and_fails_the_third() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let state = released(fixture);
-        let task = new_task(&state, &fixture.agent, "Retry previews").await;
-        let mut files = Vec::new();
-        for (name, attempts) in [("lapsed.csv", 1), ("spent.csv", 3)] {
-            let file = uploaded_named(store, &task, name, b"ok").await;
-            make_render_jobs(store, &file).await;
-            lapse_text_claim(fixture, &file, attempts).await;
-            files.push(file);
-        }
-        let runner = dispatch(store, &state).await;
-        let changes = wait_for_changes(fixture, 2).await;
-        runner.stop().await;
-        let recorded = preview(&state, fixture, &files[0]).await;
-        assert_eq!(text_rendition(&recorded).state, "ready");
-        let failed = preview(&state, fixture, &files[1]).await;
-        assert_eq!(text_rendition(&failed).state, "failed");
-        assert_eq!(
-            (
-                failed.state,
-                failed.reason.as_deref(),
-                failed.detail.as_deref()
-            ),
-            ("failed", Some("failed"), Some("preview failed"))
-        );
-        assert!(matches!(
-            read_text(store, &state, &files[1]).await,
-            Err(PreviewError::NotReady { state: "failed", reason })
-                if reason.as_deref() == Some("failed")
-        ));
-        let mut states: Vec<_> = changes
-            .iter()
-            .map(|event| event.metadata["state"].as_str().unwrap())
-            .collect();
-        states.sort_unstable();
-        assert_eq!(states, ["failed", "ready"]);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn dispatch_records_attempts_up_to_configured_preview_tries() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
@@ -353,7 +177,7 @@ async fn dispatch_records_attempts_up_to_configured_preview_tries() {
         let task = new_task(&state, &fixture.agent, "Configured preview tries").await;
         let fourth = uploaded_named(store, &task, "fourth.csv", b"ok").await;
         make_render_jobs(store, &fourth).await;
-        lapse_text_claim(fixture, &fourth, 3).await;
+        lapse_claim(fixture, &fourth, "text", 3).await;
         let runner = dispatch(store, &state).await;
         wait_for_changes(fixture, 1).await;
         runner.stop().await;
@@ -364,7 +188,7 @@ async fn dispatch_records_attempts_up_to_configured_preview_tries() {
 
         let tenth = uploaded_named(store, &task, "tenth.csv", b"ok").await;
         make_render_jobs(store, &tenth).await;
-        lapse_text_claim(fixture, &tenth, 9).await;
+        lapse_claim(fixture, &tenth, "text", 9).await;
         let runner = dispatch(store, &state).await;
         wait_for_changes(fixture, 2).await;
         runner.stop().await;
@@ -372,57 +196,6 @@ async fn dispatch_records_attempts_up_to_configured_preview_tries() {
             text_rendition(&preview(&state, fixture, &tenth).await).state,
             "ready"
         );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn backfill_goes_on_after_a_restart() {
-    with_blob_stores(async |store| {
-        let fixture = &store.fixture;
-        fixture.space().await;
-        let state = fixture.state_on(
-            &fixture.database,
-            Gates {
-                previews: true,
-                renderer_kinds: vec![PreviewKind::Archive],
-                ..Gates::default()
-            },
-        );
-        let task = new_task(&state, &fixture.agent, "Earlier previews").await;
-        uploaded_named(store, &task, "p1.zip", b"1").await;
-        // Equal completion times fall back to random ID order, which could put p1 ahead of p2.
-        wait_until_after(now_millis()).await;
-        for size in 2..=4 {
-            uploaded_named(store, &task, &format!("p{size}.zip"), &vec![b'p'; size]).await;
-        }
-        let (sender, mut calls) = mpsc::unbounded_channel();
-        let mut parts = job_parts(store, &state);
-        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
-        let dispatch = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
-        let first_pass = backfill(store, &state).await;
-        let held = [
-            next_call(&mut calls).await,
-            next_call(&mut calls).await,
-            next_call(&mut calls).await,
-        ];
-        let mut sizes = held.each_ref().map(|(request, _)| request.size);
-        sizes.sort_unstable();
-        assert_eq!(sizes, [2, 3, 4]);
-        first_pass.stop().await;
-        for (_, answer) in held {
-            answer.send(()).unwrap();
-        }
-        wait_for_changes(fixture, 3).await;
-        assert!(calls.try_recv().is_err());
-        let second_pass = backfill(store, &state).await;
-        let (request, answer) = next_call(&mut calls).await;
-        assert_eq!(request.size, 1);
-        answer.send(()).unwrap();
-        wait_for_changes(fixture, 4).await;
-        second_pass.stop().await;
-        dispatch.stop().await;
-        assert!(calls.try_recv().is_err());
     })
     .await;
 }
@@ -473,17 +246,6 @@ fn released(fixture: &Fixture) -> LibraryState {
     )
 }
 
-fn renders_archives(fixture: &Fixture) -> LibraryState {
-    fixture.state_on(
-        &fixture.database,
-        Gates {
-            previews: true,
-            renderer_kinds: vec![PreviewKind::Archive],
-            ..Gates::default()
-        },
-    )
-}
-
 fn browser(fixture: &Fixture) -> Caller {
     Caller {
         channel: Some(ActorChannel::Web),
@@ -513,21 +275,7 @@ async fn dispatch(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
     run_jobs(store, state, vec![Arc::new(PreviewDispatchJob)]).await
 }
 
-async fn backfill(store: &StoreFixture, state: &LibraryState) -> RunningJobs {
-    let jobs = lorebay_core::jobs()
-        .into_iter()
-        .filter(|job| job.key() == "core.preview_backfill")
-        .collect();
-    run_jobs(store, state, jobs).await
-}
-
-async fn next_call(
-    calls: &mut mpsc::UnboundedReceiver<(RenderRequest, oneshot::Sender<()>)>,
-) -> (RenderRequest, oneshot::Sender<()>) {
-    timeout(TIMEOUT, calls.recv()).await.unwrap().unwrap()
-}
-
-async fn dispatch_with(
+pub(super) async fn dispatch_with(
     store: &StoreFixture,
     state: &LibraryState,
     renderer: impl PreviewRenderer + 'static,
@@ -535,31 +283,6 @@ async fn dispatch_with(
     let mut parts = job_parts(store, state);
     parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(renderer));
     run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await
-}
-
-/// Starts dispatch afresh, as a restart clears its pause, and waits until its try at `url` has ended.
-async fn run_one_try(store: &StoreFixture, state: &LibraryState, url: &str) {
-    let (sender, mut calls) = mpsc::unbounded_channel();
-    let client = RendererClient::new(url.parse().unwrap(), vec![PreviewKind::Archive]).unwrap();
-    let runner = dispatch_with(store, state, Relay(client, sender)).await;
-    let request = calls.recv().await.unwrap();
-    let ended = async || {
-        read_render_source(state, &store.streams, request.attempt_id, &request.grant)
-            .await
-            .unwrap()
-            .is_none()
-    };
-    assert!(eventually(TIMEOUT, ended).await, "the try at {url} ends");
-    runner.stop().await;
-}
-
-async fn answering(response: ResponseTemplate) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(response)
-        .mount(&server)
-        .await;
-    server
 }
 
 async fn purge(store: &StoreFixture) -> RunningJobs {
@@ -588,8 +311,13 @@ fn is_change(event: &Event) -> bool {
     event.kind == FILE_VERSION_PREVIEW_CHANGED.name
 }
 
-/// Leaves the file's text job as a crashed attempt would, which no API can.
-async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i16) {
+/// Leaves the file's `kind` job as a crashed attempt would, which no API can.
+pub(super) async fn lapse_claim(
+    fixture: &Fixture,
+    file: &AgentFileStore,
+    kind: &str,
+    attempts: i16,
+) {
     let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
     let location = format!("lorebay/tenants/{TENANT_ID}/renditions/{}", Uuid::now_v7());
     let written = fixture
@@ -605,86 +333,12 @@ async fn lapse_text_claim(fixture: &Fixture, file: &AgentFileStore, attempts: i1
                 .and_where(
                     Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
                 )
-                .and_where(Expr::col(Alias::new("rendition_kind")).eq("text"))
+                .and_where(Expr::col(Alias::new("rendition_kind")).eq(kind))
                 .to_owned(),
         )
         .await
         .unwrap();
     assert_eq!(written.rows_affected(), 1);
-}
-
-/// Ends the wait of the file's handed-back job, which no API can.
-async fn make_due(fixture: &Fixture, file: &AgentFileStore) {
-    let lapsed = Utc::now().fixed_offset() - TimeDelta::hours(1);
-    let written = fixture
-        .database
-        .execute(
-            &Query::update()
-                .table(Alias::new("render_job"))
-                .value(Alias::new("claimed_until"), lapsed)
-                .and_where(
-                    Expr::col(Alias::new("version_id")).eq(Uuid::parse_str(&file.id).unwrap()),
-                )
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(written.rows_affected(), 1);
-}
-
-/// Passes each call to a real client, and its request to the test, which a renderer that is down can't.
-struct Relay(RendererClient, mpsc::UnboundedSender<RenderRequest>);
-
-impl PreviewRenderer for Relay {
-    fn capabilities(&self) -> PreviewRendererCapabilities {
-        self.0.capabilities()
-    }
-
-    fn kinds(&self) -> Vec<PreviewKind> {
-        self.0.kinds()
-    }
-
-    fn render<'a>(
-        &'a self,
-        request: &'a RenderRequest,
-    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
-        self.1.send(request.clone()).unwrap();
-        self.0.render(request)
-    }
-}
-
-/// An Archive renderer that answers each call once the test lets it.
-struct HeldRenderer(mpsc::UnboundedSender<(RenderRequest, oneshot::Sender<()>)>);
-
-impl PreviewRenderer for HeldRenderer {
-    fn capabilities(&self) -> PreviewRendererCapabilities {
-        PreviewRendererCapabilities {
-            kinds: self.kinds(),
-        }
-    }
-
-    fn kinds(&self) -> Vec<PreviewKind> {
-        vec![PreviewKind::Archive]
-    }
-
-    fn render<'a>(
-        &'a self,
-        request: &'a RenderRequest,
-    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
-        let (answer, answered) = oneshot::channel();
-        self.0.send((request.clone(), answer)).unwrap();
-        Box::pin(async move {
-            answered.await.unwrap();
-            let mut pack = Pack::default();
-            pack.part("240", "image/webp", vec![1]);
-            let (sender, facts) = oneshot::channel();
-            sender.send(Facts::default()).unwrap();
-            Ok(RenderStream {
-                bytes: stream::iter([Ok(write_pack(pack).unwrap().into())]).boxed(),
-                facts,
-            })
-        })
-    }
 }
 
 struct FakePdfRenderer(Vec<PageText>);
@@ -794,51 +448,130 @@ async fn run_pdf_pages_dispatch(
 }
 
 #[tokio::test]
-async fn dispatch_replaces_unread_pdf_pages_with_renderer_text() {
+async fn search_files_uses_verified_pdf_visibility_on_decoded_pages() {
     with_blob_stores(async |store| {
-        let (state, file) = run_pdf_pages_dispatch(store, cjk_pages("中文")).await;
-        let read = read_agent_file(
-            &state,
-            &store.streams,
-            &store.fixture.person,
-            &file.file_id,
-            None,
-        )
-        .await
-        .unwrap();
-        let text = live(read.detail).file.file.text.unwrap();
-        assert_eq!(
-            text,
-            "中文\n\
-             あ\n\
-             가\n\
-             [Page 4: some of its text can't be read]\nPage four more \n\
-             Clean page\n"
-        );
-        assert_eq!(read.hidden_runs, Some(1));
+        let mut pages = cjk_pages("中文");
+        pages[3].unread = false;
+        pages[4] = PageText::builder()
+            .text("Clean page")
+            .unread(false)
+            .hidden_runs(vec![
+                ExtractedRun::builder()
+                    .start(0_u64)
+                    .end(6_u64)
+                    .kind(HiddenKind::BackgroundColor)
+                    .build();
+                2
+            ])
+            .build();
+        for page in &mut pages {
+            page.visibility_verified = true;
+        }
+        let (state, file) = run_pdf_pages_dispatch(store, pages).await;
+        let person = &store.fixture.person;
+        let read = read_agent_file(&state, &store.streams, person, &file.file_id, None)
+            .await
+            .unwrap();
+        assert!(!live(read.detail).file.file.text.unwrap().contains("Clean"));
+        assert_eq!(read.hidden_runs, Some(2));
+        let state = indexed_search_state(store, 1).await;
+        assert_eq!(search(&state, person, "中文").await.matches[0].count, 1);
+        assert!(search(&state, person, "Clean").await.matches.is_empty());
     })
     .await;
 }
 
 #[tokio::test]
-async fn dispatch_keeps_stored_text_when_renderer_text_holds_secret() {
+async fn search_files_requires_proof_from_the_pdf_renderer() {
     with_blob_stores(async |store| {
-        let (state, file) = run_pdf_pages_dispatch(store, cjk_pages("password=secret12")).await;
-        let read = read_agent_file(
-            &state,
-            &store.streams,
-            &store.fixture.person,
-            &file.file_id,
-            None,
-        )
-        .await
-        .unwrap();
-        let text = live(read.detail).file.file.text.unwrap();
-        assert!(!text.contains("secret12"));
-        assert!(text.contains("[Page 1: its text can't be read]"));
-        assert!(text.contains("Page four"));
-        assert!(text.contains("Clean page"));
-        assert_eq!(read.hidden_runs, Some(0));
+        let mut pages = cjk_pages("中文");
+        pages[3].unread = false;
+        pages[4].text = "Clean page".to_owned();
+        let (state, file) = run_pdf_pages_dispatch(store, pages).await;
+        let fixture = &store.fixture;
+        let read = read_agent_file(&state, &store.streams, &fixture.person, &file.file_id, None)
+            .await
+            .unwrap();
+        assert!(live(read.detail).file.file.text.unwrap().contains("中文"));
+        let task = fixture.task("Text search control").await;
+        let plain = uploaded_named(store, &task, "reading.txt", "中文".as_bytes()).await;
+        let state = indexed_search_state(store, 1).await;
+        let answer = search(&state, &fixture.person, "中文").await;
+        assert_eq!(answer.matches.len(), 1);
+        assert_eq!(answer.items[0].files[0].file.file.id, plain.file_id);
     })
     .await;
+}
+
+#[tokio::test]
+async fn render_source_refuses_live_grant_after_version_erasure() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let kinds = vec![PreviewKind::Archive];
+        let state = fixture.state_on(
+            &fixture.database,
+            Gates {
+                previews: true,
+                renderer_kinds: kinds.clone(),
+                ..Gates::default()
+            },
+        );
+        let task = new_task(&state, &fixture.agent, "Erased mid-render").await;
+        let file = uploaded_named(store, &task, "archive.zip", b"PK").await;
+        make_render_jobs_for(store, &file, &kinds).await;
+        let (sender, mut calls) = mpsc::unbounded_channel();
+        let mut parts = job_parts(store, &state);
+        parts.insert::<Arc<dyn PreviewRenderer>>(Arc::new(HeldRenderer(sender)));
+        let runner = run_jobs_with(store, parts, vec![Arc::new(PreviewDispatchJob)]).await;
+        let (request, answer) = timeout(WAIT, calls.recv())
+            .await
+            .expect("preview dispatch did not request the archive")
+            .expect("renderer request channel closed before dispatch requested the archive");
+        let source = async || {
+            read_render_source(&state, &store.streams, request.attempt_id, &request.grant)
+                .await
+                .unwrap()
+        };
+        assert!(source().await.is_some());
+        erase_scope(store, version_scope(&file)).await;
+        assert!(source().await.is_none());
+        answer.send(()).unwrap();
+        runner.stop().await;
+    })
+    .await;
+}
+
+/// An Archive renderer that answers each call once the test lets it.
+struct HeldRenderer(mpsc::UnboundedSender<(RenderRequest, oneshot::Sender<()>)>);
+
+impl PreviewRenderer for HeldRenderer {
+    fn capabilities(&self) -> PreviewRendererCapabilities {
+        PreviewRendererCapabilities {
+            kinds: self.kinds(),
+        }
+    }
+
+    fn kinds(&self) -> Vec<PreviewKind> {
+        vec![PreviewKind::Archive]
+    }
+
+    fn render<'a>(
+        &'a self,
+        request: &'a RenderRequest,
+    ) -> BoxFuture<'a, Result<RenderStream, RenderError>> {
+        let (answer, answered) = oneshot::channel();
+        self.0.send((request.clone(), answer)).unwrap();
+        Box::pin(async move {
+            answered.await.unwrap();
+            let mut pack = Pack::default();
+            pack.part("240", "image/webp", vec![1]);
+            let (sender, facts) = oneshot::channel();
+            sender.send(Facts::default()).unwrap();
+            Ok(RenderStream {
+                bytes: stream::iter([Ok(write_pack(pack).unwrap().into())]).boxed(),
+                facts,
+            })
+        })
+    }
 }

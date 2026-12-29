@@ -11,10 +11,11 @@ use uuid::Uuid;
 use super::read::doing_now_age;
 use super::words::api_time;
 use super::words::enum_value;
+use super::words::person;
 use super::{GoalError, GoalHealth, GoalHealthPeriod, GoalUpdate, NewRoundUsed, health, periods};
 use crate::domain::comments::PersonRef;
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people_names;
+use crate::domain::people::people_with_former;
 use crate::entity::{space_goal, space_goal_period, space_goal_terms, space_goal_update};
 use crate::messages;
 use crate::repository::{
@@ -29,6 +30,7 @@ pub(in crate::domain) struct UpdateReads {
     pub periods: HashMap<Uuid, Vec<space_goal_period::Model>>,
     pub updates: HashMap<Uuid, space_goal_update::Model>,
     terms: HashMap<Uuid, space_goal_terms::Model>,
+    reset_times: HashMap<Uuid, DateTime<FixedOffset>>,
     zones: HashMap<Uuid, String>,
 }
 
@@ -55,19 +57,16 @@ pub(in crate::domain) async fn load(
         .into_iter()
         .map(|u| (u.goal_id, u))
         .collect();
+    let pairs: Vec<_> = rows.iter().map(|r| (r.id, r.terms_version)).collect();
     let terms = GoalTermsRepository::builder()
         .connection(tx)
         .build()
-        .current_for(
-            &rows
-                .iter()
-                .map(|r| (r.id, r.terms_version))
-                .collect::<Vec<_>>(),
-        )
+        .current_for(&pairs)
         .await?
         .into_iter()
         .map(|t| (t.goal_id, t))
         .collect();
+    let reset_times = health::check_reset_times(tx, &pairs).await?;
     let zones = if let Some(row) = rows.first() {
         state
             .person_time_zones(
@@ -84,6 +83,7 @@ pub(in crate::domain) async fn load(
         periods,
         updates,
         terms,
+        reset_times,
     })
 }
 
@@ -161,9 +161,11 @@ impl UpdateReads {
         let active = periods::active_periods(periods, row.active_since.with_timezone(&Utc));
         let first = active.first().map(|p| p.due_at);
         let ready = first.is_some_and(|due| due <= now);
+        let reset_at = self.reset_times.get(&row.id).copied();
         let stated = self.updates.get(&row.id).filter(|u| {
             pursuer.is_some_and(|p| p.agent.id == u.agent_id && p.since <= api_time(u.created_at))
                 && u.stopped_reason.is_none()
+                && health::update_is_current(u, reset_at)
         });
         health.stated = stated.map(|u| {
             message!(
@@ -453,7 +455,9 @@ async fn capture_reason(
         .await?
         .filter(|p| p.ended_at.is_none());
     if let Some(update) = reads.updates.get(&row.id).filter(|u| {
-        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id) && u.stopped_reason.is_none()
+        pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
+            && u.stopped_reason.is_none()
+            && health::update_is_current(u, reads.reset_times.get(&row.id).copied())
     }) {
         return snapshot_statement(write, row, update).await;
     }
@@ -544,7 +548,7 @@ async fn update_author(
         Some(caller),
     )
     .await?;
-    let people = people_names(
+    let people = people_with_former(
         tx,
         &caller.tenant_id,
         &[update.sponsor_person_id.to_string()],
@@ -554,14 +558,7 @@ async fn update_author(
         .get(&update.agent_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing goal update author"))?;
-    let sponsor = PersonRef {
-        id: update.sponsor_person_id,
-        name: people
-            .get(&update.sponsor_person_id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Missing goal update sponsor"))?,
-    };
-    Ok((agent, sponsor))
+    Ok((agent, person(&people, update.sponsor_person_id)?))
 }
 
 async fn snapshot_statement(

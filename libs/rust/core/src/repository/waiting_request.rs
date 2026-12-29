@@ -134,7 +134,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         let picks = self.picks(&query).await?;
         Ok(query
             .filter(effective_request_status(self.now, &picks).eq("pending"))
-            .filter(self.waiting(effective_waits_on(self.now, &picks))))
+            .filter(self.waiting(effective_waits_on(self.now, &picks)))
+            .filter(self.has_current_knowledge_child(&picks)))
     }
 
     fn accessible(&self) -> Select<Entity> {
@@ -176,7 +177,9 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         };
         if let Some(kind) = selection.kind {
             query = match kind {
-                "proposal" => query.filter(Column::Kind.is_in(["knowledge", "goal_proposal"])),
+                "proposal" => {
+                    query.filter(Column::Kind.is_in(["knowledge", "goal_proposal", "goal_change"]))
+                }
                 "approval" => query.filter(Column::Kind.is_in(["approval", "agent_join"])),
                 other => query.filter(Column::Kind.eq(other)),
             };
@@ -233,7 +236,35 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .add(Expr::expr(waits_on).ne(stored_id(self.person))),
             )
             .filter(self.also_decide_eligible(&picks))
+            .filter(self.has_current_knowledge_child(&picks))
             .filter(effective_request_status(self.now, &picks).eq("pending")))
+    }
+
+    fn has_current_knowledge_child(&self, picks: &PickDeadlines) -> Condition {
+        let current = Query::select()
+            .expr(Expr::val(1))
+            .from(proposal::Entity)
+            .inner_join(
+                knowledge::Entity,
+                Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
+                    .equals((knowledge::Entity, knowledge::Column::Id)),
+            )
+            .and_where(
+                Expr::col((proposal::Entity, proposal::Column::RequestId))
+                    .equals((Entity, Column::Id)),
+            )
+            .cond_where(self.effective_open_child(picks))
+            .cond_where(current_proposal_basis())
+            .to_owned();
+        Condition::any()
+            .add(Column::Kind.ne("knowledge"))
+            .add(Expr::exists(current))
+    }
+
+    fn effective_open_child(&self, picks: &PickDeadlines) -> Condition {
+        Condition::any()
+            .add(proposal::Column::Status.eq("pending"))
+            .add(proposal::Column::DecisionId.in_subquery(due_voided_decisions(self.now, picks)))
     }
 
     fn also_decide_eligible(&self, picks: &PickDeadlines) -> Condition {
@@ -265,14 +296,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 Expr::col((proposal::Entity, proposal::Column::RequestId))
                     .equals((Entity, Column::Id)),
             )
-            .cond_where(
-                Condition::any()
-                    .add(proposal::Column::Status.eq("pending"))
-                    .add(
-                        proposal::Column::DecisionId
-                            .in_subquery(due_voided_decisions(self.now, picks)),
-                    ),
-            )
+            .cond_where(self.effective_open_child(picks))
+            .cond_where(current_proposal_basis())
             .and_where(proposal::Column::NewRule.is_null())
             .and_where(knowledge::Column::Rule.eq(false))
             .to_owned();
@@ -620,7 +645,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(
                     Condition::all()
                         .add(Expr::expr(status.clone()).eq("pending"))
-                        .add(self.waiting(effective_waits_on(self.now, &picks))),
+                        .add(self.waiting(effective_waits_on(self.now, &picks)))
+                        .add(self.has_current_knowledge_child(&picks)),
                 )
                 .add(
                     Condition::all()
@@ -692,6 +718,35 @@ fn inbox_after(order: InboxOrder, shown_at: SimpleExpr, after: &InboxAfter) -> C
             .add(Expr::expr(shown_at).gt(after.at))
             .add(same_time.add(Column::Id.gt(after.id))),
     }
+}
+
+fn current_proposal_basis() -> Condition {
+    let basis_matches = Condition::all()
+        .add(sql_eq_nullable(
+            Expr::col((knowledge::Entity, knowledge::Column::LatestVersion)),
+            Expr::col((proposal::Entity, proposal::Column::BaseVersion)),
+        ))
+        .add(sql_eq_nullable(
+            Expr::col((knowledge::Entity, knowledge::Column::Path)),
+            Expr::col((proposal::Entity, proposal::Column::BasePath)),
+        ))
+        .add(sql_eq_nullable(
+            Expr::col((knowledge::Entity, knowledge::Column::DisplayName)),
+            Expr::col((proposal::Entity, proposal::Column::BaseDisplayName)),
+        ));
+    Condition::any()
+        .add(proposal::Column::Status.eq("approved"))
+        .add(Column::ReversesDecision.is_not_null())
+        .add(proposal::Column::Action.eq("create"))
+        .add(basis_matches)
+}
+
+fn sql_eq_nullable(left: impl Into<SimpleExpr>, right: impl Into<SimpleExpr>) -> Condition {
+    let left = left.into();
+    let right = right.into();
+    Condition::any()
+        .add(left.clone().eq(right.clone()))
+        .add(Condition::all().add(left.is_null()).add(right.is_null()))
 }
 
 fn blocking_request() -> SimpleExpr {

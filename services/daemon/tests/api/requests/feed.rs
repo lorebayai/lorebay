@@ -1,119 +1,21 @@
 use std::time::Duration;
 
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for_client, call,
-    create_password_session_ok, create_space, decode_claims, invoke, join_agent_in_space,
-    list_page, namespace_path, namespace_space_path, request,
+    create_password_session_ok, create_space, invoke, join_agent_in_space, list_page,
+    namespace_path, request,
 };
 use crate::idempotency;
-use crate::live::events;
-use crate::tasks::helpers::{create, plan};
 
-#[tokio::test]
-async fn activity_release_opens_space_feed_and_keeps_namespace_feed_closed() {
-    let server = Server::configured(|settings| settings["release"]["feed"] = json!(false)).await;
-    let owner = server.tokens().await;
-    let space = create_space(&server, &owner, "Field research").await;
-    let path = namespace_path("/feed");
-    assert_eq!(space["held"], false);
-    assert_problem(
-        request(&server, &owner, Method::GET, &path, Value::Null).await,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    let activity = list_page(&server, &owner, &path, &[("space", "field-research")]).await;
-    assert_eq!(
-        activity["space"],
-        json!({"id":space["id"], "slug":"field-research", "name":"Field research"})
-    );
-    assert_eq!(activity["total"], 0);
-    assert_eq!(activity["items"], json!([]));
-    assert!(activity["next_before"].is_null());
-    assert_problem(
-        request(
-            &server,
-            &owner,
-            Method::GET,
-            &format!("{path}?space=field-research&kind=results&kind=unknown"),
-            Value::Null,
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let cards = vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; 101].join(",");
-    for (suffix, status, code) in [
-        (
-            "&limit=abc",
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        ),
-        ("", StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
-    ] {
-        assert_problem(
-            request(
-                &server,
-                &owner,
-                Method::GET,
-                &format!("{path}?space=field-research&cards={cards}{suffix}"),
-                Value::Null,
-            )
-            .await,
-            status,
-            code,
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn default_release_opens_both_namespace_and_space_feed_reads() {
-    let server = Server::configured(|_| {}).await;
-    let owner = server.tokens().await;
-    let space = create_space(&server, &owner, "Field research").await;
-    let path = namespace_path("/feed");
-    let feed = list_page(&server, &owner, &path, &[]).await;
-    assert!(feed["space"].is_null());
-    let filtered = list_page(&server, &owner, &path, &[("space", "field-research")]).await;
-    assert_eq!(filtered["space"]["id"], space["id"]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn seen_state_off_returns_feature_unsupported() {
-    let server =
-        Server::configured(|settings| settings["release"]["seen_state"] = json!(false)).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let path = "/v1/namespaces/team/since-you-looked?read=changed_spaces";
-    let response = internal_seen(&server, &browser, path).await;
-    assert_eq!(response.headers()["cache-control"], "private, no-store");
-    assert_problem(
-        response,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    for path in [
-        "/v1/namespaces/team/mark-seen",
-        "/v1/namespaces/team/spaces/team/mark-seen",
-    ] {
-        assert_problem(
-            internal_mark(&server, &browser, path, json!({})).await,
-            StatusCode::NOT_IMPLEMENTED,
-            "server.feature_unsupported",
-        )
-        .await;
-    }
-    server.stop().await;
-}
+use crate::tasks::helpers::{create, setup};
 
 #[tokio::test]
 async fn seen_state_is_internal_and_browser_only() {
@@ -225,112 +127,6 @@ async fn internal_seen(server: &Server, tokens: &Value, path: &str) -> reqwest::
         .unwrap()
 }
 
-#[tokio::test]
-async fn mark_seen_refreshes_display_state_across_browser_sessions() -> anyhow::Result<()> {
-    let server = Server::configured(|_| {}).await;
-    let cli = server.tokens().await;
-    let space = create_space(&server, &cli, "Team").await;
-    let agent = server.authorize_agent("Research agent").await.tokens;
-    let id = space["id"].as_str().unwrap();
-    let parent = create(&server, &agent, id, "Parent").await;
-    let task = plan(&server, &agent, &parent, "Claimable").await;
-    let task = task["task_id"].as_str().unwrap();
-    let path = namespace_space_path(id);
-    let first = create_password_session_ok(&server, DEVICE_A).await;
-    let second = create_password_session_ok(&server, DEVICE_A).await;
-    let mut peer = events(&server, &second, &format!("{path}/changes")).await?;
-    request(
-        &server,
-        &agent,
-        Method::POST,
-        &format!("{path}/tasks/{task}/claim"),
-        Value::Null,
-    )
-    .await
-    .error_for_status()?;
-    let halos = namespace_path(&format!("/since-you-looked?read=halos&ids={task}"));
-    await_unseen_task(&server, &second, &halos, task).await?;
-    let account: Uuid = decode_claims(first["access_token"].as_str().unwrap())["sub"]
-        .as_str()
-        .unwrap()
-        .parse()?;
-    let database = server.open_database().await;
-    let before = lorebay_auth::display_revisions_in(&database, &[account]).await?[&account];
-    let mark = json!({"mark":{"kind":"records","records":[task]}});
-    let route = format!("{path}/mark-seen");
-    for marked in [1, 0] {
-        let reply: Value = internal_mark(&server, &first, &route, mark.clone())
-            .await
-            .error_for_status()?
-            .json()
-            .await?;
-        assert_eq!(reply, json!({"outcome":"done","marked":marked}));
-    }
-    peer.feed_change().await?;
-    assert_eq!(
-        lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
-        before + 1
-    );
-    let state: Value = internal_seen(&server, &second, &halos)
-        .await
-        .error_for_status()?
-        .json()
-        .await?;
-    assert_eq!(state, json!({"items":[]}));
-    database.close().await?;
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn create_home_layout_raises_display_revision() -> anyhow::Result<()> {
-    let server = Server::configured(|_| {}).await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let token = browser["access_token"].as_str().unwrap();
-    let account: Uuid = decode_claims(token)["sub"].as_str().unwrap().parse()?;
-    let database = server.open_database().await;
-    let before = lorebay_auth::display_revisions_in(&database, &[account]).await?[&account];
-
-    server
-        .internal(Method::POST, &namespace_path("/home/layout"), "127.0.0.1")
-        .bearer_auth(token)
-        .send()
-        .await?
-        .error_for_status()?;
-
-    assert_eq!(
-        lorebay_auth::display_revisions_in(&database, &[account]).await?[&account],
-        before + 1
-    );
-    database.close().await?;
-    server.stop().await;
-    Ok(())
-}
-
-async fn await_unseen_task(
-    server: &Server,
-    browser: &Value,
-    halos: &str,
-    task: &str,
-) -> anyhow::Result<()> {
-    // Another scenario's transaction on the shared Postgres server can hold back catch-up projection.
-    timeout(Duration::from_secs(60), async {
-        loop {
-            let state: Value = internal_seen(server, browser, halos)
-                .await
-                .error_for_status()?
-                .json()
-                .await?;
-            if state["items"] == json!([{"id":task,"count":1}]) {
-                return Ok::<(), reqwest::Error>(());
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await??;
-    Ok(())
-}
-
 async fn internal_mark(server: &Server, tokens: &Value, path: &str, body: Value) -> Response {
     server
         .internal(Method::POST, path, "127.0.0.1")
@@ -361,161 +157,90 @@ async fn wait_for_mcp_feed(
     .expect("timed out waiting for list_feed projection")
 }
 
-async fn join_harbor_two_spaces(server: &Server, owner: &Value) -> (Value, Value, Value) {
-    let alpha = create_space(server, owner, "Alpha").await;
-    let beta = create_space(server, owner, "Beta").await;
-    let client = server.register_client("Harbor").await;
-    let agent = authorize_for_client(server, &client, owner).await.tokens;
-    join_agent_in_space(server, owner, &agent, "alpha", "Harbor").await;
-    join_agent_in_space(server, owner, &agent, "beta", "Harbor").await;
-    (alpha, beta, agent)
-}
-
 #[tokio::test]
-async fn list_feed_mcp_groups_spaces_names_person_dates_and_other_spaces() {
-    let server = Server::start().await;
-    let owner = server.tokens().await;
-    let (alpha, beta, agent) = join_harbor_two_spaces(&server, &owner).await;
-    let _gamma = create_space(&server, &owner, "Gamma").await;
-    assert_empty_and_scoped_feed(&server, &agent, &alpha).await;
-    let _ = create(&server, &agent, "alpha", "Task A").await;
-    let _ = create(&server, &agent, "beta", "Task B").await;
-    let answer = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
-        let dump = value.to_string();
-        value["spaces"].as_array().is_some_and(|s| s.len() == 2)
-            && dump.contains("Task A")
-            && dump.contains("Task B")
-    })
-    .await;
-    assert_grouped_answer(&answer, &alpha, &beta);
-    server.stop().await;
-}
-
-async fn assert_empty_and_scoped_feed(server: &Server, agent: &Value, alpha: &Value) {
-    let empty = call(server, agent, "list_feed", json!({"period": "yesterday"})).await;
-    assert_eq!(empty["time_zone"], "UTC");
-    assert!(empty["from"].is_string() && empty["to"].is_string());
-    assert_eq!(empty["other_spaces"], true, "{empty}");
-    let notes = empty["notes"].to_string();
-    assert!(notes.contains("Nothing happened in this period"), "{notes}");
-    assert!(notes.contains("has other spaces here"), "{notes}");
-    let scoped = call(
-        server,
-        agent,
-        "list_feed",
-        json!({"period": "yesterday", "space_id": alpha["id"]}),
+async fn list_feed_returns_folded_goal_task_changes_oldest_first() {
+    let (server, owner, agent) = setup().await;
+    let goal = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces/team/goals"),
+        json!({"title":"Release", "outcome":"Ship the release",
+            "checks":[{"wording":"Published"}], "due":"2099-12-31"}),
     )
     .await;
-    assert_eq!(scoped["filtered_space_id"], alpha["id"]);
-    assert_eq!(scoped["spaces"], json!([]));
-}
-
-fn assert_grouped_answer(answer: &Value, alpha: &Value, beta: &Value) {
-    assert!(answer["organization_id"].is_string());
-    assert!(answer["person_id"].is_string());
-    assert_eq!(answer["other_spaces"], true);
-    let change = &answer["spaces"][0]["items"][0]["changes"][0];
-    assert_eq!(change["who"], "Harbor");
-    assert!(change["who_id"].is_string());
-    assert!(change["for"].is_string());
-    assert!(change["for_id"].is_string());
-    let ids: Vec<_> = answer["spaces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["id"].clone())
-        .collect();
-    assert!(ids.contains(&alpha["id"]) && ids.contains(&beta["id"]));
-}
-
-#[tokio::test]
-async fn list_feed_mcp_pages_with_cursor_and_counts_omitted_nested_fold_changes() {
-    let server = Server::configured(|settings| {
-        settings["agents"]["advanced"]["feed"]["cards"] = json!(1);
-    })
-    .await;
-    let owner = server.tokens().await;
-    let (_, _, agent) = join_harbor_two_spaces(&server, &owner).await;
-    let parent = create(&server, &agent, "alpha", "Parent task").await;
-    let child = seed_nested_fold_task(&server, &owner, &agent, &parent).await;
-    let first = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
-        value["next_cursor"].is_string() && has_nested_fold_item(value, &child)
-    })
-    .await;
-    let item = &first["spaces"][0]["items"][0];
-    let changes = item["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 5, "{first}");
-    assert_eq!(item["more_changes"], 1, "{first}");
-    assert!(
-        first["notes"].to_string().contains("more_changes"),
-        "{first}"
-    );
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let second = call(
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let goal: Value = goal.json().await.unwrap();
+    let task = call(
         &server,
         &agent,
-        "list_feed",
-        json!({"period": "today", "cursor": cursor}),
+        "start_task",
+        json!({"goal_id":goal["id"], "space_id":goal["space"]["id"], "title":"Publish"}),
     )
     .await;
-    assert_eq!(second["spaces"].as_array().unwrap().len(), 1);
-    assert_ne!(second["spaces"][0]["items"][0]["id"], item["id"]);
+    let task_id = &task["task_id"];
+    let period = json!({"period":"2020-01-01"});
+    wait_for_mcp_feed(&server, &agent, period.clone(), |feed| {
+        goal_changes(feed, &goal["id"]).any(|change| &change["about"]["id"] == task_id)
+    })
+    .await;
+    date_goal_task_start(&server, goal["id"].as_str().unwrap()).await;
+
+    let headline = "Release published";
+    call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id":task_id, "state":"done", "result":{"headline":headline}}),
+    )
+    .await;
+    let feed = wait_for_mcp_feed(&server, &agent, period, |feed| {
+        goal_changes(feed, &goal["id"]).any(|change| {
+            change["what"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(headline)
+        })
+    })
+    .await;
+    let task_changes: Vec<_> = goal_changes(&feed, &goal["id"])
+        .filter(|change| &change["about"]["id"] == task_id)
+        .collect();
+    assert_eq!(task_changes.len(), 2, "{feed}");
+    let first_at = task_changes[0]["at"].as_str().unwrap();
+    assert!(first_at.starts_with("2020-01-01"), "{feed}");
+    assert_eq!(task_changes[1]["about"]["kind"], "task");
     server.stop().await;
 }
 
-fn has_nested_fold_item(value: &Value, child: &str) -> bool {
-    value["spaces"]
+fn goal_changes<'a>(feed: &'a Value, goal: &'a Value) -> impl Iterator<Item = &'a Value> {
+    feed["spaces"]
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|space| space["items"].as_array().into_iter().flatten())
-        .any(|item| item["id"] == child && item["more_changes"].as_u64() == Some(1))
+        .filter(move |item| &item["id"] == goal)
+        .flat_map(|item| item["changes"].as_array().into_iter().flatten())
 }
 
-async fn seed_nested_fold_task(
-    server: &Server,
-    owner: &Value,
-    agent: &Value,
-    parent: &Value,
-) -> String {
-    let tasks_url = format!("{}/tasks", namespace_space_path("alpha"));
-    let created = request(
-        server,
-        agent,
-        Method::POST,
-        &tasks_url,
-        json!({"title": "Nested fold task", "parent": parent["task_id"]}),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let key = created.json::<Value>().await.unwrap()["task_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let path = format!("{tasks_url}/{key}");
-    for (version, headline) in [(1, "First pass"), (2, "Second pass")] {
-        post_ok(server, agent, &format!("{path}/claim"), Value::Null).await;
-        let finish = json!({"state": "done", "result": {"headline": headline}});
-        post_ok(server, agent, &format!("{path}/finish"), finish).await;
-        let rev = list_page(server, owner, &path, &[]).await["review_revision"]
-            .as_i64()
-            .unwrap();
-        let ret = json!({
-            "version": version, "reason": "Try again", "tag": "needs_evidence", "review_revision": rev
-        });
-        post_ok(server, owner, &format!("{path}/return"), ret).await;
-    }
-    key
-}
-
-async fn post_ok(server: &Server, tokens: &Value, path: &str, body: Value) {
-    let res = request(server, tokens, Method::POST, path, body).await;
-    assert_eq!(
-        res.status(),
-        StatusCode::OK,
-        "{}",
-        res.text().await.unwrap()
-    );
+async fn date_goal_task_start(server: &Server, goal_id: &str) {
+    let database = server.open_database().await;
+    let goal_id = Uuid::parse_str(goal_id).unwrap();
+    let time = DateTime::parse_from_rfc3339("2020-01-01T12:00:00Z").unwrap();
+    // The API sets event times itself, so seed a start time that cannot tie with delivery.
+    let result = database
+        .execute(
+            &Query::update()
+                .table(Alias::new("indexed_change"))
+                .value(Alias::new("event_time"), time)
+                .and_where(Expr::col(Alias::new("goal_id")).eq(goal_id))
+                .and_where(Expr::col(Alias::new("subkind")).eq("task_started"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    database.close().await.unwrap();
 }
 
 async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {

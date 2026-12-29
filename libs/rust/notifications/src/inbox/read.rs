@@ -36,7 +36,7 @@ use crate::types::{
     readable_fields,
 };
 use crate::{
-    CommentNoticeFacts, CurrentNotification, DecisionFacts, Fields, KindGroup,
+    CommentNoticeFacts, CurrentNotification, DecisionFacts, Fields, GoalNoticeFacts, KindGroup,
     NotificationCandidate, NotificationReadKind, NotificationReader, NotificationRefs,
     NotificationSource, NotificationsState, RenderContext, RenderedText, UpdateKind,
     parse_update_code,
@@ -349,6 +349,7 @@ fn not_me_command(
             "lorebay request not-me {} --decision {decision_id} --space {address}",
             not_me.request.as_ref()?.key
         ),
+        DecisionTarget::Task { .. } => return None,
     })
 }
 
@@ -585,6 +586,7 @@ struct Resolved {
     comment: Option<Box<CommentNoticeFacts>>,
     decision: Option<Box<DecisionFacts>>,
     fields: Fields,
+    goal: Option<Box<GoalNoticeFacts>>,
     kind: UpdateKind,
     names: BTreeMap<Uuid, MessageValue>,
     proposal: Option<ProposalFacts>,
@@ -940,6 +942,7 @@ impl<'a> InboxReader<'a> {
                     current: r.names,
                     decision: r.decision,
                     fields: &r.fields,
+                    goal: r.goal,
                     kept: &kept,
                     proposal: r.proposal,
                     update: &r.update,
@@ -1037,6 +1040,7 @@ impl<'a> InboxReader<'a> {
                 current: resolved.names,
                 decision: resolved.decision,
                 fields: &resolved.fields,
+                goal: resolved.goal.clone(),
                 kept: &kept,
                 proposal: resolved.proposal,
                 update: &resolved.update,
@@ -1088,6 +1092,7 @@ impl<'a> InboxReader<'a> {
                         fields,
                         &f.names,
                     ),
+                    goal: f.goal.clone(),
                     kind,
                     names: f.names.clone(),
                     proposal: f.proposal.clone(),

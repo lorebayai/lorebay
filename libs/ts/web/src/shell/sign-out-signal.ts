@@ -4,16 +4,31 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
 
 import { latestNavigation } from "../live/navigation-start";
-import { firstRetryMs, nextRetryMs } from "../live/page-reads";
+import {
+  bindPageReader,
+  firstRetryMs,
+  nextRetryMs,
+  sessionAddress,
+} from "../live/page-reads";
+import { readerChangedHeader } from "../live/session-headers";
+import {
+  sessionRevision,
+  sessionRevisionStorage,
+} from "../live/session-revision";
 import { routePath } from "../routes";
 import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
+import { useDraftSession } from "./draft-session";
+import { endKeptDrafts, forgetKeptDrafts } from "./kept-draft";
+import { forgetTypedText, hasDraftText } from "./typed-text";
+import { useWebSettings } from "./web-settings";
 
 let senderId: string | undefined;
 
@@ -50,6 +65,7 @@ function openSignOutChannel(basePath: string): BroadcastChannel | undefined {
 }
 
 export function announceSignOut(basePath: string): void {
+  endKeptDrafts();
   const channel = openSignOutChannel(basePath);
   if (!channel) return;
   try {
@@ -68,7 +84,9 @@ export function useSignOutListener(
     const channel = openSignOutChannel(basePath);
     if (!channel) return;
     const onMessage = (event: MessageEvent<unknown>) => {
-      if (event.data !== ownSenderId()) handle();
+      if (event.data === ownSenderId()) return;
+      forgetKeptDrafts();
+      handle();
     };
     channel.addEventListener("message", onMessage);
     return () => {
@@ -85,6 +103,7 @@ export function useSessionWatch({
   checkOnMount,
   stopped,
   onHide,
+  onReplace,
   onLook,
 }: {
   enabled: boolean;
@@ -93,11 +112,15 @@ export function useSessionWatch({
   checkOnMount: boolean;
   stopped: () => boolean;
   onHide: () => void;
+  onReplace: () => void;
   onLook: (signal: AbortSignal, fromRetry: boolean) => Promise<boolean>;
 }): () => void {
   const lookEvent = useEffectEvent(onLook);
   const hideEvent = useEffectEvent(onHide);
+  const replaceEvent = useEffectEvent(onReplace);
   const stoppedEvent = useEffectEvent(stopped);
+  const sessionCheckMs = useWebSettings().live.sessionCheckMs;
+  const observedRevision = useRef<string | undefined | null>(null);
   const retryRef = useRef<() => void>(() => {});
   const retry = useCallback(() => {
     retryRef.current();
@@ -105,6 +128,8 @@ export function useSessionWatch({
 
   useEffect(() => {
     if (!enabled) return;
+    if (observedRevision.current === null)
+      observedRevision.current = sessionRevision();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
     let delay = firstRetryMs();
@@ -114,44 +139,33 @@ export function useSessionWatch({
 
     function cancel() {
       clearTimeout(timer);
-      timer = undefined;
       active?.abort();
       active = undefined;
     }
 
-    function schedule() {
-      if (
-        isStopped() ||
-        !shouldRetry ||
-        document.visibilityState === "hidden" ||
-        timer !== undefined ||
-        active !== undefined
-      )
-        return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void probe(true);
-      }, delay);
+    function schedule(wait: number) {
+      clearTimeout(timer);
+      timer = setTimeout(() => void probe(shouldRetry), wait);
     }
 
     async function probe(fromRetry: boolean) {
-      if (
-        isStopped() ||
-        document.visibilityState === "hidden" ||
-        active !== undefined
-      )
-        return;
-      clearTimeout(timer);
-      timer = undefined;
+      if (isStopped()) return;
+      const revision = sessionRevision();
+      if (revision !== observedRevision.current) {
+        observedRevision.current = revision;
+        cancel();
+        replaceEvent();
+        if (isStopped()) return;
+      }
+      schedule(sessionCheckMs);
+      if (active !== undefined) return;
       const controller = new AbortController();
       active = controller;
       const answered = await lookEvent(controller.signal, fromRetry);
       if (active === controller) active = undefined;
       if (controller.signal.aborted || isStopped()) return;
-      if (!answered) {
-        delay = nextRetryMs(delay);
-        schedule();
-      }
+      delay = answered ? firstRetryMs() : nextRetryMs(delay);
+      if (!answered && shouldRetry) schedule(delay);
     }
 
     const handleLook = () => {
@@ -161,7 +175,9 @@ export function useSessionWatch({
     retryRef.current = handleLook;
     const handleVisibility = () => {
       if (document.visibilityState === "visible") handleLook();
-      else cancel();
+    };
+    const handleReplacement = (event: StorageEvent) => {
+      if (event.key === sessionRevisionStorage) handleLook();
     };
     const handlePageHide = (event: PageTransitionEvent) => {
       cancel();
@@ -173,9 +189,9 @@ export function useSessionWatch({
       handleLook();
     };
 
-    if (checkOnMount && !shouldRetry) void probe(false);
-    else schedule();
+    schedule(shouldRetry ? delay : checkOnMount ? 0 : sessionCheckMs);
     window.addEventListener("focus", handleLook);
+    window.addEventListener("storage", handleReplacement);
     if (watchPopstate) window.addEventListener("popstate", handleLook);
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("pageshow", handlePageShow);
@@ -185,18 +201,21 @@ export function useSessionWatch({
       cancel();
       retryRef.current = () => {};
       window.removeEventListener("focus", handleLook);
+      window.removeEventListener("storage", handleReplacement);
       if (watchPopstate) window.removeEventListener("popstate", handleLook);
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [checkOnMount, enabled, shouldRetry, watchPopstate]);
+  }, [checkOnMount, enabled, sessionCheckMs, shouldRetry, watchPopstate]);
 
   return retry;
 }
 
 export type SignOutState = {
   signedOut: boolean;
+  draftHref?: string;
+  checking?: boolean;
   restoring: boolean;
   offline: false | "offline" | "away";
   retry: () => void;
@@ -204,11 +223,20 @@ export type SignOutState = {
 
 export function useSignOutRedirect(
   webBase: string,
-  options: { reader?: string; returnPath: string },
+  options: { reader?: string; returnPath: string; keepDraft?: boolean },
 ): SignOutState {
-  const { returnPath } = options;
+  const { returnPath, reader, keepDraft } = options;
   const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
-  const reader = options.reader;
+  const returnHref =
+    navigationTarget(base, returnPath, base)?.href ?? signInHref;
+  const {
+    current: draftSession,
+    held,
+    hold,
+    resume,
+    readGuard,
+    checkpoint,
+  } = useDraftSession(keepDraft ? hasDraftText : undefined);
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
   const [restoring, setRestoring] = useState(
@@ -219,14 +247,46 @@ export function useSignOutRedirect(
   );
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
 
+  const leave = useCallback(
+    (href: string, preserveDraft: boolean) => {
+      if (signedOutRef.current) return false;
+      if (preserveDraft && keepDraft && hold()) return true;
+      signedOutRef.current = true;
+      if (keepDraft) forgetTypedText();
+      flushSync(() => {
+        setSignedOut(true);
+      });
+      window.location.replace(href);
+      return true;
+    },
+    [hold, keepDraft],
+  );
   useSignOutListener(basePath, () => {
-    if (signedOutRef.current) return;
-    signedOutRef.current = true;
-    flushSync(() => {
-      setSignedOut(true);
-    });
-    window.location.replace(signInHref);
+    leave(signInHref, reader !== undefined);
   });
+  useLayoutEffect(() => {
+    if (!keepDraft || reader === undefined) return;
+    const unbind = bindPageReader({
+      base,
+      reader,
+      hasDraft: () => draftSession.current.held === "draft" || hasDraftText(),
+      readGuard,
+      onEnded: (changed) => leave(changed ? returnHref : signInHref, !changed),
+    });
+    return () => {
+      unbind();
+      forgetTypedText();
+    };
+  }, [
+    base,
+    reader,
+    draftSession,
+    keepDraft,
+    leave,
+    readGuard,
+    returnHref,
+    signInHref,
+  ]);
 
   const retry = useSessionWatch({
     enabled: reader !== undefined && !signedOut,
@@ -239,23 +299,29 @@ export function useSignOutRedirect(
         setRestoring(true);
       });
     },
+    onReplace: () => hold(true),
     onLook: async (signal) => {
       if (reader === undefined) return true;
-      const url = new URL(base + "/web/counts");
-      url.searchParams.set("reader", reader);
-      const response = await fetch(url, { signal }).catch(() => undefined);
-      if (signal.aborted || signedOutRef.current) return false;
+      const { isCurrent, held: wasHeld } = checkpoint();
+      const response = await fetch(sessionAddress(base, reader), {
+        signal,
+      }).catch(() => undefined);
+      if (signal.aborted || signedOutRef.current || !isCurrent()) return false;
       if (response?.status === 401) {
-        signedOutRef.current = true;
-        flushSync(() => {
-          setSignedOut(true);
-        });
-        window.location.replace(
-          response.headers.get("X-Lorebay-Account-Deleted") === "1"
-            ? `${base}${routePath("account_deleted")}`
-            : (navigationTarget(base, returnPath, base)?.href ?? signInHref),
+        const deleted =
+          response.headers.get("X-Lorebay-Account-Deleted") === "1";
+        leave(
+          deleted ? `${base}${routePath("account_deleted")}` : returnHref,
+          !deleted && !response.headers.has(readerChangedHeader),
         );
         return false;
+      }
+      if (wasHeld) {
+        if (response?.status !== 204) {
+          setOffline(response ? "away" : "offline");
+          return false;
+        }
+        resume();
       }
       const unanswered =
         !response ||
@@ -272,5 +338,12 @@ export function useSignOutRedirect(
     },
   });
 
-  return { signedOut, restoring, offline, retry };
+  return {
+    signedOut,
+    draftHref: held === "draft" ? signInHref : undefined,
+    checking: held === "checking",
+    restoring,
+    offline,
+    retry,
+  };
 }

@@ -55,7 +55,11 @@ import {
   leaveBackStep,
   useBackStep,
 } from "../../../../shell/back-step";
-import { HoldMove } from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
+import {
+  useForgetKeptDraft,
+  useKeptEntries,
+} from "../../../../shell/kept-draft";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -96,7 +100,12 @@ import css from "./inbox-view.module.css";
 
 export type { InboxViewProps } from "./inbox-model";
 
-export function inboxEmptyTitle(t: Translate, name?: string) {
+export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
+  if (waitsOn !== undefined)
+    return t.rich("web.catchUp.inbox.waitingOnName", {
+      name: waitsOn,
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    });
   return name === undefined
     ? t("web.catchUp.inbox.nothingWaitingWithoutNamespace")
     : t.rich("web.catchUp.inbox.nothingWaiting", {
@@ -406,6 +415,7 @@ function InboxContent(projection: InboxViewProps) {
   const [writtenTitles, setWrittenTitles] = useState<
     Readonly<Record<string, string>>
   >({});
+  const forgetDraft = useForgetKeptDraft();
   const [sentDrafts, setSentDrafts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -475,9 +485,8 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
-  const holdMove = useContext(HoldMove);
   const holdDraft = Object.values(written).some(({ text }) => text !== "");
-  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useDraftMoveHold(holdDraft);
   useEffect(() => {
     if (!holdDraft) return;
     const ask = (event: BeforeUnloadEvent) => {
@@ -545,7 +554,11 @@ function InboxContent(projection: InboxViewProps) {
       type: "org",
       logo: projection.frame.namespace.logo,
     });
-  const emptyTitle = inboxEmptyTitle(t, orgActor?.name);
+  const emptyTitle = inboxEmptyTitle(
+    t,
+    orgActor?.name,
+    projection.joinWaitsOn?.name,
+  );
   const view: InboxViewProps = {
     ...projection,
     ...facts,
@@ -591,15 +604,14 @@ function InboxContent(projection: InboxViewProps) {
         } finally {
           pending.current.delete(action.key);
           action.done?.(ok);
-          if (active.current)
-            setBusy(
-              (previous) =>
-                new Set(
-                  [...previous].filter(
-                    (key) => key !== action.key && key !== action.reason,
-                  ),
+          setBusy(
+            (previous) =>
+              new Set(
+                [...previous].filter(
+                  (key) => key !== action.key && key !== action.reason,
                 ),
-            );
+              ),
+          );
           flushAccepted();
         }
       }
@@ -787,6 +799,7 @@ function InboxContent(projection: InboxViewProps) {
   if (foldSelection && !activeFold) setFoldSelection(undefined);
   const foldChild = current?.fold?.find(({ id }) => id === activeFold?.id);
   const paneRequest = foldChild ?? current;
+  useKeptEntries("written", written, setWritten, paneRequest?.id);
   const paneRecordId =
     recordVisible && !paneRequest?.fold
       ? (paneRequest?.id ?? activity?.id)
@@ -1009,6 +1022,7 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
+        if (!willHold) forgetDraft(request.recordId ?? request.id);
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
@@ -1654,6 +1668,9 @@ function InboxContent(projection: InboxViewProps) {
                 words={text}
                 phone={phone}
                 onDismiss={() => {
+                  // One Knowledge change's words leave the others under its request.
+                  if (!written[id]?.proposalId)
+                    forgetDraft(written[id]?.requestId ?? id);
                   dropWritten(id);
                 }}
               />

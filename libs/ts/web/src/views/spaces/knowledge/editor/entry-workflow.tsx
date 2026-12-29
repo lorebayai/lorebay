@@ -106,10 +106,17 @@ export type EntryHistoryDialog = EntryDialog | "not-me";
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function versionWords(t: Translate, revision: EntryVersion) {
+  const { writer } = revision;
+  const writerWords = {
+    written: writer ? (writer.forWhom ? "for" : "self") : "none",
+    writer: writer ? isolate(writer.name) : "",
+    forWhom: writer?.forWhom ? isolate(writer.forWhom) : "",
+  };
   if (revision.takenBack) {
     return t("web.library.history.voidedBy", {
       person: isolate(revision.takenBack.person),
       from: revision.takenBack.version,
+      ...writerWords,
     });
   }
   switch (revision.kind) {
@@ -119,6 +126,7 @@ function versionWords(t: Translate, revision: EntryVersion) {
       return t("web.library.history.restoredBy", {
         person: isolate(revision.person),
         from: revision.from ?? "",
+        ...writerWords,
       });
     case "erased":
       return t("web.library.history.erasedBy", {
@@ -544,6 +552,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   canAttach?: boolean;
   canMarkRule?: boolean;
   namesFolder?: boolean;
+  skipDuplicateCheck?: boolean;
   impact: ReturnType<typeof ruleImpact>;
   blocked?: string;
   today: string;
@@ -551,6 +560,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  mergedBy?: string;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   onUpdate: (draft: Draft) => void;
@@ -578,6 +588,7 @@ export function EntryEditorPage({
   canAttach,
   canMarkRule = true,
   namesFolder,
+  skipDuplicateCheck,
   impact,
   blocked,
   today,
@@ -585,6 +596,7 @@ export function EntryEditorPage({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  mergedBy,
   removed,
   onKeepAsNew,
   onUpdate,
@@ -627,10 +639,12 @@ export function EntryEditorPage({
       canSetReviewDate={canSetReviewDate}
       canMarkRule={canMarkRule}
       namesFolder={namesFolder}
+      skipDuplicateCheck={skipDuplicateCheck}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
       onUndoUseLatest={onUndoUseLatest}
+      mergedBy={mergedBy}
       removed={removed}
       onKeepAsNew={onKeepAsNew}
       today={today}
@@ -803,11 +817,14 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  refusalAction?: { label: string; onClick: () => void };
   publish?: {
     outcome: GoalDecisionResult;
     submit: (run: () => Promise<GoalDecisionResult>) => void;
+    action?: { label: string; onClick: () => void };
   };
   waitingChanges?: number;
+  waitingAuthors?: readonly string[];
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -845,8 +862,10 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  refusalAction,
   publish,
   waitingChanges = 0,
+  waitingAuthors = [],
   spaceName,
   creating = false,
   entryLinks,
@@ -880,7 +899,7 @@ export function EntryConfirmation({
     revision,
     version?.n,
   );
-  const submission = useGoalDecisionSubmission(key);
+  const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
@@ -905,7 +924,9 @@ export function EntryConfirmation({
   const cannotSubmit =
     !allowed ||
     disabled ||
-    (outcome !== undefined && outcome.kind !== "refused") ||
+    (outcome !== undefined &&
+      outcome.kind !== "refused" &&
+      outcome.kind !== "unknown") ||
     presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
@@ -945,7 +966,12 @@ export function EntryConfirmation({
               kind: "refused",
               message: refusalText(t, answer) ?? answer.message,
             }
-          : answer;
+          : "messageKey" in answer
+            ? {
+                kind: "unknown",
+                message: refusalText(t, answer) ?? answer.message,
+              }
+            : answer;
       }
     });
   }
@@ -1026,6 +1052,13 @@ export function EntryConfirmation({
           removing
             ? t("web.library.confirm.removeDescription", {
                 count: waitingChanges,
+                hasAuthors: waitingAuthors.length > 0 ? "yes" : "no",
+                authors: waitingAuthors.length
+                  ? format.list(
+                      waitingAuthors.map((author) => `\u2068${author}\u2069`),
+                      "and",
+                    )
+                  : "",
               })
             : t("web.library.confirm.discardDescription")
         }
@@ -1257,7 +1290,10 @@ export function EntryConfirmation({
           />
         </EntryFold>
       )}
-      <OutcomeLine outcome={outcome} />
+      <OutcomeLine
+        outcome={outcome}
+        action={publishing ? (publish?.action ?? refusalAction) : undefined}
+      />
     </form>
   );
 

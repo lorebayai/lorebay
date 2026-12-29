@@ -1,18 +1,21 @@
+use std::sync::Arc;
+
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    Caller, CallerError, OrgRole, PersonAddOffer, PersonAddVia, PersonError, RecordRef, Refs,
-    Tenant, TenantError, TenantKind, TenantSlug, Write, WriteAsk, WriteOperation, WriteSubject,
-    fold_letters, person_by_id, resolve_tenant, same_person_name, tenant_slug_availability,
-    tenants_by_slug,
+    Caller, CallerError, LibraryState, OrgRole, PersonAddOffer, PersonAddVia, PersonError,
+    RecordRef, Refs, Tenant, TenantError, TenantKind, TenantSlug, Write, WriteAsk, WriteOperation,
+    WriteSubject, fold_letters, person_by_id, resolve_tenant, same_person_name,
+    tenant_slug_availability, tenants_by_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
     FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
-    RequestDigest, RouteCall, find_outcome,
+    RequestDigest, RouteCall, find_outcome, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_types::{Reference, Secret, unix_millis};
+use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use lorebay_types::{Clock, Reference, Secret, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -26,7 +29,7 @@ use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_inactive_account;
 use super::people_admin::{ClaimedWrite, PeopleError, begin_and_claim, rollback};
 use super::primary_key;
-use super::profile::validate_name;
+use super::profile::{validate_name, validate_name_form};
 use super::stored::{require_stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::entity::account;
@@ -34,7 +37,13 @@ use crate::hosted::{
     AuthorizedOrgAdd, OrgAddAuth, OrgAddAuthError, OrgTargetJoin, authorize_org_add,
     join_org_target, verify_org_admin_actor,
 };
-use crate::problem::{ambiguous_name_message, setup_links_only_message};
+use crate::me::profile::username_input_problem;
+use crate::problem::{
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, PERSON_USERNAME_REQUIRED, PERSON_USERS_FILE,
+    TENANT_PERSONAL_NAMESPACE, TENANT_SLUG_TAKEN, ambiguous_name_message, field_problem,
+    invalid_field, not_found_problem, person_name_message, person_problem,
+    setup_links_only_message,
+};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
@@ -42,8 +51,8 @@ use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::{AccountPersonRepository, PersonLookupRow};
 use crate::setup_links::{give_account_link, setup_link_address};
 use crate::{
-    AddOrgPersonError, AuthState, NewSetupLink, PeopleSource, SetupLinkJoined, VerifiedCaller,
-    messages,
+    AccountStore, AddOrgPersonError, AuthState, NewSetupLink, PeopleSource, SetupLinkJoined,
+    VerifiedCaller, messages,
 };
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people";
@@ -168,6 +177,51 @@ impl PersonAddError {
             ),
         }
     }
+
+    /// A refusal the add words itself, as every channel answers it; any other error comes back.
+    pub(crate) fn into_problem(self) -> Result<Problem, Self> {
+        let detail = self.message();
+        Ok(match self {
+            Self::AmbiguousName { name, choices } => ambiguous_name_problem(&name, choices),
+            Self::PersonalNamespace { .. } => code_problem(TENANT_PERSONAL_NAMESPACE, detail),
+            Self::RoleNotAllowed { .. } => code_problem(ACCESS_ROLE_NOT_ALLOWED, detail),
+            Self::SetupLinksOnly => field_problem("setup_link", "required", detail),
+            Self::SlugTaken {
+                suggestion: Some(suggestion),
+                ..
+            } => AuthProblem::slug_taken(detail, suggestion).into_problem(),
+            Self::SlugTaken { .. } => code_problem(TENANT_SLUG_TAKEN, detail),
+            Self::UsernameRequired { .. } => code_problem(PERSON_USERNAME_REQUIRED, detail),
+            Self::UsersFile { .. } => code_problem(PERSON_USERS_FILE, detail),
+            Self::NotFound => not_found_problem(),
+            Self::Person(error) => person_problem(error).into_problem(),
+            other => return Err(other),
+        })
+    }
+}
+
+pub(crate) fn code_problem(code: ErrorCode, detail: Message) -> Problem {
+    Problem::builder().code(code).detail(detail).build()
+}
+
+fn ambiguous_name_problem(name: &str, choices: Vec<AmbiguousPersonChoice>) -> Problem {
+    let errors = choices
+        .into_iter()
+        .map(|choice| {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "each choice is a name and identifier, not a sentence"
+            )]
+            let detail = Message::verbatim(format!(
+                "{} · {} · @{}",
+                choice.name, choice.id, choice.username
+            ));
+            invalid_field("id", "ambiguous", detail)
+        })
+        .collect();
+    let mut problem = validation_failed(errors);
+    problem.detail = ambiguous_name_message(name);
+    problem
 }
 
 impl From<AccessError> for PersonAddError {
@@ -272,7 +326,7 @@ enum Step4Target {
     Username(TenantSlug),
 }
 
-enum ResolvedTarget {
+pub(super) enum ResolvedTarget {
     Existing {
         account_id: Uuid,
         already_in: bool,
@@ -356,11 +410,16 @@ async fn read_add_plan(
         tx.commit().await?;
         return Ok(ReadOutcome::Replay(Box::new(replayed)));
     }
+    let asked = (
+        input.name.as_str(),
+        input.id.as_deref(),
+        input.username.as_ref(),
+    );
     let resolved = resolve_target(
         (&tx, state.library.settings().core.new_name_tries),
         context.tenant_uuid,
         &tenant,
-        input,
+        asked,
     )
     .await?;
     if !resolved.already_in() {
@@ -388,21 +447,60 @@ async fn check_actor_and_server(
         actor_link,
     )
     .await?;
-    if state.people_source == PeopleSource::UsersFile {
+    check_add_server(
+        state.people_source,
+        &state.identity.account_store,
+        &tenant.name,
+    )
+}
+
+/// Only a server that keeps its own people and accounts adds a person this way.
+pub(super) fn check_add_server(
+    people_source: PeopleSource,
+    account_store: &Arc<dyn AccountStore>,
+    org: &str,
+) -> Result<(), PersonAddError> {
+    if people_source == PeopleSource::UsersFile {
         return Err(PersonAddError::UsersFile {
-            org: tenant.name.clone(),
+            org: org.to_owned(),
         });
     }
-    if state
-        .identity
-        .account_store
-        .clone()
-        .database_accounts()
-        .is_none()
-    {
+    if account_store.clone().database_accounts().is_none() {
         return Err(PersonAddError::SetupLinksOnly);
     }
     Ok(())
+}
+
+/// The add's `name`, trimmed, and its new `username`, judged as every way of adding judges them.
+pub(crate) fn check_add_fields(
+    name: &str,
+    id: Option<&str>,
+    username: Option<String>,
+) -> Result<(String, Option<TenantSlug>), Vec<InvalidField>> {
+    let mut errors = Vec::new();
+    let name = name.trim();
+    if validate_name_form(name).is_err() {
+        errors.push(invalid_field("name", "invalid", person_name_message()));
+    }
+    if id.is_some() && username.is_some() {
+        errors.push(invalid_field(
+            "id",
+            "invalid",
+            message!(messages, "auth-validation-failed-id-or-username"),
+        ));
+    }
+    let username = username
+        .map(|raw| {
+            TenantSlug::try_from(raw)
+                .map_err(|error| errors.extend(username_input_problem(error).into_problem().errors))
+        })
+        .transpose()
+        .ok()
+        .flatten();
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok((name.to_owned(), username))
 }
 
 async fn preview_add_entitlements(
@@ -433,22 +531,22 @@ async fn preview_add_entitlements(
     Ok(())
 }
 
-async fn resolve_target(
+pub(super) async fn resolve_target(
     (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     tenant: &Tenant,
-    input: &PersonAddInput,
+    (name, id, username): (&str, Option<&str>, Option<&TenantSlug>),
 ) -> Result<ResolvedTarget, PersonAddError> {
-    if let Some(username) = &input.username {
-        return resolve_by_username((tx, batch), org_uuid, username, &input.name).await;
+    if let Some(username) = username {
+        return resolve_by_username((tx, batch), org_uuid, username, name).await;
     }
-    if let Some(id) = &input.id {
-        return resolve_by_id(tx, org_uuid, tenant, id, &input.name).await;
+    if let Some(id) = id {
+        return resolve_by_id(tx, org_uuid, tenant, id, name).await;
     }
-    resolve_by_name(tx, org_uuid, tenant, &input.name).await
+    resolve_by_name(tx, org_uuid, tenant, name).await
 }
 
-async fn resolve_by_username(
+pub(super) async fn resolve_by_username(
     (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     username: &TenantSlug,
@@ -610,7 +708,7 @@ fn ambiguous_name_error(name: &str, rows: &[PersonLookupRow]) -> PersonAddError 
     }
 }
 
-async fn current_slug_account(
+pub(super) async fn current_slug_account(
     tx: &DatabaseTransaction,
     username: &str,
 ) -> Result<Option<account::Model>, PersonAddError> {
@@ -625,19 +723,19 @@ async fn current_slug_account(
 }
 
 #[derive(Clone, Copy)]
-enum UnfinishedScope {
+pub(super) enum UnfinishedScope {
     AnyOrg,
     Org(Uuid),
 }
 
-async fn is_deleting(tx: &DatabaseTransaction, account_id: Uuid) -> Result<bool, DbErr> {
+pub(super) async fn is_deleting(tx: &DatabaseTransaction, account_id: Uuid) -> Result<bool, DbErr> {
     Ok(AccountChangeRepository { connection: tx }
         .deletion_by_account(account_id)
         .await?
         .is_some())
 }
 
-async fn is_unfinished_account(
+pub(super) async fn is_unfinished_account(
     tx: &DatabaseTransaction,
     account: &account::Model,
     scope: UnfinishedScope,
@@ -680,27 +778,41 @@ async fn create_unfinished_account(
     username: TenantSlug,
     name: String,
 ) -> Result<Step4Target, PersonAddError> {
-    let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
+    let tx = state.database.begin_write().await?;
+    commit_unfinished_account(
+        (&state.library, state.clock.as_ref()),
+        tx,
+        (context.tenant_uuid, &username, name),
+    )
+    .await?;
+    Ok(Step4Target::Username(username))
+}
+
+/// Commits the account a new person's add makes first, noting the org that is adding them.
+/// A username taken meanwhile passes: the add's own write judges its holder.
+pub(super) async fn commit_unfinished_account(
+    (library, clock): (&LibraryState, &dyn Clock),
+    tx: DatabaseTransaction,
+    (tenant_id, username, name): (Uuid, &TenantSlug, String),
+) -> anyhow::Result<()> {
     let row = NewAccountRow::builder()
         .name(name)
         .time_zone("UTC")
         .username_confirmed(true)
-        .adding_tenant_id(Some(context.tenant_uuid))
-        .created_at(now)
+        .adding_tenant_id(Some(tenant_id))
+        .created_at(stored_time(unix_millis(clock.now())?)?)
         .build();
-    let tx = state.database.begin_write().await?;
-    let result = create_database_account(&state.library, &tx, &username, row, None).await;
-    match finish_write(&state.library, tx, result, "direct person add account").await {
-        Ok(_) => Ok(Step4Target::Username(username)),
+    let result = create_database_account(library, &tx, username, row, None).await;
+    match finish_write(library, tx, result, "person add account").await {
         Err(error)
-            if matches!(
+            if !matches!(
                 error.downcast_ref::<TenantError>(),
                 Some(TenantError::SlugTaken { .. })
             ) =>
         {
-            Ok(Step4Target::Username(username))
+            Err(error)
         }
-        Err(error) => Err(PersonAddError::Internal(error)),
+        _ => Ok(()),
     }
 }
 
@@ -899,7 +1011,7 @@ async fn authorize_step4_target(
     }
 }
 
-async fn ensure_unfinished_username(
+pub(super) async fn ensure_unfinished_username(
     (tx, batch): (&DatabaseTransaction, u64),
     org_uuid: Uuid,
     account: &account::Model,
@@ -914,7 +1026,7 @@ async fn ensure_unfinished_username(
     Ok(())
 }
 
-async fn slug_taken_error(
+pub(super) async fn slug_taken_error(
     (tx, batch): (&DatabaseTransaction, u64),
     slug: &TenantSlug,
 ) -> Result<PersonAddError, PersonAddError> {

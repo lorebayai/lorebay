@@ -32,6 +32,14 @@ use super::helpers::{
 use super::isolation::other_tenant;
 
 #[derive(DeriveIden)]
+enum SpaceGoalProposalVersion {
+    AuthorPersonId,
+    RequestId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
 enum SpaceGoalPursuit {
     AgentId,
     CreatedAt,
@@ -467,6 +475,8 @@ enum SpaceKnowledgeProposal {
     DecidedBy,
     DeclineDuplicateOf,
     DeclineReason,
+    HeldEdit,
+    HeldEditBy,
     Id,
     KnowledgeId,
     NewContent,
@@ -674,6 +684,7 @@ async fn task_and_file_composite_foreign_keys_refuse_cross_tenant_links() {
 
 async fn verify_task_and_file_foreign_keys(fixture: &Fixture) {
     let refs = seed_task_and_file_refs(fixture).await;
+    verify_goal_change_version_links(fixture, &refs).await;
     verify_task_and_file_updates_and_no_action(fixture, &refs).await;
     verify_task_and_file_inserts(fixture, &refs).await;
     verify_verdict_foreign_keys_and_delete(fixture, &refs).await;
@@ -3445,6 +3456,7 @@ async fn seed_proposal_and_version(
                         None,
                         None,
                     )?),
+                    rationale: None,
                 },
             )
             .await
@@ -4153,6 +4165,65 @@ async fn verify_space_knowledge_proposal(fixture: &Fixture, refs: &MkrRefs) {
         .await;
     }
     verify_space_knowledge_proposal_inserts(fixture, refs).await;
+    verify_space_knowledge_proposal_held_edit_by(fixture, refs).await;
+}
+
+async fn verify_space_knowledge_proposal_held_edit_by(fixture: &Fixture, refs: &MkrRefs) {
+    // Pending row with both held columns populated so the CHECK constraint cannot mask the FK.
+    let pending_id = Uuid::now_v7();
+    fixture
+        .database
+        .execute(
+            Query::insert()
+                .into_table(SpaceKnowledgeProposal::Table)
+                .columns([
+                    SpaceKnowledgeProposal::Id,
+                    SpaceKnowledgeProposal::TenantId,
+                    SpaceKnowledgeProposal::SpaceId,
+                    SpaceKnowledgeProposal::RequestId,
+                    SpaceKnowledgeProposal::Action,
+                    SpaceKnowledgeProposal::KnowledgeId,
+                    SpaceKnowledgeProposal::ClearDisplayName,
+                    SpaceKnowledgeProposal::Revision,
+                    SpaceKnowledgeProposal::NewPath,
+                    SpaceKnowledgeProposal::NewSummary,
+                    SpaceKnowledgeProposal::NewContent,
+                    SpaceKnowledgeProposal::RequestedBy,
+                    SpaceKnowledgeProposal::Status,
+                    SpaceKnowledgeProposal::HeldEdit,
+                    SpaceKnowledgeProposal::HeldEditBy,
+                    SpaceKnowledgeProposal::CreatedAt,
+                ])
+                .values_panic([
+                    pending_id.into(),
+                    refs.tenant_a.into(),
+                    refs.space_a.into(),
+                    refs.req_a_pending.into(),
+                    "create".into(),
+                    refs.entry_a_pub.into(),
+                    false.into(),
+                    1_i64.into(),
+                    "held-fk".into(),
+                    "s".into(),
+                    "c".into(),
+                    refs.person_a.into(),
+                    "pending".into(),
+                    serde_json::json!({}).into(),
+                    refs.person_a.into(),
+                    refs.now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+    exec_fk_error(
+        fixture,
+        Query::update()
+            .table(SpaceKnowledgeProposal::Table)
+            .value(SpaceKnowledgeProposal::HeldEditBy, refs.person_b)
+            .and_where(Expr::col(SpaceKnowledgeProposal::Id).eq(pending_id)),
+        "skp update held_edit_by",
+    )
+    .await;
 }
 
 async fn verify_space_knowledge_proposal_inserts(fixture: &Fixture, refs: &MkrRefs) {
@@ -4864,4 +4935,48 @@ async fn verify_task_delete_no_action(fixture: &Fixture, refs: &MkrRefs) {
         "space_task raw delete refused by space_person_request NO ACTION",
     )
     .await;
+}
+
+async fn verify_goal_change_version_links(fixture: &Fixture, refs: &TaskFileRefs) {
+    let input = serde_json::from_value(
+        json!({"version":1,"title":"Proposed launch","rationale":"Clarify the scope"}),
+    )
+    .unwrap();
+    let goal = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::propose_goal_change(
+                write,
+                &fixture.agent,
+                lorebay_core::PursuitTarget {
+                    path_space: Some(SPACE),
+                    goal_id: &refs.goal_a.to_string(),
+                },
+                input,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request = goal
+        .waiting
+        .iter()
+        .find(|r| r.kind == "proposal")
+        .unwrap()
+        .request
+        .id;
+    for (column, value) in [
+        (SpaceGoalProposalVersion::AuthorPersonId, refs.person_b),
+        (SpaceGoalProposalVersion::TenantId, refs.tenant_b),
+    ] {
+        exec_fk_error(
+            fixture,
+            Query::update()
+                .table(SpaceGoalProposalVersion::Table)
+                .value(column, value)
+                .and_where(Expr::col(SpaceGoalProposalVersion::RequestId).eq(request)),
+            "space_goal_proposal_version cross-tenant link",
+        )
+        .await;
+    }
 }

@@ -9,6 +9,7 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "accept_task",
+    "not_me_task",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -23,6 +24,7 @@ pub const TOOLS: &[&str] = &[
     "approve_goal",
     "decline_goal",
     "propose_goal",
+    "propose_goal_change",
     "confirm_goal",
     "propose_knowledge",
     "create_space",
@@ -243,6 +245,9 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "review_task" => {
             json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
         }
+        "not_me_task" => {
+            json!({"task_id":target.task["task_id"], "decision":"01900000-0000-7000-8000-000000000001"})
+        }
         "accept_task" => {
             json!({"task_id":target.task["task_id"], "version":1})
         }
@@ -274,6 +279,9 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
             json!({"goal_id":target.goal["id"],"version":1,"reason":"Not needed","quote":"Not needed"})
         }
         "propose_goal" => proposal_arguments(target),
+        "propose_goal_change" => {
+            json!({"goal_id":target.goal["id"],"version":1,"title":"Updated launch","rationale":"The scope changed"})
+        }
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],

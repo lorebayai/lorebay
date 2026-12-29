@@ -2,6 +2,8 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { formats } from "@lorebay/ui/format";
+import { personLabel } from "@lorebay/ui/person-label";
+import { agentName } from "../../agent-name";
 import type { DecisionReview } from "../../api/decision-review";
 import {
   requiresInboxHandoff,
@@ -328,7 +330,12 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
-  const batch = knowledgeBatchOutcome(t, req, res.decision);
+  const batch = knowledgeBatchOutcome(t, req, res);
+  const former = new Set(
+    req.proposals.flatMap((proposal) =>
+      proposal.decided_by_former ? [proposal.id] : [],
+    ),
+  );
   const isReader = Boolean(ctx.reader && res.by?.id === ctx.reader);
   const verb = batch
     ? "Resolved"
@@ -340,7 +347,14 @@ function buildResolvedState(
         answer: batch.summary,
         channel: res.channel,
         message: batch.summary,
-        knowledgeDecisions: batch.decisions,
+        knowledgeDecisions: batch.decisions.map((decision) =>
+          decision.actor && former.has(decision.id)
+            ? {
+                ...decision,
+                actor: personLabel(t, { name: decision.actor, former: true }),
+              }
+            : decision,
+        ),
         closingKnowledgeDecision: batch.closing,
       }
     : {
@@ -373,7 +387,7 @@ function buildResolvedState(
 
   const values = {
     ...said,
-    name: said.name ? isolate(said.name) : "",
+    name: res.by && said.name ? isolate(personLabel(t, res.by)) : "",
     outcome: isolate(res.outcome),
   };
   let words: string;
@@ -407,6 +421,7 @@ function buildResolvedState(
         ),
         target?.state === "voided" &&
           !res.outcome_names_take_back &&
+          !batch &&
           t("web.requests.notMe.takenBackBy", {
             name: `\u2068${target.voided_by.name}\u2069`,
           }),
@@ -513,6 +528,12 @@ export function projectFocusedRequest(
 
   const bareName = req.requester_agent_name;
   const requesterName = requestAskerName(t, req, ctx.reader);
+  const askedBy =
+    req.asker?.kind === "person"
+      ? personLabel(t, { name: requesterName, former: req.asker.former })
+      : bareName
+        ? agentName(t, bareName, req.asker?.sponsor, ctx.reader)
+        : requesterName;
   const actor: KindActor = req.requester_agent_id
     ? {
         name: requesterName,
@@ -528,12 +549,12 @@ export function projectFocusedRequest(
     ? [
         {
           kind: "agent",
-          name: requesterName,
+          name: askedBy,
           bareName: bareName ?? undefined,
           harness: harness ? { harness } : undefined,
         },
       ]
-    : [{ kind: "text", text: requesterName }];
+    : [{ kind: "text", text: askedBy }];
 
   const space = req.space
     ? {
@@ -555,9 +576,8 @@ export function projectFocusedRequest(
   const kind = knowledgeProposal ? "Review" : requestKind(req.kind);
   const words = req.words;
 
-  const questionText = knowledgeProposal
-    ? knowledgeProposalName(t, req, ctx.reader)
-    : words && "question" in words
+  const asked =
+    words && "question" in words
       ? words.question
       : words && "action" in words
         ? words.action
@@ -567,7 +587,11 @@ export function projectFocusedRequest(
             ? words.needs
             : words && "headline" in words
               ? words.headline
-              : (req.target?.title ?? t("web.requests.name.request"));
+              : undefined;
+  const composed = knowledgeProposal || asked === undefined;
+  const questionText = knowledgeProposal
+    ? knowledgeProposalName(t, req, ctx.reader)
+    : (asked ?? req.target?.title ?? t("web.requests.name.request"));
 
   const options =
     words && "options" in words
@@ -688,7 +712,7 @@ export function projectFocusedRequest(
         words: beatenByReader
           ? t("web.requestProjection.notice.answeredByYou")
           : t("web.requestProjection.notice.answeredBy", {
-              name: isolate(req.hold.beaten_by.by.name),
+              name: isolate(personLabel(t, req.hold.beaten_by.by)),
             }),
         detail:
           beatenWhere.channel === "none"
@@ -737,8 +761,18 @@ export function projectFocusedRequest(
     minutes,
     blocking: req.blocking,
     taskFinished: req.task?.state === "done" || undefined,
+    takenBackDecisions: req.taken_back_decisions?.map((decision) => ({
+      id: decision.id,
+      words: t("web.requestProjection.notice.earlierDecision", {
+        outcome: isolate(decision.outcome),
+        takenBack: t("web.requests.notMe.takenBackBy", {
+          name: isolate(decision.voided_by.name),
+        }),
+      }),
+    })),
     target,
     question: questionText,
+    composed: composed || undefined,
     options,
     optionOnly,
     why,

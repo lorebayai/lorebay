@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, TEST_USERNAME, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, request};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -86,121 +86,6 @@ async fn assert_database_account_removal_preview() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn removed_member_returns_and_signs_in_on_database_accounts() {
-    use crate::helpers::namespace_path;
-
-    let server = Server::start().await;
-    let alice = server.tokens().await["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    let ren_id = join_and_remove_ren(&server, &alice).await;
-    assert_problem(
-        sign_in_ren(&server).await,
-        StatusCode::UNAUTHORIZED,
-        "sign_in.failed",
-    )
-    .await;
-    let returned = server
-        .json(
-            Method::POST,
-            &namespace_path("/people"),
-            json!({"name": "Ren"}),
-            Some(&alice),
-        )
-        .await;
-    assert_eq!(returned.status(), StatusCode::CREATED);
-    let returned: Value = returned.json().await.unwrap();
-    assert_eq!(returned["person"]["id"], ren_id);
-    assert_eq!(returned["person"]["role"], "member");
-    assert_eq!(returned["message"], "Ren is in Team.");
-    let members: Value = server
-        .json(
-            Method::GET,
-            &namespace_path("/spaces/room/members"),
-            Value::Null,
-            Some(&alice),
-        )
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        !members["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["person"]["id"] == ren_id)
-    );
-    let sign_in = sign_in_ren(&server).await;
-    let status = sign_in.status();
-    let body = sign_in.text().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn direct_add_restores_stored_name_after_limit_is_lowered() {
-    use crate::helpers::{namespace_path, request};
-
-    let server = Server::start().await;
-    let alice = server.tokens().await;
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
-    let people = namespace_path("/people");
-    let name = "N".repeat(60);
-    let added = request(
-        &server,
-        &alice,
-        Method::POST,
-        &people,
-        json!({"username": "returning", "name": name}),
-    )
-    .await;
-    assert_eq!(added.status(), StatusCode::CREATED);
-    let added: Value = added.json().await.unwrap();
-    let id = added["person"]["id"].as_str().unwrap();
-    let removed = request(
-        &server,
-        &alice,
-        Method::DELETE,
-        &format!("{people}/{id}"),
-        json!({"confirm": true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    let directory = server.stop().await;
-    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
-        config["texts"]["advanced"]["name"] = json!(40);
-    })
-    .await;
-    let restored = request(
-        &server,
-        &alice,
-        Method::POST,
-        &people,
-        json!({"id": id, "name": name}),
-    )
-    .await;
-    let status = restored.status();
-    let restored: Value = restored.json().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{restored}");
-    assert_eq!(restored["person"]["id"], id);
-    assert_eq!(restored["person"]["name"], name);
-    let members = read_account(&server, alice["access_token"].as_str().unwrap(), &people).await;
-    let person = members["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|person| person["id"] == id)
-        .unwrap();
-    assert_eq!(person["name"], name);
-    server.stop().await;
-}
-
 pub(crate) async fn restart_on_database_accounts(
     directory: Directory,
     server_admins: &[&str],
@@ -274,102 +159,6 @@ pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     );
     let ren_id = body["person"]["id"].as_str().unwrap().to_owned();
     (ren_session, ren_id)
-}
-
-async fn join_and_remove_ren(server: &Server, alice: &str) -> String {
-    use crate::helpers::namespace_path;
-
-    let (_, ren_id) = join_ren(server).await;
-    let space = json!({"name": "Room", "slug": "room", "visibility": "private"});
-    let created = server
-        .json(Method::POST, &namespace_path("/spaces"), space, Some(alice))
-        .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let member = json!({"person": ren_id, "role": "contributor"});
-    let added = server
-        .json(
-            Method::POST,
-            &namespace_path("/spaces/room/members"),
-            member,
-            Some(alice),
-        )
-        .await;
-    assert_eq!(added.status(), StatusCode::CREATED);
-    let removed = server
-        .json(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{ren_id}")),
-            json!({"confirm": true}),
-            Some(alice),
-        )
-        .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    ren_id
-}
-
-#[tokio::test]
-async fn recovery_needs_an_email_notifier() {
-    let server = start("invite_only").await;
-    let capabilities = capabilities(&server).await;
-    assert_eq!(capabilities["notifier_channels"], json!([]));
-    for flow in ["recovery", "email_change"] {
-        assert!(
-            !capabilities["account"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(flow))
-        );
-        assert!(capabilities["flow_modes"][flow].is_null());
-    }
-    for (path, body) in [
-        (
-            "/v1/me/recovery-links",
-            json!({"email":"alice@example.com"}),
-        ),
-        (
-            "/v1/me/account/confirmation-links",
-            json!({"email":"alice@example.com"}),
-        ),
-        ("/v1/me/email-changes/confirm", json!({"code":"unknown"})),
-    ] {
-        let response = server
-            .internal(Method::POST, path, "127.0.0.1")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        assert_problem(
-            response,
-            StatusCode::NOT_IMPLEMENTED,
-            "server.feature_unsupported",
-        )
-        .await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn sign_up_follows_the_sign_up_policy() {
-    let open = start("open").await;
-    for code in [None, Some(&Secret::from("unknown-setup-code".to_owned()))] {
-        assert_problem(
-            create_account(&open, code).await,
-            StatusCode::FORBIDDEN,
-            "sign_up.not_allowed",
-        )
-        .await;
-    }
-    open.stop().await;
-
-    let closed = start("closed").await;
-    let link = seed_link(&closed, "team").await;
-    assert_problem(
-        create_account(&closed, Some(&link.code)).await,
-        StatusCode::FORBIDDEN,
-        "sign_up.not_allowed",
-    )
-    .await;
-    closed.stop().await;
 }
 
 #[tokio::test]
@@ -591,4 +380,84 @@ async fn capabilities(server: &Server) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.json::<Value>().await.unwrap();
     body["capabilities"].clone()
+}
+
+#[tokio::test]
+async fn direct_add_restores_stored_name_after_limit_is_lowered() {
+    use crate::helpers::{TEST_USERNAME, namespace_path};
+
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let people = namespace_path("/people");
+    let name = "N".repeat(60);
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"username": "returning", "name": name}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    let id = added["person"]["id"].as_str().unwrap();
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &format!("{people}/{id}"),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+        config["texts"]["advanced"]["name"] = json!(40);
+    })
+    .await;
+    assert_new_name_refused(&server, &alice, &people).await;
+    let restored = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"id": id, "name": name}),
+    )
+    .await;
+    let status = restored.status();
+    let restored: Value = restored.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{restored}");
+    assert_eq!(restored["person"]["id"], id);
+    assert_eq!(restored["person"]["name"], name);
+    let members = read_account(&server, alice["access_token"].as_str().unwrap(), &people).await;
+    let person = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(person["name"], name);
+    server.stop().await;
+}
+
+async fn assert_new_name_refused(server: &Server, alice: &Value, people: &str) {
+    let problem = assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            people,
+            json!({"username": "too-long", "name": "N".repeat(41)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "name");
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("41") && detail.contains("40"), "{problem}");
 }

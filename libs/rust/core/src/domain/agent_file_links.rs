@@ -99,6 +99,10 @@ pub struct AgentFileLink {
     pub audience: Option<LinkAudience>,
     pub recorded_for_person_id: String,
     pub recorded_for_name: String,
+    /// Set by a file read when the person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub recorded_for_former: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

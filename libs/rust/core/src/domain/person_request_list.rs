@@ -1,10 +1,13 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -17,6 +20,7 @@ use super::agent_names::{
     agent_names_by_space, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use super::agent_waiting_list::audience_refusal;
+use super::change_reading::{drop_work_lines, read_change};
 use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
@@ -24,18 +28,25 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
 use super::knowledge_diff::proposal_difference;
+use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::people_names;
-use super::person_requests::{is_party, withhold_change_words};
-use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
+use super::people::names_and_former;
+use super::person_requests::{
+    is_approved_archive, is_asking_agent, is_party, withhold_change_words,
+};
+use super::request_decide::{
+    decision_outcome, live_database_now, option_label, own_words, relay_outcome,
+};
 use super::request_not_me::{
     apply_due_void, apply_offer_void_meta, close_void, closing_voids, reopened_proposal,
 };
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
-use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, SpaceRole, check_space, readable_space_roles,
+};
 use super::space_hold::EffectivePick;
 use super::space_state::HeldRequest;
 use super::spaces::SpaceIdentity;
@@ -48,7 +59,6 @@ use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword, agent_only,
 };
-use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
@@ -57,18 +67,20 @@ use crate::entity::{
     space_task, space_task_result, space_task_verdict,
 };
 use crate::messages;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, boxed};
 use crate::repository::pending_attachments;
 use crate::repository::{
     AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
-    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, MemberRepository, OpenProposalMeta,
+    PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository, SpaceRepository,
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
     LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
 };
+use crate::{StoredReason, read_role};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
@@ -96,6 +108,9 @@ pub enum RequestWords {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ProposalWords {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased_at: Option<ApiTime>,
     pub proposals: Vec<ProposalWordItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -109,6 +124,14 @@ pub struct ProposalWordItem {
     pub difference: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<Box<super::Goal>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<String>>,
+    #[schema(required = true)]
+    pub preview: Option<Box<super::GoalHealth>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -200,6 +223,10 @@ pub struct ApprovalWords {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub leave_handoffs: Option<LeaveHandoffs>,
+    /// The server worded `action` and `values` for a change it makes itself, not the asker.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_worded: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -405,6 +432,7 @@ pub struct PersonRequestEntry {
     pub short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub version: Option<i64>,
 }
@@ -429,9 +457,54 @@ pub struct RequestAssignment {
     pub at: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProposalEditState {
+    Edited,
+    #[default]
+    Unchanged,
+}
+
+impl ProposalEditState {
+    pub const fn is_edited(self) -> bool {
+        matches!(self, Self::Edited)
+    }
+
+    pub const fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+}
+
+pub(super) fn proposal_difference_for(
+    details: &PersonRequestListItem,
+    proposal_id: &str,
+) -> Vec<String> {
+    match &details.words {
+        Some(RequestWords::Proposal(words)) => words
+            .proposals
+            .iter()
+            .find(|item| item.id == proposal_id)
+            .map(|item| item.difference.clone())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+impl Serialize for ProposalEditState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(self.is_edited())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent field of the answer"
+)]
 pub struct KnowledgeProposal {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken_back_by: Option<String>,
     pub id: String,
     pub action: PersonRequestAction,
     pub status: PersonRequestStatus,
@@ -462,10 +535,17 @@ pub struct KnowledgeProposal {
     pub base_name: Option<String>,
     pub base_name_explicit: bool,
     pub decided_by: Option<String>,
+    /// Present only when the decider has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decided_by_former: bool,
     pub decided_at: Option<i64>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_mark: Option<String>,
+    #[builder(default = ProposalEditState::Unchanged)]
+    #[serde(skip_serializing_if = "ProposalEditState::is_unchanged")]
+    pub edited: ProposalEditState,
     pub reject_reason: Option<String>,
     pub decline_reason: Option<DeclineReason>,
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
@@ -496,12 +576,26 @@ pub enum RequestAsker {
     Person {
         id: String,
         name: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        former: bool,
     },
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TakenBackRequestDecision {
+    #[schema(value_type = String)]
+    pub id: Uuid,
+    pub outcome: String,
+    pub voided_by: PersonRequestPerson,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub taken_back_decisions: Vec<TakenBackRequestDecision>,
     pub cause: Option<String>,
     pub reason: Option<String>,
     pub reason_code: Option<String>,
@@ -510,7 +604,7 @@ pub struct PersonRequestListItem {
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
     pub words: Option<RequestWords>,
-    /// Says nothing is left to change; only the decider's read of the one open request has it.
+    /// Says why nothing is left to change, to the parties of a request still open.
     #[builder(default = None)]
     pub already_holds: Option<String>,
     pub resolution: Option<RequestResolution>,
@@ -719,6 +813,8 @@ pub(super) enum RequestProjectionMode<'a> {
     /// A list read as the agent's sponsor, for this agent.
     AgentSummary(&'a Caller),
     Full,
+    /// Single-request reads that show the caller's own unapproved edit of a Rule change.
+    FullWithHeldEdits,
     Inbox,
     Summary,
 }
@@ -728,7 +824,11 @@ impl<'a> RequestProjectionMode<'a> {
     fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
         match self {
             Self::AgentSummary(agent) => Some(agent),
-            Self::ActiveAgentSummary | Self::Full | Self::Inbox | Self::Summary => caller,
+            Self::ActiveAgentSummary
+            | Self::Full
+            | Self::FullWithHeldEdits
+            | Self::Inbox
+            | Self::Summary => caller,
         }
     }
 }
@@ -740,14 +840,9 @@ pub(super) async fn project_requests(
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode<'_>,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    project_requests_at(
-        (handle, state),
-        tenant,
-        caller,
-        rows,
-        (mode, live_database_now(handle.transaction()).await?),
-    )
-    .await
+    let now = live_database_now(handle.transaction()).await?;
+    // Boxed, or a knowledge write served over HTTP overflows a debug build's 2 MiB stack.
+    boxed(|| project_requests_at((handle, state), tenant, caller, rows, (mode, now))).await
 }
 
 pub(super) async fn project_requests_at(
@@ -760,28 +855,37 @@ pub(super) async fn project_requests_at(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    project_nonempty_requests((handle, state), tenant, caller, rows, (mode, now)).await
+}
+
+async fn project_nonempty_requests(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    tenant: &str,
+    caller: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
-        projection_history((handle, state), reader, rows, &ids).await?;
-    reopen_voided_proposals(&mut children, &holds, &picks)?;
+        projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
+    apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
         compare_proposals((children, versions), state.settings().core.spaces).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
-        projection_relays((handle, state), tenant, caller, (rows, &holds)).await?;
+        projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
-    let names = people_names(handle.transaction(), tenant, &people).await?;
+    let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
-    let goals = request_goals(handle, rows).await?;
-    let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
-    let projection = RequestProjection {
+    let data = ProjectionData {
         relays: &relays,
         not_me: &not_me,
         settings: state.settings(),
@@ -789,9 +893,6 @@ pub(super) async fn project_requests_at(
         picks: &picks,
         now,
         approvals: &approvals,
-        agents: &extras.0,
-        bare_agents: &extras.1,
-        vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
         differences: &differences,
@@ -799,6 +900,7 @@ pub(super) async fn project_requests_at(
         linkable_entries: &linkable_entries,
         assignments: &assignments,
         names: &names,
+        former: &former,
         roles: &roles,
         spaces: &spaces,
         private: &private,
@@ -809,12 +911,159 @@ pub(super) async fn project_requests_at(
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        agent_counts: &extras.3,
+        extras: &extras,
         caller,
         mode,
-        leave_projection: &extras.4,
     };
-    project_parents((handle, state), reader, &projection, rows).await
+    let projection = data.into_projection();
+    project_and_read_changes((handle, state), reader, &projection, rows).await
+}
+
+async fn project_and_read_changes(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    reader: Option<&Caller>,
+    projection: &RequestProjection<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    // Boxed for the same stack: this layer is on that write's path.
+    let parents = boxed(|| project_parents((handle, state), reader, projection, rows));
+    let mut items = parents.await?;
+    // Per row: each change reads its own effects, and few are pending at once.
+    for row in rows.iter().filter(|row| projection.reads_change(row)) {
+        let Some(item) = items.iter_mut().find(|item| item.id == row.id.to_string()) else {
+            continue;
+        };
+        if let Some(reader) = reader
+            && let Some(RequestWords::Approval(words)) = &mut item.words
+            && let Some(why) = boxed(|| read_change((handle, state), reader, row, words)).await?
+        {
+            item.already_holds = Some(why);
+            item.decisions
+                .retain(|decision| decision.operation != "approve_request");
+        }
+    }
+    Ok(items)
+}
+
+struct ProjectionData<'a> {
+    relays: &'a HashMap<Uuid, relay::Model>,
+    not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
+    settings: &'a LibrarySettings,
+    holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
+    now: DateTime<Utc>,
+    approvals: &'a [space_agent_approval::Model],
+    children: &'a [(proposal::Model, Option<entry::Model>)],
+    versions: &'a [version::Model],
+    differences: &'a HashMap<Uuid, Vec<String>>,
+    duplicates: &'a [entry::Model],
+    linkable_entries: &'a HashSet<Uuid>,
+    assignments: &'a [assignment::Model],
+    names: &'a HashMap<String, String>,
+    former: &'a HashSet<String>,
+    roles: &'a HashMap<Uuid, Option<SpaceRole>>,
+    spaces: &'a HashMap<Uuid, SpaceIdentity>,
+    private: &'a HashSet<Uuid>,
+    attached: &'a HashMap<Uuid, Vec<Uuid>>,
+    tasks: &'a HashMap<Uuid, space_task::Model>,
+    goals: &'a HashMap<Uuid, space_goal::Model>,
+    goal_pursuits: &'a HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+    results: &'a HashMap<Uuid, space_task_result::Model>,
+    verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
+    decline_tasks: &'a HashMap<Uuid, ParentTask>,
+    extras: &'a RequestExtras,
+    caller: Option<&'a Caller>,
+    mode: RequestProjectionMode<'a>,
+}
+
+impl<'a> ProjectionData<'a> {
+    fn into_projection(self) -> RequestProjection<'a> {
+        RequestProjection {
+            erased: &self.extras.5,
+            relays: self.relays,
+            not_me: self.not_me,
+            settings: self.settings,
+            holds: self.holds,
+            picks: self.picks,
+            now: self.now,
+            approvals: self.approvals,
+            agents: &self.extras.0,
+            bare_agents: &self.extras.1,
+            vendor_marks: &self.extras.2,
+            children: self.children,
+            versions: self.versions,
+            differences: self.differences,
+            duplicates: self.duplicates,
+            linkable_entries: self.linkable_entries,
+            assignments: self.assignments,
+            names: self.names,
+            former: self.former,
+            roles: self.roles,
+            spaces: self.spaces,
+            private: self.private,
+            attached: self.attached,
+            tasks: self.tasks,
+            goals: self.goals,
+            goal_pursuits: self.goal_pursuits,
+            results: self.results,
+            verdicts: self.verdicts,
+            decline_tasks: self.decline_tasks,
+            agent_counts: &self.extras.3,
+            caller: self.caller,
+            mode: self.mode,
+            leave_projection: &self.extras.4,
+            viewer_joins: &self.extras.6,
+        }
+    }
+}
+
+fn apply_held_edits(
+    mode: RequestProjectionMode<'_>,
+    reader: Option<&Caller>,
+    children: &mut [(proposal::Model, Option<entry::Model>)],
+) {
+    if mode != RequestProjectionMode::FullWithHeldEdits {
+        return;
+    }
+    for (child, entry) in children {
+        if let Cow::Owned(overlaid) = held_edit::seen(child, reader, entry.as_ref()) {
+            *child = overlaid;
+        }
+    }
+}
+
+fn project_parent_row(
+    projection: &RequestProjection<'_>,
+    row: &space_person_request::Model,
+    (readable, readable_goals, browser_title): (&HashSet<Uuid>, &HashSet<Uuid>, bool),
+) -> Result<PersonRequestListItem, PersonRequestError> {
+    let mut read = row.clone();
+    let as_reader = projection.mode.reader(projection.caller);
+    withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
+    let mut item = projection.parent(&read)?;
+    projection.word_change(&mut item, row)?;
+    let title = projection.source_task_title(row, readable);
+    if let (Some(task), Some(target)) = (&item.task, &mut item.target)
+        && target.kind == "task"
+        && target.id == task.task_id
+    {
+        target.title = title.clone().unwrap_or_else(|| task.key.clone());
+    }
+    if let Some(id) = row.goal_id
+        && !readable_goals.contains(&id)
+        && let Some(target) = &mut item.target
+        && target.kind == "goal"
+        && let Some(key) = &target.key
+    {
+        target.title.clone_from(key);
+        item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
+    }
+    if browser_title {
+        item.source_task_title = title;
+    }
+    item.source_task_deleted =
+        row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
+    Ok(item)
 }
 
 async fn project_parents(
@@ -839,7 +1088,9 @@ async fn project_parents(
     let browser_title = reader.is_some_and(|reader| {
         matches!(
             projection.mode,
-            RequestProjectionMode::Inbox | RequestProjectionMode::Full
+            RequestProjectionMode::Inbox
+                | RequestProjectionMode::Full
+                | RequestProjectionMode::FullWithHeldEdits
         ) && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
     });
@@ -851,34 +1102,7 @@ async fn project_parents(
                     .space_id
                     .is_some_and(|id| projection.spaces.contains_key(&id))
         })
-        .map(|row| {
-            let mut read = row.clone();
-            let as_reader = projection.mode.reader(projection.caller);
-            withhold_change_words(&mut read, as_reader.is_some_and(|r| is_party(r, row)));
-            let mut item = projection.parent(&read)?;
-            let title = projection.source_task_title(row, &readable);
-            if let (Some(task), Some(target)) = (&item.task, &mut item.target)
-                && target.kind == "task"
-                && target.id == task.task_id
-            {
-                target.title = title.clone().unwrap_or_else(|| task.key.clone());
-            }
-            if let Some(id) = row.goal_id
-                && !readable_goals.contains(&id)
-                && let Some(target) = &mut item.target
-                && target.kind == "goal"
-                && let Some(key) = &target.key
-            {
-                target.title.clone_from(key);
-                item.achievement_title = row.prompt.as_ref().map(|label| format!("{key}: {label}"));
-            }
-            if browser_title {
-                item.source_task_title = title;
-            }
-            item.source_task_deleted =
-                row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
-            Ok(item)
-        })
+        .map(|row| project_parent_row(projection, row, (&readable, &readable_goals, browser_title)))
         .collect()
 }
 
@@ -923,13 +1147,13 @@ type RelayedRequests = (
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct RequestAgentNames {
+pub(super) struct RequestAgentNames {
     by_space: HashMap<(Uuid, Uuid), String>,
     any_space: HashMap<Uuid, String>,
 }
 
 impl RequestAgentNames {
-    fn get(&self, space: Option<Uuid>, agent: Uuid) -> Option<&String> {
+    pub(super) fn get(&self, space: Option<Uuid>, agent: Uuid) -> Option<&String> {
         space
             .and_then(|space| self.by_space.get(&(space, agent)))
             .or_else(|| self.any_space.get(&agent))
@@ -948,7 +1172,33 @@ type RequestExtras = (
     HashMap<Uuid, AgentVendorMark>,
     HashMap<(Uuid, Uuid), i64>,
     LeaveProjectionData,
+    HashMap<Uuid, DateTimeWithTimeZone>,
+    HashSet<Uuid>,
 );
+
+async fn erased_requests(
+    tx: &DatabaseTransaction,
+    rows: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, DateTimeWithTimeZone>, PersonRequestError> {
+    let erased = covering_tombstones(
+        tx,
+        &rows
+            .iter()
+            .filter(|row| row.kind == "knowledge")
+            .map(|row| Scope {
+                kind: ScopeKind::Record,
+                id: row.id,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .into_iter()
+    .filter(|tombstone| tombstone.cause == ErasureCause::Erasure)
+    .map(|tombstone| (tombstone.scope.id, tombstone.created_at))
+    .collect::<HashMap<_, _>>();
+    Ok(erased)
+}
 
 async fn load_request_extras(
     (handle, state): (OperationHandle<'_>, &LibraryState),
@@ -962,13 +1212,67 @@ async fn load_request_extras(
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
     let leave_projection =
         load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let erased = erased_requests(handle.transaction(), rows).await?;
+    let viewer_joins = viewer_sponsored_joins(handle.transaction(), tenant, rows).await?;
     Ok((
         agents,
         bare_agents,
         vendor_marks,
         agent_counts,
         leave_projection,
+        erased,
+        viewer_joins,
     ))
+}
+
+async fn viewer_sponsored_joins(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    rows: &[space_person_request::Model],
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    let joins: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "agent_join" && row.status == "pending")
+        .filter_map(|row| Some((row.id, (row.space_id?, row.requested_by))))
+        .collect();
+    let spaces: BTreeSet<_> = joins.iter().map(|(_, (space, _))| *space).collect();
+    let sponsors: BTreeSet<_> = joins.iter().map(|(_, (_, sponsor))| *sponsor).collect();
+    let viewers: HashSet<_> = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .people_in_spaces(
+            require_stored_id(tenant)?,
+            &spaces.into_iter().collect::<Vec<_>>(),
+            &sponsors.into_iter().collect::<Vec<_>>(),
+        )
+        .await?
+        .into_iter()
+        .filter(|member| member.state == "active" && member.role == SpaceRole::Viewer.as_str())
+        .map(|member| (member.space_id, member.account_id))
+        .collect();
+    Ok(joins
+        .into_iter()
+        .filter_map(|(id, held)| viewers.contains(&held).then_some(id))
+        .collect())
+}
+
+/// A Viewer's agent only reads, whatever role its join request carries.
+pub(super) async fn sponsor_only_views(
+    transaction: &DatabaseTransaction,
+    row: &space_person_request::Model,
+) -> Result<bool, SpaceAccessError> {
+    let Some(space) = row.space_id else {
+        return Ok(false);
+    };
+    let sponsor = row.requested_by.to_string();
+    let role = read_role(transaction, &sponsor, &space.to_string()).await?;
+    Ok(role == Some(SpaceRole::Viewer))
+}
+
+pub(super) fn show_viewer_role(values: &mut [ApprovalValue]) {
+    for value in values.iter_mut().filter(|value| value.name == "Role") {
+        value.value = SpaceRole::Viewer.label().into();
+    }
 }
 
 fn extend_projection_people(
@@ -998,40 +1302,62 @@ async fn projection_relays(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
     caller: Option<&Caller>,
-    (rows, holds): (&[space_person_request::Model], &[space_request_hold::Model]),
+    (rows, holds, mode): (
+        &[space_person_request::Model],
+        &[space_request_hold::Model],
+        RequestProjectionMode<'_>,
+    ),
 ) -> Result<RelayedRequests, PersonRequestError> {
     let relay_ids: Vec<_> = rows
         .iter()
         .filter(|row| row.decided_channel.as_deref() == Some("relay"))
         .filter_map(|row| row.decision_id)
         .chain(holds.iter().filter_map(|hold| {
-            hold.decision_id
-                .filter(|_| hold.beaten_channel.as_deref() == Some("relay"))
+            hold.decision_id.filter(|_| {
+                hold.kind == "not_me" || hold.beaten_channel.as_deref() == Some("relay")
+            })
         }))
         .collect();
-    let relays: HashMap<_, _> = crate::repository::RequestRelayRepository::builder()
+    let repository = RequestRelayRepository::builder()
         .connection(handle.transaction())
-        .build()
-        .by_ids(&relay_ids)
-        .await?
-        .into_iter()
-        .map(|relay| (relay.id, relay))
+        .build();
+    let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
+    let mut history = repository.by_ids(tenant, &relay_ids).await?;
+    let requests: Vec<_> = rows
+        .iter()
+        .filter(|row| match mode {
+            RequestProjectionMode::Full
+            | RequestProjectionMode::FullWithHeldEdits
+            | RequestProjectionMode::Inbox => true,
+            RequestProjectionMode::Summary | RequestProjectionMode::AgentSummary(_) => {
+                row.kind == "knowledge"
+            }
+            RequestProjectionMode::ActiveAgentSummary => false,
+        })
+        .map(|row| row.id)
         .collect();
+    history.extend(repository.voided_for_requests(tenant, &requests).await?);
+    let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = caller.filter(|caller| !caller.is_agent()) {
-        let targets: Vec<_> = relays
-            .values()
-            .filter(|relay| Some(relay.person_id) == stored_id(reader.person_id()))
-            .filter_map(|relay| {
-                Some(super::DecisionTarget::Request {
-                    request_id: relay.request_id?,
-                    decision_id: relay.id,
-                })
+        let reader = stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?;
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|row| row.status == "resolved")
+            .filter_map(|row| {
+                let decision_id = row.decision_id?;
+                let relay = relays.get(&decision_id)?;
+                (relay.person_id == reader && relay.request_id == Some(row.id)).then_some(
+                    super::DecisionTarget::Request {
+                        request_id: row.id,
+                        decision_id,
+                    },
+                )
             })
             .collect();
         super::read_not_me_states(
             handle.transaction(),
-            stored_id(tenant).ok_or(PersonRequestError::NotFound)?,
-            stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?,
+            tenant,
+            reader,
             &targets,
             state.settings(),
         )
@@ -1042,7 +1368,7 @@ async fn projection_relays(
     Ok((relays, not_me))
 }
 
-async fn project_picks(
+pub(super) async fn project_picks(
     tx: &DatabaseTransaction,
     ids: &[Uuid],
     now: DateTime<Utc>,
@@ -1063,6 +1389,16 @@ async fn project_picks(
         .map(|pick| (pick.hold.id, pick.effective))
         .collect();
     Ok((holds, picks))
+}
+
+pub(super) fn expired_voids<'a>(
+    holds: &'a [space_request_hold::Model],
+    picks: &'a HashMap<Uuid, EffectivePick>,
+) -> impl Iterator<Item = (Uuid, Uuid)> + 'a {
+    holds.iter().filter_map(|hold| {
+        (hold.kind == "not_me" && picks.get(&hold.id)?.expired_at().is_some())
+            .then_some((hold.decision_id?, hold.holder_person_id))
+    })
 }
 
 async fn asker_vendor_marks(
@@ -1108,7 +1444,7 @@ async fn bare_request_agents(
     }
 }
 
-async fn request_agents(
+pub(super) async fn request_agents(
     handle: OperationHandle<'_>,
     tenant: &str,
     reader: Option<&Caller>,
@@ -1174,6 +1510,7 @@ type ReasonFields = (Option<String>, Option<String>, Option<Value>);
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    erased: &'a HashMap<Uuid, DateTimeWithTimeZone>,
     relays: &'a HashMap<Uuid, relay::Model>,
     not_me: &'a HashMap<super::DecisionTarget, super::NotMeRead>,
     settings: &'a LibrarySettings,
@@ -1191,6 +1528,7 @@ struct RequestProjection<'a> {
     linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
+    former: &'a HashSet<String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     private: &'a HashSet<Uuid>,
@@ -1205,6 +1543,7 @@ struct RequestProjection<'a> {
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
     leave_projection: &'a LeaveProjectionData,
+    viewer_joins: &'a HashSet<Uuid>,
 }
 
 impl RequestProjection<'_> {
@@ -1250,6 +1589,7 @@ impl RequestProjection<'_> {
         let may_decide = self.may_decide_join(admission.as_ref());
         let (reason, reason_code, reason_values) = self.effective_reason(row)?;
         Ok(PersonRequestListItem {
+            taken_back_decisions: self.taken_back_decisions(row),
             cause: row.cause.clone(),
             reason,
             reason_code,
@@ -1269,7 +1609,7 @@ impl RequestProjection<'_> {
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
-            space: self.space_identity(row.space_id)?,
+            space: self.space_identity(row)?,
             blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row.if_no_answer_at.map(|at| ApiTime(at.to_utc())),
@@ -1305,6 +1645,51 @@ impl RequestProjection<'_> {
         })
     }
 
+    fn taken_back_decisions(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Vec<TakenBackRequestDecision> {
+        if row.kind == "knowledge" {
+            return Vec::new();
+        }
+        let mut decisions: Vec<_> = self
+            .relays
+            .values()
+            .filter_map(|relay| {
+                if relay.request_id != Some(row.id) || relay.tenant_id != row.tenant_id {
+                    return None;
+                }
+                let by = self.marked_person(self.relay_voider(relay)?).ok()?;
+                Some((
+                    relay.created_at,
+                    TakenBackRequestDecision {
+                        id: relay.id,
+                        outcome: relay_outcome(row, relay),
+                        voided_by: by,
+                    },
+                ))
+            })
+            .collect();
+        decisions.sort_unstable_by_key(|(at, decision)| (*at, decision.id));
+        decisions
+            .into_iter()
+            .map(|(_, decision)| decision)
+            .collect()
+    }
+
+    fn relay_voider(&self, relay: &relay::Model) -> Option<Uuid> {
+        relay.voided_by.or_else(|| {
+            expired_voids(self.holds, self.picks)
+                .find_map(|(decision, by)| (decision == relay.id).then_some(by))
+        })
+    }
+
+    fn marked_person(&self, id: Uuid) -> Result<PersonRequestPerson, PersonRequestError> {
+        let mut person = person(self.names, id)?;
+        person.former = self.former.contains(&person.id);
+        Ok(person)
+    }
+
     fn may_decide_join(&self, admission: Option<&crate::AgentAdmission>) -> bool {
         admission.is_some_and(|join| {
             self.caller.is_some_and(|caller| {
@@ -1320,7 +1705,7 @@ impl RequestProjection<'_> {
                 RequestAsker::Agent {
                     id: id.to_string(),
                     name: name.cloned().unwrap_or_default(),
-                    sponsor: person(self.names, row.requested_by)?,
+                    sponsor: self.marked_person(row.requested_by)?,
                     vendor: name
                         .and_then(|_| self.vendor_marks.get(&id))
                         .map(KnowledgeProposalVendor::from),
@@ -1329,6 +1714,7 @@ impl RequestProjection<'_> {
             None => RequestAsker::Person {
                 id: row.requested_by.to_string(),
                 name: person_name(self.names, row.requested_by)?,
+                former: self.former.contains(&row.requested_by.to_string()),
             },
         })
     }
@@ -1362,9 +1748,10 @@ impl RequestProjection<'_> {
 
     fn space_identity(
         &self,
-        space_id: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
-        space_id
+        row.space_id
+            .filter(|_| !self.archive_receipt_only(row))
             .map(|id| {
                 let mut space = self
                     .spaces
@@ -1377,6 +1764,14 @@ impl RequestProjection<'_> {
                 Ok(space)
             })
             .transpose()
+    }
+
+    fn archive_receipt_only(&self, row: &space_person_request::Model) -> bool {
+        is_approved_archive(row)
+            && row.space_id.is_some_and(|id| !self.can_read_space(id))
+            && self
+                .caller
+                .is_some_and(|caller| is_asking_agent(caller, row))
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
@@ -1436,7 +1831,7 @@ impl RequestProjection<'_> {
     ) -> Vec<RequestDecision> {
         if row.status != "pending" || self.held_spaces(row).next().is_some() {
             Vec::new()
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             self.goal_proposal_decisions(row)
         } else if row.kind == "achievement" {
             self.achievement_decisions(row)
@@ -1512,16 +1907,26 @@ impl RequestProjection<'_> {
             return Vec::new();
         }
         [
-            result_decision(
-                "approve_goal",
-                "Approve",
-                Vec::new(),
-                goal_version_bound(row),
-            ),
+            RequestDecision {
+                requires_step_up: row
+                    .values
+                    .as_ref()
+                    .is_some_and(|v| v["requires_step_up"] == true),
+                ..result_decision(
+                    "approve_goal",
+                    "Approve",
+                    Vec::new(),
+                    goal_version_bound(row),
+                )
+            },
             result_decision(
                 "decline_goal",
-                "Decline",
-                vec![DecisionRequiredParts::Name("reason".into())],
+                if row.reverses_decision.is_some() {
+                    "Dismiss"
+                } else {
+                    "Decline"
+                },
+                Vec::new(),
                 goal_version_bound(row),
             ),
         ]
@@ -1647,7 +2052,11 @@ impl RequestProjection<'_> {
                         &task.link_token,
                     ),
                     title: task.title.clone(),
-                    version: Some(row.target_version),
+                    version: Some(if row.kind == "result" && row.status == "stale" {
+                        row.target_version.max(task.result_version)
+                    } else {
+                        row.target_version
+                    }),
                     path: String::new(),
                 })
         } else {
@@ -1667,7 +2076,11 @@ impl RequestProjection<'_> {
             key: None,
             short_link: None,
             path: String::new(),
-            title: space.name.clone(),
+            title: if self.archive_receipt_only(row) {
+                String::new()
+            } else {
+                space.name.clone()
+            },
             version: Some(1),
         })
     }
@@ -1716,7 +2129,7 @@ impl RequestProjection<'_> {
                         || (decision_outcome(row), web && own_words(row).is_none()),
                         |(_, outcome, bare)| (outcome, bare),
                     );
-                    (outcome, bare, false, None)
+                    self.knowledge_resolution_words(row, (outcome, bare))
                 }
             };
         let channel = row
@@ -1726,7 +2139,7 @@ impl RequestProjection<'_> {
         Ok(Some(RequestResolution {
             by: row
                 .decided_by
-                .map(|by| person(self.names, by))
+                .map(|by| self.marked_person(by))
                 .transpose()?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
             channel: channel
@@ -1748,6 +2161,35 @@ impl RequestProjection<'_> {
             relay: resolution_relay,
             not_me: self.resolution_not_me(row),
         }))
+    }
+
+    fn knowledge_resolution_words(
+        &self,
+        row: &space_person_request::Model,
+        (outcome, bare): (String, bool),
+    ) -> (String, bool, bool, Option<String>) {
+        let by = row
+            .decision_id
+            .and_then(|id| self.relays.get(&id))
+            .filter(|relay| relay.operation == "approve_knowledge")
+            .and_then(|relay| self.relay_voider(relay));
+        let Some(by) = by else {
+            return (outcome, bare, false, None);
+        };
+        let outcome = match person_name(self.names, by) {
+            Ok(name) => message!(
+                messages,
+                "request-feed-taken-back",
+                answer = MessageValue::Text(outcome),
+                name = MessageValue::Text(name)
+            ),
+            Err(_) => message!(
+                messages,
+                "request-feed-taken-back-unnamed",
+                answer = MessageValue::Text(outcome)
+            ),
+        };
+        (outcome.english(), false, true, None)
     }
 
     fn resolution_not_me(&self, row: &space_person_request::Model) -> Option<super::NotMe> {
@@ -1795,9 +2237,17 @@ impl RequestProjection<'_> {
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
-        if row.kind == "agent_join" {
+        if let Some(proposal) = row
+            .decision_id
+            .and_then(|id| self.relays.get(&id))
+            .and_then(|relay| relay.proposal_id)
+        {
+            DecisionBound::ProposalId {
+                proposal: proposal.to_string(),
+            }
+        } else if row.kind == "agent_join" {
             agent_bound(row)
-        } else if row.kind == "goal_proposal" {
+        } else if row.kind == "goal_proposal" || row.kind == "goal_change" {
             goal_version_bound(row)
         } else if row.kind == "achievement" {
             achievement_bound(row, row.resolution_decision.as_deref().unwrap_or_default())
@@ -1828,6 +2278,11 @@ impl RequestProjection<'_> {
         let agent = self
             .bare_agents
             .require(Some(relay.space_id), relay.agent_id)?;
+        let agent = if row.kind == "knowledge" {
+            qualified_agent_name(&agent, Some(&person_name(self.names, relay.person_id)?))
+        } else {
+            agent
+        };
         Ok(DecisionChannel::relayed(relay, &agent))
     }
 
@@ -1882,10 +2337,12 @@ impl RequestProjection<'_> {
         relay: &relay::Model,
         bare: &str,
     ) -> Option<String> {
-        if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
+        if matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+            && row.requester_agent_id == Some(relay.agent_id)
+        {
             return Some(format!("relayed by {bare}, which proposed it"));
         }
-        if row.kind == "achievement"
+        if matches!(row.kind.as_str(), "achievement" | "goal_change")
             && let Some(goal_id) = row.goal_id
             && self
                 .goal_pursuits
@@ -1993,7 +2450,7 @@ impl RequestProjection<'_> {
             .map(|id| {
                 let channel = self.beaten_channel(row, hold)?;
                 Ok::<_, PersonRequestError>(RequestBeaten {
-                    by: person(self.names, id)?,
+                    by: self.marked_person(id)?,
                     channel: channel.message().english(),
                     channel_code: Some(channel.code().to_owned()),
                     channel_values: channel.values(),
@@ -2055,16 +2512,18 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<Vec<KnowledgeProposal>, PersonRequestError> {
-        self.children
-            .iter()
-            .filter(|(child, _)| child.request_id == row.id)
-            .map(|(child, entry)| {
-                let entry = entry
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
-                self.child(child, entry, row.reverses_decision)
-            })
-            .collect::<Result<Vec<_>, PersonRequestError>>()
+        // Keep large proposal values out of nested fallible iterator frames.
+        let mut proposals = Vec::new();
+        for (child, entry) in self.children {
+            if child.request_id != row.id {
+                continue;
+            }
+            let entry = entry
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+            proposals.push(self.child(child, entry, row.reverses_decision)?);
+        }
+        Ok(proposals)
     }
 
     fn join_admission(&self, row: &space_person_request::Model) -> Option<crate::AgentAdmission> {
@@ -2180,6 +2639,22 @@ impl RequestProjection<'_> {
         Ok(result)
     }
 
+    fn proposal_taken_back_by(&self, child: &proposal::Model) -> Option<String> {
+        let relay = self
+            .relays
+            .values()
+            .filter(|relay| {
+                relay.operation == "approve_knowledge"
+                    && relay.proposal_id == Some(child.id)
+                    && relay.request_id == Some(child.request_id)
+                    && relay.tenant_id == child.tenant_id
+                    && (child.status == "pending" || child.decision_id == Some(relay.id))
+                    && relay.voided_at.is_some()
+            })
+            .max_by_key(|relay| (relay.voided_at, relay.id))?;
+        person_name(self.names, relay.voided_by?).ok()
+    }
+
     fn child_record(
         &self,
         child: &proposal::Model,
@@ -2194,6 +2669,7 @@ impl RequestProjection<'_> {
         let decided_by = person(child.decided_by)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
+            taken_back_by: self.proposal_taken_back_by(child),
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,
@@ -2214,9 +2690,12 @@ impl RequestProjection<'_> {
             proposed_title: proposed_title.to_owned(),
             clear_name: child.clear_display_name,
             new_summary: child.new_summary.clone(),
-            new_content: (self.mode == RequestProjectionMode::Full)
-                .then(|| child.new_content.clone())
-                .flatten(),
+            new_content: matches!(
+                self.mode,
+                RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
+            )
+            .then(|| child.new_content.clone())
+            .flatten(),
             rule_change,
             new_rule: child.new_rule,
             base_version: child.base_version,
@@ -2225,8 +2704,16 @@ impl RequestProjection<'_> {
             base_name: proposal_base_name(child, entry),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,
+            decided_by_former: child
+                .decided_by
+                .is_some_and(|id| self.former.contains(&id.to_string())),
             decided_at: child.decided_at.map(wire_time),
             approval_mark,
+            edited: if child.edited {
+                ProposalEditState::Edited
+            } else {
+                ProposalEditState::Unchanged
+            },
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,
@@ -2263,10 +2750,11 @@ impl RequestProjection<'_> {
                     Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
                 )
             };
-        // Approving a reversal that no longer fits is refused, and it never reads as out of date.
-        let unfit_reversal = reverses.is_some() && proposal_outdated(child, entry);
+        // Approving a reversal that no longer fits or an outdated pending proposal is refused.
+        let blocked_outdated =
+            proposal_outdated(child, entry) && (reverses.is_some() || child.status == "pending");
         let can_approve = can_decide
-            && !unfit_reversal
+            && !blocked_outdated
             && (role != Some(SpaceRole::Contributor)
                 || reverses.is_some()
                 || child.requested_by.to_string() != caller.person_id);
@@ -2300,18 +2788,62 @@ impl RequestProjection<'_> {
         decisions
     }
 
+    /// Whether this reader reads a pending change in full.
+    fn reads_change(&self, row: &space_person_request::Model) -> bool {
+        row.operation.is_some()
+            && row.status == "pending"
+            && self
+                .mode
+                .reader(self.caller)
+                .is_some_and(|reader| is_party(reader, row))
+            && row.space_id.is_none_or(|id| self.can_read_space(id))
+    }
+
+    /// Names a pending change in full to its parties; everyone else keeps the general words.
+    fn word_change(
+        &self,
+        item: &mut PersonRequestListItem,
+        row: &space_person_request::Model,
+    ) -> Result<(), PersonRequestError> {
+        if row.operation.is_none() {
+            return Ok(());
+        }
+        let Some(RequestWords::Approval(words)) = &mut item.words else {
+            return Ok(());
+        };
+        words.server_worded = true;
+        let Some(details) = row.details.as_ref().filter(|_| self.reads_change(row)) else {
+            return Ok(());
+        };
+        let mut values = approval_values(Some(details)).map_err(anyhow::Error::from)?;
+        if let Some(at) = values.iter().position(|value| value.name == "Change") {
+            words.action = values.remove(at).value;
+        }
+        // Stored work lines name what the approver could read at the ask; the reading names it anew.
+        if row.space_id.is_none() {
+            drop_work_lines(&mut values);
+        }
+        words.values.append(&mut values);
+        Ok(())
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
-            "goal_proposal" => {
+            "goal_proposal" | "goal_change" => {
                 let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
                 RequestWords::Proposal(ProposalWords {
+                    erased_at: None,
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
                         goal: None,
+                        effects: None,
+                        preview: None,
+                        rationale: None,
+                        base_version: None,
                         target: ProposalWordTarget {
                             kind: "goal".into(),
                             id: goal.id.to_string(),
@@ -2388,11 +2920,16 @@ impl RequestProjection<'_> {
                 value: format_vendor_mark(mark),
             });
         }
+        values.extend(approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?);
+        if self.viewer_joins.contains(&row.id) {
+            show_viewer_role(&mut values);
+        }
         Ok(RequestWords::Approval(ApprovalWords {
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
             leave_handoffs: None,
+            server_worded: false,
         }))
     }
 
@@ -2430,6 +2967,10 @@ impl RequestProjection<'_> {
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
                     goal: None,
+                    effects: None,
+                    preview: None,
+                    rationale: None,
+                    base_version: None,
                     target: ProposalWordTarget {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
@@ -2444,7 +2985,13 @@ impl RequestProjection<'_> {
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
+        let erased_at = if proposals.is_empty() {
+            self.erased.get(&row.id).map(|at| ApiTime(at.to_utc()))
+        } else {
+            None
+        };
         Ok(RequestWords::Proposal(ProposalWords {
+            erased_at,
             proposals,
             note: row.reverses_decision.and(row.prompt.clone()),
         }))
@@ -2750,6 +3297,21 @@ async fn request_tasks(
     Ok(tasks)
 }
 
+type GoalsAndPursuits = (
+    HashMap<Uuid, space_goal::Model>,
+    HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
+);
+
+async fn goals_and_pursuits(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+    relays: &HashMap<Uuid, relay::Model>,
+) -> Result<GoalsAndPursuits, PersonRequestError> {
+    let goals = request_goals(handle, rows).await?;
+    let pursuits = request_goal_pursuits(handle, rows, relays).await?;
+    Ok((goals, pursuits))
+}
+
 async fn request_goals(
     handle: OperationHandle<'_>,
     rows: &[space_person_request::Model],
@@ -2773,7 +3335,8 @@ async fn request_goal_pursuits(
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| {
-            row.kind == "achievement" && row.decision_id.is_some_and(|id| relays.contains_key(&id))
+            matches!(row.kind.as_str(), "achievement" | "goal_change")
+                && row.decision_id.is_some_and(|id| relays.contains_key(&id))
         })
         .filter_map(|row| row.goal_id)
         .collect::<BTreeSet<_>>()
@@ -2914,6 +3477,7 @@ fn request_words(
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
+            server_worded: false,
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,
@@ -2943,7 +3507,7 @@ pub(super) async fn effective_requests(
     computed_requests(tx, rows, &holds, &picks).await
 }
 
-async fn computed_requests(
+pub(super) async fn computed_requests(
     tx: &DatabaseTransaction,
     rows: &[space_person_request::Model],
     holds: &[space_request_hold::Model],
@@ -3090,9 +3654,13 @@ async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     reader: Option<&Caller>,
     rows: &[space_person_request::Model],
-    ids: &[Uuid],
+    (ids, holds, picks): (
+        &[Uuid],
+        &[space_request_hold::Model],
+        &HashMap<Uuid, EffectivePick>,
+    ),
 ) -> Result<RequestHistory, PersonRequestError> {
-    let children = KnowledgeProposalRepository::builder()
+    let mut children = KnowledgeProposalRepository::builder()
         .connection(handle.transaction())
         .build()
         .children(ids)
@@ -3130,6 +3698,7 @@ async fn projection_history(
             .chain(duplicates.iter()),
     )
     .await?;
+    reopen_voided_proposals(&mut children, holds, picks)?;
     Ok((
         children,
         assignments,
@@ -3188,7 +3757,10 @@ pub(super) fn request_targets_task(kind: &str) -> bool {
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
     if matches!(row.kind.as_str(), "agent_join" | "approval") {
         "approval"
-    } else if matches!(row.kind.as_str(), "knowledge" | "goal_proposal") {
+    } else if matches!(
+        row.kind.as_str(),
+        "knowledge" | "goal_proposal" | "goal_change"
+    ) {
         "proposal"
     } else {
         &row.kind
@@ -3198,7 +3770,7 @@ pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {
 fn request_wire_verb(kind: &str) -> &'static str {
     match kind {
         "agent_join" | "approval" => "approve",
-        "achievement" | "goal_proposal" => "decide",
+        "achievement" | "goal_proposal" | "goal_change" => "decide",
         "question" => "answer",
         "knowledge" | "result" => "review",
         _ => "review",
@@ -3237,10 +3809,50 @@ fn proposal_target(
 }
 
 pub(super) fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
-    child.action != "create"
-        && (entry.latest_version != child.base_version
-            || Some(&entry.path) != child.base_path.as_ref()
-            || entry.display_name != child.base_display_name)
+    proposal_basis_outdated(
+        &child.action,
+        (
+            child.base_version,
+            child.base_path.as_deref(),
+            child.base_display_name.as_deref(),
+        ),
+        (
+            entry.latest_version,
+            &entry.path,
+            entry.display_name.as_deref(),
+        ),
+    )
+}
+
+pub(crate) fn proposal_basis_outdated(
+    action: &str,
+    (base_version, base_path, base_display_name): (Option<i64>, Option<&str>, Option<&str>),
+    (latest_version, entry_path, entry_display_name): (Option<i64>, &str, Option<&str>),
+) -> bool {
+    action != "create"
+        && (latest_version != base_version
+            || Some(entry_path) != base_path
+            || entry_display_name != base_display_name)
+}
+
+pub(crate) fn open_proposal_outdated(meta: &OpenProposalMeta) -> bool {
+    // Only an effectively reopened approval resets its base on settle; pending proposals and
+    // effectively reopened declines keep their stored base and must still match the entry.
+    meta.status != "approved"
+        && meta.reverses_decision.is_none()
+        && proposal_basis_outdated(
+            &meta.action,
+            (
+                meta.base_version,
+                meta.base_path.as_deref(),
+                meta.base_display_name.as_deref(),
+            ),
+            (
+                meta.entry_latest_version,
+                &meta.entry_path,
+                meta.entry_display_name.as_deref(),
+            ),
+        )
 }
 
 pub(super) fn proposal_decision(

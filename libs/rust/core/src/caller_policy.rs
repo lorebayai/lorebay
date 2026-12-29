@@ -266,6 +266,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApproveRequest
             | WriteOperation::AskApproval
             | WriteOperation::AskQuestion
+            | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
@@ -321,12 +322,14 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal
             | WriteOperation::ChangeGoalGates
+            | WriteOperation::AddFileTexts
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
             | WriteOperation::DropGoal
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal
             | WriteOperation::ProposeGoal
+            | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
@@ -349,6 +352,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RestoreSpaceLayout
             | WriteOperation::HideSetupCard
             | WriteOperation::DismissSetupCard
+            | WriteOperation::EraseKnowledge
             | WriteOperation::RemoveComment
             | WriteOperation::DeleteComment
             | WriteOperation::EditComment
@@ -406,6 +410,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DismissKnowledge
             | WriteOperation::NotMeKnowledge
             | WriteOperation::NotMeRequest
+            | WriteOperation::NotMeTask
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson
             | WriteOperation::AcceptTask

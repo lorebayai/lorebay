@@ -28,6 +28,7 @@ export type FileRecords = Readonly<Partial<Record<string, FileViewRecord>>>;
 
 export interface FileActor {
   name: string;
+  former?: boolean;
   bareName?: string;
   agent?: boolean;
   harness?: string;
@@ -83,6 +84,7 @@ export interface FileViewRecord {
     title: string;
     href: string;
     sponsor?: string;
+    sponsorFormer?: boolean;
     reviewHref?: string;
   };
   goal?: { id?: string; title: string; href: string };

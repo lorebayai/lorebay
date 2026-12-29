@@ -13,15 +13,17 @@ use crate::StoredReason;
 use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
+use crate::domain::people::people_with_former;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
     space_goal as goal, space_goal_check as check, space_goal_finding as finding,
     space_goal_term_check as term_check, space_goal_terms as terms, space_task,
 };
-use crate::{Caller, Write, people_names};
+use crate::{Caller, Write};
 
-pub(super) type Names = HashMap<String, String>;
+/// Each person's name, and whether they have left the tenant.
+pub(super) type Names = HashMap<String, (String, bool)>;
 
 pub(super) async fn names<'a, C: ConnectionTrait>(
     tx: &C,
@@ -54,7 +56,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
             collect_text_ids(value, &mut ids);
         }
     }
-    Ok(people_names(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
+    Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
 }
 
 fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
@@ -79,13 +81,11 @@ fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
 }
 
 pub(super) fn person(names: &Names, id: Uuid) -> Result<PersonRef, GoalError> {
-    Ok(PersonRef {
-        id,
-        name: names
-            .get(&id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Missing goal person"))?,
-    })
+    let (name, former) = names
+        .get(&id.to_string())
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Missing goal person"))?;
+    Ok(PersonRef { id, name, former })
 }
 
 pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalError> {
@@ -123,6 +123,13 @@ pub(super) fn health(
         instead
     } else if row.state == "dropped" {
         dropped(row)
+    } else if row.state == "declined" {
+        message!(
+            messages,
+            "goal-health-ended",
+            state = MessageValue::Text("declined".into())
+        )
+        .english()
     } else {
         reason_index.and_then(|index| rules.get(index)).map_or_else(
             || {
@@ -339,6 +346,7 @@ pub(super) fn terms(
             channel: row.made_channel.clone(),
             relayed: None,
             edited: None,
+            taken_back: None,
         },
     })
 }

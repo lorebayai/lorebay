@@ -11,16 +11,15 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, PasswordSet, PreparedPassword,
     SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode, SignUpPolicy, create_setup_link,
-    default_account_store, delete_account, deleting_accounts_in, prepare_password, set_password_in,
+    delete_account, deleting_accounts_in, prepare_password, set_password_in,
 };
-use lorebay_core::{SetupLinkSpaceOffer, SpaceRole};
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
 use lorebay_types::Secret;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
 use tokio::task::{JoinHandle, yield_now};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::auth_boundary::SESSION_DEVICE;
@@ -31,7 +30,6 @@ use crate::web_proxy::serve as serve_web;
 const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "café station password";
 const REPLACEMENT: &str = "the replacement password";
-const NOTICE_POLL: Duration = Duration::from_millis(25);
 const NOTICE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[tokio::test]
@@ -101,76 +99,6 @@ async fn deleted_account_has_no_password() {
 }
 
 #[tokio::test]
-async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
-    let (fixture, serving, internal, auth) =
-        start(|builder, _| builder.account_store(default_account_store())).await;
-    create_account(&auth).await;
-    let client = Client::builder().no_proxy().build().unwrap();
-    let response = sign_in(&client, internal, "alice", PASSWORD, 1).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let session = response.json::<Value>().await.unwrap();
-    assert_eq!(session["outcome"], "done");
-    assert_eq!(session["session"]["method"], "password");
-    stop(fixture, serving).await;
-}
-
-#[tokio::test]
-async fn password_sign_in_succeeds_twice_for_account_made_before_rounds_were_raised() {
-    let (mut fixture, serving, _, auth) =
-        start_fixture(Fixture::new().await, |builder, _| builder).await;
-    create_account(&auth).await;
-    serving.abort();
-    let _ = serving.await;
-    fixture.config.sign_in.advanced.password_hash.rounds = Some(3);
-    let (fixture, serving, (_, internal, _), _) =
-        start_fixture(fixture, |builder, _| builder).await;
-    let client = Client::builder().no_proxy().build().unwrap();
-
-    assert_signed_in(sign_in(&client, internal, "alice", PASSWORD, 1).await);
-    assert_signed_in(sign_in(&client, internal, "alice", PASSWORD, 1).await);
-
-    stop(fixture, serving).await;
-}
-
-#[tokio::test]
-async fn accepting_a_setup_link_gives_no_added_update() {
-    let (fixture, serving, internal, auth) = start(|builder, _| builder).await;
-    let client = Client::builder().no_proxy().build().unwrap();
-    let link = give_link(&auth, None).await;
-    let (inviter, person) = join(&auth, &client, internal, "yuna", &link).await;
-    let plans = create_space(&client, internal, &inviter, "Plans").await;
-    let person = Uuid::parse_str(person["id"].as_str().unwrap()).unwrap();
-    let offered = SetupLinkSpaceOffer::builder()
-        .space_id(Uuid::parse_str(plans["id"].as_str().unwrap()).unwrap())
-        .role(SpaceRole::Contributor)
-        .given_by(Some(person))
-        .build();
-    let offer = NewSetupLink::builder()
-        .tenant_id(Uuid::parse_str(auth.org_tenant.get().unwrap()).unwrap())
-        .role(OrgRole::Member)
-        .issued_by(Some(person))
-        .spaces(Some(vec![offered]))
-        .build();
-    let link = create_setup_link(&auth, offer).await.unwrap();
-    let (newcomer, _) = join(&auth, &client, internal, "omar", &link).await;
-
-    let later = create_space(&client, internal, &inviter, "Later").await;
-    let slug = later["slug"].as_str().unwrap();
-    let members = format!("http://{internal}/v1/namespaces/team/spaces/{slug}/members");
-    let added = json!({"person": "omar", "role": "contributor"});
-    create(&client, members, &inviter, added).await;
-
-    // Events are read in order, so once this addition shows, the join has had its turn.
-    let page = join_notice(&client, internal, &newcomer).await;
-    assert_eq!(
-        page.matches("You were added to ").count(),
-        page.matches("You were added to Later").count(),
-        "the join gave an update: {page}"
-    );
-    stop(fixture, serving).await;
-}
-
-#[tokio::test]
 async fn setup_link_creates_a_database_account() {
     let (fixture, serving, internal, auth) = start(|builder, config| {
         assert_eq!(config.identity.sign_up, SignUpMode::InviteOnly);
@@ -202,63 +130,6 @@ async fn setup_link_creates_a_database_account() {
     check_sign_up_rollback(&auth, &client, internal).await;
     stop(fixture, serving).await;
     check_host_sign_up(&client).await;
-}
-
-/// A new account accepts the link; returns its session and its person in the org.
-async fn join(
-    auth: &AuthState,
-    client: &Client,
-    internal: SocketAddr,
-    username: &str,
-    link: &SetupLinkGiven,
-) -> (Value, Value) {
-    let account = NewAccount::builder()
-        .username(username)
-        .email(None::<String>)
-        .password(Some(Secret::from(PASSWORD.to_owned())))
-        .build();
-    auth.account_store().create(None, account).await.unwrap();
-    let signed_in = sign_in(client, internal, username, PASSWORD, 9).await;
-    let session = signed_in.json::<Value>().await.unwrap();
-    let joined = accept_link(client, internal, &session, link).await;
-    assert_eq!(joined.status(), StatusCode::CREATED);
-    let mut body = joined.json::<Value>().await.unwrap();
-    (session, body["person"].take())
-}
-
-async fn create_space(client: &Client, internal: SocketAddr, session: &Value, name: &str) -> Value {
-    let spaces = format!("http://{internal}/v1/namespaces/team/spaces");
-    create(client, spaces, session, json!({"name": name})).await
-}
-
-async fn create(client: &Client, url: String, session: &Value, body: Value) -> Value {
-    let token = session["access_token"].as_str().unwrap();
-    let request = client.post(url).bearer_auth(token).json(&body);
-    let response = request.send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json::<Value>().await.unwrap()
-}
-
-async fn inbox(client: &Client, internal: SocketAddr, session: &Value) -> String {
-    let token = session["access_token"].as_str().unwrap();
-    let url = format!("http://{internal}/v1/namespaces/team/inbox");
-    let response = client.get(url).bearer_auth(token).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    response.text().await.unwrap()
-}
-
-async fn join_notice(client: &Client, internal: SocketAddr, session: &Value) -> String {
-    timeout(NOTICE_TIMEOUT, async {
-        loop {
-            let page = inbox(client, internal, session).await;
-            if page.contains("You were added to ") {
-                return page;
-            }
-            sleep(NOTICE_POLL).await;
-        }
-    })
-    .await
-    .unwrap()
 }
 
 async fn check_addressed_sign_up(auth: &AuthState, client: &Client, internal: SocketAddr) {

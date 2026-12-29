@@ -15,6 +15,7 @@ use crate::{
 #[derive(OpenApi)]
 #[openapi(paths(
     crate::person_requests_actions::offer,
+    crate::person_requests_actions::ask_sponsor,
     crate::person_requests_actions::ask,
     crate::person_requests_actions::ask_approval,
     crate::person_requests_actions::ask_approval_in_namespace,
@@ -48,6 +49,7 @@ use crate::{
     goals::set,
     goals::propose,
     goals::writes::approve,
+    goals::writes::propose_change,
     goals::writes::decline,
     goals::list,
     goals::list_namespace,
@@ -99,6 +101,7 @@ use crate::{
     tasks::review,
     tasks::accept,
     tasks::return_task,
+    tasks::not_me_task,
     tasks::decline,
     tasks::verify,
     person_requests::list_namespace,
@@ -122,6 +125,7 @@ use crate::{
     knowledge::change,
     knowledge::remove,
     knowledge::history,
+    knowledge::erase,
     knowledge::restore,
     knowledge::review_date,
     knowledge::rule,

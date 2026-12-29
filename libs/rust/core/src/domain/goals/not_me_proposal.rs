@@ -6,8 +6,8 @@ use typed_builder::TypedBuilder;
 
 use super::GoalError;
 use super::change::goal_key;
-use super::confirmation;
 use super::finish::{Ending, end_goal, lock_open_with_descendants};
+use super::{confirmation, health, pursuit};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
     not_me_result, record_void,
@@ -22,12 +22,12 @@ use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct LockedProposal {
-    achievement: Option<space_person_request::Model>,
-    goal: space_goal::Model,
-    request: space_person_request::Model,
-    relay: space_request_relay::Model,
-    tasks: Vec<space_task::Model>,
+pub(super) struct LockedProposal {
+    pub(super) achievement: Option<space_person_request::Model>,
+    pub(super) goal: space_goal::Model,
+    pub(super) request: space_person_request::Model,
+    pub(super) relay: space_request_relay::Model,
+    pub(super) tasks: Vec<space_task::Model>,
 }
 
 /// Returns a relayed goal decision to its owner after the owner confirms the effects.
@@ -101,7 +101,7 @@ pub(in crate::domain) async fn not_me_goal_proposal(
     apply(write, caller, locked, (stands, removed)).await
 }
 
-async fn lock_goal_for_not_me(
+pub(super) async fn lock_goal_for_not_me(
     write: &Write<'_>,
     caller: &Caller,
     (observed, recorded): (&space_person_request::Model, &space_request_relay::Model),
@@ -125,6 +125,9 @@ async fn lock_goal_for_not_me(
     } else {
         Vec::new()
     };
+    super::change_proposal::lock_requests(write, goal.id, Some(observed.id))
+        .await
+        .map_err(anyhow::Error::from)?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -146,7 +149,7 @@ async fn lock_goal_for_not_me(
         .ok_or(PersonRequestError::NotFound)?;
     let request = requests.remove(index);
     if request.space_id != Some(space_id)
-        || request.kind != "goal_proposal"
+        || !matches!(request.kind.as_str(), "goal_proposal" | "goal_change")
         || request.goal_id != Some(goal_id)
     {
         return Err(PersonRequestError::NotFound);
@@ -172,14 +175,7 @@ async fn apply(
     let mut after = before.clone();
     if stands {
         let goal = if locked.relay.operation == "approve_goal" {
-            end_goal(
-                write,
-                caller,
-                &locked.goal,
-                (Ending::ReturnedToProposed, locked.tasks),
-            )
-            .await
-            .map_err(anyhow::Error::from)?
+            return_approved_goal(write, caller, &locked.goal, locked.tasks).await?
         } else {
             let mut active = locked.goal.clone().into_active_model();
             active.state = Set("proposed".into());
@@ -212,4 +208,31 @@ async fn apply(
     let now = write.now_millis()?;
     record_void(write, caller, (&before, &after), (locked.relay, now)).await?;
     not_me_result(write, caller, &after, removed).await
+}
+
+async fn return_approved_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    tasks: Vec<space_task::Model>,
+) -> Result<space_goal::Model, PersonRequestError> {
+    let active_pursuer = pursuit::latest_row(write, goal.id)
+        .await
+        .map_err(anyhow::Error::from)?
+        .filter(|row| row.ended_at.is_none())
+        .map(|row| row.agent_id);
+    let ended = end_goal(write, caller, goal, (Ending::ReturnedToProposed, tasks))
+        .await
+        .map_err(anyhow::Error::from)?;
+    let now = health::now(write).map_err(anyhow::Error::from)?;
+    pursuit::queue_goal_agent_notices(
+        write,
+        caller,
+        &ended,
+        ("goal_returned", active_pursuer),
+        (None, now),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(ended)
 }

@@ -21,7 +21,6 @@ export type ChannelArguments = {
   tool: string;
   device: string;
   agent: string;
-  vendor: string;
   custom: string;
 };
 
@@ -32,6 +31,19 @@ function textValue(values: Record<string, unknown>, key: string) {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed || undefined;
+}
+
+// Matches Core's `tool_base_name`, so the web and the server name the same actors.
+function toolBaseName(vendor: string) {
+  const base = /^(.*) \([^()]*\)$/.exec(vendor)?.[1]?.trimEnd();
+  return base && !(base.startsWith("(") && base.endsWith(")")) ? base : vendor;
+}
+
+// An agent named after its tool is named once; tools add a bracketed part to their names.
+function relayer(agent: string, vendor: string) {
+  return agent === vendor || agent === toolBaseName(vendor)
+    ? isolate(agent)
+    : `${isolate(agent)} (${isolate(vendor)})`;
 }
 
 function capitalize(value: string) {
@@ -48,7 +60,6 @@ export function channelArguments(
     tool: "",
     device: "",
     agent: "",
-    vendor: "",
     custom: "",
   };
   if (!channel) return empty;
@@ -81,8 +92,7 @@ export function channelArguments(
       return {
         ...empty,
         channel: channel.code === "chat_relay" ? "chatRelay" : "cliRelay",
-        agent: isolate(agent),
-        vendor: isolate(vendor),
+        agent: relayer(agent, vendor),
       };
     }
     default:

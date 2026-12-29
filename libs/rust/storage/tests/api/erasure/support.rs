@@ -189,25 +189,6 @@ impl Fixture {
         self.clock.set(self.clock.now().max(created.into()));
         Ok(result)
     }
-
-    pub async fn rows(&self, scope: Scope, count: usize) {
-        let tx = write_tx(&self.db.database).await;
-        for start in (0..count).step_by(500) {
-            let mut query = Query::insert();
-            query
-                .into_table(Owned::Table)
-                .columns([Owned::Key, Owned::ScopeId, Owned::Location]);
-            for index in start..(start + 500).min(count) {
-                query.values_panic([
-                    format!("{:05}-{}", index, scope.id).into(),
-                    scope.id.into(),
-                    Option::<String>::None.into(),
-                ]);
-            }
-            tx.execute(&query).await.unwrap();
-        }
-        tx.commit().await.unwrap();
-    }
 }
 
 impl Records {
@@ -249,14 +230,6 @@ impl Records {
 }
 
 impl Gate {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            entered: Notify::new(),
-            release: Notify::new(),
-            first: AtomicBool::new(true),
-        })
-    }
-
     pub async fn pause(&self) {
         if self.first.swap(false, Ordering::SeqCst) {
             self.entered.notify_one();

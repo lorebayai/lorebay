@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::collections::VecDeque;
 use std::fs;
 use std::net::{SocketAddr, TcpListener as BoundListener};
@@ -7,15 +8,14 @@ use std::sync::OnceLock;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use argon2::password_hash::PasswordHasher;
-use argon2::{Algorithm, Argon2, Params, Version};
+use anyhow::Result;
+
 use lorebay_server::ServerCommand;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, copy, sink};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, copy, sink};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::runtime::Builder;
@@ -29,7 +29,7 @@ use super::fixtures::write_users;
 use super::worker_events::{PRINTED_LINE, WorkerEvent, record_worker_event};
 use super::{
     DEVICE_A, Directory, NAMESPACE, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
-    api, create_password_session_ok, mcp_path_for, namespace_path,
+    create_password_session_ok, mcp_path_for, namespace_path,
 };
 
 mod start;
@@ -160,23 +160,6 @@ impl Server {
         configure: impl FnOnce(&mut Value),
     ) -> Self {
         Self::start_with(directory, users, configure, None).await
-    }
-
-    pub async fn start_with_nondefault_hash() -> Self {
-        let parameters = Params::new(4_096, 1, 1, Some(32)).unwrap();
-        let hash = Argon2::new(Algorithm::Argon2id, Version::V0x13, parameters)
-            .hash_password(TEST_PASSWORD.as_bytes())
-            .unwrap()
-            .to_string();
-        Self::configured(|config| {
-            let users = json!([{ "username": TEST_USERNAME, "password_hash": hash }]);
-            fs::write(
-                config["users_file"].as_str().unwrap(),
-                serde_json::to_vec(&users).unwrap(),
-            )
-            .unwrap();
-        })
-        .await
     }
 
     pub async fn configured(configure: impl FnOnce(&mut Value)) -> Self {
@@ -312,21 +295,6 @@ impl Server {
             .collect()
     }
 
-    pub async fn startup_org_defaults(&mut self) -> Vec<WorkerEvent> {
-        self.task.wait_for_worker_event("listening").await;
-        self.task
-            .buffered
-            .iter()
-            .filter(|event| {
-                event.get("message").is_some_and(|message| {
-                    message.starts_with("org.")
-                        && message.contains(" is not set; using the default ")
-                })
-            })
-            .cloned()
-            .collect()
-    }
-
     pub async fn open_database(&self) -> DatabaseConnection {
         self.directory.open_database().await
     }
@@ -358,27 +326,6 @@ impl Server {
         self.begin_shutdown();
         self.finish_shutdown().await;
         self.directory
-    }
-
-    pub async fn begin_upload(&self, address: SocketAddr) -> TcpStream {
-        let mut stream = TcpStream::connect(address).await.unwrap();
-        let prefix = if address == self.internal_listen_address {
-            ""
-        } else {
-            "/api"
-        };
-        let head = format!(
-            "POST {prefix}{} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
-            api("/unknown")
-        );
-        stream.write_all(head.as_bytes()).await.unwrap();
-        let mut interim = [0; 25];
-        timeout(TEST_TIMEOUT, stream.read_exact(&mut interim))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
-        stream
     }
 
     async fn start_with(

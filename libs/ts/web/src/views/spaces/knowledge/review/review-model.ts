@@ -67,12 +67,14 @@ export interface ReviewChange {
   folderPath?: readonly string[];
   /** Populated when an individual change inside an active batch was withdrawn. */
   withdrawn?: ProposalWithdrawal;
+  takenBackBy?: string;
   revision?: string;
   /** The approval hash, which covers the entry's text where the change leaves it alone. */
   hash?: string;
   /** The entry as it stood when `hash` was taken. */
   base?: { name: string; body: string; summary: string };
   revisedAt?: string;
+  rationale?: string;
   stepUp?: { href?: string };
   /** This server offers no way to approve the change. */
   unapprovable?: boolean;
@@ -105,6 +107,7 @@ export interface ReviewProposal {
   sponsor: string;
   /** Set when a person, not an agent, wrote the proposal. */
   person?: { name: string; initials: string };
+  /** The reason every change shares, empty when they differ. */
   rationale: string;
   group: "you" | "also" | "agents";
   /** Set on the reader's own: written by hand, or by their agent. */
@@ -129,6 +132,7 @@ export interface ReviewProposal {
     date: string;
     isoDate: string;
   };
+  erasedAt?: string;
   /** Who erased the proposal's text, rationale and difference, and when; its decision record stays. */
   erasure?: {
     name: string;

@@ -76,7 +76,7 @@ function deadLinks(
     });
 }
 
-type ConflictPart = "path" | "name" | "summary" | "rule";
+type ConflictPart = "path" | "name" | "summary" | "rule" | "folder";
 type EditablePart = "name" | "summary" | "rule" | "folder" | "body";
 
 const editableParts: readonly EditablePart[] = [
@@ -93,6 +93,7 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
       ? t("web.library.editor.kindRule")
       : t("web.library.editor.kindReference");
   const path = initial.path ?? latest.path;
+  const samePath = path.toLowerCase() === latest.path.toLowerCase();
   const rows: {
     part: ConflictPart;
     label: string;
@@ -100,7 +101,7 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
     after: string;
     ltr?: boolean;
   }[] = [
-    ...(path.toLowerCase() === latest.path.toLowerCase()
+    ...(samePath
       ? []
       : [
           {
@@ -112,6 +113,12 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
           },
         ]),
     ...[
+      {
+        part: "folder" as const,
+        label: t("web.library.editor.fieldFolder"),
+        before: initial.folder,
+        after: latest.folder,
+      },
       {
         part: "name" as const,
         label: t("web.library.editor.fieldTitle"),
@@ -130,7 +137,10 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
         before: kind(initial.rule),
         after: kind(latest.rule),
       },
-    ].filter(({ before, after }) => before !== after),
+    ].filter(
+      ({ part, before, after }) =>
+        before !== after && (samePath || part !== "folder"),
+    ),
   ];
   return rows;
 }
@@ -216,8 +226,11 @@ function ConflictSection({
       {lost.length > 0 ? (
         <>
           <p>
-            {t("web.library.editor.conflictBothChanged", {
+            {t.rich("web.library.editor.conflictBothChanged", {
               parts: format.list(lostWords, "and"),
+              hasWho: who ? "yes" : "no",
+              who: who ?? "",
+              person: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </p>
           <DiffView
@@ -230,24 +243,11 @@ function ConflictSection({
             changes={[
               {
                 byline: null,
-                fields: [
-                  ...conflictFields(t, kept.base, {
-                    ...kept.draft,
-                    path: latest.path,
-                    rule: Boolean(kept.draft.rule),
-                  }).filter(
-                    ({ part }) => part !== "path" && lost.includes(part),
-                  ),
-                  ...(lost.includes("folder")
-                    ? [
-                        {
-                          label: t("web.library.editor.fieldFolder"),
-                          before: latest.folder,
-                          after: kept.draft.folder,
-                        },
-                      ]
-                    : []),
-                ],
+                fields: conflictFields(t, kept.base, {
+                  ...kept.draft,
+                  path: latest.path,
+                  rule: Boolean(kept.draft.rule),
+                }).filter(({ part }) => part !== "path" && lost.includes(part)),
                 body: lost.includes("body")
                   ? { before: latest.body, after: kept.draft.body }
                   : undefined,
@@ -341,6 +341,7 @@ export function EntryEditor({
   conflict,
   onResolveConflict,
   onUndoUseLatest,
+  mergedBy,
   removed,
   onKeepAsNew,
   availableFolders,
@@ -355,6 +356,7 @@ export function EntryEditor({
   canSetReviewDate,
   canMarkRule = true,
   namesFolder = false,
+  skipDuplicateCheck = false,
 }: {
   draft: Draft;
   spaceName: string;
@@ -368,6 +370,7 @@ export function EntryEditor({
   conflict?: { latest: EntryParts; who?: string; date: string };
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
+  mergedBy?: string;
   removed?: { who?: string; date?: string };
   onKeepAsNew?: () => void;
   availableFolders: readonly (string | KnowledgeFolderOption)[];
@@ -383,6 +386,8 @@ export function EntryEditor({
   canMarkRule?: boolean;
   /** Opens with the field for a new folder's name. */
   namesFolder?: boolean;
+  /** Lets a retry whose first try got no answer reach the server. */
+  skipDuplicateCheck?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -580,6 +585,7 @@ export function EntryEditor({
         }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
         if (
+          !skipDuplicateCheck &&
           (creating || !sameEntryPath(draft, initial)) &&
           entries.some(({ id, name, slug, canonicalPath }) => {
             if (
@@ -894,8 +900,34 @@ export function EntryEditor({
             onClick: onUndoUseLatest,
           }}
         >
-          {t("web.library.editor.usingLatestVersion")}
+          {mergedBy === undefined
+            ? t("web.library.editor.usingLatestVersion")
+            : t.rich("web.library.editor.mergedVersion", {
+                hasWho: mergedBy ? "yes" : "no",
+                who: mergedBy,
+                person: (chunks) => <bdi>{chunks}</bdi>,
+              })}
         </Notice>
+      )}
+      {mergedBy !== undefined && (
+        <DiffView
+          path={draft.folder}
+          title={draft.name}
+          entries={markdownLinks}
+          header="legend"
+          surface="embedded"
+          changes={[
+            {
+              byline: null,
+              fields: conflictFields(t, initial, {
+                ...draft,
+                path: draft.path ?? "",
+                rule: Boolean(draft.rule),
+              }),
+              body: { before: initial.body, after: draft.body },
+            },
+          ]}
+        />
       )}
       <MarkdownEditor
         value={draft.body}

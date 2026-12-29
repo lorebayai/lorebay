@@ -39,17 +39,18 @@ pub(super) fn ask_question(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it or archive it, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. These disconnect operations take no space_id. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
+        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it or archive it, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. For erase_knowledge pass entry and name, the entry’s exact name: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
         json!({
             "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":texts.title},"value":{"type":"string", "maxLength":texts.reason}},"required":["name","value"],"additionalProperties":false}},
             "meanwhile":{"type":"string", "maxLength":texts.title}, "task_id":{"type":"string"},
-            "operation":{"type":"string", "enum":["change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","remove_agent","disconnect_agent","disconnect_sign_in"]},
+            "operation":{"type":"string", "enum":["erase_knowledge","change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","remove_agent","disconnect_agent","disconnect_sign_in","add_person"]},
             "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
-                "name":{"type":"string", "maxLength":texts.name}, "about":{"type":["string","null"], "maxLength":texts.about}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
+                "entry":{"type":"string"}, "name":{"type":"string", "maxLength":texts.name}, "about":{"type":["string","null"], "maxLength":texts.about}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
                 "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
                 "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
                 "agent":{"type":"string"}, "sign_in":{"type":"string"}, "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
+                "id":{"type":"string"}, "username":{"type":"string"},
                 "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
                 "goals":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}, "requests":{"type":"string"}
             }, "additionalProperties":false}
@@ -76,7 +77,7 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::GetKnowledge,
-        "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Deleted entries are not found. A path an entry left opens the entry; moved_notice names its current path.",
+        "Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.",
         json!({"entry_id":entry_id(), "space_id":space_id(), "path":read_path()}),
         &[],
         true,
@@ -123,8 +124,8 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
-        json!({"request_id":request_id()}),
+        "Read one request by ID or by a key unique across your spaces (Question, Approval, Knowledge proposal, or Result review), including who it asks (waits_on), status, resolution/answer, assignment history, and each proposal target, content, revision, hash, decisions and actors. For a waiting Approval, say holds the link where its person approves it.",
+        json!({"request_id":{"type":"string", "description":"Request ID or key from an arrival or list_requests. Use the ID when the key is ambiguous."}}),
         &["request_id"],
         true,
     ))
@@ -133,11 +134,12 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A revision that changes a proposed value drops the earlier rationale unless you give a new one. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(texts), "path":write_path(texts),
             "summary":{"type":"string", "minLength":1, "maxLength":texts.about},
             "content":{"type":"string", "minLength":1, "maxLength":texts.knowledge_entry},
-            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."}}),
+            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."},
+            "rationale":{"type":"string","minLength":1,"maxLength":texts.title, "description":"One-line reason for the revised proposal."}}),
         &["request_id", "proposal_id"],
         false,
     ))

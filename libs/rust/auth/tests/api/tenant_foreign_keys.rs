@@ -105,6 +105,7 @@ enum HandOff {
     AccountId,
     AgentId,
     AgentSignInId,
+    Answer,
     CreatedAt,
     Decision,
     ExpiresAt,
@@ -219,44 +220,6 @@ async fn auth_composite_foreign_keys_refuse_cross_tenant_links() -> Result<()> {
         Ok(())
     })
     .await
-}
-
-#[tokio::test]
-async fn update_saves_agent_name_and_key_at_indexed_line_ceiling() -> Result<()> {
-    with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let ctx = seed_fixtures(&harness).await?;
-        let owner = (ctx.org_a, ctx.account_a, ctx.person_a);
-        insert_agent(&db.database, ctx.agent_a, owner, None, &ctx).await?;
-        let name = random_four_byte_text(500)?;
-
-        let values = [
-            (Agent::Name, name.as_str().into()),
-            (Agent::NameKey, name.to_lowercase().into()),
-        ];
-        let statement = Query::update()
-            .table(Agent::Table)
-            .values(values)
-            .and_where(Expr::col(Agent::Id).eq(ctx.agent_a))
-            .to_owned();
-        let saved = exec_write(&db.database, &statement).await?;
-
-        assert_eq!(saved.rows_affected(), 1);
-        Ok(())
-    })
-    .await
-}
-
-fn random_four_byte_text(length: usize) -> Result<String> {
-    let mut bytes = vec![0; length * 2];
-    getrandom::fill(&mut bytes)?;
-    bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| 0x1_0000 + u32::from(u16::from_le_bytes(pair)))
-        .map(|code| char::from_u32(code).context("not a character"))
-        .collect()
 }
 
 async fn seed_fixtures(harness: &AuthHarness) -> Result<Fixtures> {
@@ -1367,6 +1330,7 @@ async fn insert_hand_off_with_id(
                 HandOff::Name,
                 HandOff::Kind,
                 HandOff::Decision,
+                HandOff::Answer,
                 HandOff::CreatedAt,
                 HandOff::ExpiresAt,
                 HandOff::TakenAt,
@@ -1382,6 +1346,7 @@ async fn insert_hand_off_with_id(
                 space_id.into(),
                 join_code.into(),
                 "Scout".into(),
+                "consent".into(),
                 "second_agent".into(),
                 Option::<String>::None.into(),
                 ctx.now.into(),

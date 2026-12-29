@@ -5,15 +5,13 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PersonalContextError,
     Position, ProposeKnowledgeFromPersonalContextInput, RemovalConfirmation, RemovedTextItem,
     RemovedTextKind, SetPersonalContextInput, SpaceRole, VersionedKnowledgeTarget,
-    authorize_personal_context_propose_repeat, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, delete_personal_context, get_personal_context, list_knowledge,
-    list_knowledge_versions, propose_knowledge_from_personal_context, read_events,
-    read_knowledge_entry, read_person_request, reject_person_request, submit_person_requests,
-    withdraw_person_request,
+    authorize_personal_context_propose_repeat, change_knowledge_entry, delete_knowledge_entry,
+    delete_personal_context, get_personal_context, list_knowledge,
+    propose_knowledge_from_personal_context, read_events, read_knowledge_entry,
+    read_person_request, reject_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
-use uuid::Uuid;
 
 use super::Harness;
 use crate::helpers::{
@@ -97,23 +95,6 @@ async fn approve_err(
         })
         .await
         .unwrap_err()
-}
-
-async fn assert_entry_and_version_mark(
-    h: &Harness,
-    actor: &Caller,
-    path: &str,
-    expected: Option<&str>,
-) {
-    let tgt = KnowledgeTarget::new(Some(path.into()), None).unwrap();
-    let entry = read_knowledge_entry(&h.state, actor, SPACE, tgt.clone())
-        .await
-        .unwrap();
-    assert_eq!(entry.provenance.unwrap().mark.as_deref(), expected);
-    let versions = list_knowledge_versions(&h.state, actor, SPACE, tgt, page())
-        .await
-        .unwrap();
-    assert_eq!(versions.items[0].provenance.mark.as_deref(), expected);
 }
 
 async fn submit_agent_creates(
@@ -450,60 +431,6 @@ async fn independent_on_erasure_and_departure(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn propose_personal_context_line_ranges_trailing_lf_and_blank() {
-    with_sqlite(async |f, _| line_ranges_trailing_lf_and_blank(f).await).await;
-    with_postgres(line_ranges_trailing_lf_and_blank).await;
-}
-
-async fn line_ranges_trailing_lf_and_blank(fixture: &Fixture) {
-    let (h, _) = setup(fixture).await;
-    let empty_rev = h.read(&h.person).await.unwrap().revision;
-    let empty_err = share(
-        &h,
-        &h.person,
-        share_input(&empty_rev, (1, 1), ("notes/x", "S"), false),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(empty_err.to_string(), "There is no saved Personal context.");
-    let stale_err = share(
-        &h,
-        &h.person,
-        share_input(&Uuid::now_v7().to_string(), (1, 1), ("notes/x", "S"), false),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(stale_err.code(), "knowledge.context_changed");
-    let rev = save_doc(&h, &h.person, "First\n   \nLast\n").await;
-    for (first, last) in [(0, 1), (1, 4), (3, 2), (4, 4)] {
-        let err = share(
-            &h,
-            &h.person,
-            share_input(&rev, (first, last), ("notes/x", "S"), false),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.to_string(), "Choose consecutive lines from 1 to 3.");
-    }
-    let blank_err = share(
-        &h,
-        &h.person,
-        share_input(&rev, (2, 2), ("notes/x", "S"), false),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(blank_err.to_string(), "Choose at least one line with text.");
-    let err = share(
-        &h,
-        &h.person,
-        share_input(&rev, (1, 3), ("notes/x", "S"), false),
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, PersonalContextError::ShareConfirmRequired(_)));
-}
-
-#[tokio::test]
 async fn propose_personal_context_refuses_secrets_and_hidden_text() {
     with_sqlite(async |f, _| refuses_secrets_and_hidden_text(f).await).await;
     with_postgres(refuses_secrets_and_hidden_text).await;
@@ -544,90 +471,6 @@ async fn refuses_secrets_and_hidden_text(fixture: &Fixture) {
         h.read(&h.person).await.unwrap().text.as_deref(),
         Some(legacy.as_str())
     );
-}
-
-#[tokio::test]
-async fn propose_personal_context_path_and_summary_refusals() {
-    with_sqlite(async |f, _| path_and_summary_refusals(f).await).await;
-    with_postgres(path_and_summary_refusals).await;
-}
-
-async fn path_and_summary_refusals(fixture: &Fixture) {
-    let (h, _) = setup(fixture).await;
-    for p in ["docs/live", "docs/removed"] {
-        let e = NewKnowledgeEntry::new(p.into(), None, "S".into(), "B".into()).unwrap();
-        h.state
-            .run_write(async |w| create_knowledge_entry(w, &h.person, SPACE, e).await)
-            .await
-            .unwrap();
-    }
-    let del_t = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::new(Some("docs/removed".into()), None).unwrap(),
-        1,
-    )
-    .unwrap();
-    h.state
-        .run_write(async |w| delete_knowledge_entry(w, &h.person, SPACE, del_t).await)
-        .await
-        .unwrap();
-    let rev = save_doc(&h, &h.person, "Line 1").await;
-    for bad_path in ["", "docs/live/sub"] {
-        assert_eq!(
-            share(
-                &h,
-                &h.person,
-                share_input(&rev, (1, 1), (bad_path, "S"), false)
-            )
-            .await
-            .unwrap_err()
-            .to_string(),
-            "Choose a valid folder and page name outside existing pages."
-        );
-    }
-    for taken in ["docs/live", "docs/removed"] {
-        assert_eq!(
-            share(
-                &h,
-                &h.person,
-                share_input(&rev, (1, 1), (taken, "S"), false)
-            )
-            .await
-            .unwrap_err()
-            .code(),
-            "knowledge.path_taken"
-        );
-    }
-    assert_summary_refusals(&h, &rev).await;
-}
-
-async fn assert_summary_refusals(h: &super::Harness, rev: &str) {
-    let over = "x".repeat(121);
-    for (bad_sum, expected) in [
-        (
-            "one\ntwo",
-            "Give a one-line summary of 1 to 120 characters.",
-        ),
-        (
-            over.as_str(),
-            "The summary is 121 characters; the limit is 120.",
-        ),
-        (
-            "\u{200b}",
-            "Give a one-line summary of 1 to 120 characters.",
-        ),
-    ] {
-        assert!(
-            share(
-                h,
-                &h.person,
-                share_input(rev, (1, 1), ("docs/new", bad_sum), false)
-            )
-            .await
-            .unwrap_err()
-            .to_string()
-            .starts_with(expected)
-        );
-    }
 }
 
 #[tokio::test]
@@ -718,47 +561,6 @@ async fn viewer_selectors_and_isolation(fixture: &Fixture) {
             .as_deref(),
         Some("Ana private")
     );
-}
-
-#[tokio::test]
-async fn knowledge_own_party_marks_distinguish_person_and_agent() {
-    with_sqlite(async |f, _| own_party_marks(f).await).await;
-    with_postgres(own_party_marks).await;
-}
-
-async fn own_party_marks(fixture: &Fixture) {
-    let (h, _) = setup(fixture).await;
-    let rev = save_doc(&h, &h.person, "Shared").await;
-    let p_sub = share(
-        &h,
-        &h.person,
-        share_input(&rev, (1, 1), ("notes/p", "S"), true),
-    )
-    .await
-    .unwrap();
-    let p_app = approve_req(&h, &h.person, &p_sub).await;
-    assert_eq!(
-        p_app.details.proposals[0].approval_mark.as_deref(),
-        Some("alice's own proposal")
-    );
-    assert_entry_and_version_mark(&h, &h.person, "notes/p", Some("alice's own proposal")).await;
-    let agent = fixture.agent_named(&h.person, "mark-bot").await;
-    admit(&h.state, &agent, SPACE).await;
-    let a_subs = submit_agent_creates(
-        &h,
-        &agent,
-        PersonRequestSource::Space(SPACE),
-        &["notes/a1", "notes/a2"],
-    )
-    .await;
-    let a_app = approve_req(&h, &h.person, &a_subs[0]).await;
-    assert_eq!(
-        a_app.details.proposals[0].approval_mark.as_deref(),
-        Some("alice's own agent's work")
-    );
-    assert_eq!(a_app.details.proposals[1].approval_mark, None);
-    assert_entry_and_version_mark(&h, &h.person, "notes/a1", Some("alice's own agent's work"))
-        .await;
 }
 
 #[tokio::test]

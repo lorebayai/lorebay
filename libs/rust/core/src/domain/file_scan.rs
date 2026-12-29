@@ -7,16 +7,18 @@ use lopdf::{
     Dictionary, Document, Encoding, Error, LoadOptions, Object, ObjectId, Stream, dictionary,
 };
 use lorebay_messages::{Value, message};
-use lorebay_renderer::{ExtractedRun, HiddenKind, PageText};
+use lorebay_renderer::{Extract, ExtractedRun, HiddenKind, PageText};
 use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenKind, TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
 
+use self::line_moves::end_moved_lines;
 use super::AgentFileError;
 use crate::text_safety::find_first_secret;
 use crate::{FileSettings, messages};
 
 mod legacy_cmap;
+mod line_moves;
 
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
@@ -66,6 +68,7 @@ pub enum Reason {
     Encrypted,
     NotPdf,
     NotUtf8,
+    OfficeUnreadable,
     TextLayerUnreadable,
 }
 
@@ -122,6 +125,7 @@ impl Verdict {
                     Reason::Encrypted => "encrypted",
                     Reason::NotPdf => "not_pdf",
                     Reason::NotUtf8 => "not_utf8",
+                    Reason::OfficeUnreadable => "office",
                     Reason::TextLayerUnreadable => "text_layer",
                 };
                 Some(AgentFileError::ScanUnfinished {
@@ -174,6 +178,78 @@ pub(crate) fn is_named_inline(file_name: &str) -> bool {
     kind == "pdf" || is_own_text(kind)
 }
 
+/// Validates an untrusted renderer extract, scans its text for secrets, and returns the cleaned extract.
+pub(crate) fn scan_extracted_office(extract: Extract) -> Option<ScanOutcome> {
+    if !valid_extracted_office(&extract) {
+        return None;
+    }
+    let hidden_runs = map_renderer_runs(&extract.hidden_runs);
+    let secret_start = find_first_secret(&extract.text)
+        .map(|secret| secret.range.start)
+        .or_else(|| visible_secret_offset(&extract.text, &hidden_runs));
+    if let Some(secret_start) = secret_start {
+        let place = secret_place(&extract.text, extract.places.as_deref(), secret_start);
+        return Some(ScanOutcome {
+            verdict: Verdict::Secret(place),
+            extracted: None,
+        });
+    }
+    Some(ScanOutcome {
+        verdict: Verdict::Clean,
+        extracted: Some(ExtractedText {
+            text: extract.text,
+            hidden_runs,
+        }),
+    })
+}
+
+fn valid_extracted_office(extract: &Extract) -> bool {
+    let text_len = extract.text.len();
+    let mut previous: Option<(u64, u64)> = None;
+    for run in &extract.hidden_runs {
+        let (Ok(start), Ok(end)) = (usize::try_from(run.start), usize::try_from(run.end)) else {
+            return false;
+        };
+        if start >= end
+            || end > text_len
+            || !extract.text.is_char_boundary(start)
+            || !extract.text.is_char_boundary(end)
+        {
+            return false;
+        }
+        let current = (run.start, run.end);
+        if previous.is_some_and(|prev| current < prev) {
+            return false;
+        }
+        previous = Some(current);
+    }
+    if let Some(places) = &extract.places {
+        let mut prev = 0_u64;
+        for &place in places {
+            if place < prev || place > text_len as u64 {
+                return false;
+            }
+            prev = place;
+        }
+    }
+    true
+}
+
+fn secret_place(text: &str, places: Option<&[u64]>, secret_start: usize) -> Place {
+    let page = places
+        .map(|places| places.partition_point(|&start| start <= secret_start as u64))
+        .unwrap_or(0);
+    if page > 0 {
+        return Place::Page(page);
+    }
+    let line = text[..secret_start]
+        .bytes()
+        .filter(|&byte| byte == b'\n')
+        .count()
+        + 1;
+    Place::Line(line)
+}
+
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
 pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettings) -> ScanOutcome {
     let kind = classify_file_kind(file_name);
@@ -192,9 +268,14 @@ pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettin
             extracted: None,
         };
     }
+    // A stored extract records the check; an SVG's is empty, so agents and search get none of it.
+    let kept = match kind {
+        "svg" => Some(""),
+        _ => is_own_text(kind).then_some(text),
+    };
     ScanOutcome {
         verdict: Verdict::Clean,
-        extracted: is_own_text(kind).then(|| ExtractedText {
+        extracted: kept.map(|text| ExtractedText {
             text: text.to_owned(),
             hidden_runs: character_hidden_runs(text),
         }),
@@ -468,30 +549,55 @@ fn push_visible_span(needed: &mut Vec<Range<u64>>, remaining: &mut u64, span: Ra
     *remaining -= take;
 }
 
-/// Re-reads `bytes` and substitutes `rendered` text only on pages with gaps that it safely recovers.
+/// Recovers readable text and applies the renderer's visibility where the page texts align.
 pub(crate) fn reread_pdf(
     bytes: &[u8],
     rendered: &[PageText],
     files: &FileSettings,
-) -> Option<Result<ExtractedText, usize>> {
+) -> Option<Result<(ExtractedText, bool), usize>> {
     let mut pages = pdf_pages(bytes, files).ok()?;
     if pages.len() != rendered.len() {
         return None;
     }
     let mut changed = false;
+    let mut verified = true;
     for (page, candidate) in pages.iter_mut().zip(rendered) {
-        if apply_rendered_page(page, candidate) {
-            changed = true;
-        }
+        let (page_changed, page_verified) = reread_page(page, candidate);
+        changed |= page_changed;
+        verified &= page_verified;
     }
-    if !changed {
+    if !changed && !verified {
         return None;
     }
     match compose(&pages, files.scanned_pdf_size) {
-        Ok(extracted) => Some(Ok(extracted)),
+        Ok(extracted) => Some(Ok((extracted, verified))),
         Err(ComposeError::Secret(page)) => Some(Err(page)),
         Err(ComposeError::TooLarge) => None,
     }
+}
+
+fn reread_page(page: &mut PdfPage, candidate: &PageText) -> (bool, bool) {
+    let verified = candidate.visibility_verified && !candidate.unread;
+    if page.gap != Gap::None {
+        let recovered = apply_rendered_page(page, candidate);
+        return (recovered, recovered && verified);
+    }
+    let prefix = page.text.trim_end();
+    if !valid_page_text(candidate) || prefix != candidate.text.trim_end() {
+        return (false, false);
+    }
+    let end = prefix.len() as u64;
+    let count = page.hidden_runs.len();
+    page.hidden_runs.extend(
+        map_renderer_runs(&candidate.hidden_runs)
+            .into_iter()
+            .filter(|run| run.start < end)
+            .map(|run| TextHiddenRun {
+                end: run.end.min(end),
+                ..run
+            }),
+    );
+    (page.hidden_runs.len() != count, verified)
 }
 
 fn scan_pdf(bytes: &[u8], files: &FileSettings) -> ScanOutcome {
@@ -672,6 +778,7 @@ fn mark_page_gaps(
 enum PageInspection {
     Clean,
     Filtered(Vec<Operation>),
+    Relined(Vec<Operation>),
     Whole,
 }
 
@@ -680,18 +787,24 @@ fn inspect_page(document: &Document, page_id: ObjectId, text_limit: usize) -> Pa
         return PageInspection::Whole;
     };
     let unmapped = unmapped_type0_fonts(document, &fonts, text_limit);
-    if unmapped.is_empty() {
-        return PageInspection::Clean;
-    }
-    let Ok(bytes) = document.get_page_content_with_limit(page_id, text_limit) else {
-        return PageInspection::Whole;
-    };
-    let Ok(content) = Content::decode(&bytes) else {
-        return PageInspection::Whole;
+    let Some(content) = document
+        .get_page_content_with_limit(page_id, text_limit)
+        .ok()
+        .and_then(|bytes| Content::decode(&bytes).ok())
+    else {
+        return if unmapped.is_empty() {
+            PageInspection::Clean
+        } else {
+            PageInspection::Whole
+        };
     };
     let (kept, removed_any) = filter_unmapped_operations(&content.operations, &unmapped);
+    let kept_count = kept.len();
+    let lined = end_moved_lines(kept);
     if removed_any {
-        PageInspection::Filtered(kept)
+        PageInspection::Filtered(lined)
+    } else if lined.len() > kept_count {
+        PageInspection::Relined(lined)
     } else {
         PageInspection::Clean
     }
@@ -758,6 +871,11 @@ fn finish_page_gap(
     match inspection {
         PageInspection::Whole => empty_whole_page(),
         PageInspection::Clean => strip_replacement_marks(raw_text, false),
+        PageInspection::Relined(ops) => {
+            let relined = reextract_page(document, page_id, page_num, ops, text_limit)
+                .filter(|text| text.replace('\n', "") == raw_text.replace('\n', ""));
+            strip_replacement_marks(relined.unwrap_or(raw_text), false)
+        }
         PageInspection::Filtered(ops) => {
             match reextract_page(document, page_id, page_num, ops, text_limit) {
                 Some(text) => strip_replacement_marks(text, true),
@@ -894,7 +1012,8 @@ fn compose(pages: &[PdfPage], text_limit: usize) -> Result<ExtractedText, Compos
         }
     }
     hidden_runs.extend(character_hidden_runs(&text));
-    hidden_runs.sort_by_key(|run| (run.start, run.end));
+    hidden_runs.sort_by_key(|run| (run.start, run.end, run.kind as u8));
+    hidden_runs.dedup();
     if let Some(secret) = find_first_secret(&text) {
         return Err(ComposeError::Secret(page_for(
             &page_starts,
@@ -1026,10 +1145,9 @@ fn map_renderer_runs(runs: &[ExtractedRun]) -> Vec<TextHiddenRun> {
             start: run.start,
             end: run.end,
             kind: match run.kind {
-                HiddenKind::BackgroundColor | HiddenKind::HiddenStyle => {
-                    TextHiddenKind::HiddenStyle
-                }
+                HiddenKind::BackgroundColor => TextHiddenKind::BackgroundColor,
                 HiddenKind::BidiControl => TextHiddenKind::BidiControl,
+                HiddenKind::HiddenStyle => TextHiddenKind::HiddenStyle,
                 HiddenKind::HtmlComment => TextHiddenKind::HtmlComment,
                 HiddenKind::OffPage => TextHiddenKind::OffPage,
                 HiddenKind::TinyFont => TextHiddenKind::TinyFont,
@@ -1265,6 +1383,38 @@ mod tests {
                     assert!(!error.to_string().contains("secret12"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn scan_ends_a_line_where_text_moves_to_another_line() {
+        // /F2 is a Latin font and /F1 a legacy Chinese one, which has its own reader.
+        let cases = [
+            (
+                "/F2 12 Tf (First) Tj 0 -14 Td (second) Tj 2 4 Td (nd) Tj 1 0 0 1 72 600 Tm (Third) Tj",
+                "First\nsecondnd\nThird\n",
+            ),
+            (
+                "/F1 12 Tf <D6D0CEC4> Tj 0 -14 Td <D6D0CEC4> Tj",
+                "中文\n中文\n",
+            ),
+            (
+                "/F2 12 Tf 14 TL 1 0 0 1 72 700 Tm (One) Tj T* (tw) Tj 1 0 0 1 84 686 Tm (o) Tj",
+                "One\ntwo\n",
+            ),
+            (
+                "/F2 12 Tf 0 1 -1 0 300 100 Tm (Turned) Tj 0 -14 Td (text) Tj",
+                "Turned\ntext\n",
+            ),
+            (
+                "/F2 12 Tf 14 TL 1 0 0 1 72 700 Tm (One) Tj q /F2 40 Tf 100 TL Q T* (tw) Tj 1 0 0 1 84 686 Tm (o) Tj 0 -14 Td (three) Tj",
+                "One\ntwo\nthree\n",
+            ),
+        ];
+        for (show, expected) in cases {
+            let pdf = legacy_pdf("GBK-EUC-H", &[&format!("BT {show} ET")]);
+            let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
+            assert_eq!(scan.extracted.unwrap().text, expected, "{show}");
         }
     }
 

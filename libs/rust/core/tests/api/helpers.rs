@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
@@ -26,15 +27,16 @@ use lorebay_core::{
     PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
     ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
     SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
-    SpaceReference, SpaceRole, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
-    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
-    WriteRecord, WriteScope, add_checkpoint, add_comment, add_person, add_space_member,
-    approve_personal_context_proposal, comment_purge_functions, create_space, create_task,
-    create_tenant, decline_personal_context_proposal, delete_agent_file, delete_personal_context,
-    get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
-    prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
-    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
+    SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport, TaskFilters, TaskInclude,
+    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write,
+    WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
+    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
+    create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
+    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
+    pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
+    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
+    view_choice_purge_functions,
 };
 use lorebay_core::{
     RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
@@ -57,7 +59,7 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use url::Url;
 use uuid::Uuid;
 
@@ -191,10 +193,6 @@ impl Fixture {
             ..Gates::default()
         });
         (state, pid)
-    }
-
-    pub async fn wait_for_person_lock(&self, pid: i32) {
-        self.wait_for_tenant_lock(pid, "FOR NO KEY UPDATE").await;
     }
 
     pub async fn wait_for_tenant_lock(&self, pid: i32, mode: &str) {
@@ -563,13 +561,13 @@ pub struct Gates {
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub person_time_zones: Option<Arc<dyn lorebay_core::PersonTimeZones>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
+    pub report_wait: Option<Duration>,
+    pub paces: Option<lorebay_core::Paces>,
     pub core: Option<lorebay_core::Settings>,
     pub texts: Option<lorebay_core::TextSettings>,
     pub request_reminder: Option<Duration>,
     pub changes_kept: Option<Duration>,
-    pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
-    pub begin_finished: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
     pub commit_error: Option<&'static str>,
     pub before_commit: Option<Arc<Gate>>,
@@ -975,11 +973,15 @@ pub async fn org_member(
     (c, id)
 }
 
+type SponsoredKey = (uuid::Uuid, uuid::Uuid);
+type SponsoredEntry = (Option<uuid::Uuid>, SponsoredAgent);
+
 #[derive(Default)]
 pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+    sponsored: Mutex<HashMap<SponsoredKey, Vec<SponsoredEntry>>>,
     pub deleting: Vec<uuid::Uuid>,
 }
 
@@ -997,6 +999,31 @@ impl TestCallerResolver {
 
     pub fn set_agent_writer(&self, agent_id: uuid::Uuid, writer: PersonalContextAgentWriter) {
         self.agents.lock().unwrap().insert(agent_id, writer);
+    }
+
+    pub fn add_sponsored_agent(
+        &self,
+        tenant: &str,
+        sponsor_person: &str,
+        account: Option<&str>,
+        agent: SponsoredAgent,
+    ) {
+        let key = (tenant.parse().unwrap(), sponsor_person.parse().unwrap());
+        let account = account.map(|id| id.parse().unwrap());
+        self.sponsored
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_default()
+            .push((account, agent));
+    }
+
+    pub fn sponsored_now(id: &str, name: &str, created_at: DateTime<Utc>) -> SponsoredAgent {
+        SponsoredAgent::builder()
+            .id(id.parse::<uuid::Uuid>().unwrap())
+            .name(name)
+            .created_at(created_at)
+            .build()
     }
 }
 
@@ -1056,6 +1083,26 @@ impl CallerResolver for TestCallerResolver {
     ) -> BoxFuture<'a, Result<Vec<uuid::Uuid>>> {
         Box::pin(async { Ok(self.deleting.clone()) })
     }
+
+    fn sponsored_agents<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        (account_id, sponsor_person_id): (Option<uuid::Uuid>, uuid::Uuid),
+    ) -> BoxFuture<'a, Result<Vec<SponsoredAgent>>> {
+        let mut agents: Vec<_> = self
+            .sponsored
+            .lock()
+            .unwrap()
+            .get(&(tenant_id, sponsor_person_id))
+            .into_iter()
+            .flatten()
+            .filter(|(account, _)| account_id.is_none_or(|id| *account == Some(id)))
+            .map(|(_, agent)| agent.clone())
+            .collect();
+        agents.sort_by_key(|agent| (agent.name.to_lowercase(), agent.id));
+        Box::pin(async move { Ok(agents) })
+    }
 }
 
 struct Transactions {
@@ -1096,9 +1143,6 @@ impl DatabaseTransactions for Transactions {
                     ..Default::default()
                 })
                 .await?;
-            if let Some(finished) = &self.gates.begin_finished {
-                finished.notify_one();
-            }
             if let Some(report) = &self.gates.report_pid {
                 let row = transaction
                     .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
@@ -1116,11 +1160,6 @@ impl DatabaseTransactions for Transactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            if records.is_empty()
-                && let Some(delay) = self.gates.empty_commit_delay
-            {
-                sleep(delay).await;
-            }
             if let Some(gate) = &self.gates.before_commit {
                 gate.hold().await?;
             }
@@ -1325,20 +1364,6 @@ pub async fn complete(
     .await
 }
 
-pub fn spawn_completion(
-    state: LibraryState,
-    streams: &FileStreams,
-    caller: &Caller,
-    task: &CreatedTask,
-    store: &str,
-) -> JoinHandle<Result<AgentFileCompleted, AgentFileError>> {
-    let streams = streams.clone();
-    let caller = caller.clone();
-    let task = task.clone();
-    let store = store.to_owned();
-    tokio::spawn(async move { complete(&state, &streams, &caller, target(&task), &store).await })
-}
-
 pub fn agent_file_input() -> NewAgentFile {
     NewAgentFile::builder()
         .file_name(AgentFileName::try_from("report.bin".to_owned()).unwrap())
@@ -1439,16 +1464,6 @@ pub fn title(value: &str) -> TaskTitle {
     value.to_owned().try_into().unwrap()
 }
 
-pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
-    transaction
-        .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index(0)
-        .unwrap()
-}
-
 async fn migrated_sqlite() -> SqliteFile {
     static TEMPLATE: SqliteTemplate = SqliteTemplate::new();
     TEMPLATE
@@ -1537,6 +1552,7 @@ fn test_erasure_registry() -> ErasureRegistry {
                 lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
             ),
             record_deletion_purge_functions(Arc::new(AllowAll)),
+            lorebay_core::knowledge_erasure_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]
         .concat(),
@@ -1560,12 +1576,14 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     if let Some(texts) = gates.texts.take() {
         core.texts = texts;
     }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;
     }
     if let Some(kept) = gates.changes_kept.take() {
         core.changes_kept = kept;
     }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
@@ -1721,12 +1739,6 @@ pub async fn with_local_blob_stores(run: impl AsyncFn(&StoreFixture)) {
             continue;
         }
         with_blob_store(backend, "local", &run).await;
-    }
-}
-
-pub async fn with_postgres_blob_store(run: impl AsyncFn(&StoreFixture)) {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() != Ok("sqlite") {
-        with_blob_store("postgres", "local", &run).await;
     }
 }
 

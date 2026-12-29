@@ -16,11 +16,16 @@ import {
 } from "react";
 import type { Translate } from "@lorebay/ui/messages";
 
+import type { ReturnedAndFailedAgentRecord } from "@lorebay/ui/returned-and-failed";
 import { agentPromptResponse, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
-import { basedRouteHref } from "../../shell/route-navigation";
+import {
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+} from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { waitForTaskOpenings } from "../../shell/opening";
@@ -55,6 +60,7 @@ import {
   holdDelay,
   holdFromResult,
   holdOutcome,
+  pickHoldState,
   refreshErrorCodes,
   requestUnavailable,
   sendDecision,
@@ -104,6 +110,9 @@ export type MyAgentsClientProps = {
   openConnect?: boolean;
   /** The org has a space the person, in none, may join. */
   openSpaces?: boolean;
+  returnedAndFailed?:
+    | { kind: "ready"; records: readonly ReturnedAndFailedAgentRecord[] }
+    | { kind: "failed" };
   otherNamespaces: readonly { slug: string; name: string; count: number }[];
   permissions: readonly string[];
   myAgentsBand?: ReactNode;
@@ -148,6 +157,7 @@ function MyAgentsClientInNamespace({
   connect,
   openConnect = false,
   openSpaces = false,
+  returnedAndFailed,
   otherNamespaces,
   permissions,
   myAgentsBand,
@@ -233,6 +243,7 @@ function MyAgentsClientInNamespace({
   const [decisions, setDecisions] = useState<Record<string, AgentDecision>>({});
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
+  const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
     () => () => {
@@ -557,13 +568,21 @@ function MyAgentsClientInNamespace({
     model: FocusedRequestModel,
     version: number,
   ) => {
+    const sig = JSON.stringify({ kind: "undo", version });
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const undone = await networkResult(() =>
       sendDecision(
         model.writeTarget,
         { kind: "undo", version },
-        newIdempotencyKey(),
+        idempotencyKey,
       ),
     );
+    if (undone.ok || undone.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
@@ -624,6 +643,9 @@ function MyAgentsClientInNamespace({
       return changed ? next : current;
     });
     seededDecisions.current = seededIds;
+    for (const id of holdKeys.keys()) {
+      decisionKeys.current.delete(id);
+    }
     for (const [id, key] of holdKeys) {
       if (scheduledHolds.current.get(id) === key) continue;
       const hold = held.get(id);
@@ -653,15 +675,29 @@ function MyAgentsClientInNamespace({
     if (!model || roster.offline) return;
     const intent = decisionIntent(model, verb, answer, details);
     if (!intent) return;
+    const sig = JSON.stringify(intent);
+    const previous = decisionKeys.current.get(id);
+    const idempotencyKey =
+      previous?.sig === sig ? previous.key : newIdempotencyKey();
+    decisionKeys.current.set(id, { sig, key: idempotencyKey });
     const result = await networkResult(() =>
-      sendDecision(model.writeTarget, intent, newIdempotencyKey()),
+      sendDecision(model.writeTarget, intent, idempotencyKey),
     );
+    if (result.ok || result.code !== "unavailable") {
+      decisionKeys.current.delete(id);
+    }
     if (!result.ok) {
       setReceipt(refusalText(t, result) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }
     if (intent.kind === "option") {
+      const state = pickHoldState(result.value);
+      if (state === "beaten" || state === "taken_back") {
+        setReceipt(requestUnavailable(t));
+        void reloadAll();
+        return;
+      }
       const hold = holdFromResult(result.value);
       if (hold) {
         recordDecision(id, {
@@ -714,6 +750,48 @@ function MyAgentsClientInNamespace({
 
   const liveById = new Set(liveRecords.map(({ id }) => id));
 
+  const agentHref = (id: string) => {
+    const href = basedRouteHref(webBase, "agent", { name: id });
+    if (!href) return undefined;
+    if (!preservedNamespace) return href;
+    const url = new URL(href, webBase);
+    url.searchParams.set("namespace", namespace.slug);
+    return url.href;
+  };
+  const canOpenAgent = routeIsVisible(
+    {
+      released: frameContext.frame.released,
+      restrictedTo: frameContext.frame.restrictedTo,
+    },
+    "agent",
+  );
+  const returnedWidget: MyAgentsViewProps["returnedAndFailed"] =
+    returnedAndFailed?.kind === "failed"
+      ? {
+          subject: "agents",
+          records: [],
+          state: {
+            kind: "failed",
+            onRetry: () => {
+              router.refresh();
+            },
+          },
+        }
+      : returnedAndFailed
+        ? {
+            subject: "agents",
+            records: returnedAndFailed.records.map((record) => ({
+              ...record,
+              agentHref: canOpenAgent ? agentHref(record.id) : undefined,
+            })),
+            onNavigateAgent: canOpenAgent
+              ? (href, event) => {
+                  followRouteLink(event, href, frameContext.frame.onNavigate);
+                }
+              : undefined,
+          }
+        : undefined;
+
   return (
     <MyAgentsView
       frame={frameContext.frame}
@@ -725,6 +803,7 @@ function MyAgentsClientInNamespace({
       }}
       phone={phone}
       records={liveRecords}
+      returnedAndFailed={returnedWidget}
       page={{
         total: roster.total,
         continuation: {

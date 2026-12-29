@@ -57,6 +57,7 @@ pub enum LinkKind {
     Knowledge,
     Request,
     Space,
+    StepUpHandOff,
     Task,
 }
 
@@ -83,6 +84,7 @@ pub enum FoundLink {
     Space {
         tenant_id: String,
     },
+    StepUpHandOff,
     Task {
         tenant_id: String,
         space_id: String,
@@ -157,6 +159,7 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
+        Some("u") => Ok(Some(FoundLink::StepUpHandOff)),
         Some(kind) => find_record_link(connection, kind, token).await,
         None => Ok(None),
     }
@@ -384,6 +387,9 @@ pub async fn read_item_link(
             let entry = read_knowledge_entry_by_id(state, reader, id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
+            if reader.is_agent() && entry.removed.is_some() {
+                return Err(LinkReadError::NotFound);
+            }
             let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
             let space = read_item_space(state, reader, space_id).await?;
             let link = short_link(settings, LinkKind::Knowledge, token);
@@ -1004,6 +1010,9 @@ async fn read_knowledge_or_miss(
     (token, version): (&str, Option<i64>),
 ) -> Result<ReadOutcome, LinkReadError> {
     let entry = match read_knowledge_entry_by_id(state, reader, id).await {
+        Ok(entry) if reader.is_agent() && entry.removed.is_some() => {
+            return Ok(ReadOutcome::NotFound);
+        }
         Ok(entry) => entry,
         Err(KnowledgeError::NotFound) | Err(KnowledgeError::Access(SpaceAccessError::NotFound)) => {
             return Ok(ReadOutcome::NotMember(space_id.to_owned()));
@@ -1202,13 +1211,14 @@ impl FoundLink {
                 | (Self::Knowledge { .. }, LinkKind::Knowledge)
                 | (Self::Request { .. }, LinkKind::Request)
                 | (Self::Space { .. }, LinkKind::Space)
+                | (Self::StepUpHandOff, LinkKind::StepUpHandOff)
                 | (Self::Task { .. }, LinkKind::Task)
         )
     }
 
     fn tenant_id(&self) -> Option<&str> {
         match self {
-            Self::ConsentHandOff => None,
+            Self::ConsentHandOff | Self::StepUpHandOff => None,
             Self::File { tenant_id, .. }
             | Self::Goal { tenant_id, .. }
             | Self::Knowledge { tenant_id, .. }
@@ -1228,6 +1238,7 @@ impl LinkKind {
             "k" => Some(Self::Knowledge),
             "r" => Some(Self::Request),
             "s" => Some(Self::Space),
+            "u" => Some(Self::StepUpHandOff),
             "t" => Some(Self::Task),
             _ => None,
         }
@@ -1241,6 +1252,7 @@ impl LinkKind {
             Self::Knowledge => "k",
             Self::Request => "r",
             Self::Space => "s",
+            Self::StepUpHandOff => "u",
             Self::Task => "t",
         }
     }

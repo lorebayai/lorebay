@@ -528,8 +528,8 @@ export function projectCompletedReview(
       sceneStatus: "delivered",
       status: {
         kind: "delivered",
-        tone: "wait",
-        word: t("web.tasks.taskReview.statusNoReviewer"),
+        tone: "ok",
+        word: t("web.tasks.taskReview.statusDone"),
         why: task.used_by
           ? t("web.tasks.taskReview.finishedOnUsedBy", {
               date: on,
@@ -541,11 +541,7 @@ export function projectCompletedReview(
               ),
             })
           : t("web.tasks.taskReview.finishedOn", { date: on }),
-        noReviewerReason:
-          reviewReason ??
-          t("web.tasks.taskReview.noReviewerReason", {
-            space: task.space.name,
-          }),
+        noReviewerReason: t("web.tasks.taskReview.noReviewerReason"),
       },
     };
   }

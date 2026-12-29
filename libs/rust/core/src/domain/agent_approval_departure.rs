@@ -330,7 +330,7 @@ async fn finish_join(
                 (parent.id, parent.from_task_id),
                 Some(decision_id),
                 Some(decider),
-                now,
+                (now, None),
             ),
         );
     }

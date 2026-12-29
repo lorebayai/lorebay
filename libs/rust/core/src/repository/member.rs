@@ -165,6 +165,26 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn person_roles_in_spaces(
+        &self,
+        person: Uuid,
+        spaces: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::SpaceId, Column::Role])
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_grouped_people(
         &self,
         roster: GroupedRosterQuery<'_>,
@@ -281,7 +301,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.is_not_null())
             .filter(Column::State.is_in(["active", "pending"]));
         if return_needs_ok {
-            update = update.col_expr(Column::OwnRole, Expr::col(Column::Role));
+            update = update
+                .col_expr(Column::OwnRole, Expr::col(Column::Role))
+                .col_expr(Column::RemovedActorAt, Expr::value(stored_time(now)?));
         }
         update.exec(self.connection).await?;
         Ok(())
@@ -980,12 +1002,13 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         tenant_id: &str,
         person_id: &str,
         agent_id: &str,
-    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+    ) -> Result<Vec<(Uuid, String, String, Option<DateTimeWithTimeZone>)>, DbErr> {
         Entity::find()
             .select_only()
             .column(space::Column::Id)
             .column(space::Column::Name)
             .column(Column::State)
+            .column(Column::AdmittedAt)
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(tenant_id)))
             .filter(space::Column::State.eq("active"))
@@ -996,10 +1019,17 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(addressable_space((Entity, Column::SpaceId)))
             .order_by_asc(collated(
                 self.connection.get_database_backend(),
-                Expr::col((space::Entity, space::Column::NameFolded)),
+                Expr::case(
+                    Expr::col((Entity, Column::State))
+                        .eq("pending")
+                        .and(Expr::col((Entity, Column::AdmittedAt)).is_not_null()),
+                    "",
+                )
+                .finally(Expr::col((space::Entity, space::Column::NameFolded)))
+                .into(),
             ))
             .order_by_asc(space::Column::Id)
-            .into_tuple::<(Uuid, String, String)>()
+            .into_tuple()
             .all(self.connection)
             .await
     }

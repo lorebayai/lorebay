@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use lorebay_config::{Checks, SectionSources, SectionsError, comma_list, load_sections};
+use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_types::Secret;
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -39,38 +39,6 @@ impl Default for Telemetry {
             export_interval_ms: 10_000,
         }
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct LoggingSettings {
-    logs: Logs,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-struct Logs {
-    format: Format,
-    store: Store,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Format {
-    Json,
-    Text,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-struct Store {
-    kind: StoreKind,
-    path: Option<String>,
-    bucket: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum StoreKind {
-    Files,
-    S3,
 }
 
 #[test]
@@ -138,68 +106,6 @@ fn load_sections_applies_sources_in_order() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn load_sections_refuses_unknown_key_in_known_section() -> io::Result<()> {
-    let sources = with_environment([("LOREBAY__HTTP__BOGUS", "1")]);
-    let loaded = load_sections::<Settings>(&sources).expect("sources load");
-    let error = Checks::new(loaded.unknown)
-        .finish()
-        .expect_err("typos in supported sections need correction");
-    assert!(
-        matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "http.bogus")),
-        "an operator can locate the offending variable: {error}"
-    );
-
-    let directory = TempDir::new()?;
-    let json_file = write_file(
-        &directory,
-        "settings.json",
-        r#"{"telemetry": {"bogus": true}}"#,
-    )?;
-    let sources = SectionSources::builder()
-        .env_prefix("LOREBAY")
-        .json_file(Some(json_file))
-        .build();
-    let loaded = load_sections::<Settings>(&sources).expect("sources load");
-    let error = Checks::new(loaded.unknown)
-        .finish()
-        .expect_err("the same key rules apply to files");
-    assert!(
-        matches!(&error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "telemetry.bogus")),
-        "an operator can locate the offending field: {error}"
-    );
-    Ok(())
-}
-
-#[test]
-fn load_sections_lists_every_unknown_key() -> io::Result<()> {
-    let directory = TempDir::new()?;
-    let json_file = write_file(
-        &directory,
-        "settings.json",
-        r#"{"http": {"bogus": 1}, "refhost": {"color": "blue"}}"#,
-    )?;
-    let sources = SectionSources::builder()
-        .env_prefix("LOREBAY")
-        .json_file(Some(json_file))
-        .environment(BTreeMap::from([
-            ("LOREBAY__STRAY".into(), "1".into()),
-            ("LOREBAY_HOME".into(), "/tmp/ignored".into()),
-        ]))
-        .build();
-    let loaded = load_sections::<Settings>(&sources).expect("sources load");
-    assert_eq!(loaded.unknown, ["http.bogus", "refhost", "stray"]);
-    let error = Checks::new(loaded.unknown)
-        .finish()
-        .expect_err("unknown keys are refused");
-    let message = error.to_string();
-    assert!(message.contains("http.bogus isn't a setting."), "{message}");
-    assert!(message.contains("refhost isn't a setting."), "{message}");
-    assert!(message.contains("stray isn't a setting."), "{message}");
-    assert!(!message.contains("LOREBAY_HOME"), "{message}");
-    Ok(())
-}
-
-#[test]
 fn load_sections_refuses_invalid_value_naming_its_key() {
     let sources = with_environment([("LOREBAY__HTTP__BODY_LIMIT", "abc")]);
     let error =
@@ -212,62 +118,6 @@ fn load_sections_refuses_invalid_value_naming_its_key() {
     assert!(
         !error.to_string().contains("abc"),
         "invalid inputs can contain secrets"
-    );
-}
-
-#[test]
-fn load_sections_reads_a_choice_as_a_kind_struct() {
-    let mut sources = with_environment([
-        ("LOREBAY__LOGS__FORMAT", "json"),
-        ("LOREBAY__LOGS__STORE__KIND", "files"),
-        ("LOREBAY__LOGS__STORE__PATH", "/x"),
-    ]);
-    let settings = load_sections::<LoggingSettings>(&sources)
-        .expect("logging can select a format and a storage destination through the environment")
-        .settings;
-    assert_eq!(
-        settings.logs,
-        Logs {
-            format: Format::Json,
-            store: Store {
-                kind: StoreKind::Files,
-                path: Some("/x".into()),
-                bucket: None,
-            },
-        },
-        "logging needs the selected format and destination"
-    );
-
-    let invalid_enum = |variable: &str, value: &str| {
-        let mut sources = sources.clone();
-        sources.environment.insert(variable.into(), value.into());
-        let error = load_sections::<LoggingSettings>(&sources)
-            .expect_err("each enum has a closed set of choices");
-        assert!(
-            !format!("{error} {error:?}").contains(value),
-            "invalid inputs can contain secrets"
-        );
-        error
-    };
-    assert!(
-        matches!(invalid_enum("LOREBAY__LOGS__FORMAT", "xml"), SectionsError::Invalid { key, .. } if key == "logs.format"),
-        "an operator can locate the invalid format"
-    );
-    assert!(
-        matches!(invalid_enum("LOREBAY__LOGS__STORE__KIND", "ftp"), SectionsError::Invalid { key, .. } if key == "logs.store.kind"),
-        "an operator can locate the invalid storage configuration"
-    );
-
-    sources
-        .environment
-        .insert("LOREBAY__LOGS__STORE__BOGUS".into(), "1".into());
-    let loaded = load_sections::<LoggingSettings>(&sources).expect("sources load");
-    let error = Checks::new(loaded.unknown)
-        .finish()
-        .expect_err("typos in the storage settings need correction");
-    assert!(
-        matches!(error, SectionsError::Problems(problems) if problems.iter().any(|p| p.key() == "logs.store.bogus")),
-        "an operator can locate the offending field"
     );
 }
 

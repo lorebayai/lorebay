@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod admission;
 mod listeners;
 mod migrations;
 
@@ -37,6 +38,7 @@ mod org_directory;
 mod reference_host;
 mod refusals;
 mod release;
+mod returned_failed;
 mod route_limits;
 mod second_step;
 mod server_settings;

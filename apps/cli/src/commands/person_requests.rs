@@ -37,7 +37,7 @@ use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
     Listing, api_path, content, display_field, display_time, display_value, format_age, list_page,
-    namespaces, next_page, page_outcome, read_page,
+    namespaces, next_page, page_outcome, person_name, read_page,
 };
 
 // The server's words for this channel are a place, so they follow the name with no separator.
@@ -202,7 +202,16 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             person_request,
             proposal_id,
             changes,
-        } => revise(store, (space, person_request), &proposal_id, changes).await,
+            rationale,
+        } => {
+            revise(
+                store,
+                (space, person_request),
+                &proposal_id,
+                (changes, rationale),
+            )
+            .await
+        }
         _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
     }
 }
@@ -573,7 +582,7 @@ async fn revise(
     store: &Store,
     (supplied, person_request): (Option<String>, String),
     proposal_id: &str,
-    changes: KnowledgeChanges,
+    (changes, rationale): (KnowledgeChanges, Option<String>),
 ) -> Result<Outcome> {
     let named = records::named(
         store,
@@ -592,6 +601,7 @@ async fn revise(
         ("name", changes.name),
         ("summary", changes.summary),
         ("content", text),
+        ("rationale", rationale),
     ] {
         if let Some(value) = value {
             body[field] = json!(value);
@@ -844,6 +854,20 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
+        // Core records an agent's revision under its sponsor too.
+        "revised_by" if request["reviser_agent_name"].is_string() => {
+            display_value(&request["reviser_agent_name"])
+        }
+        "requested_by" => {
+            // An agent's ask names its sponsor here.
+            let asker = &request["asker"];
+            let left = asker["former"] == true || asker["sponsor"]["former"] == true;
+            person_name(&request[field], left)
+        }
+        "decided_by" => person_name(
+            &request[field],
+            request["resolution"]["by"]["former"] == true || request["decided_by_former"] == true,
+        ),
         "ask" => one_line(ask_text(request)),
         "target" => format!(
             "{} {}",
@@ -941,15 +965,19 @@ fn decision_label(decision: &Value) -> String {
 }
 
 fn proposal_summary(proposal: &Value) -> String {
+    let outdated = if proposal["outdated"] == true {
+        " (needs redoing)"
+    } else {
+        ""
+    };
     one_line(format!(
-        "{} {} {} revision {} {} {} outdated {} {}",
+        "{} {} {} revision {} {} {}{outdated} {}",
         display_value(&proposal["id"]),
         display_value(&proposal["target"]["key"]),
         display_value(&proposal["target"]["path"]),
         display_value(&proposal["revision"]),
         display_value(&proposal["status"]),
         display_value(&proposal["action"]),
-        display_value(&proposal["outdated"]),
         display_value(&proposal["new_summary"])
     ))
 }
@@ -1752,7 +1780,6 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
         ("Outdated", "outdated"),
         ("Submitting agent", "requester_agent_name"),
         ("Rationale", "rationale"),
-        ("Last revising agent", "reviser_agent_name"),
         ("Revised by", "revised_by"),
         ("Revised at", "revised_at"),
         ("Decided by", "decided_by"),

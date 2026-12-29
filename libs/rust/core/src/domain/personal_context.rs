@@ -2331,7 +2331,7 @@ async fn commit_personal_context_promotion(
     .await
     {
         Ok(submitted) => submitted,
-        Err(KnowledgeError::NameTaken { .. }) => {
+        Err(KnowledgeError::NameTaken { .. } | KnowledgeError::NameTakenByProposal { .. }) => {
             classify_path_conflict(write.transaction(), space_id_str, &path).await?;
             return Err(PersonalContextError::PathTaken { path });
         }

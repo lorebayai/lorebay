@@ -20,7 +20,9 @@ use super::knowledge_marks::{can_mark_entry, load_mark_summaries, overdue_review
 use super::knowledge_provenance::{
     ProvenanceSource, read_audience, read_provenance, version_parties,
 };
-use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
+use super::knowledge_rebase::{
+    EntrySnapshot, check_edit_version, rebase_open_proposals, stale_open_proposals,
+};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
 use super::request_decide::live_database_now;
@@ -208,7 +210,7 @@ pub async fn change_knowledge_entry(
         return Err(KnowledgeInputError::NotAccepted("rule").into());
     }
     if role == SpaceRole::Contributor {
-        return submit_in_space(
+        return Box::pin(submit_in_space(
             write,
             caller,
             WriteOperation::ChangeKnowledgeEntry,
@@ -218,11 +220,11 @@ pub async fn change_knowledge_entry(
                 changes,
                 rationale: None,
             },
-        )
+        ))
         .await
         .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
     }
-    check_version(&entry, target.version)?;
+    check_edit_version(write, &entry, target.version, &changes).await?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(
@@ -345,12 +347,19 @@ async fn read_by_id_mode(
                     .check_live_tenant(&caller.tenant_id)
                     .await
                     .map_err(SpaceAccessError::from)?;
-                let space = KnowledgeRepository::builder()
+                let repository = KnowledgeRepository::builder()
                     .connection(handle.transaction())
-                    .build()
-                    .space_of(&caller.tenant_id, entry_id, caller.is_agent())
-                    .await?
-                    .ok_or(KnowledgeError::NotFound)?;
+                    .build();
+                let space = if caller.is_agent() {
+                    repository
+                        .space_of_published(&caller.tenant_id, entry_id)
+                        .await?
+                } else {
+                    repository
+                        .space_of(&caller.tenant_id, entry_id, false)
+                        .await?
+                }
+                .ok_or(KnowledgeError::NotFound)?;
                 let target = KnowledgeTarget {
                     path: None,
                     key: Some(entry_id.to_owned()),
@@ -481,7 +490,11 @@ pub async fn move_knowledge_entry(
         )
         .await;
     }
-    check_version(&entry, target.version)?;
+    if entry.latest_version != Some(target.version) {
+        let changes =
+            KnowledgeChanges::new(Some(to.clone()), DisplayNameChange::Keep, None, None, None)?;
+        check_edit_version(write, &entry, target.version, &changes).await?;
+    }
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -886,11 +899,45 @@ pub(super) async fn ensure_path_available(
         .into_iter()
         .find(|holder| Some(holder.id.to_string().as_str()) != own_id)
     {
+        if (holder.latest_version.is_none() || holder.deleted_at.is_some())
+            && let Some((request_key, request_id)) =
+                waiting_create_request(transaction, holder.id).await?
+        {
+            return Err(KnowledgeError::NameTakenByProposal {
+                request_key,
+                request_id,
+            });
+        }
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
     }
     Ok(())
+}
+
+async fn waiting_create_request(
+    transaction: &DatabaseTransaction,
+    entry_id: Uuid,
+) -> Result<Option<(String, String)>, KnowledgeError> {
+    let Some(parent_id) = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_create_parent_id_for_entry(entry_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&[parent_id])
+        .await?
+        .into_iter()
+        .next();
+    Ok(parent.and_then(|row| {
+        let key = format_key(KeyKind::Request, row.number?);
+        Some((key, row.id.to_string()))
+    }))
 }
 
 pub(super) async fn insert_entry(
@@ -1173,7 +1220,7 @@ async fn delete_direct_entry(
         write,
         caller,
         WriteOperation::DeleteKnowledgeEntry,
-        &entry,
+        (&entry, super::knowledge_rebase::ProposalEnd::Stale),
         None,
     )
     .await?;
@@ -1277,6 +1324,7 @@ async fn apply_direct_change(
 /// Whether the write still has to lock the tasks of the batches a held Not me would reopen.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BatchTasks {
+    Erase,
     Held,
     Lock,
 }
@@ -1363,6 +1411,21 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
     lock: SpaceWriteLock,
     read: impl AsyncFnOnce(&DatabaseTransaction, &str, SpaceRole) -> Result<T, KnowledgeError>,
 ) -> Result<(String, SpaceRole, T), KnowledgeError> {
+    let (space, id, role) = lock_knowledge_space(write, caller, space, lock).await?;
+    if role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    let target = read(write.transaction(), &id, role).await?;
+    crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
+    Ok((id, role, target))
+}
+
+pub(super) async fn lock_knowledge_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    lock: SpaceWriteLock,
+) -> Result<(space::Model, String, SpaceRole), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
     TenantRepository::builder()
@@ -1391,12 +1454,7 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     caller.person()?;
-    if role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
-    let target = read(transaction, &id, role).await?;
-    crate::open_space(write, space.id, crate::SpaceEntry::Target(role)).await?;
-    Ok((id, role, target))
+    Ok((space, id, role))
 }
 
 /// Locks an entry whose open and held-declined batches this write may settle: the latter's tasks
@@ -1418,7 +1476,15 @@ pub(super) async fn lock_swept_entry(
         .connection(transaction)
         .build();
     let mut batches = holds.held_void_parent_ids_for_entry(found.id).await?;
-    if matches!(tasks, BatchTasks::Lock) {
+    let pending = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .pending_parent_ids_for_entry(found.id)
+        .await?;
+    if matches!(tasks, BatchTasks::Erase) {
+        batches.extend(&pending);
+    }
+    if matches!(tasks, BatchTasks::Lock | BatchTasks::Erase) {
         let reopening: BTreeSet<_> = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -1433,17 +1499,18 @@ pub(super) async fn lock_swept_entry(
             .lock_ids(&reopening.into_iter().collect::<Vec<_>>())
             .await?;
     }
-    batches.extend(
-        KnowledgeProposalRepository::builder()
-            .connection(transaction)
-            .build()
-            .pending_parent_ids_for_entry(found.id)
-            .await?,
-    );
+    batches.extend(pending);
     let mut settled = holds.held_void_entries(&batches).await?;
     if !settled.is_empty() {
         settled.insert(found.id);
         entries.lock_ids(&settled).await?;
+    }
+    if matches!(tasks, BatchTasks::Erase) {
+        return entries
+            .target(space, target, true)
+            .await?
+            .filter(|entry| entry.latest_version.is_some())
+            .ok_or(KnowledgeError::NotFound);
     }
     locked_entry(transaction, space, target).await
 }
@@ -1497,16 +1564,16 @@ async fn entry_in_space_mode(
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
-    let entry = readable_entry(
+    let entry = find_readable_entry(
         &repository,
         &caller.tenant_id,
         &space.space.id.to_string(),
         target,
-        caller,
+        |entry| entry.latest_version.is_some() || entry_visible_to(entry, caller),
     )
     .await?
     .ok_or(KnowledgeError::NotFound)?;
-    let entry = readable_entries(state, handle.transaction(), Some(caller), vec![entry])
+    let entry = policy_readable_entries(state, handle.transaction(), Some(caller), vec![entry])
         .await?
         .into_iter()
         .next()
@@ -1520,6 +1587,11 @@ async fn entry_in_space_mode(
     let entry_snapshot = entry.clone();
     let version_snapshot = version.clone();
     let mut named = named_entry((state, caller), handle, entry, version).await?;
+    if !is_live && caller.is_agent() {
+        named.summary = None;
+        named.content = None;
+        named.provenance = None;
+    }
     if enrich && is_live {
         enrich_live_entry(
             (state, caller),
@@ -1768,6 +1840,15 @@ pub(super) async fn readable_entries(
     mut entries: Vec<entry::Model>,
 ) -> anyhow::Result<Vec<entry::Model>> {
     entries.retain(|entry| caller.is_none_or(|caller| entry_visible_to(entry, caller)));
+    policy_readable_entries(state, tx, caller, entries).await
+}
+
+pub(super) async fn policy_readable_entries(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    mut entries: Vec<entry::Model>,
+) -> anyhow::Result<Vec<entry::Model>> {
     let records = entries
         .iter()
         .map(|entry| ReadRecord {
@@ -1803,8 +1884,21 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     target: &KnowledgeTarget,
     caller: &Caller,
 ) -> Result<Option<entry::Model>, KnowledgeError> {
+    find_readable_entry(repository, tenant_id, space_id, target, |entry| {
+        entry_visible_to(entry, caller)
+    })
+    .await
+}
+
+async fn find_readable_entry<C: sea_orm::ConnectionTrait>(
+    repository: &KnowledgeRepository<'_, C>,
+    tenant_id: &str,
+    space_id: &str,
+    target: &KnowledgeTarget,
+    visible: impl Fn(&entry::Model) -> bool,
+) -> Result<Option<entry::Model>, KnowledgeError> {
     if let Some(entry) = repository.target(space_id, target, false).await? {
-        if entry_visible_to(&entry, caller) {
+        if visible(&entry) {
             return Ok(Some(entry));
         }
         if entry.latest_version.is_some() {
@@ -1817,7 +1911,7 @@ pub(super) async fn readable_entry<C: sea_orm::ConnectionTrait>(
     Ok(repository
         .left_path(tenant_id, space_id, path)
         .await?
-        .filter(|entry| entry_visible_to(entry, caller)))
+        .filter(visible))
 }
 
 pub(super) fn clean_new_entry(
@@ -1861,24 +1955,33 @@ pub(super) fn clean_changes(
         changes.rule,
     )?;
     if let Some((before, texts)) = measure {
-        if let Some(path) = &changes.path {
-            let stored = before.map(|entry| entry.path.as_str());
-            check_knowledge_length("path", path, stored, texts.knowledge_path)?;
-        }
-        if let DisplayNameChange::Set(name) = &changes.display_name {
-            let stored = before.and_then(|entry| entry.display_name.as_deref());
-            check_knowledge_length("name", name, stored, texts.knowledge_path)?;
-        }
-        if let Some(summary) = &changes.summary {
-            let stored = before.and_then(|entry| entry.summary.as_deref());
-            check_knowledge_length("summary", summary, stored, texts.about)?;
-        }
-        if let Some(content) = &changes.content {
-            let stored = before.and_then(|entry| entry.content.as_deref());
-            check_knowledge_length("content", content, stored, texts.knowledge_entry)?;
-        }
+        check_changes_length(&changes, before, texts)?;
     }
     Ok(changes)
+}
+
+pub(super) fn check_changes_length(
+    changes: &KnowledgeChanges,
+    before: Option<&EntrySnapshot>,
+    texts: &TextSettings,
+) -> Result<(), KnowledgeInputError> {
+    if let Some(path) = &changes.path {
+        let stored = before.map(|entry| entry.path.as_str());
+        check_knowledge_length("path", path, stored, texts.knowledge_path)?;
+    }
+    if let DisplayNameChange::Set(name) = &changes.display_name {
+        let stored = before.and_then(|entry| entry.display_name.as_deref());
+        check_knowledge_length("name", name, stored, texts.knowledge_path)?;
+    }
+    if let Some(summary) = &changes.summary {
+        let stored = before.and_then(|entry| entry.summary.as_deref());
+        check_knowledge_length("summary", summary, stored, texts.about)?;
+    }
+    if let Some(content) = &changes.content {
+        let stored = before.and_then(|entry| entry.content.as_deref());
+        check_knowledge_length("content", content, stored, texts.knowledge_entry)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn restore_version(

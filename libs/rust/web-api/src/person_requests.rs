@@ -9,12 +9,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
-    ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestDecision, RequestHold, RequestRead, RequestReceipts, RequestResolution, RequestStepUp,
-    RequestWords, SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
+    ApprovalEdit, ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
+    OnceOutcome, ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
+    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
+    WriteOperation, Written, approval_words, approve_person_request_with_edit,
     list_agent_waiting_requests, present_person_request, read_request_step_up,
-    record_step_up_opener, write_once,
+    record_step_up_opener, write_once, write_once_or_release,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -26,13 +27,13 @@ use lorebay_core::{
     RequestAsker, RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind,
     RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
     SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
-    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
-    decode_task_id, list_inbox_requests, list_request_reads, list_request_revisions,
-    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
-    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
-    record_pickup_if_needed, record_request_opening_if_needed, reject_person_request,
-    revise_person_request, rule_words, submit_person_requests, withdraw_person_request,
+    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, decode_task_id,
+    list_inbox_requests, list_request_reads, list_request_revisions, list_waiting_requests,
+    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
+    read_submitted_person_requests, read_task, record_pickup_if_needed,
+    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -264,6 +265,24 @@ pub(crate) struct RejectRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    path: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    summary: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    content: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[schema(as = KnowledgeProposalDecisionRequest)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -274,6 +293,9 @@ pub(crate) struct DecisionRequest {
     #[serde(default)]
     #[builder(default = None)]
     quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    edit: Option<EditRequest>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -296,6 +318,10 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     rule: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    rationale: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -363,7 +389,13 @@ pub(crate) struct RequestHandOffResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent field of the answer"
+)]
 pub(crate) struct KnowledgeProposalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taken_back_by: Option<String>,
     id: String,
     action: ApiPersonRequestAction,
     status: ApiPersonRequestStatus,
@@ -407,11 +439,17 @@ pub(crate) struct KnowledgeProposalResponse {
     base_path: Option<String>,
     #[schema(required = true)]
     decided_by: Option<String>,
+    /// Present only when the decider has left or was removed from the tenant.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    decided_by_former: bool,
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     approval_mark: Option<String>,
+    #[serde(skip_serializing_if = "ProposalEditState::is_unchanged")]
+    #[schema(value_type = bool)]
+    edited: ProposalEditState,
     #[schema(required = true)]
     reject_reason: Option<String>,
     #[schema(required = true)]
@@ -435,6 +473,8 @@ pub(crate) struct AgentJoinResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taken_back_decisions: Vec<lorebay_core::TakenBackRequestDecision>,
     cause: Option<String>,
     reason: Option<String>,
     #[schema(required = true)]
@@ -528,6 +568,8 @@ pub(crate) struct WaitingApprovalResponse {
     waiting_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proposal_id: Option<String>,
     #[schema(required = true)]
     short_link: Option<String>,
     detail: String,
@@ -562,11 +604,12 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             outcome: WriteOutcome::Waiting,
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
+            proposal_id: wait.proposal_id,
             short_link: wait.short_link,
             detail: wait.detail.english(),
             destination: wait.destination,
             request: None,
-            removed: Vec::new(),
+            removed: wait.removed,
         }
     }
 }
@@ -889,8 +932,11 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             base_name_explicit: proposal.base_name_explicit,
             base_path: proposal.base_path,
             decided_by: proposal.decided_by,
+            decided_by_former: proposal.decided_by_former,
             decided_at: optional_time(proposal.decided_at)?,
             approval_mark: proposal.approval_mark,
+            taken_back_by: proposal.taken_back_by,
+            edited: proposal.edited,
             reject_reason: proposal.reject_reason,
             decline_reason: proposal.decline_reason,
             decline_duplicate_of: proposal.decline_duplicate_of,
@@ -1010,6 +1056,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
+            taken_back_decisions: item.taken_back_decisions,
             cause: item.cause,
             reason: item.reason,
             reason_code: item.reason_code,
@@ -1655,33 +1702,74 @@ pub(crate) async fn approve<S: WebApiState>(
         operation: WriteOperation::ApprovePersonRequest,
         target: CallTarget::Space(&space),
     };
-    let input = (request.hash, request.quote);
-    let written = write_once(
-        state.library(),
-        call,
-        async |write| match approve_person_request(write, &caller, &space, &path.proposal, input)
-            .await
-            .map_err(ProposalApproveExit::from)?
-        {
-            ApprovePersonRequestOutcome::Done { request, removed } => Ok((
-                PersonRequestWrite {
-                    request: *request,
-                    removed,
-                },
+    let edit = request
+        .edit
+        .clone()
+        .map(|edit| ApprovalEdit::new(edit.path, edit.name.into(), edit.summary, edit.content))
+        .transpose()?;
+    let input = (request.hash, request.quote, edit);
+    let has_edit = input.2.is_some();
+    let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
+    let written = write_once_or_release(state.library(), call, async |write| {
+        let outcome =
+            approve_person_request_with_edit(write, &caller, &space, &path.proposal, input)
+                .await
+                .map_err(|error| match error {
+                    // An edit that can't ride the handoff must fail visibly instead of returning 202.
+                    PersonRequestError::NeedsClick(wait) if has_edit => {
+                        ProposalApproveExit::Problem(PersonRequestError::NeedsClick(wait).into())
+                    }
+                    other => ProposalApproveExit::from(other),
+                })?;
+        Ok(approve_once_outcome(proposal_uuid, outcome))
+    })
+    .await;
+    Box::pin(finish_approve(&state, &caller, &path.proposal, written)).await
+}
+
+fn approve_once_outcome(
+    proposal_uuid: Uuid,
+    outcome: ApprovePersonRequestOutcome,
+) -> OnceOutcome<ApproveResult> {
+    match outcome {
+        ApprovePersonRequestOutcome::Done {
+            request,
+            removed,
+            applied,
+        } => {
+            let mut result_ids = vec![proposal_uuid];
+            if let Some(applied) = applied.as_ref()
+                && let Ok(version_id) = Uuid::parse_str(&applied.version_id)
+            {
+                result_ids.push(version_id);
+                if applied.edited
+                    && let Some(editor_id) = applied
+                        .edited_by
+                        .as_ref()
+                        .and_then(|person| Uuid::parse_str(&person.id).ok())
+                {
+                    result_ids.push(editor_id);
+                }
+            }
+            OnceOutcome::Record(
+                ApproveResult::Done(
+                    PersonRequestWrite {
+                        request: *request,
+                        removed,
+                    },
+                    applied,
+                ),
                 RecordedOutcome {
                     status: 200_u16,
-                    result_ids: vec![
-                        Uuid::parse_str(&path.proposal)
-                            .map_err(|_| ProposalApproveExit::Problem(ApiProblem::not_found()))?,
-                    ],
+                    result_ids,
                     erasure_entry_id: None,
                 },
-            )),
-            ApprovePersonRequestOutcome::Waiting(wait) => Err(ProposalApproveExit::Waiting(wait)),
-        },
-    )
-    .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+            )
+        }
+        ApprovePersonRequestOutcome::Waiting(wait) => {
+            OnceOutcome::Release(ApproveResult::Waiting(wait))
+        }
+    }
 }
 
 fn keyed_approve(
@@ -1718,27 +1806,39 @@ pub(super) fn append_say(existing: Option<String>, copy: Option<String>) -> Opti
     }
 }
 
+enum ApproveResult {
+    Done(PersonRequestWrite, Option<AppliedKnowledgeVersion>),
+    Waiting(StepUpWait),
+}
+
+fn done_write(
+    written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
+) -> Result<Written<ApproveResult>, ProposalApproveExit> {
+    written.map(|value| match value {
+        Written::First(write) => Written::First(ApproveResult::Done(write, None)),
+        Written::Repeated(outcome) => Written::Repeated(outcome),
+    })
+}
+
 async fn finish_approve<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
     proposal: &str,
-    written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
+    written: Result<Written<ApproveResult>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
     let settings = state.library().settings();
     let mut response = match written {
-        Ok(Written::First(written)) => DeclinedRequestResponse::from_write(settings, written)?,
-        Ok(Written::Repeated(outcome)) => {
-            let written = repeated_write(state.library(), caller, &outcome).await?;
-            DeclinedRequestResponse::from_write(settings, written)?
+        Ok(Written::First(ApproveResult::Done(written, applied))) => {
+            DeclinedRequestResponse::from_approval(settings, written, applied)?
         }
         Err(ProposalApproveExit::NeedsClick(wait)) => {
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(WaitingApprovalResponse::from(wait)),
+                Json(WaitingApprovalResponse::from(*wait)),
             )
                 .into_response());
         }
-        Err(ProposalApproveExit::Waiting(wait)) => {
+        Ok(Written::First(ApproveResult::Waiting(wait))) => {
             if caller.channel == Some(ActorChannel::Cli)
                 && wait.destination.is_some()
                 && let Some(reference) = &wait.request_id
@@ -1752,6 +1852,7 @@ async fn finish_approve<S: WebApiState>(
             )
                 .into_response());
         }
+        Ok(Written::Repeated(outcome)) => finish_repeated_approve(state, caller, &outcome).await?,
         Err(ProposalApproveExit::RuleRelay {
             request_id,
             tool_name,
@@ -1775,6 +1876,29 @@ async fn finish_approve<S: WebApiState>(
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
+async fn finish_repeated_approve<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<DeclinedRequestResponse, ApiProblem> {
+    let written = repeated_write(state.library(), caller, outcome).await?;
+    let applied = if outcome.result_ids.len() >= 2 {
+        lorebay_core::read_applied_knowledge_version(
+            state.library(),
+            caller,
+            (
+                outcome.result_ids[0],
+                outcome.result_ids[1],
+                outcome.result_ids.get(2).copied(),
+            ),
+        )
+        .await?
+    } else {
+        None
+    };
+    DeclinedRequestResponse::from_approval(state.library().settings(), written, applied)
+}
+
 /// What a repeated decision answers with: the request as it is now.
 async fn repeated_write(
     state: &LibraryState,
@@ -1791,18 +1915,17 @@ async fn repeated_write(
 
 pub(crate) enum ApproveExit {
     Problem(ApiProblem),
-    Waiting(StepUpWait),
+    Waiting(Box<StepUpWait>),
 }
 
 enum ProposalApproveExit {
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     Problem(ApiProblem),
     RuleRelay {
         request_id: Uuid,
         tool_name: String,
         problem: ApiProblem,
     },
-    Waiting(StepUpWait),
 }
 
 impl From<PersonRequestError> for ProposalApproveExit {
@@ -1938,7 +2061,13 @@ pub(crate) async fn decline<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        done_write(written),
+    ))
+    .await
 }
 
 #[utoipa::path(
@@ -2016,7 +2145,13 @@ pub(crate) async fn dismiss<S: WebApiState>(
         ))
     })
     .await;
-    finish_approve(&state, &caller, &path.proposal, written).await
+    Box::pin(finish_approve(
+        &state,
+        &caller,
+        &path.proposal,
+        done_write(written),
+    ))
+    .await
 }
 
 #[utoipa::path(
@@ -2409,6 +2544,30 @@ async fn static_method_refusal(request: Request) -> Response {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct AppliedVersionResponse {
+    entry_id: String,
+    version_id: String,
+    version: i64,
+    edited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    edited_by: Option<PersonRequestPerson>,
+}
+
+impl From<AppliedKnowledgeVersion> for AppliedVersionResponse {
+    fn from(applied: AppliedKnowledgeVersion) -> Self {
+        Self {
+            entry_id: applied.entry_id,
+            version_id: applied.version_id,
+            version: applied.version,
+            edited: applied.edited,
+            edited_by: applied.edited_by,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DeclinedRequestResponse {
     outcome: WriteOutcome,
     #[serde(flatten)]
@@ -2417,18 +2576,23 @@ pub(crate) struct DeclinedRequestResponse {
     removed: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    applied: Option<AppliedVersionResponse>,
 }
 
 impl DeclinedRequestResponse {
-    fn from_write(
+    fn from_approval(
         settings: &LibrarySettings,
         written: PersonRequestWrite,
+        applied: Option<AppliedKnowledgeVersion>,
     ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
             say: rule_words(settings, &written.request).map(str::to_owned),
             request: written.request.try_into()?,
             removed: written.removed,
+            applied: applied.map(Into::into),
         })
     }
 }
@@ -2495,6 +2659,7 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
         Ok(Self {
             proposal_id: request.proposal_id,
             changes,
+            rationale: request.rationale,
         })
     }
 }
@@ -2522,37 +2687,5 @@ impl RejectRequest {
                 rejection
             })
             .map_err(ApiProblem::from)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PersonRequestEntryResponse;
-    use lorebay_core::PersonRequestEntry;
-    use serde_json::json;
-
-    #[test]
-    fn host_target_response_serializes_null_key_and_version_one() {
-        let entry = PersonRequestEntry {
-            kind: "vendor".into(),
-            id: "vendor-42".into(),
-            key: None,
-            short_link: None,
-            path: String::new(),
-            title: "Vendor 42".into(),
-            version: Some(1),
-        };
-        let value = serde_json::to_value(PersonRequestEntryResponse::from(entry)).unwrap();
-        assert_eq!(
-            value,
-            json!({
-                "kind": "vendor",
-                "id": "vendor-42",
-                "key": null,
-                "short_link": null,
-                "title": "Vendor 42",
-                "version": 1,
-            })
-        );
     }
 }

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use chrono::{TimeDelta, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value, message};
+use lorebay_types::Released;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
@@ -54,14 +55,15 @@ pub async fn change_space_layout(
     let operation = WriteOperation::ChangeSpaceLayout;
     let open = Open::begin(write, caller, at, operation).await?;
     check_page(save.page.as_deref().unwrap_or(OVERVIEW_PAGE))?;
+    let released = &write.state().settings().released;
     let template = match save.template {
-        Some(code) => known(&code).map(|_| code)?,
+        Some(code) => known(&code, released).map(|_| code)?,
         None => open.template(),
     };
     open.check_revision(write, caller, save.revision).await?;
     let limits = write.state().settings().core.spaces;
     let widgets = kept(
-        &open.widgets()?,
+        &open.widgets(released)?,
         save.widgets,
         &limits,
         write.state().settings().core.texts.name,
@@ -78,7 +80,7 @@ pub async fn change_space_template(
 ) -> Result<SpaceLayout, SpaceLayoutError> {
     let operation = WriteOperation::ChangeSpaceTemplate;
     let open = Open::begin(write, caller, at, operation).await?;
-    let widgets = numbered(known(template)?);
+    let widgets = numbered(known(template, &write.state().settings().released)?);
     open.check_revision(write, caller, revision).await?;
     open.save(write, caller, (template.to_owned(), widgets))
         .await
@@ -95,17 +97,19 @@ pub async fn restore_space_layout(
     let open = Open::begin(write, caller, at, operation).await?;
     check_page(page)?;
     open.check_revision(write, caller, revision).await?;
+    let released = write.state().settings().released.clone();
     let template = open.template();
-    let own = known(&template)?;
+    let own = known(&template, &released)?;
     let drawn = |widgets: &[LayoutWidget]| -> Vec<(String, String, HomeFilters)> {
         widgets
             .iter()
             .map(|item| (item.kind.clone(), item.size.clone(), item.filters.clone()))
             .collect()
     };
-    if drawn(&open.widgets()?) == drawn(&own) {
+    if drawn(&open.widgets(&released)?) == drawn(&own) {
         let card = Some(&open.space);
-        let layout = answer(write.transaction(), caller, open.row.as_ref(), card).await?;
+        let tx = write.transaction();
+        let layout = answer(tx, caller, open.row.as_ref(), card, &released).await?;
         write.finish_without_record();
         return Ok(layout);
     }
@@ -147,12 +151,12 @@ impl Open {
         saved.unwrap_or_else(|| BALANCED.to_owned())
     }
 
-    fn widgets(&self) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
+    fn widgets(&self, released: &Released) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
         match &self.row {
             Some(row) => {
                 Ok(serde_json::from_value(row.widgets.clone()).map_err(anyhow::Error::from)?)
             }
-            None => known(BALANCED),
+            None => known(BALANCED, released),
         }
     }
 
@@ -170,7 +174,8 @@ impl Open {
             let winner = Self { row, ..self };
             return Err(winner.stale(write, caller).await?);
         }
-        let layout = answer(tx, caller, row.as_ref(), Some(&self.space)).await?;
+        let released = &write.state().settings().released;
+        let layout = answer(tx, caller, row.as_ref(), Some(&self.space), released).await?;
         hint_space(write, &self.space).await?;
         write.finish_without_record();
         Ok(layout)
@@ -316,8 +321,8 @@ async fn lead(
     Ok(found)
 }
 
-fn known(template: &str) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
-    templates::widgets(template).ok_or_else(|| {
+fn known(template: &str, released: &Released) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
+    templates::widgets(template, released).ok_or_else(|| {
         invalid(
             "template",
             message!(messages, "core-validation-failed-template"),

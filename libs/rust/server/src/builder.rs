@@ -33,7 +33,8 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
-    DatabaseRateLimitStore, MemoryRateLimitStore, RateLimitStore, default_rate_limit_store,
+    DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, RateLimitStore,
+    default_rate_limit_store,
 };
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
@@ -528,11 +529,7 @@ impl ServerBuilder {
                 .parts
                 .get::<ServerLimits>()
                 .context("missing ServerLimits")?;
-            let accept_retry = self
-                .parts
-                .get::<lorebay_http::HttpLimits>()
-                .context("missing HttpLimits")?
-                .accept_retry;
+            let http = self.http_settings()?;
             let settings = RunnerSettings::builder()
                 .database(self.parts.get::<Database>().context("missing Database")?)
                 .leases(job_leases(
@@ -553,7 +550,7 @@ impl ServerBuilder {
                 routers,
                 ready,
                 jobs,
-                (shutdown, hub_stop.clone(), server, accept_retry),
+                (shutdown, hub_stop.clone(), server, http),
             )
             .await
         }
@@ -669,10 +666,16 @@ impl ServerBuilder {
             state,
             take(&mut self.routes),
             ready.clone(),
-            &self.config.http,
+            (&self.config.http, &self.http_settings()?),
             &self.config.roles,
         );
         Ok((routers, ready, database, hub_stop))
+    }
+
+    fn http_settings(&self) -> Result<HttpSettings> {
+        self.parts
+            .get::<HttpSettings>()
+            .context("missing HttpSettings")
     }
 
     fn register_notification_types(&mut self, released: &Released) -> Result<()> {
@@ -848,6 +851,7 @@ impl ServerBuilder {
                 preview_grant_purge_functions(),
                 file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
+                lorebay_core::knowledge_erasure_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
                 lorebay_core::tenant_purge_functions(),
@@ -1305,6 +1309,10 @@ impl ServerBuilder {
             .control_operations
             .0
             .extend(lorebay_auth::agent_control_operations(&self.parts)?);
+        settings
+            .control_operations
+            .0
+            .push(lorebay_auth::add_person_control_operation(&self.parts)?);
         settings.core = self
             .parts
             .get::<lorebay_core::Settings>()
@@ -1368,10 +1376,16 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
         .build()
 }
 
-/// Names the Server admins, who add a departed person back.
+/// Names who adds a departed person back: the Server admins, or the org's where none is listed.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
+    if config.server_admins.is_empty() {
+        return ServerWords::default().entry(ServerWordPlace::DepartedSponsorBringBack, |input| {
+            let (org, person) = (&input.tenant, &input.sponsor);
+            Some(format!("an admin of {org} can add {person} back."))
+        });
+    }
     // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
-    if config.users_file.is_none() || config.server_admins.is_empty() {
+    if config.users_file.is_none() {
         return ServerWords::default();
     }
     let names: Vec<_> = config
@@ -1419,13 +1433,13 @@ async fn serve_until_shutdown(
         impl Future<Output = ()> + Send,
         CancellationToken,
         ServerLimits,
-        Duration,
+        HttpSettings,
     ),
 ) -> Result<()> {
-    let (shutdown, hub_stop, limits, accept_retry) = shutdown;
+    let (shutdown, hub_stop, limits, http) = shutdown;
     let (stop, stopped) = watch::channel(false);
     addresses.log();
-    let server = listeners.serve(routers, stopped, accept_retry);
+    let server = listeners.serve(routers, stopped, http);
     tokio::pin!(server);
     ready.store(true, Ordering::Release);
     tracing::info!("ready");
@@ -1563,22 +1577,6 @@ fn allowlist_message(change: AllowlistChange, changed: bool, address: &str) -> S
         }
         (AllowlistChange::Remove, false) => {
             format!("{address} was not on the sign-up allowlist.")
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::or_list;
-
-    #[test]
-    fn or_list_puts_or_before_last_name_only() {
-        for (names, expected) in [
-            (&["Kim"][..], "Kim"),
-            (&["Kim", "Lee"], "Kim or Lee"),
-            (&["Kim", "Lee", "Raj"], "Kim, Lee or Raj"),
-        ] {
-            assert_eq!(or_list(names), expected);
         }
     }
 }

@@ -128,7 +128,7 @@ pub async fn not_me_knowledge(
     )
     .await?;
     let preview = vec![take_back_preview(write, caller, &context).await?];
-    let noun = decision_noun("knowledge", Some("approve_request"));
+    let noun = decision_noun(("knowledge", None), Some("approve_request"));
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
@@ -445,7 +445,13 @@ async fn apply_take_back(
         .void(relay.clone(), actor, now)
         .await?;
     record_take_back(write, caller, &context, &entry, &request);
-    queue_taken_back(write, &original, relay.id, actor, stored_time(now)?);
+    queue_taken_back(
+        write,
+        &original,
+        (relay.id, relay.agent_id),
+        actor,
+        stored_time(now)?,
+    );
     let version = super::knowledge::latest(write.transaction(), &entry).await?;
     let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     let request = person_request_result(
@@ -489,7 +495,7 @@ async fn restore_in_force(
             write,
             caller,
             WriteOperation::NotMeKnowledge,
-            &entry,
+            (&entry, super::knowledge_rebase::ProposalEnd::Stale),
             Some((locked.proposal.id, locked.parent.id)),
         )
         .await?;
@@ -593,6 +599,8 @@ async fn open_reversal(
         &[PreparedBatch {
             parent: parent.clone(),
             proposals: vec![proposal],
+            replaced: Vec::new(),
+            revisions: Vec::new(),
             removed: Vec::new(),
             opened: true,
             rule_change: false,
@@ -732,7 +740,7 @@ async fn observed_approval(
             relay
         }
         None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
-            let noun = Value::Message(decision_noun("knowledge", Some("approve_request")));
+            let noun = Value::Message(decision_noun(("knowledge", None), Some("approve_request")));
             return Err(invalid(
                 "version",
                 message!(messages, "core-validation-failed-own-decision", noun = noun),
@@ -761,6 +769,7 @@ async fn lock_approval_target(
                 .to_string(),
             WriteOperation::NotMeKnowledge,
             None,
+            false,
         ),
     )
     .await?;

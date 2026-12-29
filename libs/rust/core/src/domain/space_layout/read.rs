@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use chrono::Utc;
 use lorebay_http::ApiTime;
 use lorebay_messages::message;
+use lorebay_types::Released;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -42,7 +43,7 @@ pub async fn get_space_layout(
                 check_live(tx, &found.space).await?;
                 let row = find(tx, &found.space).await?;
                 let card = setup_card::offered(tx, &found).await?;
-                answer(tx, caller, row.as_ref(), card).await
+                answer(tx, caller, row.as_ref(), card, &state.settings().released).await
             },
         )
         .await
@@ -91,6 +92,7 @@ pub(super) async fn answer(
     caller: &Caller,
     row: Option<&layout::Model>,
     card: Option<&space::Model>,
+    released: &Released,
 ) -> Result<SpaceLayout, SpaceLayoutError> {
     let setup_card = match card {
         Some(space) => Some(setup_card::read(tx, caller, space).await?),
@@ -100,7 +102,7 @@ pub(super) async fn answer(
         return Ok(SpaceLayout {
             page: OVERVIEW_PAGE.to_owned(),
             template: Some(BALANCED.to_owned()),
-            widgets: templates::widgets(BALANCED)
+            widgets: templates::widgets(BALANCED, released)
                 .ok_or_else(|| anyhow::anyhow!("Unknown template"))?,
             revision: 0,
             saved_by: None,
@@ -129,5 +131,9 @@ pub(super) async fn person_ref(
         .await?
         .remove(&id)
         .ok_or_else(|| anyhow::anyhow!("Missing layout person"))?;
-    Ok(PersonRef { id: person, name })
+    Ok(PersonRef {
+        id: person,
+        name,
+        former: false,
+    })
 }

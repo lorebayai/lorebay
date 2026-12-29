@@ -35,9 +35,10 @@ use super::{
 };
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::agent_file_stores::{
-    PreparedVersion, check_scopes, check_store_owner_pub, end_store, ended_store_error,
-    goal_store_answer, new_multipart_json, part_open, person_store_sign_in, preflight_store_hold,
-    publish_goal_file, queue_version_bytes_for_deletion, received,
+    ExtractFence, PreparedVersion, check_extract_fence, check_scopes, check_store_owner_pub,
+    end_store, ended_store_error, goal_store_answer, new_multipart_json, part_open,
+    person_store_sign_in, preflight_store_hold, publish_goal_file,
+    queue_version_bytes_for_deletion, received,
 };
 use crate::domain::agent_files::{
     GoalFileRegistration, insert_goal_file_registration, numbered_file_name,
@@ -1529,6 +1530,46 @@ pub(in crate::domain) async fn complete_goal_file(
         goal_id: &goal_id.to_string(),
     };
     let (space, row) = enter(write, caller, target, WriteOperation::AddFinding).await?;
+    complete_goal_file_body(
+        write,
+        caller,
+        (space, row),
+        (file_id, store_id),
+        (reported_at, content, None),
+    )
+    .await
+}
+
+/// Fenced variant of `complete_goal_file` for person `extract` settlement after `begin_fenced_person_settlement`.
+pub(in crate::domain) async fn complete_goal_file_fenced(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal_id, file_id, store_id): (Uuid, Uuid, Uuid),
+    (reported_at, content, fence): (i64, Option<PreparedVersion>, Option<ExtractFence>),
+) -> Result<GoalFileCommit, GoalError> {
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id.to_string(),
+    };
+    let (space, row) =
+        lock_and_authorize_goal(write, caller, target, WriteOperation::AddFinding).await?;
+    complete_goal_file_body(
+        write,
+        caller,
+        (space, row),
+        (file_id, store_id),
+        (reported_at, content, fence),
+    )
+    .await
+}
+
+async fn complete_goal_file_body(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, row): (AuthorizedSpace, space_goal::Model),
+    (file_id, store_id): (Uuid, Uuid),
+    (reported_at, content, fence): (i64, Option<PreparedVersion>, Option<ExtractFence>),
+) -> Result<GoalFileCommit, GoalError> {
     let (parent, version) = lock_goal_store(write, caller, &row, (file_id, store_id)).await?;
     if version.completed_at.is_some() {
         write.finish_without_record();
@@ -1551,6 +1592,11 @@ pub(in crate::domain) async fn complete_goal_file(
     let wording = match check_goal_commit_ready(write, caller, &row, &call).await {
         Ok(wording) => wording,
         Err(refusal) if goal_refusal_code(&refusal).is_some() => {
+            if let Some(fence) = fence
+                && !check_extract_fence(write, version.id, fence).await?
+            {
+                return Err(AgentFileError::StoreEnded.into());
+            }
             return refuse_goal_store(write, caller, &version, refusal).await;
         }
         Err(error) => return Err(error),
@@ -1561,7 +1607,7 @@ pub(in crate::domain) async fn complete_goal_file(
         caller,
         (&space, &row),
         (parent, version),
-        (&call, &wording, reported_at, content),
+        (&call, &wording, reported_at, content, fence),
     )
     .await
 }
@@ -1670,11 +1716,12 @@ async fn commit_goal_finding(
     caller: &Caller,
     (space, row): (&AuthorizedSpace, &space_goal::Model),
     (parent, version): (space_agent_file::Model, space_agent_file_version::Model),
-    (call, wording, reported_at, content): (
+    (call, wording, reported_at, content, fence): (
         &StoredAttachCall,
         &space_goal_term_check::Model,
         i64,
         PreparedVersion,
+        Option<ExtractFence>,
     ),
 ) -> Result<GoalFileCommit, GoalError> {
     let check_id = parent.check_id.ok_or(GoalError::NotFound)?;
@@ -1694,7 +1741,7 @@ async fn commit_goal_finding(
         write,
         caller,
         (parent, version),
-        (check_name, reported_at, content),
+        (check_name, reported_at, content, fence),
     )
     .await?;
     let pursuit = latest_row(write, row.id).await?;

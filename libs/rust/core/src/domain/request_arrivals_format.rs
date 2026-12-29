@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
-use lorebay_messages::{TimeStyle, Value, english_clock, message};
+use lorebay_messages::{TimeStyle, Value, agent_time, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
@@ -21,6 +22,7 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
+use super::person_requests::is_approved_archive;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::decision_outcome;
@@ -49,6 +51,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
     pub assignments: &'a HashMap<Uuid, space_request_assignment::Model>,
     pub proposals: &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+    pub stale_entries: &'a HashMap<Uuid, String>,
     pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
@@ -58,6 +61,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub plan_agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
+    pub zone: TimeZone,
 }
 
 pub(super) fn format_handoff(
@@ -191,8 +195,11 @@ pub(super) fn format_taken_back(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
-    let request = lookups.requests.get(&row.request_id?)?;
     let relay = lookups.relays.get(&row.source_id?)?;
+    let Some(request_id) = row.request_id else {
+        return format_verdict_taken_back(row, lookups, &relay.operation);
+    };
+    let request = lookups.requests.get(&request_id)?;
     let task = row
         .task_id
         .or(request.from_task_id)
@@ -210,7 +217,12 @@ pub(super) fn format_taken_back(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
+        let label = relay_change_label(label, relay);
+        let noun = decision_noun(
+            (&request.kind, request.reverses_decision),
+            Some(&relay.operation),
+        )
+        .english();
         let actor = person_name(lookups.names, row.actor_person_id);
         match address.as_deref() {
             Some(address) => format!(
@@ -277,8 +289,18 @@ pub(super) fn format_answer(
         .number
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
+    let short_link = if is_approved_archive(request) && address.is_none() {
+        None
+    } else {
+        private_short_link(lookups, request)
+    };
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let words = if shared {
+    let words = if shared && request.status == "stale" {
+        address.as_deref().map_or_else(
+            || "A request has ended".to_owned(),
+            |address| generic_request_notice(address, crate::PersonRequestStatus::Stale),
+        )
+    } else if shared {
         address.as_deref().map_or_else(
             || "A request was decided".to_owned(),
             |address| format!("A request was decided · open in Lorebay: {address}"),
@@ -294,7 +316,7 @@ pub(super) fn format_answer(
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())
             .address(address)
-            .short_link(private_short_link(lookups, request))
+            .short_link(short_link)
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -318,7 +340,7 @@ pub(super) fn format_cancellation(
             .or(task.state_changed_by)
             .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
             .unwrap_or_default();
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         let reason = StoredReason::task(task)
             .map(|reason| reason.message(&lookups.settings.catalogs).english());
         let reason = reason
@@ -447,6 +469,41 @@ pub(super) fn format_not_in_plan(
     )
 }
 
+fn format_verdict_taken_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    operation: &str,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let version = row.version?;
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A decision was taken back · open in Lorebay: {address}")
+    } else {
+        let label = match operation {
+            "accept_task" => "acceptance of",
+            "return_task" => "request for changes on",
+            _ => "decline of",
+        };
+        let actor = person_name(lookups.names, row.actor_person_id);
+        format!("The {label} {key}'s v{version} was taken back by {actor} (Not me).")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("not_me")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
 pub(super) fn format_acceptance(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -466,7 +523,7 @@ pub(super) fn format_acceptance(
             false,
             (None, None),
         );
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         format!("{key} {verdict} at {time}")
     };
     Some(
@@ -503,7 +560,7 @@ pub(super) fn format_sent_back(
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
         let version = row.version?;
-        let time = english_clock(row.created_at.with_timezone(&Utc));
+        let time = arrival_time(row.created_at, lookups);
         format!("{key} {verb} v{version} by {actor} at {time}: {why}")
     };
     Some(
@@ -547,6 +604,13 @@ pub(super) fn format_goal_changed(
     format_goal_notice(row, lookups, "goal_changed")
 }
 
+pub(super) fn format_goal_reopened(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_reopened")
+}
+
 pub(super) fn format_goal_dropped(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -573,6 +637,13 @@ pub(super) fn format_goal_not_yet(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     format_goal_notice(row, lookups, "goal_not_yet")
+}
+
+pub(super) fn format_goal_ready(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    format_goal_notice(row, lookups, "goal_ready")
 }
 
 pub(super) fn format_check_flipped(
@@ -661,9 +732,21 @@ fn format_goal_notice(
     };
     let goal_id = match task {
         Some(_) => row.source_id?,
-        None => lookups.pursuits.get(&row.source_id?)?.goal_id,
+        None => {
+            let id = row.source_id?;
+            lookups
+                .pursuits
+                .get(&id)
+                .map_or(id, |pursuit| pursuit.goal_id)
+        }
     };
     let goal = lookups.goals.get(&goal_id)?;
+    if kind == "goal_ready"
+        && (goal.confirmation_state.as_deref() != Some("waiting")
+            || goal.confirmation_claimed != Some(0))
+    {
+        return None;
+    }
     let goal_key = format_key(KeyKind::Goal, goal.number);
     let task_key = task.map(|task| format_key(KeyKind::Task, task.number));
     let address = goal_web_address(lookups, goal.space_id, &goal_key);
@@ -672,35 +755,19 @@ fn format_goal_notice(
             "goal_returned" => "A goal returned to Proposed",
             "goal_achieved" => "A goal was achieved",
             "goal_changed" => "A goal changed",
+            "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
         };
         format!("{what} · open in Lorebay: {address}")
     } else {
-        let actor = person_name(lookups.names, row.actor_person_id);
-        match kind {
-            "goal_returned" => {
-                let with_task = task_key
-                    .as_deref()
-                    .map_or_else(String::new, |key| format!(" ({key})"));
-                format!(
-                    "{goal_key} returned to Proposed: agents wait until {actor} approves it.{with_task}"
-                )
-            }
-            "goal_achieved" => achieved_words(&goal_key, task_key.as_deref(), &actor),
-            "goal_changed" => {
-                let version = row.version.unwrap_or(goal.terms_version);
-                changed_words(&goal_key, task_key.as_deref(), &actor, version)
-            }
-            "goal_not_yet" => {
-                let reason = match row.request_id {
-                    Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
-                    None => row.not_yet_reason.as_deref()?,
-                };
-                not_yet_words(&goal_key, reason, &actor)
-            }
-            _ => dropped_words(goal, &goal_key, task_key.as_deref(), &actor),
-        }
+        private_goal_notice_words(
+            row,
+            lookups,
+            kind,
+            (goal, &goal_key, task_key.as_deref(), &address),
+        )?
     };
     let task_id = task.map(|task| encode_task_id(task.random_id));
     Some(goal_item(
@@ -711,10 +778,72 @@ fn format_goal_notice(
     ))
 }
 
+fn private_goal_notice_words(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+    kind: &'static str,
+    (goal, goal_key, task_key, address): (&space_goal::Model, &str, Option<&str>, &str),
+) -> Option<String> {
+    let actor = person_name(lookups.names, row.actor_person_id);
+    let words = match kind {
+        "goal_returned" => {
+            let with_task = task_key.map_or_else(String::new, |key| format!(" ({key})"));
+            format!(
+                "{goal_key} returned to Proposed: agents wait until {actor} approves it.{with_task}"
+            )
+        }
+        "goal_achieved" => achieved_words(goal_key, task_key, &actor),
+        "goal_changed" => {
+            let version = row.version.unwrap_or(goal.terms_version);
+            changed_words(goal_key, task_key, &actor, version)
+        }
+        "goal_reopened" => {
+            let version = row.version.unwrap_or(goal.terms_version);
+            let ended_pursuer = row
+                .source_id
+                .and_then(|id| lookups.pursuits.get(&id))
+                .is_some_and(|pursuit| pursuit.ended_at.is_some());
+            reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
+        "goal_not_yet" => {
+            let reason = match row.request_id {
+                Some(id) => lookups.requests.get(&id)?.resolution_text.as_deref()?,
+                None => row.not_yet_reason.as_deref()?,
+            };
+            not_yet_words(goal_key, reason, &actor)
+        }
+        "goal_ready" => {
+            let owner = person_name(lookups.names, Some(goal.owner_person_id));
+            let link = short_link(lookups.settings, LinkKind::Goal, &goal.link_token)
+                .unwrap_or_else(|| address.to_owned());
+            let count = goal.confirmation_checks.as_ref()?.as_array()?.len();
+            ready_words(goal_key, count, &owner, &link)
+        }
+        _ => dropped_words(goal, goal_key, task_key, &actor),
+    };
+    Some(words)
+}
+
 fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
     let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
     format!(
         "{goal_key} is at terms v{version} now, changed by {actor}. Read {goal_key} before you go on{with_task}."
+    )
+}
+
+fn reopened_words(
+    (goal_key, task_key): (&str, Option<&str>),
+    actor: &str,
+    (version, ended_pursuer): (i64, bool),
+) -> String {
+    let with_task = task_key.map_or_else(String::new, |key| format!(" with {key}"));
+    let action = if ended_pursuer {
+        " and pursue it again"
+    } else {
+        ""
+    };
+    format!(
+        "{actor} reopened {goal_key} at terms v{version}. Read {goal_key}{action} before you go on{with_task}."
     )
 }
 
@@ -730,6 +859,15 @@ fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
     format!(
         "{actor} said not yet on {goal_key}: '{reason}'. Keep working on it and record a finding when it's ready."
     )
+}
+
+fn ready_words(goal_key: &str, count: usize, owner: &str, link: &str) -> String {
+    let lead = if count == 1 {
+        format!("The check of {goal_key} passes independently.")
+    } else {
+        format!("All {count} checks of {goal_key} pass independently.")
+    };
+    format!("{lead} {owner} confirms it's achieved, or answers Not yet, at {link}.")
 }
 
 fn dropped_words(
@@ -846,6 +984,7 @@ fn answer_words(
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
+        "goal_change" => goal_change_answer_words(row, request, label, lookups),
         "goal_proposal" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let goal = request
@@ -856,15 +995,15 @@ fn answer_words(
             if request.resolution_decision.as_deref() == Some("approve_goal") {
                 format!("{who} approved {goal}. Ask {who} whether you should work on it.")
             } else {
-                format!(
-                    "{who} declined {goal}: '{}'.",
-                    request.resolution_text.as_deref().unwrap_or_default()
-                )
+                match request.resolution_text.as_deref() {
+                    Some(reason) => format!("{who} declined {goal}: '{reason}'."),
+                    None => format!("{who} declined {goal}."),
+                }
             }
         }),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let time = decided_clock(request.decided_at, row.created_at);
+            let time = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
             let channel = channel_words(request, lookups);
             if request.resolution_decision.as_deref() == Some("decline_request") {
                 match request.resolution_text.as_deref() {
@@ -882,7 +1021,7 @@ fn answer_words(
             .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
         "agent_join" => {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let time = decided_clock(request.decided_at, row.created_at);
+            let time = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
             let verb = if request.resolution_decision.as_deref() == Some("ok_agent") {
                 "approved"
             } else {
@@ -894,45 +1033,92 @@ fn answer_words(
     }
 }
 
+fn stale_knowledge_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let list = lookups.proposals.get(&request.id)?;
+    let item = row.source_id.and_then(|id| {
+        list.iter()
+            .find(|proposal| proposal.id == id && proposal.status == "stale")
+    })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(request.decided_by));
+    let time = arrival_time(item.decided_at.unwrap_or(row.created_at), lookups);
+    let entry_ref = lookups.stale_entries.get(&item.knowledge_id).map_or_else(
+        || item.knowledge_id.to_string(),
+        |key| format!("{key} ({})", item.knowledge_id),
+    );
+    if list.len() > 1 {
+        return Some(format!(
+            "Proposal for entry {entry_ref} in {label} ({}) ended by {decider} at {time}: the entry was removed",
+            request.id
+        ));
+    }
+    Some(format!(
+        "{label} ({}) ended by {decider} at {time}: entry {entry_ref} was removed",
+        request.id
+    ))
+}
+
+fn relayed_knowledge_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<String> {
+    let relay = row
+        .source_id
+        .and_then(|id| lookups.relays.get(&id))
+        .filter(|relay| {
+            relay.tenant_id == request.tenant_id
+                && relay.request_id == Some(request.id)
+                && matches!(
+                    relay.operation.as_str(),
+                    "decline_knowledge" | "approve_knowledge"
+                )
+        })?;
+    let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
+    let time = arrival_time(row.created_at, lookups);
+    let verb = if relay.operation == "approve_knowledge" {
+        "approved"
+    } else {
+        "declined"
+    };
+    let label = relay_change_label(label, relay);
+    Some(format!("{label} {verb} by {decider} at {time}"))
+}
+
 fn knowledge_answer_words(
     row: &agent_arrival::Model,
     request: &space_person_request::Model,
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if let Some(words) = stale_knowledge_words(row, request, label, lookups) {
+        return words;
+    }
+    let proposals = lookups
+        .proposals
+        .get(&request.id)
+        .map_or(&[][..], Vec::as_slice);
     let exact = row.source_id.and_then(|id| {
-        lookups.proposals.get(&request.id).and_then(|list| {
-            list.iter()
-                .find(|proposal| proposal.decision_id == Some(id))
-        })
+        proposals
+            .iter()
+            .find(|proposal| proposal.decision_id == Some(id))
     });
     if exact.is_none()
-        && let Some(relay) = row
-            .source_id
-            .and_then(|id| lookups.relays.get(&id))
-            .filter(|relay| {
-                relay.tenant_id == request.tenant_id
-                    && relay.request_id == Some(request.id)
-                    && matches!(
-                        relay.operation.as_str(),
-                        "decline_knowledge" | "approve_knowledge"
-                    )
-            })
+        && let Some(words) = relayed_knowledge_answer_words(row, request, label, lookups)
     {
-        let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let time = english_clock(row.created_at.with_timezone(&Utc));
-        let verb = if relay.operation == "approve_knowledge" {
-            "approved"
-        } else {
-            "declined"
-        };
-        return format!("{label} {verb} by {decider} at {time}");
+        return words;
     }
+    let named_change = exact.map(|proposal| knowledge_change_label(label, proposal));
+    let label = named_change.as_deref().unwrap_or(label);
     let proposal = exact.or_else(|| {
-        lookups
-            .proposals
-            .get(&request.id)
-            .and_then(|list| list.iter().find(|proposal| proposal.status != "pending"))
+        proposals
+            .iter()
+            .find(|proposal| proposal.status != "pending")
     });
     let approved = proposal.is_none_or(|item| item.status == "approved");
     let decider_id = proposal
@@ -940,18 +1126,40 @@ fn knowledge_answer_words(
         .or(request.decided_by)
         .or(row.actor_person_id);
     let decider = person_name(lookups.names, decider_id);
-    let time = decided_clock(
-        proposal
-            .and_then(|item| item.decided_at)
-            .or(request.decided_at),
-        row.created_at,
-    );
+    let decided_at = proposal
+        .and_then(|item| item.decided_at)
+        .or(request.decided_at)
+        .unwrap_or(row.created_at);
+    let time = arrival_time(decided_at, lookups);
     if approved {
+        if proposal.is_some_and(|item| item.edited) {
+            return format!(
+                "{label} approved by {decider} at {time}. {decider} changed its text before approving, so read the entry for what is in force."
+            );
+        }
         return format!("{label} approved by {decider} at {time}");
     }
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
         Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
         None => format!("{label} declined by {decider} at {time}"),
+    }
+}
+
+fn relay_change_label(label: &str, relay: &space_request_relay::Model) -> String {
+    relay
+        .proposal_id
+        .map_or_else(|| label.to_owned(), |id| format!("{label} proposal {id}"))
+}
+
+fn knowledge_change_label(label: &str, proposal: &space_knowledge_proposal::Model) -> String {
+    let path = proposal
+        .new_path
+        .as_deref()
+        .or(proposal.base_path.as_deref());
+    let id = proposal.id;
+    match path {
+        Some(path) => format!("{label} change to {path} (proposal {id})"),
+        None => format!("{label} proposal {id}"),
     }
 }
 
@@ -977,11 +1185,8 @@ fn approval_answer_words(
     lookups: &ArrivalLookups<'_>,
 ) -> String {
     let decided_by = request.decided_by.or(row.actor_person_id);
-    let decided_at = request
-        .decided_at
-        .unwrap_or(row.created_at)
-        .with_timezone(&Utc);
-    let time = english_clock(decided_at);
+    let decided_at = request.decided_at.unwrap_or(row.created_at);
+    let time = arrival_time(decided_at, lookups);
     let approved = request.resolution_decision.as_deref() == Some("approve_request");
     // A server's own approval has no person or channel to name.
     if approved && decided_by.is_none() {
@@ -989,11 +1194,7 @@ fn approval_answer_words(
             messages,
             "request-approved-without-decider",
             request = Value::Text(label.to_owned()),
-            time = Value::Time {
-                at: decided_at,
-                zone: None,
-                style: TimeStyle::Time,
-            },
+            time = Value::Text(time),
             words = Value::Text(request.resolution_text.clone().unwrap_or_default())
         )
         .english();
@@ -1032,7 +1233,7 @@ fn voided_relay_words(
     };
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
     let channel = relayed_words(relay, lookups);
-    let time = english_clock(row.created_at.with_timezone(&Utc));
+    let time = arrival_time(row.created_at, lookups);
     Some(format!("{label} {verb} by {decider} {channel} at {time}"))
 }
 
@@ -1109,9 +1310,261 @@ fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {
     )
 }
 
-fn decided_clock(
-    decided_at: Option<DateTimeWithTimeZone>,
-    fallback: DateTimeWithTimeZone,
+fn arrival_time(at: DateTimeWithTimeZone, lookups: &ArrivalLookups<'_>) -> String {
+    agent_time(at.to_utc(), &lookups.zone, TimeStyle::Offset)
+}
+
+fn goal_change_answer_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    label: &str,
+    lookups: &ArrivalLookups<'_>,
 ) -> String {
-    english_clock(decided_at.unwrap_or(fallback).with_timezone(&Utc))
+    if let Some(words) = voided_relay_words(row, request, label, lookups) {
+        return words;
+    }
+    let goal = request.goal_id.and_then(|id| lookups.goals.get(&id));
+    if request.status == "stale" {
+        let reason = StoredReason::request(request)
+            .map(|r| r.message(&lookups.settings.catalogs).english())
+            .unwrap_or_default();
+        let again = goal
+            .filter(|g| g.state == "active")
+            .map_or(String::new(), |g| {
+                format!(
+                    " Read {} and propose the change again.",
+                    format_key(KeyKind::Goal, g.number)
+                )
+            });
+        return format!("{label} went stale: {reason}.{again}");
+    }
+    let who = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
+    let channel = channel_words(request, lookups);
+    let at = arrival_time(request.decided_at.unwrap_or(row.created_at), lookups);
+    if request.resolution_decision.as_deref() == Some("approve_goal") {
+        let key = goal
+            .map(|g| format_key(KeyKind::Goal, g.number))
+            .unwrap_or_default();
+        let result = if request
+            .values
+            .as_ref()
+            .is_some_and(|v| v["drop_reason"].is_string())
+        {
+            format!("{key} is dropped.")
+        } else {
+            format!("{key} is at terms v{}.", row.version.unwrap_or_default())
+        };
+        format!("{label} approved by {who} {channel} at {at}. {result}")
+    } else {
+        let reason = request
+            .resolution_text
+            .as_deref()
+            .filter(|r| !r.is_empty())
+            .map_or(String::new(), |r| format!(": '{r}'"));
+        format!("{label} declined by {who} {channel} at {at}{reason}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use chrono::{DateTime, FixedOffset};
+    use jiff::tz::TimeZone;
+    use sea_orm::prelude::DateTimeWithTimeZone;
+    use uuid::Uuid;
+
+    use super::{ArrivalLookups, format_goal_ready};
+    use crate::domain::request_arrivals::ArrivalItem;
+    use crate::entity::{agent_arrival, space_goal, space_goal_pursuit};
+    use crate::{LibrarySettings, RequestAudience, ServerWordsInput};
+
+    fn test_time() -> DateTimeWithTimeZone {
+        DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&FixedOffset::east_opt(0).unwrap())
+    }
+
+    fn test_goal(
+        (tenant_id, space_id, owner_id): (Uuid, Uuid, Uuid),
+        confirmation_state: Option<&str>,
+        confirmation_claimed: Option<i32>,
+    ) -> space_goal::Model {
+        let now = test_time();
+        space_goal::Model {
+            id: Uuid::from_u128(10),
+            tenant_id,
+            space_id,
+            number: 1,
+            link_token: "3vb8yt6c".into(),
+            title: "Launch plan".into(),
+            state: "active".into(),
+            kind: "finite".into(),
+            owner_person_id: owner_id,
+            terms_version: 1,
+            revision: 1,
+            next_check_number: 2,
+            confirmation_state: confirmation_state.map(str::to_owned),
+            confirmation_head: Some("The check passes".into()),
+            confirmation_claimed,
+            confirmation_checks: None,
+            confirmation_version: Some(1),
+            confirmation_independent: true,
+            confirmation_superseded_request_id: None,
+            not_yet_reason: None,
+            not_yet_at: None,
+            not_yet_by: None,
+            health: None,
+            health_rules: None,
+            health_due_at: None,
+            finished_at: None,
+            finished_by_person_id: None,
+            drop_reason: None,
+            active_since: now,
+            passed_from_person_id: None,
+            passed_cause: None,
+            passed_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn test_pursuit(
+        (tenant_id, space_id, goal_id): (Uuid, Uuid, Uuid),
+        (agent_id, owner_id): (Uuid, Uuid),
+    ) -> space_goal_pursuit::Model {
+        let now = test_time();
+        space_goal_pursuit::Model {
+            id: Uuid::from_u128(20),
+            tenant_id,
+            space_id,
+            goal_id,
+            agent_id,
+            sponsor_person_id: owner_id,
+            started_at: now,
+            ended_at: None,
+            end_reason: None,
+            end_reason_code: None,
+            end_reason_values: None,
+            goal_mode: None,
+            goal_mode_bound_at: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn test_settings() -> LibrarySettings {
+        LibrarySettings::builder()
+            .public_url("https://lorebay.example.com")
+            .web_base("https://lorebay.example.com")
+            .mcp_path("/mcp")
+            .server_name("lorebay")
+            .server_version("0.1.0")
+            .authorization_server("https://lorebay.example.com")
+            .build()
+    }
+
+    fn test_arrival(
+        (tenant_id, space_id, owner_id, agent_id): (Uuid, Uuid, Uuid, Uuid),
+        pursuit_id: Uuid,
+    ) -> agent_arrival::Model {
+        agent_arrival::Model {
+            id: Uuid::from_u128(30),
+            tenant_id,
+            seq: 1,
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "goal_ready".into(),
+            route: "agent".into(),
+            request_id: None,
+            task_id: None,
+            source_id: Some(pursuit_id),
+            actor_person_id: Some(owner_id),
+            not_yet_reason: None,
+            version: Some(1),
+            target_sign_in_id: None,
+            target_session_key: None,
+            acknowledged: false,
+            created_at: test_time(),
+        }
+    }
+
+    fn test_words(tenant_id: Uuid) -> ServerWordsInput {
+        ServerWordsInput::builder()
+            .host("https://lorebay.example.com")
+            .namespace("team")
+            .namespace_id(tenant_id.to_string())
+            .build()
+    }
+
+    fn format_ready_for_state(
+        confirmation_state: Option<&str>,
+        confirmation_claimed: Option<i32>,
+    ) -> Option<ArrivalItem> {
+        let ids = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(3),
+            Uuid::from_u128(4),
+        );
+        let (tenant_id, space_id, owner_id, agent_id) = ids;
+        let goal = test_goal(
+            (tenant_id, space_id, owner_id),
+            confirmation_state,
+            confirmation_claimed,
+        );
+        let pursuit = test_pursuit((tenant_id, space_id, goal.id), (agent_id, owner_id));
+        let row = test_arrival(ids, pursuit.id);
+        let (settings, words_input) = (test_settings(), test_words(tenant_id));
+        let space_slugs = HashMap::from([(space_id, "annual-plans".into())]);
+        let pursuits = HashMap::from([(pursuit.id, pursuit)]);
+        let goals = HashMap::from([(goal.id, goal)]);
+        let (names, tasks, plans, flips, requests) = Default::default();
+        let (assignments, proposals, stale_entries, duplicates, relays, verdicts) =
+            Default::default();
+        let (headlines, agents, plan_agents) = Default::default();
+        let lookups = ArrivalLookups {
+            settings: &settings,
+            names: &names,
+            space_slugs: &space_slugs,
+            tasks: &tasks,
+            goals: &goals,
+            plans: &plans,
+            pursuits: &pursuits,
+            flips: &flips,
+            requests: &requests,
+            assignments: &assignments,
+            proposals: &proposals,
+            stale_entries: &stale_entries,
+            duplicates: &duplicates,
+            relays: &relays,
+            verdicts: &verdicts,
+            result_headlines: &headlines,
+            agents: &agents,
+            plan_agents: &plan_agents,
+            words_input: &words_input,
+            audience: RequestAudience::SharedChannel,
+            zone: TimeZone::UTC,
+        };
+        format_goal_ready(&row, &lookups)
+    }
+
+    #[test]
+    fn goal_ready_shared_channel_words_and_drops_stale_notices() {
+        let item = format_ready_for_state(Some("waiting"), Some(0))
+            .expect("waiting independent goal_ready");
+        assert_eq!(
+            item.words.as_deref(),
+            Some(
+                "A goal is ready to confirm · open in Lorebay: https://lorebay.example.com/team/annual-plans/goals/G-1"
+            )
+        );
+        for (state, claimed) in [(Some("not_yet"), Some(0)), (Some("waiting"), Some(1))] {
+            assert!(
+                format_ready_for_state(state, claimed).is_none(),
+                "stale goal_ready must drop in shared channel for ({state:?}, {claimed:?})"
+            );
+        }
+    }
 }

@@ -32,9 +32,11 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath } from "../../routes";
+import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissingKey,
+  noAnswerKey,
   newIdempotencyKey,
   refusalText,
   signInUnreachableKey,
@@ -151,7 +153,8 @@ function showText(t: Translate, text: ClientText): string {
   if (text.kind === "unavailable") {
     const known =
       text.messageKey === signInUnreachableKey ||
-      text.messageKey === connectionMissingKey;
+      text.messageKey === connectionMissingKey ||
+      text.messageKey === noAnswerKey;
     return (
       (known && refusalText(t, text)) ||
       t("web.catchUp.inbox.writeUnavailable", { brand: t("brand") })
@@ -409,13 +412,15 @@ function syncHolds(
     const byId = new Map(rows.map((r) => [r.id, r]));
     for (const [k, e] of Object.entries(base)) {
       if (named.has(k)) continue;
+      // Once an Undo is forgotten, the record read while the answer was held looks stale.
       if (
-        e.state === "held" &&
-        e.acceptedAt !== undefined &&
-        (gen === undefined || gen <= e.acceptedAt) &&
-        !(e.target
-          ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
-          : isPickEnded(byId.get(e.requestId), e.deadline))
+        e.state === "undone" ||
+        (e.state === "held" &&
+          e.acceptedAt !== undefined &&
+          (gen === undefined || gen <= e.acceptedAt) &&
+          !(e.target
+            ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided"
+            : isPickEnded(byId.get(e.requestId), e.deadline)))
       )
         next[k] = e;
       else changed = true;
@@ -455,13 +460,17 @@ function sameReversal(left: NotMe, right: NotMe) {
 function decidedOn(item: InboxItem) {
   if (!("row" in item)) return [item.update.id];
   const { id, state, space, target, hold, decisions, resolution } = item.row;
+  // A held or taken-back answer leaves the choices as they were.
+  // Dimming them while the record is read again loses a quick press.
+  const outcome =
+    hold?.state === "held" || hold?.state === "taken_back" ? undefined : hold;
   return [
     id,
     state,
     space?.id,
     target?.version,
-    hold?.state,
-    hold?.deadline,
+    outcome?.state,
+    outcome?.deadline,
     decisions.map((decision) => [
       decision.operation,
       decision.bound,
@@ -1042,6 +1051,13 @@ export function InboxClient({
     [detail, settledProposals],
   );
   const canDecide = focusedRequest?.canDecide;
+  const joinWaitsOn =
+    focusedRequest?.row.state === "open" &&
+    !focusedRequest.row.decisions.length &&
+    isAgentJoinRequest(focusedRequest.row) &&
+    focusedRequest.row.waits_on
+      ? { id: focusedRequest.row.id, name: focusedRequest.row.waits_on.name }
+      : undefined;
   const decisionPolicy =
     canDecide && focusedRequest.row.state === "open"
       ? decisionActions(
@@ -1416,10 +1432,12 @@ export function InboxClient({
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
         );
+        // A refused pick rereads too, to show the pick another tab holds.
         if (
           refreshErrorCodes.has(response.code) ||
           (intent.kind === "decision" &&
-            (intent.operation === "approve_knowledge" ||
+            (intent.operation === "answer_request" ||
+              intent.operation === "approve_knowledge" ||
               intent.operation === "decline_knowledge" ||
               intent.operation === "dismiss_knowledge"))
         )
@@ -2628,6 +2646,7 @@ export function InboxClient({
       )}
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
+      joinWaitsOn={joinWaitsOn}
       emptyCardIsOffer={offer}
       emptyCardSaysNothingWaiting={
         connect !== undefined &&
@@ -2644,7 +2663,11 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
-            emptyTitle={inboxEmptyTitle(t, frame.namespace.name)}
+            emptyTitle={inboxEmptyTitle(
+              t,
+              frame.namespace.name,
+              joinWaitsOn?.name,
+            )}
             line={inboxEmpty}
             secondary={hasOpenBanner}
           />

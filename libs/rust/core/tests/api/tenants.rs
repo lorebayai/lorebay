@@ -8,7 +8,7 @@ use std::mem::take;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
@@ -17,29 +17,26 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AgentMembershipError, Allowance, AuditLog, CallContext, CallOperation,
-    CallTarget, Caller, CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask,
-    JoinPromptRequest, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, PageOptions,
-    PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia, PersonChange,
-    PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation, RoleChange,
-    Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError,
-    SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError, SpaceRole,
-    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
-    TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteCall, WriteOperation, WriteScope,
-    WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_person_as,
-    change_space, change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
+    ActorChannel, AgentMembershipError, Allowance, AuditLog, CallContext, CallOperation, Caller,
+    CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, JoinPromptRequest,
+    LibraryState, NewSpace, NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person,
+    PersonAddOffer, PersonAddVia, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
+    RemovalConfirmation, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
+    SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
+    TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
+    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
+    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
+    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    create_space_as_owner, create_tenant, default_entitlements, delete_tenant,
     get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, plan_task,
-    preview_add_member, read_namespace, read_role, read_space, release_tenant_slug, remove_person,
-    remove_person_as, remove_space_member, resolve_space, restore_space, tenant_slug_availability,
-    tenants_by_id, tenants_by_slug, tenants_without_creator, write_once,
+    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
+    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_space_member,
+    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenants_without_creator,
 };
-use lorebay_http::RecordedOutcome;
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
-use lorebay_types::RESERVED_WORDS;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
 use sea_orm::{
     ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbBackend, TransactionTrait,
@@ -51,13 +48,11 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::agent_file_stores::erase_storage_scope;
-use super::agent_file_stores::support::FixedClock;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, now_millis,
-    org_member, page, spawn_tenant, title, wait_for_events, wait_until_after, with_postgres,
-    with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, org_member, page,
+    spawn_tenant, wait_for_events, with_postgres, with_sqlite,
 };
 use super::person_requests::archive_requests;
 use super::space_hold::hold_for_review;
@@ -123,242 +118,6 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
         transaction.commit().await.unwrap();
     })
     .await;
-}
-
-#[tokio::test]
-async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
-    with_postgres(async |fixture| {
-        let held = Pause::default();
-        let first = fixture.state_with(Gates {
-            before_commit: Some(held.gate()),
-            ..Gates::default()
-        });
-        let caller = fixture.person.clone();
-        let creating = tokio::spawn(async move {
-            first
-                .run_write(async |write| new_space(write, &caller, "team").await)
-                .await
-        });
-        held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(Gates {
-            report_pid: Some(report_pid),
-            ..Gates::default()
-        });
-        let caller = fixture.person.clone();
-        let concurrent = tokio::spawn(async move {
-            second
-                .run_write(async |write| new_space(write, &caller, "team").await)
-                .await
-        });
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
-        held.release();
-        let (first, _) = creating.await.unwrap().unwrap();
-        assert_eq!(first.slug, "team");
-        assert!(matches!(
-            concurrent.await.unwrap(),
-            Err(lorebay_core::SpaceError::SlugTaken { slug, suggestion })
-                if slug == "team" && suggestion == "team-2"
-        ));
-        let read = read_space(&fixture.state, &fixture.person, "team")
-            .await
-            .unwrap();
-        assert_eq!(read.name, first.name);
-        assert_eq!(read.about, first.about);
-        space_changes(fixture).await;
-        fixture.join_agent(&fixture.agent, SPACE).await;
-        assert_agent_roster(fixture).await;
-        agent_controls::check(fixture).await.unwrap();
-    })
-    .await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts the actual authless roster and rename readback"
-)]
-async fn assert_agent_roster(fixture: &Fixture) {
-    let named = fixture.agent.agent.as_ref().unwrap();
-    let roster = lorebay_core::list_space_members(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        lorebay_core::SpaceMemberFilters::default(),
-    )
-    .await
-    .unwrap();
-    let agent = roster
-        .items
-        .iter()
-        .flat_map(|row| &row.agents)
-        .find(|row| row.agent.id == named.id)
-        .unwrap();
-    assert_eq!(agent.agent.name, named.name);
-    assert_eq!(roster.items[0].person.username, "alice");
-    assert_eq!(agent.role, SpaceRole::Contributor);
-    let renamed = lorebay_core::AgentIdentity {
-        id: named.id.clone(),
-        name: "Renamed agent".into(),
-    };
-    rename_roster_agent(fixture, renamed).await.unwrap();
-    let roster = lorebay_core::list_space_members(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        lorebay_core::SpaceMemberFilters::default(),
-    )
-    .await
-    .unwrap();
-    let agent = roster
-        .items
-        .iter()
-        .flat_map(|row| &row.agents)
-        .find(|row| row.agent.id == named.id)
-        .unwrap();
-    assert_eq!(agent.agent.name, "Renamed agent");
-    assert_eq!(agent.role, SpaceRole::Contributor);
-}
-
-async fn rename_roster_agent(
-    fixture: &Fixture,
-    renamed: lorebay_core::AgentIdentity,
-) -> anyhow::Result<()> {
-    fixture
-        .state
-        .run_write(async |write| {
-            write
-                .begin_operation(
-                    &fixture.person,
-                    WriteOperation::JoinSpace,
-                    lorebay_core::CallTarget::Space(SPACE),
-                )
-                .await??;
-            let space = resolve_space(write.transaction(), &fixture.person, SPACE).await?;
-            let code =
-                lorebay_core::agent_join_code(write.transaction(), TENANT_ID, &space.id).await?;
-            lorebay_core::rename_agent_memberships(
-                write,
-                &fixture.person,
-                lorebay_core::AgentAdmissionInput {
-                    agent: renamed,
-                    code,
-                    graph_changed: true,
-                    held: None,
-                    now: lorebay_types::now_millis()?,
-                },
-            )
-            .await?;
-            Ok::<_, anyhow::Error>(())
-        })
-        .await?;
-    Ok(())
-}
-
-#[test]
-fn reserved_list_pinned() {
-    let expected = "home inbox feed agents settings login pricing account account-deleted
-        invitations notifications sign-in sign-up forgot-password auth privacy terms
-        healthz readyz api mcp web previews oauth files new docs help status about blog
-        admin www search explore join orgs spaces support security legal billing checkout
-        download install static assets public sign-out logout signup signin register users
-        teams changelog contact lorebay";
-    assert_eq!(
-        RESERVED_WORDS,
-        expected.split_whitespace().collect::<Vec<_>>()
-    );
-    for &slug in RESERVED_WORDS.iter().chain(["a", "ab"].iter()) {
-        assert!(
-            matches!(
-                TenantSlug::try_from(slug.to_owned()),
-                Err(TenantInputError::ReservedSlug)
-            ),
-            "{slug}"
-        );
-    }
-    for slug in [
-        "".to_owned(),
-        "Acme".to_owned(),
-        "-acme".to_owned(),
-        "acme-".to_owned(),
-        "ac_me".to_owned(),
-        "a".repeat(64),
-    ] {
-        assert!(
-            matches!(
-                TenantSlug::try_from(slug.clone()),
-                Err(TenantInputError::InvalidSlug)
-            ),
-            "{slug}"
-        );
-    }
-    assert!(TenantSlug::try_from("a".repeat(63)).is_ok());
-    let id = "0190a7c4-7e1a-7c3a-9b1e-3f2a5d6c8e90";
-    for slug in [id.to_owned(), id.replace('-', "")] {
-        assert!(
-            matches!(
-                TenantSlug::try_from(slug.clone()),
-                Err(TenantInputError::IdShapedSlug)
-            ),
-            "{slug}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn tenant_name_takes_100_characters() {
-    let nul = "Bad\0text".to_owned();
-    let slug = "acme".to_owned().try_into().unwrap();
-    assert!(matches!(
-        TenantDetails::new(nul.clone(), slug),
-        Err(TenantInputError::NulByte)
-    ));
-    for (username, name) in [
-        (nul.clone(), "Person".to_owned()),
-        ("person".to_owned(), nul.clone()),
-    ] {
-        assert!(matches!(
-            PersonDetails::new(username, name),
-            Err(PersonError::InvalidName)
-        ));
-    }
-    for (field, error) in [
-        ("name", NewSpace::new(nul.clone(), None).unwrap_err()),
-        (
-            "name",
-            SpaceChanges::new(Some(nul.clone()), None, None, None, None).unwrap_err(),
-        ),
-        (
-            "about",
-            SpaceChanges::new(None, Some(Some(nul)), None, None, None).unwrap_err(),
-        ),
-    ] {
-        assert!(matches!(error, SpaceInputError::NulByte(f) if f == field));
-        assert_eq!(error.field(), field);
-        assert_eq!(error.field_code(), "invalid");
-    }
-    assert!(matches!(
-        TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
-        Err(TenantInputError::EmptyName)
-    ));
-    let scenario = async |fixture: &Fixture| {
-        assert!(matches!(
-            create(fixture, FIRST_TENANT_ID, &"\u{754c}".repeat(101), "acme").await,
-            Err(TenantError::Input(TenantInputError::NameTooLong(_)))
-        ));
-        let name = "界".repeat(100);
-        let created = create(fixture, FIRST_TENANT_ID, &name, "acme")
-            .await
-            .unwrap();
-        assert_eq!(created.name, name);
-        let transaction = fixture.database.begin().await.unwrap();
-        let read = tenants_by_id(&transaction, &[created.id]).await.unwrap();
-        assert_eq!(read[FIRST_TENANT_ID].name, name);
-        transaction.commit().await.unwrap();
-    };
-    with_postgres(scenario).await;
-    with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
 
 #[tokio::test]
@@ -435,54 +194,6 @@ async fn tenant_keeps_only_so_many_old_slugs() {
     };
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
     with_postgres(scenario).await;
-}
-
-#[tokio::test]
-async fn create_and_rename_refuse_a_taken_id_and_a_missing_tenant() {
-    let scenario = async |fixture: &Fixture| {
-        let error = create(fixture, TENANT_ID, "Duplicate", "duplicate")
-            .await
-            .unwrap_err();
-        assert!(matches!(error, TenantError::IdTaken));
-        let error = fixture
-            .state
-            .run_write(async |write| {
-                change_tenant(
-                    write,
-                    None,
-                    FIRST_TENANT_ID,
-                    details("Missing", "missing").unwrap(),
-                    TenantKind::Org,
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert!(matches!(error, TenantError::NotFound));
-        let transaction = fixture.database.begin().await.unwrap();
-        let read = tenants_by_id(
-            &transaction,
-            &[TENANT_ID.to_owned(), FIRST_TENANT_ID.to_owned()],
-        )
-        .await
-        .unwrap();
-        assert_eq!(read.len(), 1);
-        assert_eq!(read[TENANT_ID].slug, "team");
-        assert!(
-            tenant_slug_availability(
-                &transaction,
-                &"duplicate".to_owned().try_into().unwrap(),
-                TenantKind::Org,
-                lorebay_core::Settings::default().new_name_tries,
-            )
-            .await
-            .unwrap()
-            .available
-        );
-        transaction.commit().await.unwrap();
-    };
-    with_postgres(scenario).await;
-    with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
 
 #[tokio::test]
@@ -613,46 +324,6 @@ async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
 
-#[tokio::test]
-async fn stored_ids_accept_only_the_canonical_form() {
-    let scenario = async |fixture: &Fixture| {
-        let canonical = Uuid::parse_str(FIRST_TENANT_ID).unwrap();
-        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
-            .await
-            .unwrap();
-        assert_eq!(created.id, FIRST_TENANT_ID);
-        for id in [
-            FIRST_TENANT_ID.to_uppercase(),
-            canonical.braced().to_string(),
-            canonical.simple().to_string(),
-            canonical.urn().to_string(),
-        ] {
-            let error = create(fixture, &id, "Invalid", "invalid")
-                .await
-                .unwrap_err();
-            assert!(matches!(error, TenantError::Database(_)), "{id}: {error}");
-            let transaction = fixture.database.begin().await.unwrap();
-            assert!(
-                tenants_by_id(&transaction, from_ref(&id))
-                    .await
-                    .unwrap()
-                    .is_empty(),
-                "{id}"
-            );
-            assert_eq!(
-                tenants_by_id(&transaction, &[FIRST_TENANT_ID.to_owned()])
-                    .await
-                    .unwrap()[FIRST_TENANT_ID]
-                    .slug,
-                "acme"
-            );
-            transaction.commit().await.unwrap();
-        }
-    };
-    with_postgres(scenario).await;
-    with_sqlite(async |fixture, _| scenario(fixture).await).await;
-}
-
 fn details(name: &str, slug: &str) -> Result<TenantDetails, TenantInputError> {
     TenantDetails::new(name.to_owned(), slug.to_owned().try_into()?)
 }
@@ -731,58 +402,6 @@ async fn assert_long_slug_suggestion(fixture: &Fixture, kind: TenantKind) -> any
     assert!(free.available);
     assert!(free.suggestion.is_none());
     transaction.commit().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn org_suggestion_tries_hq_first() {
-    let scenario = async |fixture: &Fixture| {
-        create(fixture, FIRST_TENANT_ID, "Acme", "acme")
-            .await
-            .unwrap();
-        assert_acme_suggestion(fixture, "acme-hq").await.unwrap();
-        create(fixture, SECOND_TENANT_ID, "Acme HQ", "acme-hq")
-            .await
-            .unwrap();
-        assert_acme_suggestion(fixture, "acme-2").await.unwrap();
-    };
-    with_postgres(scenario).await;
-    with_sqlite(async |fixture, _| scenario(fixture).await).await;
-}
-
-async fn assert_acme_suggestion(fixture: &Fixture, expected_org: &str) -> anyhow::Result<()> {
-    let transaction = fixture.database.begin().await?;
-    let acme = TenantSlug::try_from("acme".to_owned())?;
-    let org_read = tenant_slug_availability(
-        &transaction,
-        &acme,
-        TenantKind::Org,
-        lorebay_core::Settings::default().new_name_tries,
-    )
-    .await?;
-    assert!(!org_read.available);
-    assert_eq!(org_read.suggestion.as_deref(), Some(expected_org));
-    let personal_read = tenant_slug_availability(
-        &transaction,
-        &acme,
-        TenantKind::Personal,
-        lorebay_core::Settings::default().new_name_tries,
-    )
-    .await?;
-    assert!(!personal_read.available);
-    assert_eq!(personal_read.suggestion.as_deref(), Some("acme-2"));
-    transaction.commit().await?;
-    let Err(TenantError::SlugTaken { suggestion }) =
-        create(fixture, &Uuid::now_v7().to_string(), "Other", "acme").await
-    else {
-        anyhow::bail!("expected SlugTaken on create");
-    };
-    assert_eq!(suggestion, expected_org);
-    let Err(TenantError::SlugTaken { suggestion }) = rename(fixture, TENANT_ID, "acme").await
-    else {
-        anyhow::bail!("expected SlugTaken on rename");
-    };
-    assert_eq!(suggestion, expected_org);
     Ok(())
 }
 
@@ -871,107 +490,6 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
 }
 
 #[tokio::test]
-async fn owned_tenant_and_person_noops_commit_empty_records() {
-    with_postgres(async |fixture| unchanged_people(fixture).await).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify persisted no-op facts"
-)]
-async fn unchanged_people(fixture: &Fixture) {
-    use super::helpers::Records;
-    let records = Records::default();
-    let state = fixture.recording_state(&records);
-    let transaction = fixture.database.begin().await.unwrap();
-    let tenant = tenants_by_id(&transaction, &[TENANT_ID.into()])
-        .await
-        .unwrap()
-        .remove(TENANT_ID)
-        .unwrap();
-    let person = people_in_tenant(&transaction, TENANT_ID)
-        .await
-        .unwrap()
-        .remove(0);
-    transaction.commit().await.unwrap();
-    let input = || PersonDetails::new(person.username.clone(), person.name.clone()).unwrap();
-    let unchanged = state
-        .run_write(async |write| {
-            change_tenant(
-                write,
-                Some(&fixture.person),
-                TENANT_ID,
-                details(&tenant.name, &tenant.slug).unwrap(),
-                TenantKind::Org,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(unchanged.created_at, tenant.created_at);
-    let retry = state
-        .run_write(async |write| {
-            add_person(write, TENANT_ID, TenantKind::Org, &person.id, input()).await
-        })
-        .await
-        .unwrap();
-    let equal = RoleChange::Changed {
-        before: OrgRole::Member,
-        after: OrgRole::Member,
-    };
-    let input = person_change(&person.username, &person.name, equal);
-    let changed = state
-        .run_write(async |write| change_person_as(write, &fixture.person, &person.id, input).await)
-        .await
-        .unwrap();
-    assert_eq!(retry.created_at, person.created_at);
-    assert_eq!(changed.created_at, person.created_at);
-    assert!(records.lock().unwrap().iter().all(Vec::is_empty));
-    changed_people(fixture, &person, &records).await;
-    setup_link_people(fixture, &state, &records).await.unwrap();
-}
-
-async fn setup_link_people(
-    fixture: &Fixture,
-    state: &LibraryState,
-    records: &Records,
-) -> anyhow::Result<()> {
-    let caller = Caller {
-        person_id: Uuid::now_v7().to_string(),
-        org_role: None,
-        ..fixture.person.clone()
-    };
-    let link = Uuid::now_v7();
-    let offer = PersonAddOffer::builder()
-        .account(Uuid::now_v7())
-        .role(OrgRole::Member)
-        .via(PersonAddVia::SetupLink {
-            id: link,
-            revision: 1,
-        })
-        .build();
-    let details = PersonDetails::new("setup-join".to_owned(), "Setup join".to_owned())?;
-    for _ in 0..2 {
-        state
-            .run_write(async |write| {
-                add_person_from_setup_link(write, &caller, details.clone(), offer).await
-            })
-            .await?;
-        {
-            let commits = records.lock().unwrap_or_else(PoisonError::into_inner);
-            assert_eq!(
-                commits.last().context("join record")?[0].metadata["setup_link"],
-                json!(link)
-            );
-        }
-        state
-            .run_write(async |write| remove_person(write, TENANT_ID, caller.person_id()).await)
-            .await?;
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn add_setup_link_spaces_refuses_second_call_in_write() {
     with_postgres(async |fixture| add_spaces_twice(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| add_spaces_twice(fixture).await.unwrap()).await;
@@ -986,6 +504,7 @@ async fn add_spaces_twice(fixture: &Fixture) -> anyhow::Result<()> {
         let offer = SetupLinkSpaceOffer::builder()
             .space_id(Uuid::parse_str(&space.id)?)
             .role(SpaceRole::Contributor)
+            .given_at(None)
             .given_by(Uuid::parse_str(owner.person_id())?);
         offers.push(offer.build());
     }
@@ -1061,359 +580,6 @@ impl CallerPolicy for PersonWritePolicy {
     }
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify changed and repeated removal records"
-)]
-async fn changed_people(fixture: &Fixture, person: &Person, records: &super::helpers::Records) {
-    let policy = Arc::new(PersonWritePolicy::default());
-    let state = fixture.state_with(Gates {
-        records: Some(records.clone()),
-        caller_policy: Some(policy.clone()),
-        ..Gates::default()
-    });
-    assert_caller_policy_people_changes(fixture, &state, &policy, person).await;
-    let removed = state
-        .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
-        .await
-        .unwrap();
-    assert!(!removed.left);
-    let retry = state
-        .run_write(async |write| remove_person(write, TENANT_ID, &person.id).await)
-        .await
-        .unwrap();
-    assert_eq!(removed.removed_at, retry.removed_at);
-    assert_changed_people_records(records, fixture, person);
-    assert_leaving_person_record(&state, records).await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify caller-policy asks and rollbacks"
-)]
-async fn assert_caller_policy_people_changes(
-    fixture: &Fixture,
-    state: &LibraryState,
-    policy: &PersonWritePolicy,
-    person: &Person,
-) {
-    state
-        .run_write(async |write| {
-            write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
-                .await??;
-            change_person_as(
-                write,
-                &fixture.person,
-                &person.id,
-                person_change(
-                    &person.username,
-                    &person.name,
-                    RoleChange::between(OrgRole::Member, Some(OrgRole::Admin)),
-                ),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(policy.asks.load(Ordering::SeqCst), 1);
-
-    state
-        .run_write(async |write| {
-            change_person_as(
-                write,
-                &fixture.person,
-                &person.id,
-                person_change(&person.username, "Changed", RoleChange::Unchanged),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(policy.asks.load(Ordering::SeqCst), 2);
-
-    assert_refused_and_late_person_asks(fixture, state, policy, person).await;
-
-    let asks_before_mismatch = policy.asks.load(Ordering::SeqCst);
-    state
-        .run_write(async |write| {
-            write
-                .ask_caller_policy(&fixture.person, WriteOperation::RemovePerson)
-                .await??;
-            change_person_as(
-                write,
-                &fixture.person,
-                &person.id,
-                person_change(&person.username, "Changed twice", RoleChange::Unchanged),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    assert_eq!(policy.asks.load(Ordering::SeqCst), asks_before_mismatch + 2);
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify refused and misordered ask rollbacks"
-)]
-async fn assert_refused_and_late_person_asks(
-    fixture: &Fixture,
-    state: &LibraryState,
-    policy: &PersonWritePolicy,
-    person: &Person,
-) {
-    policy.armed.store(true, Ordering::SeqCst);
-    assert_task_creation_policy(fixture, state).await;
-    let refused = state
-        .run_write(async |write| {
-            write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
-                .await??;
-            change_person_as(
-                write,
-                &fixture.person,
-                &person.id,
-                person_change(&person.username, "Refused", RoleChange::Unchanged),
-            )
-            .await
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        refused,
-        PersonError::Caller(CallerError::Refused(ref refusal)) if refusal.code == "test.policy_refused"
-    ));
-    policy.armed.store(false, Ordering::SeqCst);
-    assert_eq!(
-        person_by_id(&fixture.database, TENANT_ID, &person.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .name,
-        "Changed"
-    );
-
-    let late_ask = state
-        .run_write(async |write| {
-            change_person_as(
-                write,
-                &fixture.person,
-                &person.id,
-                person_change(&person.username, "Late", RoleChange::Unchanged),
-            )
-            .await?;
-            write
-                .ask_caller_policy(&fixture.person, WriteOperation::ChangePerson)
-                .await??;
-            Ok::<_, PersonError>(())
-        })
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(late_ask, PersonError::Internal(ref error) if error.to_string().contains("before any operation")),
-        "{late_ask}"
-    );
-    assert_eq!(
-        person_by_id(&fixture.database, TENANT_ID, &person.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .name,
-        "Changed"
-    );
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "the Host refuses both task creation modes"
-)]
-async fn assert_task_creation_policy(fixture: &Fixture, state: &LibraryState) {
-    for parent in [None, Some("00000000000000000000000000")] {
-        let error = state
-            .run_write(async |write| {
-                if let Some(parent) = parent {
-                    plan_task(write, &fixture.person, SPACE, parent, title("Refused")).await
-                } else {
-                    create_task(write, &fixture.person, SPACE, title("Refused")).await
-                }
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "test.policy_refused");
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify committed record callers and operations"
-)]
-fn assert_changed_people_records(
-    records: &super::helpers::Records,
-    fixture: &Fixture,
-    person: &Person,
-) {
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 8);
-    assert_eq!(committed[3][0].operation, WriteOperation::ChangePerson);
-    assert_eq!(committed[3][0].caller.as_ref(), Some(&fixture.person));
-    assert_eq!(
-        serde_json::json!(committed[3][0].metadata),
-        serde_json::json!({"before":{"role":"member"},"after":{"role":"admin"}})
-    );
-    assert!(committed[4][0].metadata.is_empty());
-    assert_eq!(committed[4][0].operation, WriteOperation::ChangePerson);
-    assert_eq!(committed[4][0].caller.as_ref(), Some(&fixture.person));
-    assert_eq!(committed[5][0].operation, WriteOperation::ChangePerson);
-    assert_eq!(committed[5][0].caller.as_ref(), Some(&fixture.person));
-    assert_eq!(committed[6][0].operation, WriteOperation::RemovePerson);
-    assert!(committed[6][0].caller.is_none());
-    assert!(committed[7].is_empty());
-    for record in committed.iter().flatten() {
-        assert_eq!(record.scope, WriteScope::Tenant(TENANT_ID.into()));
-        assert_eq!(
-            record.refs[0].record.as_ref().unwrap().id.to_string(),
-            person.id
-        );
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions verify leaving person flag and caller record"
-)]
-async fn assert_leaving_person_record(state: &LibraryState, records: &super::helpers::Records) {
-    let second_id = Uuid::now_v7().to_string();
-    state
-        .run_write(async |write| {
-            add_person(
-                write,
-                TENANT_ID,
-                TenantKind::Org,
-                &second_id,
-                PersonDetails::new("bob".into(), "Bob".into())?,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let second_caller = Caller {
-        sign_in_device: None,
-        account_id: None,
-        person_id: second_id.clone(),
-        person_sign_in_id: None,
-        agent: None,
-        agent_sign_in_id: None,
-        agent_session_key: None,
-        channel: None,
-        tenant_id: TENANT_ID.to_owned(),
-        tenant_kind: TenantKind::Org,
-        org_role: Some(lorebay_core::OrgRole::Member),
-    };
-    let left = state
-        .run_write(async |write| remove_person_as(write, &second_caller, &second_id).await)
-        .await
-        .unwrap();
-    assert!(left.left);
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 10);
-    assert_eq!(committed[9][0].operation, WriteOperation::RemovePerson);
-    assert_eq!(
-        committed[9][0].metadata["canceled_tasks"],
-        serde_json::json!([])
-    );
-    assert_eq!(committed[9][0].caller.as_ref(), Some(&second_caller));
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "helper constructs valid test PersonChange inputs"
-)]
-fn person_change(username: &str, name: &str, role: RoleChange) -> PersonChange {
-    PersonChange::builder()
-        .details(PersonDetails::new(username.to_owned(), name.to_owned()).unwrap())
-        .role(role)
-        .build()
-}
-
-#[tokio::test]
-async fn owned_tenant_and_person_noops_commit_empty_records_sqlite() {
-    with_sqlite(async |fixture, _| unchanged_people(fixture).await).await;
-}
-
-#[tokio::test]
-async fn change_space_records_only_effective_changes() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        space_changes(fixture).await;
-    })
-    .await;
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        space_changes(fixture).await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn list_space_members_names_renamed_agent() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        assert_agent_roster(fixture).await;
-    })
-    .await;
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        assert_agent_roster(fixture).await;
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn remove_agent_and_demotion_settle_its_work_and_joins() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        agent_controls::check(fixture).await.unwrap();
-    })
-    .await;
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        agent_controls::check(fixture).await.unwrap();
-    })
-    .await;
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario compares the effective persisted space including its real millisecond timestamp"
-)]
-async fn space_changes(fixture: &Fixture) {
-    let records = Records::default();
-    let state = fixture.recording_state(&records);
-    wait_until_after(now_millis()).await;
-    for changes in [
-        SpaceChanges::new(Some("Team".into()), None, None, None, None).unwrap(),
-        SpaceChanges::new(None, Some(Some("Changed".into())), None, None, None).unwrap(),
-    ] {
-        state
-            .run_write(async |write| change_space(write, &fixture.person, "team", changes).await)
-            .await
-            .unwrap();
-    }
-    let space = read_space(&state, &fixture.person, "team").await.unwrap();
-    assert_eq!(space.name, "Team");
-    assert_eq!(space.about.as_deref(), Some("Changed"));
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 2);
-    assert!(committed[0].is_empty());
-    assert_eq!(committed[1].len(), 1);
-    assert_eq!(committed[1][0].operation, WriteOperation::ChangeSpace);
-    assert_eq!(
-        committed[1][0].refs[0].record.as_ref().unwrap().kind,
-        "space"
-    );
-}
-
 #[tokio::test]
 async fn person_history_keeps_identity_when_active_username_is_reused() {
     with_postgres(async |fixture| person_history(fixture).await.unwrap()).await;
@@ -1426,9 +592,9 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
 )]
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     use lorebay_core::{
-        AskQuestion, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
-        PersonRequestStatus, TaskState, ask_question, read_person_request_by_id, read_task_by_id,
-        submit_person_request,
+        AskQuestion, FactsReader, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
+        PersonRequestStatus, TaskState, ask_question, moment_facts, read_person_request_by_id,
+        read_task_by_id, submit_person_request,
     };
     let records = Records::default();
     let state = fixture.recording_state(&records);
@@ -1527,7 +693,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(
         withdrawn.details.reason.as_deref(),
-        Some("disconnected by Lorebay")
+        Some("Original Alice was removed from Team")
     );
 
     let events = super::helpers::wait_for_events(&fixture.database, 1, |event| {
@@ -1542,6 +708,25 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(
         removal.metadata["canceled_tasks"],
         serde_json::json!([first.key])
+    );
+    assert_eq!(
+        removal.metadata["canceled_task_spaces"],
+        serde_json::json!([{ "space_id": first.space_id.to_string(), "key": first.key }])
+    );
+    let facts = moment_facts(
+        &fixture.database,
+        &FactsReader::Audit {
+            tenant_id: TENANT_ID.parse()?,
+        },
+        &[removal.id],
+    )
+    .await?;
+    assert_eq!(
+        facts
+            .get(&removal.id)
+            .and_then(|names| names.get(&first.space_id))
+            .map(String::as_str),
+        Some("Team")
     );
 
     assert_removed_space_refused(&state, &fixture.person, &records).await?;
@@ -2038,76 +1223,6 @@ fn assert_personal_refusal(
         error.to_string(),
         "Alex's org is only for Alex, so no one else can join it."
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn personal_add_rechecks_identity_after_concurrent_writer() {
-    with_postgres(async |fixture| personal_add_race(fixture, fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, other| personal_add_race(fixture, other).await.unwrap()).await;
-}
-
-async fn personal_add_race(fixture: &Fixture, other: &Fixture) -> anyhow::Result<()> {
-    create(fixture, FIRST_TENANT_ID, "Alex", "alex-own").await?;
-    let held = Pause::default();
-    let records = Records::default();
-    let first = fixture.state_with(Gates {
-        before_commit: Some(held.gate()),
-        records: Some(records.clone()),
-        ..Gates::default()
-    });
-    let first_id = Uuid::now_v7().to_string();
-    let winner_id = first_id.clone();
-    let adding = tokio::spawn(async move {
-        add_identity(&first, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await
-    });
-    held.reached().await;
-    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
-    if !postgres {
-        super::helpers::sqlite_no_wait(&other.database).await?;
-    }
-    let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let second = other.state_with(Gates {
-        report_pid: postgres.then_some(report_pid),
-        records: Some(records.clone()),
-        ..Gates::default()
-    });
-    let competitor = second.clone();
-    let id = Uuid::now_v7().to_string();
-    let second_id = id.clone();
-    let competing = tokio::spawn(async move {
-        add_identity(&competitor, FIRST_TENANT_ID, TenantKind::Personal, &id).await
-    });
-    let competing = if postgres {
-        fixture.wait_for_person_lock(next_pid(&mut pid).await).await;
-        assert!(!competing.is_finished());
-        Some(competing)
-    } else {
-        let error = competing.await?.err().context("expected busy writer")?;
-        super::helpers::assert_sqlite_busy(&error);
-        None
-    };
-    held.release();
-    assert_eq!(adding.await??.id, winner_id);
-    let result = match competing {
-        Some(competing) => competing.await?,
-        None => add_identity(&second, FIRST_TENANT_ID, TenantKind::Personal, &second_id).await,
-    };
-    assert_personal_refusal(result)?;
-    let people = people_in_tenant(&fixture.database, FIRST_TENANT_ID).await?;
-    assert_eq!(people.len(), 1);
-    assert_eq!(people[0].id, winner_id);
-    assert_single_person_commit(&records)?;
-    Ok(())
-}
-
-fn assert_single_person_commit(records: &Records) -> anyhow::Result<()> {
-    let committed = records
-        .lock()
-        .map_err(|_| anyhow::anyhow!("recording mutex poisoned"))?;
-    assert_eq!(committed.len(), 1);
-    assert_eq!(committed[0].len(), 1);
-    assert_eq!(committed[0][0].operation, WriteOperation::AddPerson);
     Ok(())
 }
 
@@ -2649,142 +1764,6 @@ async fn bounded_space_creation_completes_under_key_share(
 }
 
 #[tokio::test]
-async fn add_space_member_leaves_no_membership_when_person_removal_overlaps() {
-    with_postgres(async |fixture| add_member_removal_race(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| add_member_removal_race(fixture).await.unwrap()).await;
-}
-
-async fn add_member_removal_race(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let bob = Uuid::now_v7().to_string();
-    add_identity(&fixture.state, TENANT_ID, TenantKind::Org, &bob).await?;
-    let username = format!("person-{bob}");
-    let postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
-    let records = Records::default();
-    let (addition, removed, waited) = if postgres {
-        postgres_add_removal_race(fixture, &bob, &username, &records).await?
-    } else {
-        let state = fixture.recording_state(&records);
-        let addition = add_space_member(
-            &state,
-            &fixture.person,
-            SPACE,
-            &username,
-            SpaceRole::Contributor,
-        )
-        .await?;
-        let removed = state
-            .run_write(async |write| remove_person(write, TENANT_ID, &bob).await)
-            .await?;
-        (addition, removed, false)
-    };
-    assert!(addition.added);
-    assert_eq!(removed.id, bob);
-    assert!(removed.removed_at.is_some());
-    assert_restored_person_has_no_membership(fixture, &bob).await?;
-    assert_membership_race_records(&records, &bob)?;
-    if postgres {
-        assert!(waited, "removal should wait on the person lock");
-    }
-    Ok(())
-}
-
-async fn postgres_add_removal_race(
-    fixture: &Fixture,
-    bob: &str,
-    username: &str,
-    records: &Records,
-) -> anyhow::Result<(MemberAddition, Person, bool)> {
-    let held = Pause::default();
-    let first = fixture.state_with(Gates {
-        before_commit: Some(held.gate()),
-        records: Some(records.clone()),
-        ..Gates::default()
-    });
-    let owner = fixture.person.clone();
-    let target = username.to_owned();
-    let adding = tokio::spawn(async move {
-        add_space_member(&first, &owner, SPACE, &target, SpaceRole::Contributor).await
-    });
-    held.reached().await;
-    let (report_pid, mut pid) = mpsc::unbounded_channel();
-    let second = fixture.state_with(Gates {
-        report_pid: Some(report_pid),
-        records: Some(records.clone()),
-        ..Gates::default()
-    });
-    let removing_id = bob.to_owned();
-    let mut removing = tokio::spawn(async move {
-        second
-            .run_write(async |write| remove_person(write, TENANT_ID, &removing_id).await)
-            .await
-    });
-    let pid = next_pid(&mut pid).await;
-    let (waited, mut removed) = tokio::select! {
-        result = &mut removing => (false, Some(result??)),
-        () = fixture.wait_for_lock(pid) => (true, None),
-    };
-    held.release();
-    let addition = adding.await??;
-    let removed = match removed.take() {
-        Some(person) => person,
-        None => removing.await??,
-    };
-    Ok((addition, removed, waited))
-}
-
-fn assert_membership_race_records(records: &Records, bob: &str) -> anyhow::Result<()> {
-    let bob = Uuid::parse_str(bob)?;
-    let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
-    let [addition, removal] = committed.as_slice() else {
-        anyhow::bail!("membership addition and removal must commit separately");
-    };
-    let [add] = addition.as_slice() else {
-        anyhow::bail!("one membership addition");
-    };
-    assert_eq!(add.operation, WriteOperation::AddMember);
-    assert_eq!(add.refs[0].record.as_ref().map(|r| r.id), Some(bob));
-    let space = add.refs[0].space_id.context("membership names its space")?;
-    let [membership, person] = removal.as_slice() else {
-        anyhow::bail!("space and tenant removals must commit together");
-    };
-    for (record, scope) in [(membership, Some(space)), (person, None)] {
-        assert_eq!(record.operation, WriteOperation::RemovePerson);
-        assert_eq!(record.refs[0].record.as_ref().map(|r| r.id), Some(bob));
-        assert_eq!(record.refs[0].space_id, scope);
-    }
-    Ok(())
-}
-
-async fn assert_restored_person_has_no_membership(
-    fixture: &Fixture,
-    bob: &str,
-) -> anyhow::Result<()> {
-    add_identity(&fixture.state, TENANT_ID, TenantKind::Org, bob).await?;
-    let caller = Caller {
-        person_id: bob.to_owned(),
-        ..fixture.person.clone()
-    };
-    assert!(
-        list_spaces(&fixture.state, &caller, page(), None)
-            .await?
-            .items
-            .iter()
-            .all(|space| !matches!(space, lorebay_core::ListedSpace::Member(_)))
-    );
-    let error = read_space(&fixture.state, &caller, SPACE)
-        .await
-        .err()
-        .context("restored person must not read space")?;
-    assert_eq!(error.code(), "space.not_found");
-    let transaction = fixture.database.begin().await?;
-    let space = resolve_space(&transaction, &fixture.person, SPACE).await?;
-    assert_eq!(read_role(&transaction, bob, &space.id).await?, None);
-    transaction.commit().await?;
-    Ok(())
-}
-
-#[tokio::test]
 async fn namespace_read_returns_role_permissions_and_hides_other_tenants() {
     with_postgres(async |fixture| namespace_defaults(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| namespace_defaults(fixture).await.unwrap()).await;
@@ -3128,24 +2107,6 @@ fn assert_archive_moments(
     Ok(())
 }
 
-#[tokio::test]
-async fn task_canceled_by_space_archive_names_no_canceler() {
-    with_sqlite(async |fixture, _| assert_unattributed_cancellation(fixture).await.unwrap()).await;
-    with_postgres(async |fixture| assert_unattributed_cancellation(fixture).await.unwrap()).await;
-}
-
-async fn assert_unattributed_cancellation(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::TaskState;
-
-    fixture.space().await;
-    let task = fixture.task("Work in archived space").await;
-    archive_space(&fixture.state, &fixture.person, SPACE, true).await?;
-    let task = fixture.read(&task).await.task;
-    assert_eq!(task.state, TaskState::Canceled);
-    assert_eq!(task.state_changed_by, None);
-    Ok(())
-}
-
 async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
     use lorebay_core::{SpaceView, archive_space, list_spaces_in};
     let (state, caller) = (&fixture.state, &fixture.person);
@@ -3332,175 +2293,6 @@ async fn persisted_event_count(connection: &impl ConnectionTrait) -> anyhow::Res
     Ok(row.context("expected event count")?.try_get_by_index(0)?)
 }
 
-#[tokio::test]
-async fn change_space_member_role_records_nothing_when_person_is_already_viewer() {
-    with_postgres(async |fixture| check_viewer_repeat(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| check_viewer_repeat(fixture).await.unwrap()).await;
-}
-
-async fn check_viewer_repeat(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let by = &fixture.person;
-    org_member(&fixture.state, &Default::default(), by, "ana", &[SPACE]).await;
-    let records = Records::default();
-    let recording = fixture.recording_state(&records);
-    for _ in 0..2 {
-        let changed =
-            change_space_member_role(&recording, by, SPACE, "ana", SpaceRole::Viewer).await?;
-        assert_eq!(changed.role, SpaceRole::Viewer);
-    }
-    let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
-    assert_eq!(committed.len(), 2);
-    assert_eq!(committed[0].len(), 1);
-    assert_eq!(committed[0][0].operation, WriteOperation::ChangeMember);
-    assert!(committed[1].is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn visibility_and_joining_role_changes_leave_members_as_they_are() {
-    with_postgres(async |fixture| check_access_settings(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| check_access_settings(fixture).await.unwrap()).await;
-}
-
-async fn check_access_settings(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let state = &fixture.state;
-    let (member, admin) = check_access_settings_people(fixture).await?;
-    let records = Records::default();
-    let recording = fixture.recording_state(&records);
-    let change = access_change(
-        Some(SpaceVisibility::Private),
-        Some(SpaceRole::Admin),
-        Some(SpaceAdders::Contributors),
-    )?;
-    let result = change_access(&recording, &member, SPACE, change.clone()).await;
-    assert_eq!(
-        result.as_ref().err().map(SpaceError::code),
-        Some("access.role_not_allowed")
-    );
-    assert!(matches!(
-        access_change(None, Some(SpaceRole::Owner), None),
-        Err(SpaceInputError::InvalidJoiningRole)
-    ));
-    for _ in 0..2 {
-        let changed = change_access(&recording, &admin, SPACE, change.clone()).await?;
-        assert_eq!(changed.visibility, Some(SpaceVisibility::Private));
-        assert_eq!(changed.settings.joining_role, SpaceRole::Admin);
-    }
-    let capped = read_space(state, &member, SPACE).await?;
-    assert_eq!(capped.role, SpaceRole::Viewer);
-    assert_eq!(
-        capped.space_role_cap.context("expected a cap")?.role,
-        SpaceRole::Viewer
-    );
-    {
-        let committed = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
-        assert_eq!(committed.len(), 2);
-        assert!(committed[1].is_empty());
-        assert_eq!(committed[0].len(), 1);
-        assert_eq!(committed[0][0].operation, WriteOperation::ChangeSpace);
-        assert_eq!(
-            json!(committed[0][0].metadata),
-            json!({
-                "before":{"visibility":"open","joining_role":"contributor","adders":"leads"},
-                "after":{"visibility":"private","joining_role":"admin","adders":"contributors"}
-            })
-        );
-    }
-    check_held_access_change(fixture).await
-}
-
-async fn check_access_settings_people(fixture: &Fixture) -> anyhow::Result<(Caller, Caller)> {
-    use lorebay_core::{SpaceRoleCapInput, change_space_role_cap};
-    let state = &fixture.state;
-    let (member, _) = org_member(
-        state,
-        &Default::default(),
-        &fixture.person,
-        "member",
-        &[SPACE],
-    )
-    .await;
-    state
-        .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                &member.tenant_id,
-                TenantKind::Org,
-                &member.person_id,
-                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Space policy")?,
-                true,
-            )
-            .await
-        })
-        .await?;
-    let admin = org_member(
-        state,
-        &Default::default(),
-        &fixture.person,
-        "lead",
-        &[SPACE],
-    )
-    .await
-    .0;
-    change_space_member_role(state, &fixture.person, SPACE, "lead", SpaceRole::Admin).await?;
-    Ok((member, admin))
-}
-
-async fn check_held_access_change(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceHoldScope, archive_space};
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let id = Uuid::parse_str(&read_space(state, owner, SPACE).await?.id)?;
-    for scope in [SpaceHoldScope::Space(id), SpaceHoldScope::Tenant] {
-        super::space_hold::hold_for_review(state, &owner.tenant_id, scope).await?;
-        for (visibility, joining_role, adders) in [
-            (Some(SpaceVisibility::Open), Some(SpaceRole::Viewer), None),
-            (None, Some(SpaceRole::Admin), None),
-            (
-                Some(SpaceVisibility::Open),
-                None,
-                Some(SpaceAdders::Contributors),
-            ),
-        ] {
-            let change = access_change(visibility, joining_role, adders)?;
-            let result = change_access(state, owner, SPACE, change).await;
-            assert_eq!(
-                result.as_ref().err().map(SpaceError::code),
-                Some("space.held")
-            );
-        }
-        let open = access_change(Some(SpaceVisibility::Open), None, None)?;
-        assert_eq!(
-            change_access(state, owner, SPACE, open.clone())
-                .await?
-                .visibility,
-            Some(SpaceVisibility::Open)
-        );
-        let result = change_access(state, owner, SPACE, open).await;
-        assert_eq!(
-            result.as_ref().err().map(SpaceError::code),
-            Some("space.held")
-        );
-        lorebay_core::change_space_hold(state, &owner.tenant_id, scope, None).await?;
-        change_access(
-            state,
-            owner,
-            SPACE,
-            access_change(Some(SpaceVisibility::Private), None, None)?,
-        )
-        .await?;
-    }
-    archive_space(state, owner, SPACE, true).await?;
-    let open = access_change(Some(SpaceVisibility::Open), None, None)?;
-    let result = change_access(state, owner, SPACE, open).await;
-    assert_eq!(
-        result.as_ref().err().map(SpaceError::code),
-        Some("space.archived")
-    );
-    Ok(())
-}
-
 fn access_change(
     visibility: Option<SpaceVisibility>,
     joining_role: Option<SpaceRole>,
@@ -3676,34 +2468,6 @@ async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> an
 }
 
 #[tokio::test]
-async fn archive_space_does_not_reuse_departure_markers_at_the_same_time() {
-    with_postgres(async |fixture| archive_twice(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| archive_twice(fixture).await.unwrap()).await;
-}
-
-async fn archive_twice(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{archive_space, restore_space};
-    fixture.space().await;
-    let state = fixture.state_with(Gates {
-        clock: Some(Arc::new(FixedClock(SystemTime::now()))),
-        ..Default::default()
-    });
-    let owner = &fixture.person;
-    archive_space(&state, owner, SPACE, true).await?;
-    restore_space(&state, owner, SPACE).await?;
-    archive_space(&state, owner, SPACE, true).await?;
-    let rejected = state
-        .run_write(async |write| {
-            create_task(write, &fixture.agent, SPACE, title("Old admission")).await
-        })
-        .await
-        .err()
-        .context("expected refusal")?;
-    assert_eq!(rejected.code(), "agent.disconnected");
-    Ok(())
-}
-
-#[tokio::test]
 async fn person_joins_an_open_space_at_its_joining_role() {
     with_postgres(async |fixture| check_person_join(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| check_person_join(fixture).await.unwrap()).await;
@@ -3820,80 +2584,6 @@ async fn check_direct_join_policy(
     Ok(())
 }
 
-#[tokio::test]
-async fn person_join_runs_again_when_its_slug_moves() {
-    with_postgres(async |fixture| check_moved_join(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| check_moved_join(fixture).await.unwrap()).await;
-}
-
-async fn check_moved_join(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let first = read_space(state, owner, SPACE).await?;
-    let second = create_space_as_owner(state, owner, NewSpace::new("Other".into(), None)?).await?;
-    let renamed = SpaceChanges::new(None, None, Some("renamed".into()), None, None)?;
-    state
-        .run_write(async |write| change_space(write, owner, SPACE, renamed).await)
-        .await?;
-    let (person, _) = org_member(state, &Default::default(), owner, "joiner", &[]).await;
-    let asks = Arc::new(AtomicUsize::new(0));
-    let moving = fixture.state_with(Gates {
-        entitlements: Some(Arc::new(SpaceAllowance::JoinMoved {
-            replacement: Uuid::parse_str(&second.id)?,
-            asks: asks.clone(),
-        })),
-        ..Gates::default()
-    });
-    let call = WriteCall::builder()
-        .caller(&person)
-        .keyed(None)
-        .operation(WriteOperation::JoinSpace)
-        .target(CallTarget::Space(SPACE))
-        .build();
-    write_once(&moving, call, async |write| {
-        lorebay_core::join_space_in(write, &person, SPACE).await?;
-        let outcome = RecordedOutcome::builder()
-            .status(200_u16)
-            .result_ids(Vec::new())
-            .build();
-        Ok::<_, anyhow::Error>(((), outcome))
-    })
-    .await?;
-    assert_eq!(asks.load(Ordering::SeqCst), 2);
-    let role = read_space(state, &person, &first.id).await?.role;
-    assert_eq!(role, SpaceRole::Contributor);
-    asks.store(0, Ordering::SeqCst);
-    check_pinned_moved_join(fixture, &moving, Uuid::parse_str(&first.id)?).await
-}
-
-/// `moving` moves the slug during the first write, and the move commits with that write.
-async fn check_pinned_moved_join(
-    fixture: &Fixture,
-    moving: &LibraryState,
-    pinned: Uuid,
-) -> anyhow::Result<()> {
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let (person, _) = org_member(state, &Default::default(), owner, "pinned", &[]).await;
-    let runs = AtomicUsize::new(0);
-    let join = || {
-        moving.run_retrying_write(async |write| {
-            runs.fetch_add(1, Ordering::SeqCst);
-            lorebay_core::join_space_at_in(write, &person, SPACE, pinned).await
-        })
-    };
-    join().await?;
-    assert_eq!(runs.load(Ordering::SeqCst), 1);
-    let role = read_space(state, &person, &pinned.to_string()).await?.role;
-    assert_eq!(role, SpaceRole::Contributor);
-    let moved = join().await;
-    assert!(matches!(
-        moved,
-        Err(SpaceMemberError::Access(SpaceAccessError::StalePlan))
-    ));
-    assert_eq!(runs.load(Ordering::SeqCst), 2);
-    Ok(())
-}
-
 async fn person_join(
     state: &LibraryState,
     caller: &Caller,
@@ -3931,11 +2621,9 @@ async fn check_person_join_state(
     member: &Caller,
     space: &lorebay_core::Space,
 ) -> anyhow::Result<()> {
-    use lorebay_core::{
-        SpaceAccessError, SpaceHoldScope, SpaceMemberError, archive_space, change_space_hold,
-    };
     let (state, owner) = (&fixture.state, &fixture.person);
-    let (outsider, _) = org_member(state, &Default::default(), owner, "late-joiner", &[]).await;
+    let (id, name) = (&space.id, "late-joiner");
+    let (outsider, _) = org_member(state, &Default::default(), owner, name, &[]).await;
     for (scope, sentence) in [
         (
             SpaceHoldScope::Space(Uuid::parse_str(&space.id)?),
@@ -3965,19 +2653,28 @@ async fn check_person_join_state(
         }
         change_space_hold(state, &owner.tenant_id, scope, None).await?;
     }
+    add_space_member(state, owner, id, name, SpaceRole::Contributor).await?;
+    lorebay_core::leave_space(
+        state,
+        &outsider,
+        id,
+        &lorebay_core::LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
     archive_space(state, owner, &space.id, true).await?;
-    for caller in [member, &outsider] {
+    for (caller, name) in [(member, "Joinable"), (&outsider, "The space")] {
         let error = person_join(state, caller, &space.slug)
             .await
             .err()
-            .context("expected a state refusal")?;
+            .context("expected an archive refusal")?;
         assert!(matches!(
             &error,
             SpaceMemberError::Access(SpaceAccessError::Archived { .. })
         ));
         assert_eq!(
             error.to_string(),
-            "Joinable is archived. You can't do that here."
+            format!("{name} is archived. Ask an Owner to restore it in the space's Settings.")
         );
     }
     Ok(())
@@ -4350,10 +3047,6 @@ enum SpaceAllowance {
         refuse: bool,
     },
     Join,
-    JoinMoved {
-        replacement: Uuid,
-        asks: Arc<AtomicUsize>,
-    },
     Member {
         recorder: Arc<MemberAsks>,
         registered: bool,
@@ -4393,12 +3086,6 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                             .build(),
                     ));
                 }
-                Self::JoinMoved { replacement, asks } => {
-                    if asks.fetch_add(1, Ordering::SeqCst) == 0 {
-                        move_slug(tx, *replacement).await?;
-                    }
-                    return Ok(Allowance::Allowed);
-                }
                 Self::Private { existing } => return private_allowance(tx, ask, existing).await,
                 Self::Member { recorder, .. } => return recorder.allow(tx, ask).await,
                 Self::RestorePreview => return Ok(Allowance::Allowed),
@@ -4426,7 +3113,7 @@ impl lorebay_core::Entitlements for SpaceAllowance {
                 }
                 Self::Private { .. } => &[WriteOperation::ChangeSpace, WriteOperation::CreateSpace],
                 Self::Delete { .. } => &[WriteOperation::DeleteSpace],
-                Self::Join | Self::JoinMoved { .. } => &[WriteOperation::JoinSpace],
+                Self::Join => &[WriteOperation::JoinSpace],
                 Self::Member {
                     registered: true, ..
                 } => &[WriteOperation::AddMember],

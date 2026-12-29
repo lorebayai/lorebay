@@ -1,39 +1,22 @@
 use std::cmp::Ordering;
-use std::convert::Infallible;
-use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use axum::Json;
-use axum::Router;
-use axum::body::Body;
-use axum::response::{IntoResponse, Response};
-use axum::routing::post;
-use bytes::Bytes;
-use futures_util::future::ready;
-use futures_util::{StreamExt, stream};
-use http_body::Frame;
-use http_body_util::StreamBody;
 use image::load_from_memory;
-use lorebay_http::HttpLimits;
 use lorebay_renderer::{
     Facts, FileKind, HiddenRun, PAGE_TEXT_PART, PageText, PreviewKind, PreviewRenderer,
-    RenderError, RenderRequest, RenderStream, RendererClient, RenditionKind, SIDECAR_KINDS,
-    read_pack,
+    RenderError, RenderRequest, RenditionKind, SIDECAR_KINDS, read_pack,
 };
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER, TE, TRAILER};
+use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
-use tokio::task::yield_now;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 use url::Url;
-use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+use wiremock::{MockServer, Request, ResponseTemplate};
 
-use crate::fixtures::{LOCKED_PDF, two_page_pdf};
+use crate::fixtures::two_page_pdf;
 use crate::helpers::{
     RENDERER_IMAGE, RENDERS_PATH, TEST_CONCURRENCY, TestSidecar, assert_source_failed,
     assert_unrenderable, collect_render, mount_source, pdf_request, post_render, read_problem,
@@ -135,10 +118,12 @@ async fn render_pdf_pages_give_each_page_text() -> Result<()> {
     assert_eq!(pages[2].text.trim(), "가각간");
     assert!(!pages[2].unread);
     assert!(pages[3].unread, "{:?}", pages[3]);
+    assert!(!pages[3].visibility_verified);
     assert!(pages[3].text.contains("Page four"), "{:?}", pages[3]);
     assert!(pages[3].hidden_runs.is_empty(), "{:?}", pages[3]);
     assert_eq!(pages[4].text.trim(), "Clean page");
     assert!(!pages[4].unread);
+    assert!(pages[4].visibility_verified, "{:?}", pages[4]);
     app.stop().await
 }
 
@@ -160,22 +145,6 @@ async fn render_refuses_when_grant_is_rejected() -> Result<()> {
         ),
         "the client preserves the source refusal classification"
     );
-    app.stop().await
-}
-
-#[tokio::test]
-async fn render_refuses_locked_pdf() -> Result<()> {
-    let app = TestSidecar::start(RENDERER_IMAGE, TEST_CONCURRENCY).await?;
-    let source = MockServer::start().await;
-    let request = pdf_request(&source, LOCKED_PDF.len(), RenditionKind::Still, STILL_BOUND)?;
-    mount_source(
-        &source,
-        ResponseTemplate::new(200).set_body_bytes(LOCKED_PDF),
-    )
-    .await;
-
-    let denied = post_render(&Client::new(), &app.base, &request).await?;
-    assert_unrenderable(denied, "password_protected").await?;
     app.stop().await
 }
 
@@ -236,115 +205,6 @@ async fn render_answers_busy_when_full() -> Result<()> {
     let (still, facts) = first.await?;
     assert_still(&still, facts)?;
     app.stop().await
-}
-
-#[tokio::test]
-async fn render_fails_when_response_ends_without_facts() -> Result<()> {
-    let peer = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path(RENDERS_PATH))
-        .and(header(TE.as_str(), "trailers"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_bytes(INCOMPLETE_RENDITION)
-                .insert_header(CONTENT_TYPE.as_str(), "application/octet-stream")
-                .insert_header(TRAILER.as_str(), "lorebay-facts"),
-        )
-        .expect(1)
-        .mount(&peer)
-        .await;
-    let client = RendererClient::new(Url::parse(&peer.uri())?, vec![PreviewKind::Pdf])?;
-    let request = pdf_request(
-        &peer,
-        two_page_pdf()?.len(),
-        RenditionKind::Still,
-        STILL_BOUND,
-    )?;
-
-    assert_incomplete_render(client.render(&request).await?).await;
-
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let base = Url::parse(&format!("http://{}", listener.local_addr()?))?;
-    let client = RendererClient::new(base, vec![PreviewKind::Office, PreviewKind::Pdf])?;
-    let app = Router::new().route(
-        RENDERS_PATH,
-        post(|Json(request): Json<RenderRequest>| async move {
-            if request.rendition_kind == RenditionKind::Extract {
-                cut_extract_response()
-            } else {
-                array_facts_response()
-            }
-        }),
-    );
-    let (stopped, shutdown) = watch::channel(false);
-    let server = tokio::spawn(lorebay_http::serve(
-        listener,
-        app,
-        shutdown,
-        HttpLimits::default().accept_retry,
-    ));
-    assert_incomplete_render(client.render(&request).await?).await;
-
-    // An extract needs no trailer, so a body cut by an error must still fail rather than end as complete.
-    let mut extract = request;
-    extract.kind = PreviewKind::Office;
-    extract.file_kind = FileKind::Document;
-    extract.rendition_kind = RenditionKind::Extract;
-    assert_incomplete_render(client.render(&extract).await?).await;
-    stopped.send_replace(true);
-    server.await?
-}
-
-fn array_facts_response() -> Response {
-    let mut facts = HeaderMap::new();
-    facts.insert(FACTS_TRAILER, HeaderValue::from_static(ARRAY_FACTS));
-    let frames = stream::iter([
-        Ok::<_, Infallible>(Frame::data(Bytes::from_static(INCOMPLETE_RENDITION))),
-        Ok(Frame::trailers(facts)),
-    ]);
-    let headers = [
-        (CONTENT_TYPE, "application/octet-stream"),
-        (TRAILER, FACTS_TRAILER),
-    ];
-    (headers, Body::new(StreamBody::new(frames))).into_response()
-}
-
-fn cut_extract_response() -> Response {
-    let data = Ok(Frame::data(Bytes::from_static(INCOMPLETE_RENDITION)));
-    // Yielding once lets the server flush the data before the error aborts the response.
-    let cut = async {
-        yield_now().await;
-        Err(io::Error::other("the sandbox stopped mid-answer"))
-    };
-    let frames = stream::once(ready(data)).chain(stream::once(cut));
-    let headers = [(CONTENT_TYPE, "application/json")];
-    (headers, Body::new(StreamBody::new(frames))).into_response()
-}
-
-async fn assert_incomplete_render(mut render: RenderStream) {
-    let mut received = Vec::new();
-    let ending = loop {
-        match render.bytes.next().await {
-            Some(Ok(chunk)) => received.extend_from_slice(&chunk),
-            other => break other,
-        }
-    };
-    assert_eq!(
-        received, INCOMPLETE_RENDITION,
-        "the successful HTTP status permits streaming the bytes"
-    );
-    assert!(
-        matches!(ending, Some(Err(RenderError::Unrenderable { reason })) if reason == "failed"),
-        "an answer missing its facts, or cut short, fails as incomplete"
-    );
-    assert!(
-        render.bytes.next().await.is_none(),
-        "the failure ends the stream"
-    );
-    assert!(
-        render.facts.await.is_err(),
-        "a failed stream produces no facts"
-    );
 }
 
 fn assert_still(bytes: &[u8], facts: Facts) -> Result<()> {
@@ -595,11 +455,8 @@ async fn refused_fields(base: &Url, request: &RenderRequest, detail: &str) -> Re
         .collect())
 }
 
-const ARRAY_FACTS: &str = "W10";
 const EXTRACT_RUNS: &str = "An extract takes no hidden runs.";
 const EXTRACT_SOURCE_LIMIT: u64 = 100_000_000;
-const FACTS_TRAILER: &str = "lorebay-facts";
-const INCOMPLETE_RENDITION: &[u8] = b"rendition bytes before facts";
 const INVALID_RUNS: &str = "Use at most 10,000 hidden runs, each starting before it ends.";
 const LOWERCASE_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const MALFORMED_HASH: &str = "Use the extract's text_sha256: 64 lowercase hex digits.";

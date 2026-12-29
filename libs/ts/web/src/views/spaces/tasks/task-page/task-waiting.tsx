@@ -18,7 +18,11 @@ import {
 } from "@lorebay/ui/waiting-card";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Controls } from "./decision";
-import { AskForReview, AskSponsorDialog } from "./decision-dialogs";
+import {
+  AskForReview,
+  AskSponsorDialog,
+  SponsorQuestionAction,
+} from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
 import {
   acceptWords,
@@ -76,16 +80,14 @@ export function AskSponsor({
   const showQuestion = () => {
     setOpen(true);
   };
-  const action = sent ? (
-    <small role="status">{message}</small>
-  ) : (
-    <Button
+  const action = (
+    <SponsorQuestionAction
       size={view.buttonSize}
       variant={retry ? "primary" : "ghost"}
-      onClick={showQuestion}
-    >
-      {label}…
-    </Button>
+      label={label}
+      receipt={sent ? message : undefined}
+      onClick={sent ? undefined : showQuestion}
+    />
   );
   return (
     <>
@@ -240,14 +242,9 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
   );
 }
 
-export function NoReviewerCard({ view }: { view: TaskView }) {
-  const t = useTranslations();
+export function NoReviewerNotice({ view }: { view: TaskView }) {
   if (!view.scene.noReviewerReason) return null;
-  return (
-    <WaitingNotice heading={t("web.tasks.taskReview.statusNoReviewer")}>
-      <p>{view.scene.noReviewerReason}</p>
-    </WaitingNotice>
-  );
+  return <p className={css.noReview}>{view.scene.noReviewerReason}</p>;
 }
 
 export function decisionReceipt(view: TaskView): DecisionReceipt | undefined {
@@ -430,7 +427,7 @@ export function currentAction(
 ): WaitingAction | undefined {
   if (view.historyRequest) return undefined;
   const ask = view.decisionAsk;
-  const prompt = view.phone ? view.quietPrompt : undefined;
+  const prompt = view.phone && !view.scene.ask ? view.quietPrompt : undefined;
   if (prompt) {
     const heading = t("web.tasks.continueInChat");
     return {
@@ -662,7 +659,7 @@ export function ReviewStrip({
         variant={bar ? "bar" : "card"}
       />
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
     </section>
@@ -738,7 +735,7 @@ export function Side({
         </div>
       )}
       {retry}
-      <NoReviewerCard view={view} />
+      <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       <Facts view={view} />

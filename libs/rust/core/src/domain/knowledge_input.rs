@@ -234,6 +234,46 @@ impl KnowledgeChanges {
     }
 }
 
+/// Text fields a decider may change before approving a proposal; the Rule mark is never editable.
+#[derive(Clone, Debug)]
+pub struct ApprovalEdit {
+    pub(crate) path: Option<String>,
+    pub(crate) display_name: DisplayNameChange,
+    pub(crate) summary: Option<String>,
+    pub(crate) content: Option<String>,
+}
+
+impl ApprovalEdit {
+    pub fn new(
+        path: Option<String>,
+        display_name: DisplayNameChange,
+        summary: Option<String>,
+        content: Option<String>,
+    ) -> Result<Self, KnowledgeInputError> {
+        let validated = KnowledgeChanges::new(path, display_name, summary, content, None)?;
+        Ok(Self {
+            path: validated.path,
+            display_name: validated.display_name,
+            summary: validated.summary,
+            content: validated.content,
+        })
+    }
+
+    pub(crate) fn has_content(&self) -> bool {
+        self.content.is_some()
+    }
+
+    pub(crate) fn into_changes(self) -> KnowledgeChanges {
+        KnowledgeChanges {
+            path: self.path,
+            display_name: self.display_name,
+            summary: self.summary,
+            content: self.content,
+            rule: None,
+        }
+    }
+}
+
 pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
     if path.is_empty() {
         return Err(KnowledgeInputError::Empty("path"));

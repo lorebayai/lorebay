@@ -1,5 +1,4 @@
 # lorebay
-
 The command-line client for people using Lorebay.
 ## Usage
 On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
@@ -12,6 +11,7 @@ moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- status # or: profile show --json
 cargo run -p lorebay-cli -- profile change --name 'Sam Ortiz' --time-zone America/New_York
+cargo run -p lorebay-cli -- account delete # confirm in the browser
 cargo run -p lorebay-cli -- namespace list # or: namespace join-prompt acme --tool codex --prompt-only
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent ok Alpha --space acme/team --no-wait # or: agent add-run Alpha
@@ -29,7 +29,7 @@ cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
-cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
+cargo run -p lorebay-cli -- person add 'Lee Park' --username lee # agent: asks
 cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
 cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
@@ -37,10 +37,11 @@ cargo run -p lorebay-cli -- member add alice --space acme/team # or: member chan
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results
+cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team
+cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -68,10 +69,10 @@ cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
 Sign in per server and namespace with a device code; `login` uses the last
 server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once.
+`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
 Fresh sign-in opens the browser; signing in again ends that device's prior
 sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
-act as the agent (`--rationale` on `request create`/`change`/`delete`).
+act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
@@ -86,8 +87,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions.
-Knowledge opens old paths with the current path in `moved_notice`; History shows
-path/title changes. `--name` sets the title; `move --to` sets the path.
+Knowledge opens old paths with the current path in `moved_notice`; History shows path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration
 | Environment variable | Default | Values |

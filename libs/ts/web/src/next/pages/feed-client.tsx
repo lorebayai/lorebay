@@ -1,6 +1,6 @@
 "use client";
 
-import { agentName } from "../../agent-name";
+import { agentName, feedAgentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -377,7 +377,13 @@ function project(
         actor?.kind === "agent" ? (
           feedSentenceNamesActor(line) ? undefined : (
             <AgentMark
-              name={agentName(t, actor.name, actor.sponsor, reader)}
+              name={feedAgentName(
+                t,
+                line.kind,
+                actor.name,
+                actor.sponsor,
+                reader,
+              )}
               bareName={actor.name}
               harness={actor.vendor?.name}
               nested
@@ -498,7 +504,7 @@ function project(
         <StateChip>
           {Object.hasOwn(feedStateKeys, card.record.state)
             ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
-            : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
+            : card.record.state}
         </StateChip>
         {!(
           card.lines.length === 1 &&

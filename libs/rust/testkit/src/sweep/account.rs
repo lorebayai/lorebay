@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::TwoTenants;
-use crate::{AuthKind, PersonHandle, RunningServer, TokenHandle};
+use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, TokenHandle};
 
 use super::routes::{Target, discovery, problem, read};
 use super::{Ledger, record, text};
@@ -14,11 +14,12 @@ use super::{Ledger, record, text};
 pub async fn accounts(
     server: &RunningServer,
     fixture: &TwoTenants,
+    carol_org: Option<&OrgHandle>,
     ledger: &mut Ledger,
 ) -> Result<()> {
     let alice_before = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
     profile_sessions(server, fixture, ledger).await?;
-    let (alice_cli, bob_cli, carol_cli) = profiles(server, fixture).await?;
+    let (alice_cli, bob_cli, carol_cli) = profiles(server, fixture, carol_org).await?;
     record(ledger, "GET", "/v1/me/profile");
     record(ledger, "GET", "/v1/namespaces");
     let response = server
@@ -70,6 +71,7 @@ pub async fn accounts(
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
     server_account_boundary(server, ledger, &advertised, &carol_cli, &fixture.alice).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
+    account_delete_boundary(server, &fixture.bob.browser, &bob_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
 }
 
@@ -388,17 +390,19 @@ async fn settings_with_email(
 async fn profiles(
     server: &RunningServer,
     fixture: &TwoTenants,
+    carol_org: Option<&OrgHandle>,
 ) -> Result<(TokenHandle, TokenHandle, TokenHandle)> {
-    let alice = profile_for(server, fixture, &fixture.alice).await?;
-    let bob = profile_for(server, fixture, &fixture.bob).await?;
-    let carol = profile_for(server, fixture, &fixture.carol).await?;
+    let alice = profile_for(server, fixture, &fixture.alice, fixture.org_a.as_ref()).await?;
+    let bob = profile_for(server, fixture, &fixture.bob, fixture.org_a.as_ref()).await?;
+    let carol = profile_for(server, fixture, &fixture.carol, carol_org).await?;
     Ok((alice, bob, carol))
 }
 
 async fn profile_for(
     server: &RunningServer,
-    fixture: &TwoTenants,
+    _fixture: &TwoTenants,
     person: &PersonHandle,
+    expected: Option<&OrgHandle>,
 ) -> Result<TokenHandle> {
     let cli = server
         .host
@@ -411,11 +415,6 @@ async fn profile_for(
             "foreign profile returned"
         );
         let page = read(server, "/v1/namespaces", token).await?;
-        let expected = if person.account_id != fixture.carol.account_id {
-            fixture.org_a.as_ref()
-        } else {
-            None
-        };
         let mut ids: Vec<_> = page["items"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("namespace items"))?
@@ -751,19 +750,22 @@ async fn identities(
         "expected Idempotency-Key error, got {body}"
     );
     record(ledger, "PATCH", "/v1/me/password");
-    account_delete_boundary(server, &fixture.bob.browser, ledger).await?;
     Ok(())
 }
 
 async fn account_delete_boundary(
     server: &RunningServer,
     browser: &TokenHandle,
+    cli: &TokenHandle,
     ledger: &mut Ledger,
 ) -> Result<()> {
     let advertised = discovery(server).await?;
-    let released = advertised["surfaces"]
-        .as_array()
-        .is_some_and(|surfaces| surfaces.contains(&json!("account_deletion")));
+    let has = |surface: &str| {
+        advertised["surfaces"]
+            .as_array()
+            .is_some_and(|surfaces| surfaces.contains(&json!(surface)))
+    };
+    let released = has("account_deletion");
     let response = server
         .request(Method::DELETE, "/v1/me/account", Some(browser))
         .json(&json!({}))
@@ -788,6 +790,50 @@ async fn account_delete_boundary(
         )
         .await?;
     }
+    account_delete_cli_boundary(server, cli, has("web_api") && released).await?;
     record(ledger, "DELETE", "/v1/me/account");
+    Ok(())
+}
+
+async fn account_delete_cli_boundary(
+    server: &RunningServer,
+    cli: &TokenHandle,
+    released: bool,
+) -> Result<()> {
+    let response = server
+        .client
+        .delete(format!("{}/v1/me/account", server.public_api))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(&cli.bearer)
+        .send()
+        .await?;
+    if !released {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+        return Ok(());
+    }
+    if response.status() == StatusCode::ACCEPTED {
+        let body: Value = response.json().await?;
+        ensure!(
+            body["outcome"] == "waiting" && body["short_link"].is_string(),
+            "expected waiting step-up hand-off, got {body}"
+        );
+        return Ok(());
+    }
+    let body = problem(
+        response,
+        StatusCode::NOT_IMPLEMENTED,
+        "server.feature_unsupported",
+    )
+    .await?;
+    ensure!(
+        body["detail"]
+            == "This Lorebay server doesn't serve the step-up page that deleting an account takes.",
+        "unexpected 501 detail for CLI delete: {body}"
+    );
     Ok(())
 }

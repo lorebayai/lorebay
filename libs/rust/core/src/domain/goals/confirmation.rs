@@ -25,7 +25,7 @@ use crate::domain::agent_names::qualified_agent_name;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::people::people_names;
+use crate::domain::people::{people_names, people_with_former};
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_ask::next_identifiers;
@@ -35,12 +35,12 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_goal_finding, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalRepository, GoalTermCheckRepository,
-    PersonRequestRepository,
+    CheckStanding, GoalCheckRepository, GoalFindingRepository, GoalRepository,
+    GoalTermCheckRepository, PersonRequestRepository,
 };
 use crate::{
-    ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
-    REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, Write,
+    ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, GOAL_READY_TO_CONFIRM,
+    REQUEST_CREATED, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, Write,
 };
 use crate::{StoredReason, messages};
 
@@ -63,15 +63,40 @@ impl AchievementValues {
 
     /// The label for the goal's owner, or for anyone else, who reads whom it waits for.
     pub fn label(&self, waiting_for: Option<&str>) -> String {
-        let them = if self.claimed == 1 { "it" } else { "them" };
-        let rest = match (waiting_for, self.claimed) {
-            (None, 0) => "confirm it's achieved".into(),
-            (None, _) => format!("review {them} to confirm"),
-            (Some(owner), 0) => format!("waiting for {owner} to confirm"),
-            (Some(owner), _) => format!("waiting for {owner} to review {them}"),
-        };
-        format!("{} · {rest}", self.head)
+        achievement_label(&self.head, self.claimed, waiting_for)
     }
+}
+
+/// Formats the first half of an achievement confirmation label from check counts and claimant names.
+pub fn achievement_head(
+    total: usize,
+    claimed: usize,
+    (claimant_count, claimant_names): (usize, &[String]),
+) -> String {
+    let who = match (claimant_count, claimant_names) {
+        (1, [name]) => format!("{name} says"),
+        (2, [first, second]) => format!("{} report", and_list(&[first.clone(), second.clone()])),
+        (1, _) => "An agent says".into(),
+        (count, _) => format!("{count} agents report"),
+    };
+    match (claimed, total) {
+        (0, 1) => "The check passes".into(),
+        (0, total) => format!("All {total} checks pass"),
+        (1, _) => format!("{who} 1 check passes"),
+        (claimed, _) => format!("{who} {claimed} checks pass"),
+    }
+}
+
+/// Formats an achievement confirmation label from its head, claimed check count, and optional waiter.
+pub fn achievement_label(head: &str, claimed: usize, waiting_for: Option<&str>) -> String {
+    let them = if claimed == 1 { "it" } else { "them" };
+    let rest = match (waiting_for, claimed) {
+        (None, 0) => "confirm it's achieved".into(),
+        (None, _) => format!("review {them} to confirm"),
+        (Some(owner), 0) => format!("waiting for {owner} to confirm"),
+        (Some(owner), _) => format!("waiting for {owner} to review {them}"),
+    };
+    format!("{head} · {rest}")
 }
 
 /// An evidence line of a check the owner is about to confirm.
@@ -111,6 +136,7 @@ pub(super) struct ConfirmationColumns {
     pub checks: Option<serde_json::Value>,
     pub version: Option<i64>,
     pub independent: bool,
+    pub superseded_request_id: Option<Uuid>,
 }
 
 impl ConfirmationColumns {
@@ -122,6 +148,9 @@ impl ConfirmationColumns {
         facts.confirmation_checks.clone_from(&self.checks);
         facts.confirmation_version = self.version;
         facts.confirmation_independent = self.independent;
+        facts.confirmation_superseded_request_id = self
+            .superseded_request_id
+            .or(row.confirmation_superseded_request_id);
         let mut active = row.clone().into_active_model();
         active.confirmation_state = Set(facts.confirmation_state.clone());
         active.confirmation_head = Set(facts.confirmation_head.clone());
@@ -129,6 +158,7 @@ impl ConfirmationColumns {
         active.confirmation_checks = Set(facts.confirmation_checks.clone());
         active.confirmation_version = Set(facts.confirmation_version);
         active.confirmation_independent = Set(facts.confirmation_independent);
+        active.confirmation_superseded_request_id = Set(facts.confirmation_superseded_request_id);
         (facts, active)
     }
 }
@@ -271,10 +301,6 @@ pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
     unique_claimant_names(items)
 }
 
-fn stored_claimants(checks: &[StandingCheck]) -> String {
-    format_claimants(checks.iter().filter_map(StandingCheck::claimant_source))
-}
-
 fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec<String> {
     let mut ids = Vec::new();
     let mut names = Vec::new();
@@ -285,15 +311,6 @@ fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec
         }
     }
     names
-}
-
-fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
-    let names = unique_claimant_names(items);
-    match names.len() {
-        1 => format!("{} says", names[0]),
-        2 => format!("{} report", and_list(&names)),
-        count => format!("{count} agents report"),
-    }
 }
 
 /// The goal's checks at its current terms, with the finding that sets each one's state.
@@ -385,7 +402,7 @@ pub(super) async fn answers<C: ConnectionTrait>(
         .flatten()
         .map(|id| id.to_string())
         .collect();
-    names.extend(people_names(tx, tenant, &people).await?);
+    names.extend(people_with_former(tx, tenant, &people).await?);
     Ok(latest)
 }
 
@@ -398,6 +415,7 @@ pub(super) fn view(
     let Some(request) = request.filter(|row| {
         row.status == "pending"
             || (goal.confirmation_state.is_none()
+                && goal.confirmation_superseded_request_id != Some(row.id)
                 && goal
                     .not_yet_at
                     .is_none_or(|at| row.decided_at.is_some_and(|decided| decided >= at)))
@@ -499,6 +517,33 @@ pub(super) async fn waiting_goals(
         .collect())
 }
 
+pub(super) async fn draft_waiting(
+    tx: &DatabaseTransaction,
+    goal: &space_goal::Model,
+    (check_count, standings): (usize, &[CheckStanding]),
+) -> Result<bool, GoalError> {
+    if goal.state != "active"
+        || goal.kind != "finite"
+        || check_count == 0
+        || standings.len() != check_count
+        || standings
+            .iter()
+            .any(|check| !matches!(check.state.as_str(), PASSED | CLAIMED_PASS))
+    {
+        return Ok(false);
+    }
+    let latest = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_achievements_for_goals(&[goal.id])
+        .await?
+        .remove(&goal.id);
+    if latest.as_ref().is_some_and(|row| row.status == "pending") {
+        return Ok(true);
+    }
+    Ok(!not_yet_stands(tx, latest_not_yet(goal, latest.as_ref())).await?)
+}
+
 /// Refreshes an open Achievement request or goal-backed wait after an attached check file is removed.
 ///
 /// Advances both the goal revision and target version when displayed evidence changes,
@@ -528,9 +573,15 @@ pub(in crate::domain) async fn refresh_goal_request(
     }
     let checks = standing_checks(write, goal, space).await?;
     let next_revision = goal.revision + 1;
+    let wait = GoalWaitState {
+        goal,
+        answered: None,
+        answered_request_id: None,
+    };
     let synced = sync_goal_wait(
         write,
-        (goal, None),
+        caller,
+        wait,
         &checks,
         Touched::Finding(next_revision),
     )
@@ -764,19 +815,7 @@ pub(super) async fn sync(
     if matches!(goal.state.as_str(), "dropped" | "proposed")
         && let Some(open) = open
     {
-        let reason = if goal.state == "proposed" {
-            returned_to_proposed_reason(goal)
-        } else {
-            StoredReason::coded(
-                "request_stale.goal_dropped",
-                message!(
-                    messages,
-                    "request-stale-goal-dropped",
-                    goal = MessageValue::Text(goal_key(goal))
-                ),
-            )
-        };
-        stale(write, caller, open, reason).await?;
+        stale_inactive(write, caller, goal, open).await?;
         return Ok(Synced::cleared(goal));
     }
     if goal.state != "active" || goal.kind != "finite" {
@@ -791,11 +830,41 @@ pub(super) async fn sync(
             Synced::default()
         });
     }
+    let answered_request_id = answered
+        .as_ref()
+        .filter(|row| row.resolution_decision.as_deref() == Some("not_yet_goal"))
+        .map(|row| row.id);
     let answered = latest_not_yet(goal, answered.as_ref());
     if !released && open.is_none() {
-        return sync_goal_wait(write, (goal, answered), &checks, touched).await;
+        let wait = GoalWaitState {
+            goal,
+            answered,
+            answered_request_id,
+        };
+        return sync_goal_wait(write, caller, wait, &checks, touched).await;
     }
     sync_request(write, caller, goal, (open, answered), (&checks, touched)).await
+}
+
+async fn stale_inactive(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    open: space_person_request::Model,
+) -> Result<(), GoalError> {
+    let reason = if goal.state == "proposed" {
+        returned_to_proposed_reason(goal)
+    } else {
+        StoredReason::coded(
+            "request_stale.goal_dropped",
+            message!(
+                messages,
+                "request-stale-goal-dropped",
+                goal = MessageValue::Text(goal_key(goal))
+            ),
+        )
+    };
+    stale(write, caller, open, reason).await
 }
 
 fn latest_not_yet(
@@ -824,7 +893,9 @@ async fn sync_request(
     if let Some(open) = open {
         refresh(write, caller, open, checks, touched.revision()).await?;
     } else {
-        if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+        if !matches!(touched, Touched::Finding(_))
+            && not_yet_stands(write.transaction(), answered).await?
+        {
             return Ok(Synced::default());
         }
         open_request(
@@ -859,49 +930,132 @@ async fn stale_lost_pass(
     Ok(())
 }
 
+struct GoalWaitState<'a> {
+    goal: &'a space_goal::Model,
+    answered: Option<(Uuid, DateTime<FixedOffset>)>,
+    answered_request_id: Option<Uuid>,
+}
+
 async fn sync_goal_wait(
-    write: &Write<'_>,
-    (goal, answered): (&space_goal::Model, Option<(Uuid, DateTime<FixedOffset>)>),
+    write: &mut Write<'_>,
+    caller: &Caller,
+    wait: GoalWaitState<'_>,
     checks: &[StandingCheck],
     touched: Touched,
 ) -> Result<Synced, GoalError> {
-    if !matches!(touched, Touched::Finding(_)) && not_yet_stands(write, answered).await? {
+    let (goal, answered, answered_request_id) =
+        (wait.goal, wait.answered, wait.answered_request_id);
+    if !matches!(touched, Touched::Finding(_))
+        && not_yet_stands(write.transaction(), answered).await?
+    {
         return Ok(Synced::default());
     }
     let values = values(checks);
     let claimed = i32::try_from(values.claimed).map_err(anyhow::Error::from)?;
-    let checks = Some(json!(values.checks));
+    let checks_json = Some(json!(values.checks));
     let changed = goal.confirmation_head.as_ref() != Some(&values.head)
         || goal.confirmation_claimed != Some(claimed)
-        || goal.confirmation_checks != checks;
+        || goal.confirmation_checks != checks_json;
     let version = if changed {
         touched.revision().unwrap_or(goal.revision)
     } else {
         goal.confirmation_version.unwrap_or(goal.revision)
     };
+    if goal.confirmation_state.as_deref() != Some("waiting") {
+        record_ready_to_confirm(write, caller, goal, checks, values.claimed)?;
+    }
+    let mut independent = goal.confirmation_independent;
+    if values.claimed == 0 && !independent {
+        tell_pursuer_goal_ready(write, goal).await?;
+        independent = true;
+    }
     Ok(Synced {
         waiting: true,
         columns: Some(ConfirmationColumns {
             state: Some("waiting".into()),
             head: Some(values.head),
             claimed: Some(claimed),
-            checks,
+            checks: checks_json,
             version: Some(version),
-            independent: goal.confirmation_independent,
+            independent,
+            superseded_request_id: answered_request_id.or(goal.confirmation_superseded_request_id),
         }),
     })
 }
 
+fn record_ready_to_confirm(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    checks: &[StandingCheck],
+    claimed_count: usize,
+) -> Result<(), GoalError> {
+    let operation = write
+        .current_operation()
+        .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
+    let mut claimant_ids = Vec::new();
+    for check in checks {
+        if let Some((id, _)) = check.claimant()
+            && !claimant_ids.contains(&id)
+        {
+            claimant_ids.push(id);
+        }
+    }
+    let mut metadata = BTreeMap::from([
+        ("recipients".into(), json!([goal.owner_person_id])),
+        ("key".into(), json!(goal_key(goal))),
+        ("checks_total".into(), json!(checks.len())),
+        ("claimed_count".into(), json!(claimed_count)),
+        ("claimant_count".into(), json!(claimant_ids.len())),
+    ]);
+    if matches!(claimant_ids.len(), 1 | 2) {
+        metadata.insert("claimant_agent_id".into(), json!(claimant_ids[0]));
+        if let Some(second) = claimant_ids.get(1) {
+            metadata.insert("second_claimant_agent_id".into(), json!(second));
+        }
+    }
+    write.record_kind_metadata(
+        operation,
+        GOAL_READY_TO_CONFIRM,
+        &caller.tenant_id,
+        (
+            vec![object_refs("goal", goal.id, Some(goal.space_id))],
+            metadata,
+        ),
+    );
+    Ok(())
+}
+
+async fn tell_pursuer_goal_ready(
+    write: &mut Write<'_>,
+    goal: &space_goal::Model,
+) -> Result<(), GoalError> {
+    let Some(pursuit) = super::pursuit::latest_row(write, goal.id)
+        .await?
+        .filter(|pursuit| pursuit.ended_at.is_none())
+    else {
+        return Ok(());
+    };
+    let arrival = NewArrival::goal_ready(
+        (pursuit.space_id, pursuit.agent_id),
+        pursuit.id,
+        goal.owner_person_id,
+        stored_time(write.now_millis()?)?,
+    );
+    write.queue_arrival(pursuit.tenant_id, arrival);
+    Ok(())
+}
+
 /// Whether the owner answered Not yet and no finding has come since.
 pub(super) async fn not_yet_stands(
-    write: &Write<'_>,
+    tx: &DatabaseTransaction,
     answered: Option<(Uuid, chrono::DateTime<chrono::FixedOffset>)>,
 ) -> Result<bool, GoalError> {
     let Some((goal, at)) = answered else {
         return Ok(false);
     };
     let findings = GoalFindingRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .latest_by_wording(goal)
         .await?;
@@ -932,12 +1086,8 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
         .iter()
         .filter(|check| check.claimant().is_some())
         .count();
-    let head = match (claimed, checks.len()) {
-        (0, 1) => "The check passes".into(),
-        (0, total) => format!("All {total} checks pass"),
-        (1, _) => format!("{} 1 check passes", stored_claimants(checks)),
-        (claimed, _) => format!("{} {claimed} checks pass", stored_claimants(checks)),
-    };
+    let names = unique_claimant_names(checks.iter().filter_map(StandingCheck::claimant_source));
+    let head = achievement_head(checks.len(), claimed, (names.len(), &names));
     AchievementValues {
         checks: checks.iter().map(StandingCheck::listed).collect(),
         head,

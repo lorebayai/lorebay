@@ -457,6 +457,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ApproveRequest
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
@@ -513,12 +514,14 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -539,6 +542,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::HideSetupCard
         | WriteOperation::DismissSetupCard
+        | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment
@@ -595,6 +599,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DismissKnowledge
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
         | WriteOperation::AcceptTask

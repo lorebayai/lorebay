@@ -17,6 +17,7 @@ import {
   type FeedCard,
 } from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
+import { waitingProposals } from "./inbox-projection";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
@@ -24,6 +25,10 @@ import { getConfig } from "../../server/config";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
 import type { PageNamespace } from "../../server/namespace";
+import {
+  oauthToolLabel,
+  reportedToolNameDetail,
+} from "../../shell/oauth-tool-words";
 import type {
   HomeFeedRow,
   HomeSecondaryData,
@@ -185,14 +190,32 @@ function knowledgeBatch(
           id: row.asker.id,
           name: row.asker.name ?? "",
         };
+  const remaining = waitingProposals(row);
+  const changeCount =
+    row.proposals.length > 0 ? remaining.length : words.proposals.length;
+  if (changeCount === 0) return undefined;
+  const remainingIds =
+    row.proposals.length > 0
+      ? new Set(
+          remaining.flatMap((proposal) =>
+            typeof proposal === "object" &&
+            proposal !== null &&
+            "id" in proposal &&
+            typeof proposal.id === "string"
+              ? [proposal.id]
+              : [],
+          ),
+        )
+      : undefined;
   return {
     id: row.id,
     requestId: row.id,
     proposer,
     space: { id: row.space.id, name: row.space.name },
     waitingOn,
-    changeCount: words.proposals.length,
+    changeCount,
     entryTitles: words.proposals.flatMap((proposal) =>
+      (!remainingIds || ("id" in proposal && remainingIds.has(proposal.id))) &&
       "target" in proposal &&
       typeof proposal.target === "object" &&
       "key" in proposal.target
@@ -398,7 +421,10 @@ function agentTools(
   const date = (iso: string | null) => (iso ? monthDay(iso) : undefined);
   return item.sign_ins.map((signIn) => ({
     id: signIn.id,
-    name: signIn.tool.name,
+    name: oauthToolLabel(signIn.tool, context.t),
+    note: signIn.tool.reported_name
+      ? reportedToolNameDetail(signIn.tool.reported_name, context.t)
+      : undefined,
     agent: {
       id: agent.id,
       name: agent.name,

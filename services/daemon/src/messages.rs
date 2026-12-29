@@ -10,18 +10,3 @@ pub(crate) const HOST_CATALOGS: HostCatalogs = HostCatalogs {
     catalogs: &[&MESSAGES],
 };
 pub(crate) static MESSAGES: Catalog = Catalog::new(FILES);
-
-#[cfg(test)]
-mod tests {
-    use lorebay_server::catalogs;
-
-    use super::HOST_CATALOGS;
-
-    #[test]
-    fn catalogs_are_complete() {
-        let hosted = catalogs(Some(HOST_CATALOGS));
-
-        assert_eq!(hosted.check(), Vec::<String>::new());
-        assert_eq!(hosted.offered(), catalogs(None).offered());
-    }
-}

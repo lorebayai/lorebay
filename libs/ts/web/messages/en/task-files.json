@@ -5,6 +5,7 @@
   "sendingProgress": "Sending {name}",
   "queued": "Waiting to send…",
   "sent": "Added as {name}.",
+  "renamed": "{original} was added as {name}.",
   "refresh": "Refresh",
   "dismiss": "Dismiss",
   "connectionFailed": "Couldn’t send {name}. Check your connection.",

@@ -4,11 +4,13 @@ import { expect, userEvent, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
+  focusedKnowledgeBatch,
   focusedLongApproval,
   focusedOpsSpace,
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
+  focusedResearchSpace,
   focusedResolvedOutcome,
   focusedResolvedReceipt,
   focusedScout,
@@ -333,6 +335,25 @@ export const RelayedPagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const TakenBackPage: Story = {
+  name: "Standalone request page · earlier answer taken back",
+  args: {
+    ...QuestionPage.args,
+    request: {
+      ...focusedStandaloneQuestion,
+      takenBackDecisions: [
+        {
+          id: focusedStandaloneQuestion.id,
+          words: `${focusedResolvedOutcome.answer} · Taken back by ${focusedHarbor.sponsor} (Not me)`,
+        },
+      ],
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/Taken back by/)).toBeVisible();
+  },
+};
+
 export const RelayedDrawer: Story = {
   name: "Request drawer · relayed decision with Not me",
   args: {
@@ -548,6 +569,53 @@ const knowledgeChange: Request = {
   kind: "Review",
 };
 
+export const KnowledgeReopened: Story = {
+  name: "Standalone request page · Knowledge change reopened",
+  args: {
+    ...ApprovalPage.args,
+    actor: focusedQuill.actor,
+    provenance: focusedQuill.provenance,
+    space: focusedResearchSpace,
+    back: {
+      href: focusedResearchSpace.href,
+      label: `Back to ${focusedResearchSpace.label}`,
+    },
+    request: {
+      ...focusedKnowledgeBatch,
+      question:
+        reviewRequests.oneChange.review.proposals[0]?.title ??
+        focusedKnowledgeBatch.question,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.oneChange.review.proposals.map(
+          (proposal) => ({
+            ...proposal,
+            takenBackBy: focusedHarbor.sponsor,
+          }),
+        ),
+      },
+    },
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => undefined,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.getByText(/Taken back by/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Approve change" }),
+    ).toBeEnabled();
+  },
+};
+
+export const KnowledgeReopenedPhone: Story = {
+  ...KnowledgeReopened,
+  name: "Phone · Knowledge change reopened",
+  args: { ...KnowledgeReopened.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const KnowledgeRevisedWhileOpen: Story = {
   name: "Standalone request page · Knowledge change revised while open",
   args: {
@@ -588,5 +656,59 @@ export const KnowledgeRevisedWhileOpen: Story = {
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+  },
+};
+
+export const KnowledgeBatchRevisedWhileDeclining: Story = {
+  name: "Standalone request page · Knowledge batch revised while declining",
+  args: {
+    ...ApprovalPage.args,
+    request: focusedKnowledgeBatch,
+    knowledgeReview: {
+      approve: () => () => undefined,
+      decline: () => () => undefined,
+    },
+    revision: {
+      ...focusedKnowledgeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: reviewRequests.severalChanges.review.proposals.map(
+          (proposal, index) =>
+            index === 0
+              ? {
+                  ...proposal,
+                  revised_at: new Date().toISOString(),
+                  change: {
+                    ...proposal.change,
+                    hash: "revised",
+                    difference: ["{+Refunds start the week after.+}"],
+                  },
+                }
+              : proposal,
+        ),
+      },
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const triggers = await page.findAllByRole("button", { name: "Decline…" });
+    const batchTrigger = triggers.at(-1);
+    if (!batchTrigger) throw new Error("No batch Decline button found");
+    await userEvent.click(batchTrigger);
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.type(await dialog.findByRole("textbox"), "Already covered");
+    reviseInStory();
+    const show = await dialog.findByRole("button", {
+      name: "Show the new version",
+    });
+    await expect(
+      dialog.getByRole("button", { name: "Decline 2 changes" }),
+    ).toBeDisabled();
+    await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
+    await userEvent.click(show);
+    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+    await expect(
+      (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
+    ).toBeEnabled();
   },
 };

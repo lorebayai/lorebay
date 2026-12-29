@@ -59,6 +59,8 @@ export function SignInClient({
   entry,
   forExport,
   fresh,
+  step,
+  backHref,
   methods,
   emailOnly,
   providers,
@@ -76,6 +78,8 @@ export function SignInClient({
   entry: AccountEntry;
   forExport?: SignInViewProps["forExport"];
   fresh?: boolean;
+  step?: SignInViewProps["step"];
+  backHref?: string;
   methods: AccountMethods;
   emailOnly: boolean;
   providers: readonly AccountProvider[];
@@ -156,6 +160,8 @@ export function SignInClient({
             entry={{ ...entry, email: entryEmail }}
             forExport={forExport}
             fresh={fresh}
+            step={step}
+            backHref={backHref}
             ended={notice === "session.ended"}
             initialDraft={{ login }}
             busy={busy}

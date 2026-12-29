@@ -28,6 +28,8 @@ pub(crate) struct KnowledgeProposalsQuery {
     by: Option<String>,
     batch: Option<String>,
     folder: Option<String>,
+    /// Include the signed-in holder's unapproved Rule edit for step-up review.
+    include_held_edits: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -280,7 +282,8 @@ pub(crate) async fn list_proposals<S: WebApiState>(
     ApiQuery(query): ApiQuery<KnowledgeProposalsQuery>,
     page: PageQuery,
 ) -> Result<Json<KnowledgeProposalsResponse>, ApiProblem> {
-    let filters = KnowledgeProposalFilters::new(query.by, query.batch, query.folder)?;
+    let filters = KnowledgeProposalFilters::new(query.by, query.batch, query.folder)?
+        .with_held_edits(query.include_held_edits == Some(true));
     let result = list_knowledge_proposals(
         state.library(),
         &caller,

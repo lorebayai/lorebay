@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -11,6 +12,10 @@ use super::{Ledger, record, text};
 // Audited against auth::routes, audit::routes, web_api::routes and file_routes.
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+    ),
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
@@ -78,6 +83,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/propose",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes",
     ),
     (
         "POST",
@@ -181,6 +190,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor",
     ),
     (
         "POST",
@@ -461,6 +474,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
     ),
     (
         "POST",
@@ -813,47 +830,12 @@ pub async fn namespace_routes(
             .as_array()
             .map_or(&[][..], Vec::as_slice),
     };
-    for (method, template) in NAMESPACE_ROUTES {
-        let mut path = target.path(template)?;
-        if matches!(*template, RETURNED_FAILED | AGENT_SPEND) {
-            path.push_str(&format!("?space_id={}", text(&target.space, "id")?));
-        }
-        if *method == "GET" && template.ends_with("/exports") {
-            path.push_str(&format!("?space={}", text(&target.space, "slug")?));
-        }
-        if template.ends_with("/search") {
-            path.push_str("?q=Private");
-        }
-        if template.ends_with("/files/{file}/compare") {
-            path.push_str("?from=1&to=1");
-        }
-        if template.ends_with("/since-you-looked") {
-            path.push_str("?read=changed_spaces");
-        }
-        if *template == "/v1/namespaces/{namespace}/files" {
-            path.push_str("?view=results");
-        }
-        let method = Method::from_bytes(method.as_bytes())?;
-        for base in [&server.internal, &server.public_api] {
-            // Sign-in consent and /inbox/counts are Internal-only; list and detail follow the inbox surface flag.
-            let request = server
-                .client
-                .request(method.clone(), format!("{base}{path}"))
-                .header("Lorebay-Client-Address", "127.0.0.1")
-                .bearer_auth(&outsider.bearer);
-            let request = namespace_payload(request, &method, template, target);
-            let response = request.send().await?;
-            namespace_response(
-                response,
-                target,
-                (&method, template, base == &server.public_api),
-                outsider.kind,
-                flags,
-            )
-            .await
-            .with_context(|| format!("{} {path} on {base}", method))?;
-        }
-        ids_answer_alike(server, target, outsider, (&method, template, &path)).await?;
+    let done: Vec<_> = stream::iter(NAMESPACE_ROUTES.iter().copied())
+        .map(|entry| check_route(server, target, outsider, entry, flags))
+        .buffer_unordered(8)
+        .try_collect()
+        .await?;
+    for (method, template) in done {
         record(ledger, method.as_str(), template);
     }
     ensure!(
@@ -861,6 +843,80 @@ pub async fn namespace_routes(
         "foreign HTTP calls changed target state"
     );
     Ok(())
+}
+
+async fn check_route<'a>(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+    (method, template): (&'a str, &'a str),
+    flags: SweepSurfaces<'_>,
+) -> Result<(Method, &'a str)> {
+    let mut path = target.path(template)?;
+    if matches!(template, RETURNED_FAILED | AGENT_SPEND) {
+        path.push_str(&format!("?space_id={}", text(&target.space, "id")?));
+    }
+    if method == "GET" && template.ends_with("/exports") {
+        path.push_str(&format!("?space={}", text(&target.space, "slug")?));
+    }
+    if template.ends_with("/search") {
+        path.push_str("?q=Private");
+    }
+    if template.ends_with("/files/{file}/compare") {
+        path.push_str("?from=1&to=1");
+    }
+    if template.ends_with("/since-you-looked") {
+        path.push_str("?read=changed_spaces");
+    }
+    if template == "/v1/namespaces/{namespace}/files" {
+        path.push_str("?view=results");
+    }
+    let method = Method::from_bytes(method.as_bytes())?;
+    tokio::try_join!(
+        check_listener(
+            server,
+            target,
+            outsider,
+            (&server.internal, &method, template, &path),
+            flags
+        ),
+        check_listener(
+            server,
+            target,
+            outsider,
+            (&server.public_api, &method, template, &path),
+            flags
+        ),
+        ids_answer_alike(server, target, outsider, (&method, template, &path)),
+    )?;
+    Ok((method, template))
+}
+
+async fn check_listener(
+    server: &RunningServer,
+    target: &Target,
+    outsider: &TokenHandle,
+    (base, method, template, path): (&str, &Method, &str, &str),
+    flags: SweepSurfaces<'_>,
+) -> Result<()> {
+    // Sign-in consent and /inbox/counts are Internal-only; list and detail follow the inbox surface flag.
+    let request = server
+        .client
+        .request(method.clone(), format!("{base}{path}"))
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .bearer_auth(&outsider.bearer);
+    let response = namespace_payload(request, method, template, target)
+        .send()
+        .await?;
+    namespace_response(
+        response,
+        target,
+        (method, template, base == server.public_api),
+        outsider.kind,
+        flags,
+    )
+    .await
+    .with_context(|| format!("{method} {path} on {base}"))
 }
 
 /// Another namespace's ID must answer like an ID that names none.
@@ -871,24 +927,30 @@ async fn ids_answer_alike(
     (method, template, path): (&Method, &str, &str),
 ) -> Result<()> {
     let by_slug = format!("/namespaces/{}", target.namespace.slug);
-    let mut answers = Vec::new();
-    for id in [target.namespace.id.as_str(), MISSING_NAMESPACE_ID] {
+    let send = |id: &str| {
         let path = path.replacen(&by_slug, &format!("/namespaces/{id}"), 1);
-        let request = server
-            .client
-            .request(method.clone(), format!("{}{path}", server.internal))
-            .header("Lorebay-Client-Address", "127.0.0.1")
-            .bearer_auth(&outsider.bearer);
-        let response = namespace_payload(request, method, template, target)
-            .send()
-            .await?;
-        answers.push((response.status(), response.text().await?));
-    }
+        let method = method.clone();
+        async move {
+            let request = server
+                .client
+                .request(method.clone(), format!("{}{path}", server.internal))
+                .header("Lorebay-Client-Address", "127.0.0.1")
+                .bearer_auth(&outsider.bearer);
+            let response = namespace_payload(request, &method, template, target)
+                .send()
+                .await?;
+            Ok::<_, anyhow::Error>((response.status(), response.text().await?))
+        }
+    };
+    let (target_answer, missing_answer) = tokio::try_join!(
+        send(target.namespace.id.as_str()),
+        send(MISSING_NAMESPACE_ID)
+    )?;
     ensure!(
-        !answers[0].0.is_success() && answers[0] == answers[1],
+        !target_answer.0.is_success() && target_answer == missing_answer,
         "{method} {template}: another namespace's ID answers {:?}, a missing one {:?}",
-        answers[0],
-        answers[1]
+        target_answer,
+        missing_answer
     );
     Ok(())
 }
@@ -991,6 +1053,8 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/changes") {
+        request.json(&json!({"version":1,"title":"Updated launch","rationale":"The scope changed"}))
     } else if *method == Method::POST
         && (template.ends_with("/goals/{goal}/approve")
             || template.ends_with("/files/{file}/restore"))
@@ -1004,6 +1068,8 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/ask-sponsor") {
+        request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
         request.json(&json!({"confirm":true}))
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
@@ -1297,7 +1363,8 @@ fn namespace_problem(
     if template.ends_with("/sign-ins/current/claim-renewals") {
         return Some((StatusCode::UNAUTHORIZED, "auth.unauthorized"));
     }
-    if template.ends_with("/changes") || template.ends_with("/viewers") {
+    if *method == Method::GET && (template.ends_with("/changes") || template.ends_with("/viewers"))
+    {
         return Some(
             if public || matches!(kind, AuthKind::BrowserSession | AuthKind::AgentSignIn) {
                 (StatusCode::NOT_FOUND, "not_found.generic")

@@ -53,6 +53,7 @@ impl Arguments {
     pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
+        values.remove("goal_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -169,6 +170,18 @@ impl Arguments {
 
     pub fn id(&self, name: &str) -> Result<String, ToolError> {
         self.string(name).map(id_only)
+    }
+
+    pub fn task_id(&self) -> Result<String, ToolError> {
+        let id = self.string("task_id")?;
+        if id.starts_with("T-") {
+            return Err(ToolError::validation_field(
+                "task_id",
+                "invalid",
+                "Pass the task's task_id from list_tasks.",
+            ));
+        }
+        Ok(id)
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
@@ -348,7 +361,7 @@ impl Arguments {
     }
 
     pub fn accept_task(&self) -> Result<(String, AcceptTaskInput), ToolError> {
-        let task_id = self.string("task_id")?;
+        let task_id = self.task_id()?;
         let version = self
             .values
             .get("version")

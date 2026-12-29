@@ -22,7 +22,7 @@ core-validation-failed-file-not-check = Only a file attached to a check can be r
 core-validation-failed-file-remove-preview = Confirm removing this file from its check.
 core-validation-failed-file-text-address-secret = Must not contain a secret.
 core-validation-failed-file-text-dot-name = Must not be "." or "..".
-core-validation-failed-file-text-hidden-characters = Must not contain hidden characters, text-direction controls, or line breaks.
+core-validation-failed-file-text-hidden-characters = The file's name must not contain hidden characters, text-direction controls, or line breaks.
 core-validation-failed-file-text-invalid-timestamp = Must be an RFC 3339 timestamp.
 core-validation-failed-file-text-key-shaped-name = Must not start with a level shaped like a file key, such as F-3.
 core-validation-failed-file-text-not-http = Must be an http or https URL.
@@ -62,6 +62,7 @@ file-scan-unfinished =
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
         [not_pdf] Lorebay couldn't read { $file } as a PDF to check it for secrets; store a valid PDF or record a link.
         [not_utf8] { $file } isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link.
+        [office] Lorebay couldn't read { $file }'s text to check it for secrets; store it again or record a link.
        *[text_layer] Lorebay couldn't read { $file }'s text layer to check it for secrets; record a link instead.
     }
     .title = Scan unfinished

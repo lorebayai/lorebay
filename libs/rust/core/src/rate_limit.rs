@@ -42,6 +42,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::SubmitPersonRequest
         | WriteOperation::VerifyTask => true,
         WriteOperation::AnswerRequest
+        | WriteOperation::AskSponsor
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordRequestPickup
@@ -79,12 +80,14 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AddPin
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
+        | WriteOperation::AddFileTexts
         | WriteOperation::AddRenditions
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
         | WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ProposeGoal
+        | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::ReopenGoal
@@ -96,6 +99,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::HideSetupCard
         | WriteOperation::DismissSetupCard
+        | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment
         | WriteOperation::EditComment
@@ -155,6 +159,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DismissKnowledge
         | WriteOperation::NotMeKnowledge
         | WriteOperation::NotMeRequest
+        | WriteOperation::NotMeTask
         | WriteOperation::RemoveAgent
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson

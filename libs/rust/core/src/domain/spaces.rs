@@ -1561,6 +1561,9 @@ async fn authorize_repeat_in(
     operation: WriteOperation,
     target: CallTarget<'_>,
 ) -> Result<(), SpaceError> {
+    if operation == WriteOperation::ProposeGoalChange {
+        return super::goals::authorize_change_proposal_repeat(handle, caller, target).await;
+    }
     let roles = match repeat_roles(caller, operation)? {
         RepeatAccess::Roles(roles) => roles,
         RepeatAccess::Reach => {
@@ -1644,6 +1647,9 @@ async fn authorize_repeat_target(
                 | WriteOperation::RestoreSpaceLayout
         ) {
             super::space_layout::require_lead(&authorized)?;
+        }
+        if operation == WriteOperation::EraseKnowledge {
+            super::knowledge_erase::require_erase_owner(&authorized.space, authorized.role)?;
         }
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
@@ -2126,35 +2132,35 @@ fn repeat_roles(
 ) -> Result<RepeatAccess, SpaceAccessError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
-        AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
-        AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
-        ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
-        AskApproval, AskQuestion, BindAgentSession, BindGoal, CancelTask, ChangeAccountStop,
-        ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
-        ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
-        ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
-        ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap,
-        ChangeSpaceTemplate, ChangeTask, ChangeTenant, ChangeViewChoice, ClaimTask,
-        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink,
-        CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession, CreateSetupLink,
-        CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
-        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddFileTexts,
+        AddHomeOpen, AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun,
+        AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
+        ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, BindGoal, CancelTask,
+        ChangeAccountStop, ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins,
+        ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
+        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
+        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
+        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
+        ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
+        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
+        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
+        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
         DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
         DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
         DeleteExpiredSignIns, DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinOrg,
-        JoinSpace, JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened,
-        MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent,
-        PassPersonRequest, ProposePersonalContext, PursueGoal, RecordRequestPickup,
-        RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
-        RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout,
-        ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HideHomeSuggestion,
+        HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead,
+        MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
+        NotMeTask, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
+        RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile,
+        RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment,
+        RemoveFile, RemoveMember, RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
+        RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge,
+        SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2219,7 +2225,7 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
-        WriteOperation::ProposeGoal => {
+        WriteOperation::ProposeGoal | WriteOperation::ProposeGoalChange => {
             if !caller.is_agent() {
                 return Err(SpaceAccessError::GoalDecisionOwnerRequired(message!(
                     messages,
@@ -2229,10 +2235,11 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
-        MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
-        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool
-        | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout
-        | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
+        MarkInboxRead | MarkSeen | EraseKnowledge | RemoveComment | SetGoal | AddHomeOpen
+        | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
+        | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
+        | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
+        | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -2262,6 +2269,7 @@ fn repeat_roles(
         | AddRequestReminders
         | AnswerRequest
         | AskQuestion
+        | WriteOperation::AskSponsor
         | BindAgentSession
         | CancelTask
         | ChangeAccountStop
@@ -2304,6 +2312,7 @@ fn repeat_roles(
         | DisconnectAgent
         | DisconnectSignIn
         | EndAbandonedStores
+        | AddFileTexts
         | AddRenditions
         | AddExportContents
         | DeleteReadyExports
@@ -2330,6 +2339,7 @@ fn repeat_roles(
         | ApprovePersonRequest
         | NotMeKnowledge
         | NotMeRequest
+        | NotMeTask
         | ReturnTask
         | WithdrawPersonRequest => Ok(RepeatAccess::Roles(WRITE_ROLES)),
     }
@@ -2371,7 +2381,7 @@ fn require_goal_creator_role(
 ) -> Result<(), SpaceError> {
     if matches!(
         operation,
-        WriteOperation::SetGoal | WriteOperation::ProposeGoal
+        WriteOperation::SetGoal | WriteOperation::ProposeGoal | WriteOperation::ProposeGoalChange
     ) && authorized.role == SpaceRole::Viewer
     {
         return Err(SpaceAccessError::GoalRoleRequired {

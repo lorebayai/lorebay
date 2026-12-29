@@ -84,7 +84,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "r", "s", "t"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "r", "s", "t", "u"]),
         ))
         .to_owned()
 }
@@ -294,6 +294,7 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
         .col(text_null(Member::RemovedCause))
         .col(text_null(Member::RemovedActorName))
+        .col(timestamp_with_time_zone_null(Member::RemovedActorAt))
         .col(boolean(Member::ReturnNeedsOk).default(false))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))

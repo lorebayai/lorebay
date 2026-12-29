@@ -24,6 +24,7 @@ pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
 pub(super) use confirmation::AchievementValues;
+pub use confirmation::{achievement_head, achievement_label};
 pub(in crate::domain) use confirmation::{
     refresh_goal_request, refresh_goal_request_for_removed_file,
 };
@@ -37,12 +38,15 @@ pub use findings::{
     start_finding_file,
 };
 pub(in crate::domain) use findings::{
-    complete_goal_file, preflight_goal_file_report, read_finding_in_tx,
+    complete_goal_file, complete_goal_file_fenced, preflight_goal_file_report, read_finding_in_tx,
     refuse_goal_store_if_pending,
 };
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
+pub(in crate::domain) use not_me_change::{
+    not_me_goal_change, record_reopened_stale, reopen_goal_change,
+};
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
@@ -53,6 +57,8 @@ pub use propose::{
     ProposedGoal, ProposedGoalBudget, ProposedGoalCheck, ProposedGoalGate, TextInput,
     TextInputPart, propose_goal,
 };
+pub(crate) use propose_change::authorize_change_proposal_repeat;
+pub use propose_change::{ProposedGoalChange, ProposedGoalCheckChange, propose_goal_change};
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
@@ -76,25 +82,31 @@ pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
 mod change;
+mod change_proposal;
 mod check_state;
 mod confirm;
 mod confirmation;
 mod decide;
 mod departure;
+mod difference;
+mod draft_serde;
 mod findings;
 mod finish;
 mod health;
 mod health_job;
 mod input;
 mod not_me;
+mod not_me_change;
 mod not_me_proposal;
 mod periods;
 mod plan;
 mod plan_input;
 mod proposal;
 mod propose;
+mod propose_change;
 mod pursuit;
 mod read;
+mod reversing;
 mod rounds;
 mod spend;
 mod spend_words;
@@ -190,6 +202,7 @@ pub struct GoalMade {
     /// The attribution of edits before approval, or null.
     #[schema(required = true)]
     pub edited: Option<String>,
+    pub taken_back: Option<GoalTakenBack>,
 }
 
 /// A reply quoted by its relayer.
@@ -1561,6 +1574,8 @@ pub enum GoalError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("{}", self.message().english())]
+    ChangeStale { goal: String, current: i64 },
     #[error("{}", .0.english())]
     CheckChanged(Message),
     /// The checks changed since the preview; `preview` gives them as they stand.
@@ -1584,11 +1599,13 @@ pub enum GoalError {
     DropPreview { goal: String, preview: Vec<Message> },
     #[error(transparent)]
     File(#[from] crate::AgentFileError),
+    #[error("{}", .0.english())]
+    GatesOwnerOnly(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     /// The person's own decision over a channel that isn't their browser; nothing was recorded.
     #[error("{}", .0.detail.english())]
-    NeedsClick(StepUpWait),
+    NeedsClick(Box<StepUpWait>),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
@@ -1682,14 +1699,11 @@ impl GoalError {
             Self::ConfirmPreview { goal, .. } => confirm_preview_msg(goal),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::DeciderNotAllowed(refusal) => refusal.message(),
-            Self::DropPreview { goal, .. } => message!(
-                messages,
-                "core-validation-failed-goal-drop-preview",
-                goal = text(goal)
-            ),
+            Self::DropPreview { goal, .. } => drop_preview_msg(goal),
             Self::File(error) => error.message(),
             Self::NeedsClick(wait) => wait.detail.clone(),
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
+            Self::ChangeStale { goal, current } => change_stale_message(goal, *current),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::RoundFinding { source, .. } => source.message(),
             Self::Tenant(error) => error.message(),
@@ -1700,6 +1714,7 @@ impl GoalError {
     fn direct_detail(&self) -> Option<&Message> {
         match self {
             Self::CheckChanged(detail)
+            | Self::GatesOwnerOnly(detail)
             | Self::NotJoined(detail)
             | Self::NotPursuer(detail)
             | Self::NotReady(detail)
@@ -1942,6 +1957,37 @@ fn confirm_preview_msg(goal: &str) -> Message {
     message!(
         messages,
         "core-validation-failed-goal-confirm-preview",
+        goal = MessageValue::Text(goal.into())
+    )
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalTakenBack {
+    pub words: String,
+    pub canceled_tasks: Vec<GoalCanceledTask>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalCanceledTask {
+    pub id: String,
+    pub key: String,
+}
+
+fn change_stale_message(goal: &str, version: i64) -> Message {
+    message!(
+        messages,
+        "goal-change-stale",
+        goal = MessageValue::Text(goal.into()),
+        version = MessageValue::Count(version)
+    )
+}
+
+fn drop_preview_msg(goal: &str) -> Message {
+    message!(
+        messages,
+        "core-validation-failed-goal-drop-preview",
         goal = MessageValue::Text(goal.into())
     )
 }
