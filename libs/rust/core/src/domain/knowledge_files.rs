@@ -34,6 +34,7 @@ use super::space_files::{
     AttachmentEntry, AttachmentKind, AttachmentProposal, FileAttachment, FileVisibility,
 };
 use super::stored::require_stored_id;
+use crate::entity::space_agent_file::Column as FileColumn;
 use crate::entity::{
     space_agent_file as file, space_agent_file_version as stored, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_knowledge_version as version,
@@ -221,20 +222,16 @@ pub(super) async fn complete_knowledge_file(
     }
     let target = KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
     let access = knowledge_write_entry(write, caller, &space, &target, SpaceWriteLock::Share).await;
-    let parent = file_parent(
-        write.transaction(),
-        (candidate.tenant_id, candidate.file_id),
-        true,
-    )
-    .await?;
+    let tx = write.transaction();
+    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), true).await?;
     let row = AgentFileVersionRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .in_tenant_by_id((candidate.tenant_id, candidate.id), true)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_store_owner_pub(caller, &row)?;
-    check_scopes(write.transaction(), &row).await?;
+    check_scopes(tx, &row).await?;
     if row.refused_at.is_some() {
         return Err(ended_store_error(&row, caller, &write.state().settings().catalogs).into());
     }
@@ -619,7 +616,7 @@ pub(super) async fn remove_entry_files(
         write.transaction(),
         entry.tenant_id,
         ids,
-        Condition::all().add(file::Column::KnowledgeId.eq(entry.id)),
+        Condition::all().add(FileColumn::KnowledgeId.eq(entry.id)),
     )
     .await?;
     for file in rows {
@@ -667,8 +664,8 @@ async fn end_tenant_proposal_files(
 ) -> Result<(), AgentFileError> {
     let ids = removers.keys().map(|&(_, id)| id).collect::<Vec<_>>();
     let pending = Condition::all()
-        .add(file::Column::ProposalId.is_not_null())
-        .add(file::Column::KnowledgeName.is_null());
+        .add(FileColumn::ProposalId.is_not_null())
+        .add(FileColumn::KnowledgeName.is_null());
     let (rows, versions) =
         lock_attachments_for_removal(write.transaction(), tenant, &ids, pending).await?;
     for file in rows.iter().filter(|file| versions.visible(file)) {
