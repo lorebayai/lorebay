@@ -2,14 +2,13 @@ import { CommentsPanel } from "../../comments/comments-panel";
 import type { ReactNode } from "react";
 import { History } from "./history/history";
 import { ResultPage } from "./result-page";
+import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
 import {
   CanceledView,
   FailedView,
   NowView,
-  outlineChapter,
   PlannedView,
-  Subtasks,
 } from "./views";
 import css from "./page.module.css";
 
@@ -37,14 +36,16 @@ export function TaskBody({
     return (
       <>
         <ResultPage view={view} />
-        {!view.historyRequest && !view.compareOpen && <Subtasks view={view} />}
+        {!view.historyRequest && !view.compareOpen && (
+          <>
+            <TaskFolds view={view} />
+            <SeeDetailsLine view={view} />
+          </>
+        )}
         {view.historyRequest && <TaskHistory view={view} />}
       </>
     );
   if (view.historyRequest) return <TaskHistory view={view} />;
-  const filesShown =
-    view.tab === "files" &&
-    (view.files.length > 0 || view.adding !== undefined);
   const body =
     kind === "now" ? (
       <NowView view={view} content={view.content.now} compact={compact} />
@@ -58,15 +59,9 @@ export function TaskBody({
   return (
     <>
       {body}
-      {view.tab !== "details" && !filesShown && <Subtasks view={view} />}
-      {kind === "canceled" && view.tab !== "details" && !filesShown && (
-        <ResultComments view={view} />
-      )}
-      {!(
-        kind === "now" &&
-        view.content.now &&
-        outlineChapter(view) !== undefined
-      ) && <TaskHistory view={view} />}
+      {kind === "canceled" && <ResultComments view={view} />}
+      <TaskFolds view={view} />
+      <SeeDetailsLine view={view} />
     </>
   );
 }

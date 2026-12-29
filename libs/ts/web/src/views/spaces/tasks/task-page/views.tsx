@@ -12,13 +12,6 @@ import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { showScrollEdges } from "@lorebay/ui/scroll-edges";
 import { TaskLink as Link } from "./frame";
-import {
-  Tabs,
-  TabsIndicator,
-  TabsList,
-  TabsPanel,
-  TabsTab,
-} from "@lorebay/ui/tabs";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
@@ -56,7 +49,7 @@ import { AskSponsor } from "./task-waiting";
 import { PromptCopyAction } from "../../prompt-copy-action";
 import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
-import { TaskFilesTab } from "./task-files-tab";
+import { TaskFold } from "../tasks-list/task-fold";
 import type { TaskView } from "./use-task";
 import css from "./views.module.css";
 
@@ -176,77 +169,35 @@ function underTitle({ layout, phone }: TaskView) {
   return layout === "panel" && !phone ? 3 : 2;
 }
 
-function TwoTabs({
-  view,
-  first,
-  children,
-  details,
-  withFiles = false,
-}: {
-  view: TaskView;
-  first: string;
-  children?: ReactNode;
-  details: ReactNode;
-  withFiles?: boolean;
-}) {
+/** State-specific details rendered inside the closed Details disclosure. */
+export function TaskStateDetails({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const sections = [
-    ...(children ? (["result"] as const) : []),
-    ...(withFiles && (view.files.length || view.adding !== undefined)
-      ? (["files"] as const)
-      : []),
-    "details" as const,
-  ];
-  const [fallback = "details"] = sections;
-  const current = sections.find((section) => section === view.tab) ?? fallback;
-  const list = <dl className={css.details}>{details}</dl>;
-  if (sections.length === 1) return list;
-  const tabClass = view.phone ? css.phoneTab : undefined;
+  const { scene, content } = view;
+  const brief =
+    content.now?.brief ?? content.failed?.brief ?? content.planned?.brief;
+  const hasAny =
+    Boolean(brief) ||
+    Boolean(scene.claimLapsed) ||
+    Boolean(scene.relatedTask) ||
+    Boolean(view.sponsorQuestions.length);
+  if (!hasAny) return null;
   return (
-    <Tabs
-      value={current}
-      onValueChange={(tab) => {
-        if (tab === "result" || tab === "files" || tab === "details")
-          view.setTab(tab);
-      }}
-    >
-      <TabsList
-        className={css.tabs}
-        aria-label={t("web.tasks.taskPage.taskViewsLabel")}
-      >
-        {children && (
-          <TabsTab className={tabClass} value="result">
-            {first}
-          </TabsTab>
-        )}
-        {sections.includes("files") && (
-          <TabsTab className={tabClass} value="files">
-            {t("web.tasks.taskPage.filesTab")}
-          </TabsTab>
-        )}
-        <TabsTab className={tabClass} value="details">
-          {t("web.tasks.taskPage.detailsTab")}
-        </TabsTab>
-        <TabsIndicator />
-      </TabsList>
-      {children && (
-        <TabsPanel value="result" className={css.panel}>
-          {children}
-        </TabsPanel>
+    <dl className={css.details}>
+      {brief && (
+        <Detail label={t("web.tasks.taskPage.askedForLabel")}>{brief}</Detail>
       )}
-      {sections.includes("files") && (
-        <TabsPanel value="files" className={css.panel} keepMounted>
-          <TaskFilesTab
-            view={view}
-            active={current === "files"}
-            adding={view.adding}
-          />
-        </TabsPanel>
+      {scene.claimLapsed && (
+        <Detail label={t("web.tasks.claimLapsedLabel")}>
+          {scene.claimLapsedSince
+            ? t("web.tasks.claimLapsedSince", {
+                when: scene.claimLapsedSince,
+              })
+            : t("web.tasks.claimLapsed")}
+        </Detail>
       )}
-      <TabsPanel value="details" className={css.panel}>
-        {list}
-      </TabsPanel>
-    </Tabs>
+      <RelatedTask view={view} />
+      <SponsorQuestions view={view} />
+    </dl>
   );
 }
 
@@ -704,42 +655,13 @@ export function NowView({
     content.result ||
     drafts.length > 0,
   );
+  if (!body) return null;
   return (
-    <TwoTabs
-      view={view}
-      first={t("web.tasks.taskPage.nowTab")}
-      withFiles={
-        view.adding !== undefined ||
-        view.files.some(({ addedBy }) => addedBy !== undefined)
-      }
-      details={
-        <>
-          {content.brief && (
-            <Detail label={t("web.tasks.taskPage.askedForLabel")}>
-              {content.brief}
-            </Detail>
-          )}
-          <Agent view={view} />
-          {scene.claimLapsed && (
-            <Detail label={t("web.tasks.claimLapsedLabel")}>
-              {scene.claimLapsedSince
-                ? t("web.tasks.claimLapsedSince", {
-                    when: scene.claimLapsedSince,
-                  })
-                : t("web.tasks.claimLapsed")}
-            </Detail>
-          )}
-          <RelatedTask view={view} />
-          <SponsorQuestions view={view} />
-        </>
-      }
+    <div
+      className={css.now}
+      data-working=""
+      data-phone={view.phone || undefined}
     >
-      {body && (
-        <div
-          className={css.now}
-          data-working=""
-          data-phone={view.phone || undefined}
-        >
           {sentence && (
             <div className={css.sentence}>
               {speaker && (
@@ -916,8 +838,6 @@ export function NowView({
             )}
           </div>
         </div>
-      )}
-    </TwoTabs>
   );
 }
 
@@ -1049,42 +969,30 @@ export function FailedView({
     [ArrowRight, t("web.tasks.taskPage.sectionNext"), content.next],
   ] as const)
     if (words) rows.push({ icon, label, detail: words });
+  if (!failure && rows.length === 0) return null;
   return (
-    <TwoTabs
-      view={view}
-      first={t("web.tasks.taskPage.whatHappenedTab")}
-      withFiles
-      details={
-        <>
-          {content.brief && (
-            <Detail label={t("web.tasks.taskPage.askedForLabel")}>
-              {content.brief}
-            </Detail>
-          )}
-          <Agent view={view} />
-          <RelatedTask view={view} />
-          <SponsorQuestions view={view} />
-        </>
-      }
-    >
-      {(failure || rows.length > 0) && (
-        <div className={css.now} data-phone={view.phone || undefined}>
-          {failure && (
-            <ReportedReason
-              actor={failureReporter(view.scene, content)}
-              harness={
-                content.failureBy === undefined
-                  ? view.scene.harness
-                  : content.failureByHarness
-              }
-              words={failure}
-              failure
-            />
-          )}
-          {rows.length > 0 && <ReasonRows rows={rows} />}
-        </div>
+    <div className={css.now} data-phone={view.phone || undefined}>
+      {failure && (
+        <ReportedReason
+          actor={failureReporter(view.scene, content)}
+          harness={
+            content.failureBy === undefined
+              ? view.scene.harness
+              : content.failureByHarness
+          }
+          words={failure}
+          failure
+        />
       )}
-    </TwoTabs>
+      {rows.length > 0 && (
+        <TaskFold
+          label={t("web.tasks.taskPage.whatHappenedTab")}
+          count={rows.length}
+        >
+          <ReasonRows rows={rows} />
+        </TaskFold>
+      )}
+    </div>
   );
 }
 
@@ -1180,15 +1088,9 @@ export function PlannedView({
     blockedBy.length > 0 ||
     blocks.length > 0 ||
     knowledge.length > 0;
+  if (!body) return null;
   return (
-    <TwoTabs
-      view={view}
-      first={t("web.tasks.taskPage.briefLabel")}
-      withFiles
-      details={<Agent view={view} />}
-    >
-      {body && (
-        <div className={css.now} data-phone={view.phone || undefined}>
+    <div className={css.now} data-phone={view.phone || undefined}>
           {content.brief && (
             <div
               className={css.sentence}
@@ -1273,8 +1175,6 @@ export function PlannedView({
             </ul>
           )}
         </div>
-      )}
-    </TwoTabs>
   );
 }
 
@@ -1341,54 +1241,48 @@ export function CanceledView({
   }
   const followUp =
     view.availability === "ready" ? content.followUpPrompt : undefined;
+  if (!why && rows.length === 0 && !followUp) return null;
   return (
-    <TwoTabs
-      view={view}
-      first={t("web.tasks.taskPage.whatHappenedTab")}
-      withFiles
-      details={
+    <div className={css.now} data-phone={view.phone || undefined}>
+      {why && (
+        <ReportedReason
+          actor={actor}
+          harness={view.cancelReason ? undefined : content.actorHarness}
+          words={why}
+        />
+      )}
+      {followUp && (
         <>
-          <Agent view={view} />
-          <RelatedTask view={view} />
-        </>
-      }
-    >
-      {(why || rows.length > 0 || followUp) && (
-        <div className={css.now} data-phone={view.phone || undefined}>
-          {why && (
-            <ReportedReason
-              actor={actor}
-              harness={view.cancelReason ? undefined : content.actorHarness}
-              words={why}
+          <CopyButton
+            size={view.buttonSize}
+            className={css.followUp}
+            text={followUp}
+            label={t("web.tasks.taskPage.copyFollowUpPrompt")}
+            copiedLabel={t("web.tasks.taskPage.copied")}
+            failureAnnouncement=""
+            onResult={(result) => {
+              if (result === "failed")
+                setManualFollowUpAttempt((attempt) => attempt + 1);
+              setManualFollowUp(result === "failed" ? followUp : undefined);
+            }}
+          />
+          {manualFollowUp === followUp && (
+            <ManualCopy
+              key={manualFollowUpAttempt}
+              label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
+              value={manualFollowUp}
             />
           )}
-          {rows.length > 0 && <ReasonRows rows={rows} />}
-          {followUp && (
-            <>
-              <CopyButton
-                size={view.buttonSize}
-                className={css.followUp}
-                text={followUp}
-                label={t("web.tasks.taskPage.copyFollowUpPrompt")}
-                copiedLabel={t("web.tasks.taskPage.copied")}
-                failureAnnouncement=""
-                onResult={(result) => {
-                  if (result === "failed")
-                    setManualFollowUpAttempt((attempt) => attempt + 1);
-                  setManualFollowUp(result === "failed" ? followUp : undefined);
-                }}
-              />
-              {manualFollowUp === followUp && (
-                <ManualCopy
-                  key={manualFollowUpAttempt}
-                  label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
-                  value={manualFollowUp}
-                />
-              )}
-            </>
-          )}
-        </div>
+        </>
       )}
-    </TwoTabs>
+      {rows.length > 0 && (
+        <TaskFold
+          label={t("web.tasks.taskPage.whatHappenedTab")}
+          count={rows.length}
+        >
+          <ReasonRows rows={rows} />
+        </TaskFold>
+      )}
+    </div>
   );
 }

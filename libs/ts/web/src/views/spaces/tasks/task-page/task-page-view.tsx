@@ -405,6 +405,11 @@ function TaskPage({
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
   const detailed = hasDetails(view);
+  const urgentFacts = !view.historyRequest
+    ? view.scene.facts.filter(
+        ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+      )
+    : [];
   const claimDock =
     phone && !waiting && !receipt ? props.claimOffer : undefined;
   const offerFollowup = !view.historyRequest && (
@@ -421,7 +426,17 @@ function TaskPage({
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
-      {!resultPage && <Facts view={view} />}
+      {urgentFacts.length > 0 && (
+        <FactList
+          phone
+          facts={urgentFacts.map((fact) => ({
+            id: fact.id,
+            label: fact.label,
+            value: fact.value,
+            detail: fact.sub,
+          }))}
+        />
+      )}
       {offerFollowup}
     </div>
   );
@@ -785,7 +800,7 @@ function TaskPage({
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         <ReviewSheet view={view} />
-        {detailed && <DetailsDrawer view={view} />}
+        {phone && detailed && <DetailsDrawer view={view} />}
       </article>
     );
   }
@@ -829,12 +844,7 @@ function TaskPage({
           retry={retry}
         />
       )}
-      <div className={css.main}>
-        <TaskBody view={view} compact={view.layout === "panel"} />
-      </div>
-      {phone ? (
-        !phoneFactsFirst && !view.historyRequest && phoneFacts
-      ) : resultPage ? null : (
+      {!phone && !resultPage && !view.historyRequest && (
         <Side
           view={view}
           action={waiting}
@@ -848,6 +858,10 @@ function TaskPage({
           }
         />
       )}
+      <div className={css.main}>
+        <TaskBody view={view} compact={view.layout === "panel"} />
+      </div>
+      {phone && !phoneFactsFirst && !view.historyRequest && phoneFacts}
     </>
   );
   const reviewDock = reviewDockActive ? <ReviewDock view={view} /> : null;
@@ -930,7 +944,7 @@ function TaskPage({
       )}
       {cancel}
       <ReviewSheet view={view} />
-      {detailed && <DetailsDrawer view={view} />}
+      {phone && detailed && <DetailsDrawer view={view} />}
     </article>
   );
 }

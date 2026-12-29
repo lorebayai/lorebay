@@ -5,7 +5,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
-import { ArrowLeft, Info, X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { useRef } from "react";
 import { routePath } from "../../../../routes";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
@@ -13,7 +13,6 @@ import { TaskAvailability } from "./edges";
 import { Mark, Name, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
 import {
-  hasDetails,
   isResultPage,
   showsReviewBar,
   showsReviewDock,
@@ -54,16 +53,6 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
         </TaskLink>
       )}
       <span className={css.phoneHeaderActions}>
-        {hasDetails(view) && (
-          <IconButton
-            icon={Info}
-            label={t("web.tasks.taskPage.detailsTab")}
-            size="touch"
-            onClick={() => {
-              view.setDetailsOpen(true);
-            }}
-          />
-        )}
         <TitleTools view={view} phoneHeader />
       </span>
     </div>
@@ -228,7 +217,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
-      {showHeadline && scene.headline && (
+      {showHeadline && scene.headline && !view.content.history?.length && (
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}
           <span>

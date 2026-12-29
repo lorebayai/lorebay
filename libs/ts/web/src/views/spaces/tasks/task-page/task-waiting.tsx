@@ -31,6 +31,11 @@ import {
   offerWords,
 } from "./model";
 import { QuestionDetails } from "./request-details";
+import {
+  canAcceptResultNow,
+  revealUnreadPart,
+  unreadResultPart,
+} from "./result-read";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
@@ -173,6 +178,15 @@ export function DeliveredActs({ view }: { view: TaskView }) {
             size={view.buttonSize}
             data-delivered-accept=""
             onClick={() => {
+              const unread = unreadResultPart(view);
+              if (unread) {
+                revealUnreadPart(view, unread, view.version);
+                return;
+              }
+              if (canAcceptResultNow(view)) {
+                view.decide("accepted", undefined, undefined, undefined, true);
+                return;
+              }
               view.showVerdictDialog("accepted");
             }}
           >
@@ -745,7 +759,21 @@ export function Side({
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
-      <Facts view={view} />
+      {view.scene.facts.some(
+        ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+      ) && (
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: view.scene.facts.filter(
+                ({ id, figure }) => id.startsWith("wait-") || figure === "off",
+              ),
+            },
+          }}
+        />
+      )}
     </aside>
   );
 }
