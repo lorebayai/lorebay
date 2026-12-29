@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, CancelTaskInput, GoalError, GoalHealthValue, GoalOutlineContent as Content,
-    GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason,
-    TaskState, answer_request, ask_question, cancel_task, change_task, get_goal_outline as outline,
+    AskQuestion, CancelTaskInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
+    GoalOutlineContent as Content, GoalOutlineInput as Input, NewPlanItem, NewPlanRevision,
+    NewRoundFinding, NewRoundUsed, RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskGoalChange, TaskReason, TaskState, answer_goal, answer_request, ask_question, block_goal,
+    cancel_task, change_task, get_goal_outline as outline,
 };
 use serde_json::json;
 
@@ -14,7 +17,41 @@ use super::plans::revise;
 use super::pursuit::{at, drop_key};
 use super::rounds::{finish_planned_task, goal_parent, round_input, send_round};
 use super::updates::{report, send};
-use crate::helpers::{SPACE, target};
+use crate::helpers::{Gates, RefuseRead, SPACE, target};
+
+#[tokio::test]
+async fn outline_hides_block_words_when_request_read_is_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        for on in [&t.sam, &t.dana] {
+            let block = GoalBlock { on: on.person_id().into(), needs: "Vendor login".into() };
+            t.state.run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await).await.unwrap();
+        }
+        let denied = f.state_with(Gates {
+            clock: Some(t.clock.clone()),
+            caller_policy: Some(Arc::new(RefuseRead { operation: "get_request", space_id: None })),
+            ..Gates::default()
+        });
+        for elapsed in [0, 14 * 24 * 3600] {
+            t.clock.advance(elapsed);
+            tick(&t.state).await;
+            let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            assert!(format!("{full:?}").contains("Vendor login"));
+            if elapsed > 0 {
+                assert!(full.header.as_ref().unwrap().goal.goal.health.history.iter().any(|p| p.health == Some(GoalHealthValue::BlockedGoal)));
+            }
+            let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+            assert!(!format!("{hidden:?}").contains("Vendor login"), "{hidden:?}");
+            assert!(!full.objects.iter().any(|o| matches!(&o.content, Content::Event(e) if matches!(e.kind.as_str(), "blocked" | "unblocked"))));
+        }
+        let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
+        t.state.run_write(async |w| answer_goal(w, &t.sam, at("G-1"), answer).await).await.unwrap();
+        let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+        let hidden = format!("{hidden:?}");
+        assert!(!hidden.contains("Vendor login") && !hidden.contains("Use the team vault"), "{hidden}");
+    }).await;
+}
 
 #[tokio::test]
 async fn outline_groups_typed_records_with_header_and_chapters() {
