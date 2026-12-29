@@ -12,7 +12,6 @@ import {
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { SettingsTray } from "@lorebay/ui/tray";
-import { Palette } from "lucide-react";
 import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { AccountPage, type AccountPageProps } from "../account-page";
@@ -162,14 +161,12 @@ export function AppearanceView({
                 </div>
               </RadioGroup>
             </section>
-            <SettingsTray
-              heading={t("web.account.appearance.readingAndMotion")}
-              icon={Palette}
-            >
+            <SettingsTray>
               <SettingsRows>
                 <SettingsRow
                   label={t("web.account.appearance.motion")}
-                  value={
+                  value=""
+                  action={
                     <SegmentedControl
                       aria-label={t("web.account.appearance.motion")}
                       variant="preferences"
@@ -190,7 +187,8 @@ export function AppearanceView({
                 />
                 <SettingsRow
                   label={t("web.account.appearance.textSize")}
-                  value={
+                  value=""
+                  action={
                     <SegmentedControl
                       aria-label={t("web.account.appearance.textSize")}
                       variant="preferences"
@@ -223,12 +221,14 @@ export function AppearanceView({
                 }}
               />
               {shortcuts}
+              {languageForm && (
+                <div className={styles.languageSlot}>{languageForm}</div>
+              )}
             </SettingsTray>
           </>
         );
         return (
           <>
-            {languageForm}
             {saveState === "refused" && (
               <div className={styles.feedback}>
                 <Notice tone="warning" role="status">
@@ -245,9 +245,18 @@ export function AppearanceView({
                 )}
               </div>
             )}
-            {themeReleased
-              ? themeAndReading
-              : shortcuts && <Card size="tight">{shortcuts}</Card>}
+            {themeReleased ? (
+              themeAndReading
+            ) : (
+              <>
+                {shortcuts && <Card size="tight">{shortcuts}</Card>}
+                {languageForm && (
+                  <SettingsTray>
+                    <div className={styles.languageSlot}>{languageForm}</div>
+                  </SettingsTray>
+                )}
+              </>
+            )}
             {isReleased("single_key_shortcuts", page.frame.released) &&
               page.frame.singleKeyShortcutsRefused && (
                 <div className={styles.feedback}>

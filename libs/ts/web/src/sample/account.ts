@@ -67,6 +67,7 @@ export const sixProviders = [
 
 export const setupData: AuthenticatorSetup = {
   codeRule: authenticatorCodeRule,
+  codeFormat: "six-digits",
   key: "JBSWY3DPEHPK3PXP",
   qrPayload: "https://example.invalid/lorebay-authenticator-preview",
 };
@@ -452,7 +453,7 @@ export function tokenNamespaces(state: string): TokenNamespace[] {
     expiries: sampleExpiries,
   };
   const org: TokenNamespace = {
-    id: world.org.slug,
+    id: "ns-rowanfield",
     name: world.org.name,
     expiries: sampleExpiries.slice(0, 3),
     spaces: [
@@ -517,7 +518,7 @@ export function tokenDraftFor(state: string): TokenDraft {
           ? "northwind"
           : state === "org-rule-changed" || state === "org-rule-refuses"
             ? "personal"
-            : world.org.slug,
+            : "ns-rowanfield",
     space: state === "space-viewer" ? "research" : "",
     scope: "read",
     expiry: "30",
