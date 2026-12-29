@@ -29,7 +29,7 @@ pub(in crate::domain) async fn not_me_offer(
         write,
         caller,
         target,
-        (recorded, step, input.quote.as_deref(), "goal offer"),
+        (recorded, step, input.quote.as_deref(), "goal-offer"),
     )
     .await?;
     let (row, relay) = (prep.row, prep.relay);

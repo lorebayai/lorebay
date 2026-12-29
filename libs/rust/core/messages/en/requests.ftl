@@ -81,6 +81,7 @@ core-validation-failed-people-kind-space = A kind that changes people is approve
 core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
+    [goal-offer] goal offer
     [goal] goal confirmation
     [offer] task offer
    *[verdict] verdict
