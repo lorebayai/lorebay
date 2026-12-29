@@ -870,14 +870,11 @@ async fn project_nonempty_requests(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
-    let (children, assignments, approvals, versions, duplicates, linkable_entries) =
+    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
-    let (children, versions, differences) = project_proposal_differences(
-        (handle, state),
-        (mode, reader, tenant),
-        (children, versions),
-    )
-    .await?;
+    apply_held_edits(mode, reader, &mut children);
+    let (children, versions, differences) =
+        compare_proposals((handle, state), (reader, tenant), (children, versions)).await?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
         projection_relays((handle, state), tenant, caller, (rows, &holds, mode)).await?;
@@ -1116,15 +1113,15 @@ type ComparedProposals = (
     HashMap<Uuid, Vec<String>>,
 );
 
-async fn project_proposal_differences(
+/// The proposals and versions given, with what each proposal changes in its entry.
+async fn compare_proposals(
     (handle, state): (OperationHandle<'_>, &LibraryState),
-    (mode, reader, tenant): (RequestProjectionMode<'_>, Option<&Caller>, &str),
-    (mut children, versions): (
+    (reader, tenant): (Option<&Caller>, &str),
+    (children, versions): (
         Vec<(proposal::Model, Option<entry::Model>)>,
         Vec<version::Model>,
     ),
 ) -> Result<ComparedProposals, PersonRequestError> {
-    apply_held_edits(mode, reader, &mut children);
     let files = super::knowledge_files::review_files(
         (handle.transaction(), state.settings(), reader),
         require_stored_id(tenant)?,
@@ -1132,21 +1129,10 @@ async fn project_proposal_differences(
         &versions,
     )
     .await?;
-    compare_proposals((children, versions), state.settings().core.spaces, files).await
-}
-
-/// The proposals and versions given, with what each proposal changes in its entry.
-async fn compare_proposals(
-    (children, versions): (
-        Vec<(proposal::Model, Option<entry::Model>)>,
-        Vec<version::Model>,
-    ),
-    limits: SpaceLimits,
-    files: super::knowledge_files::ReviewFiles,
-) -> Result<ComparedProposals, PersonRequestError> {
     if children.is_empty() {
         return Ok((children, versions, HashMap::new()));
     }
+    let limits: SpaceLimits = state.settings().core.spaces;
     // Comparing long texts takes CPU for longer than an async worker may be held.
     let compared = spawn_blocking(move || {
         let differences = children
