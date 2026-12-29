@@ -29,7 +29,7 @@ export function resultItemIds(view: TaskView): string[] {
   for (const file of view.files) {
     if (file.group === "review") ids.add(file.id);
   }
-  for (const failed of view.failedDocuments ?? []) ids.add(failed.id);
+  for (const failed of view.failedDocuments) ids.add(failed.id);
   return [...ids].sort(
     (a, b) => Number(b === requested) - Number(a === requested),
   );
@@ -69,7 +69,7 @@ export function canAcceptResultNow(
     !view.reviewChanged &&
     !view.compareOpen &&
     version === view.latestVersion &&
-    !(view.failedDocuments && view.failedDocuments.length > 0) &&
+    view.failedDocuments.length === 0 &&
     unreadResultPart(view, version) === undefined
   );
 }
@@ -77,7 +77,10 @@ export function canAcceptResultNow(
 export function hiddenTextFilesCount(view: TaskView): number {
   const ids = new Set<string>();
   for (const file of view.files) {
-    if (file.hiddenRun || (file.hiddenRuns !== undefined && file.hiddenRuns > 0))
+    if (
+      file.hiddenRun ||
+      (file.hiddenRuns !== undefined && file.hiddenRuns > 0)
+    )
       ids.add(file.id);
   }
   for (const { id, hidden } of view.result?.task.result.deliverables ?? []) {

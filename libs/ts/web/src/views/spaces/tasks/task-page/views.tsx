@@ -37,7 +37,6 @@ import {
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { useFormats } from "@lorebay/ui/format";
 import { Mark, Name, StepsLine, Who } from "./frame";
-import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import {
   followRouteLink,
@@ -208,10 +207,6 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
       <dd>{children}</dd>
     </div>
   );
-}
-
-function Agent({ view }: { view: TaskView }) {
-  return <TaskRecordFacts view={view} />;
 }
 
 function SponsorQuestions({ view }: { view: TaskView }) {
@@ -662,182 +657,182 @@ export function NowView({
       data-working=""
       data-phone={view.phone || undefined}
     >
-          {sentence && (
-            <div className={css.sentence}>
-              {speaker && (
-                <span className={css.pair} aria-hidden="true">
-                  <Mark name={speaker} size="lg" />
-                  {content.waitingFor && !view.phone && (
-                    <>
-                      <Icon icon={ArrowRight} />
-                      <Mark name={content.waitingFor} size="lg" />
-                    </>
-                  )}
-                </span>
+      {sentence && (
+        <div className={css.sentence}>
+          {speaker && (
+            <span className={css.pair} aria-hidden="true">
+              <Mark name={speaker} size="lg" />
+              {content.waitingFor && !view.phone && (
+                <>
+                  <Icon icon={ArrowRight} />
+                  <Mark name={content.waitingFor} size="lg" />
+                </>
               )}
-              <p>
-                {speaker ? (
-                  <small>
-                    {content.waitingFor
-                      ? t.rich("web.tasks.taskPage.agentAskedPerson", {
-                          agent: () => (
-                            <Name name={speaker} harness={speakerHarness} />
-                          ),
-                          who: () => (
-                            <Who name={content.waitingFor ?? ""} size="xs" />
-                          ),
-                        })
-                      : t.rich("web.tasks.taskPage.agentSays", {
-                          agent: () => (
-                            <Name name={speaker} harness={speakerHarness} />
-                          ),
-                        })}
-                  </small>
-                ) : (
-                  <small>{t("web.tasks.taskPage.latestCheckpoint")}</small>
-                )}
-                <strong>
-                  {content.waitingFor && scene.ask ? (
-                    <QuestionDetails ask={scene.ask}>
-                      <q dir="auto">{scene.ask.title}</q>
-                    </QuestionDetails>
-                  ) : (
-                    <bdi>{content.headline}</bdi>
-                  )}
-                </strong>
-              </p>
-            </div>
+            </span>
           )}
-          {hasFigure && (
-            <div className={css.workingFigure}>
-              {content.emails && <Letters {...content.emails} />}
-              {content.steps && (
-                <Steps {...content.steps} agent={speaker ?? scene.agent} />
-              )}
-              {!!content.looking?.length && (
-                <div className={css.presence}>
-                  {content.looking.map((name) => (
-                    <span key={name}>
-                      {t.rich("web.tasks.taskPage.personIsLooking", {
-                        who: () => <Who name={name} size="xs" />,
-                      })}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          <div className={css.workControls}>
-            {(liveHref ||
-              hasOutline ||
-              canCopy ||
-              view.quietSponsor ||
-              askQuiet) && (
-              <div className={css.way}>
-                {liveHref ? (
-                  <Button
-                    render={<a href={liveHref} />}
-                    size={view.buttonSize}
-                    leadingIcon={Waypoints}
-                    onClick={(event) => {
-                      followRouteLink(event, liveHref, view.navigate);
-                    }}
-                  >
-                    {t("web.tasks.taskPage.openLiveView")}
-                  </Button>
-                ) : (
-                  hasOutline &&
-                  (view.phone ? (
-                    <button
-                      type="button"
-                      className={css.outlineRow}
-                      {...outlineState}
-                      onClick={toggleOutline}
-                    >
-                      <span>
-                        {t(
-                          outlineOpen
-                            ? "web.tasks.taskPage.hideOutline"
-                            : "web.tasks.taskPage.openOutline",
-                        )}
-                      </span>
-                      <Icon icon={ChevronRight} />
-                    </button>
-                  ) : (
-                    <Button
-                      size={view.buttonSize}
-                      leadingIcon={Waypoints}
-                      {...outlineState}
-                      onClick={toggleOutline}
-                    >
-                      {t(
-                        outlineOpen
-                          ? displayOutline
-                            ? "web.tasks.taskPage.hideOutline"
-                            : "web.tasks.taskPage.closeLiveView"
-                          : displayOutline
-                            ? "web.tasks.taskPage.openOutline"
-                            : "web.tasks.taskPage.openLiveView",
-                      )}
-                    </Button>
-                  ))
-                )}
-                {view.quietSponsor ??
-                  (askQuiet && (
-                    <AskSponsor
-                      view={view}
-                      topic="quiet"
-                      label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                        sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
-                        agent: scene.agent,
-                      })}
-                    />
-                  ))}
-                {canCopy && (
-                  <PromptCopyAction
-                    size={view.buttonSize}
-                    text={view.quietPrompt}
-                    label={t("web.tasks.taskReview.copyPromptForAgent", {
-                      agent: scene.agent,
+          <p>
+            {speaker ? (
+              <small>
+                {content.waitingFor
+                  ? t.rich("web.tasks.taskPage.agentAskedPerson", {
+                      agent: () => (
+                        <Name name={speaker} harness={speakerHarness} />
+                      ),
+                      who: () => (
+                        <Who name={content.waitingFor ?? ""} size="xs" />
+                      ),
+                    })
+                  : t.rich("web.tasks.taskPage.agentSays", {
+                      agent: () => (
+                        <Name name={speaker} harness={speakerHarness} />
+                      ),
                     })}
-                    fallbackLabel={t(
-                      "web.tasks.taskPage.continuePromptCopyFallback",
-                    )}
-                  />
-                )}
-              </div>
+              </small>
+            ) : (
+              <small>{t("web.tasks.taskPage.latestCheckpoint")}</small>
             )}
-            {outlineOpen && content.chapters && (
-              <section
-                id={outlineId}
-                className={css.outline}
-                aria-label={t(
-                  displayOutline
-                    ? "web.tasks.taskPage.outlineLabel"
-                    : "web.tasks.taskPage.liveViewLabel",
-                )}
+            <strong>
+              {content.waitingFor && scene.ask ? (
+                <QuestionDetails ask={scene.ask}>
+                  <q dir="auto">{scene.ask.title}</q>
+                </QuestionDetails>
+              ) : (
+                <bdi>{content.headline}</bdi>
+              )}
+            </strong>
+          </p>
+        </div>
+      )}
+      {hasFigure && (
+        <div className={css.workingFigure}>
+          {content.emails && <Letters {...content.emails} />}
+          {content.steps && (
+            <Steps {...content.steps} agent={speaker ?? scene.agent} />
+          )}
+          {!!content.looking?.length && (
+            <div className={css.presence}>
+              {content.looking.map((name) => (
+                <span key={name}>
+                  {t.rich("web.tasks.taskPage.personIsLooking", {
+                    who: () => <Who name={name} size="xs" />,
+                  })}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div className={css.workControls}>
+        {(liveHref ||
+          hasOutline ||
+          canCopy ||
+          view.quietSponsor ||
+          askQuiet) && (
+          <div className={css.way}>
+            {liveHref ? (
+              <Button
+                render={<a href={liveHref} />}
+                size={view.buttonSize}
+                leadingIcon={Waypoints}
+                onClick={(event) => {
+                  followRouteLink(event, liveHref, view.navigate);
+                }}
               >
-                <ChapterSpine
-                  chapters={content.chapters}
-                  variant={displayOutline ? "down" : "across"}
+                {t("web.tasks.taskPage.openLiveView")}
+              </Button>
+            ) : (
+              hasOutline &&
+              (view.phone ? (
+                <button
+                  type="button"
+                  className={css.outlineRow}
+                  {...outlineState}
+                  onClick={toggleOutline}
+                >
+                  <span>
+                    {t(
+                      outlineOpen
+                        ? "web.tasks.taskPage.hideOutline"
+                        : "web.tasks.taskPage.openOutline",
+                    )}
+                  </span>
+                  <Icon icon={ChevronRight} />
+                </button>
+              ) : (
+                <Button
+                  size={view.buttonSize}
+                  leadingIcon={Waypoints}
+                  {...outlineState}
+                  onClick={toggleOutline}
+                >
+                  {t(
+                    outlineOpen
+                      ? displayOutline
+                        ? "web.tasks.taskPage.hideOutline"
+                        : "web.tasks.taskPage.closeLiveView"
+                      : displayOutline
+                        ? "web.tasks.taskPage.openOutline"
+                        : "web.tasks.taskPage.openLiveView",
+                  )}
+                </Button>
+              ))
+            )}
+            {view.quietSponsor ??
+              (askQuiet && (
+                <AskSponsor
+                  view={view}
+                  topic="quiet"
+                  label={t("web.tasks.taskPage.askSponsorAboutAgent", {
+                    sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+                    agent: scene.agent,
+                  })}
                 />
-              </section>
-            )}
-            {canSuggest && (
-              <Suggest view={view} suggestions={content.suggestions} />
-            )}
-            {(content.result ||
-              Boolean(content.notices?.length) ||
-              drafts.length > 0) && (
-              <Drafts
-                result={content.result}
-                notices={content.notices}
-                items={drafts}
-                navigate={view.navigate}
+              ))}
+            {canCopy && (
+              <PromptCopyAction
+                size={view.buttonSize}
+                text={view.quietPrompt}
+                label={t("web.tasks.taskReview.copyPromptForAgent", {
+                  agent: scene.agent,
+                })}
+                fallbackLabel={t(
+                  "web.tasks.taskPage.continuePromptCopyFallback",
+                )}
               />
             )}
           </div>
-        </div>
+        )}
+        {outlineOpen && content.chapters && (
+          <section
+            id={outlineId}
+            className={css.outline}
+            aria-label={t(
+              displayOutline
+                ? "web.tasks.taskPage.outlineLabel"
+                : "web.tasks.taskPage.liveViewLabel",
+            )}
+          >
+            <ChapterSpine
+              chapters={content.chapters}
+              variant={displayOutline ? "down" : "across"}
+            />
+          </section>
+        )}
+        {canSuggest && (
+          <Suggest view={view} suggestions={content.suggestions} />
+        )}
+        {(content.result ||
+          Boolean(content.notices?.length) ||
+          drafts.length > 0) && (
+          <Drafts
+            result={content.result}
+            notices={content.notices}
+            items={drafts}
+            navigate={view.navigate}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1091,90 +1086,87 @@ export function PlannedView({
   if (!body) return null;
   return (
     <div className={css.now} data-phone={view.phone || undefined}>
-          {content.brief && (
-            <div
-              className={css.sentence}
-              data-long={content.brief.length > 200 || undefined}
-            >
-              <Mark name={scene.agent} size="lg" />
-              <p>
-                <small>
-                  {t.rich("web.tasks.taskPage.agentPlanned", {
-                    agent: () => (
-                      <Name name={scene.agent} harness={scene.harness} />
-                    ),
-                  })}
-                </small>
-                <strong>
-                  <q>{content.brief}</q>
-                </strong>
-              </p>
-            </div>
-          )}
-          {blockedBy.length > 0 && (
-            <ol
-              className={css.path}
-              aria-label={t("web.tasks.taskPage.whatComesFirst")}
-            >
-              <li>
-                {blockedBy.map((item) => (
-                  <TaskReferenceRow
-                    key={`${item.href} ${item.label}`}
-                    item={item}
-                  />
-                ))}
-              </li>
-              <li aria-hidden="true">
-                <Icon icon={ArrowRight} />
-              </li>
-              <li data-here="">
-                <span className={css.dependency}>
-                  <Mark name={scene.agent} size="md" />
-                  <span>
-                    <strong>{scene.title}</strong>
-                    {content.status && <small>{content.status}</small>}
-                  </span>
-                </span>
-              </li>
-            </ol>
-          )}
-          {blocks.length > 0 && (
-            <section
-              className={css.taskRefs}
-              aria-label={t("web.tasks.taskPage.blockedTasksLabel")}
-            >
-              <p>{t("web.tasks.taskPage.blockedByThisTask")}</p>
-              {blocks.map((item) => (
-                <TaskReferenceRow
-                  key={`${item.href} ${item.label}`}
-                  item={item}
-                />
-              ))}
-            </section>
-          )}
-          {knowledge.length > 0 && (
-            <ul className={css.references}>
-              {knowledge.map((entry) => (
-                <li key={entry.label}>
-                  <Link href={entry.href} className={css.reference}>
-                    <Icon icon={BookOpen} className={css.rowMark} />
-                    <span>
-                      <strong>{entry.label}</strong>
-                      <small>
-                        {entry.removed
-                          ? t("web.tasks.taskPage.removed")
-                          : t.rich("web.tasks.taskPage.knowledgeAgentFollows", {
-                              agent: scene.agent,
-                              bdi: (chunks) => <bdi>{chunks}</bdi>,
-                            })}
-                      </small>
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+      {content.brief && (
+        <div
+          className={css.sentence}
+          data-long={content.brief.length > 200 || undefined}
+        >
+          <Mark name={scene.agent} size="lg" />
+          <p>
+            <small>
+              {t.rich("web.tasks.taskPage.agentPlanned", {
+                agent: () => (
+                  <Name name={scene.agent} harness={scene.harness} />
+                ),
+              })}
+            </small>
+            <strong>
+              <q>{content.brief}</q>
+            </strong>
+          </p>
         </div>
+      )}
+      {blockedBy.length > 0 && (
+        <ol
+          className={css.path}
+          aria-label={t("web.tasks.taskPage.whatComesFirst")}
+        >
+          <li>
+            {blockedBy.map((item) => (
+              <TaskReferenceRow
+                key={`${item.href} ${item.label}`}
+                item={item}
+              />
+            ))}
+          </li>
+          <li aria-hidden="true">
+            <Icon icon={ArrowRight} />
+          </li>
+          <li data-here="">
+            <span className={css.dependency}>
+              <Mark name={scene.agent} size="md" />
+              <span>
+                <strong>{scene.title}</strong>
+                {content.status && <small>{content.status}</small>}
+              </span>
+            </span>
+          </li>
+        </ol>
+      )}
+      {blocks.length > 0 && (
+        <section
+          className={css.taskRefs}
+          aria-label={t("web.tasks.taskPage.blockedTasksLabel")}
+        >
+          <p>{t("web.tasks.taskPage.blockedByThisTask")}</p>
+          {blocks.map((item) => (
+            <TaskReferenceRow key={`${item.href} ${item.label}`} item={item} />
+          ))}
+        </section>
+      )}
+      {knowledge.length > 0 && (
+        <ul className={css.references}>
+          {knowledge.map((entry) => (
+            <li key={entry.label}>
+              <Link href={entry.href} className={css.reference}>
+                <Icon icon={BookOpen} className={css.rowMark} />
+                <span>
+                  <strong>{entry.label}</strong>
+                  <small>
+                    {entry.removed
+                      ? t("web.tasks.taskPage.removed")
+                      : t.rich("web.tasks.taskPage.knowledgeAgentFollows", {
+                          agent: scene.agent,
+                          bdi: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
+                  </small>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

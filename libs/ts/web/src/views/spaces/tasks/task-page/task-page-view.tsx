@@ -747,17 +747,15 @@ function TaskPage({
       view.canDecideResult &&
       view.decisionAsk?.kind === "verdict" &&
       !view.compareOpen;
-    const pinnedActions = panelReview
-      ? undefined
-      : !view.historyRequest &&
-          (view.decisionAsk ||
-            receipt ||
-            view.taskConflictNotice ||
-            Boolean(readOnlyPanelWaiting))
-        ? (
-            <Foot view={view} />
-          )
-        : retry;
+    const pinnedActions = panelReview ? undefined : !view.historyRequest &&
+      (view.decisionAsk ||
+        receipt ||
+        view.taskConflictNotice ||
+        Boolean(readOnlyPanelWaiting)) ? (
+      <Foot view={view} />
+    ) : (
+      retry
+    );
     return (
       <article ref={page} className={css.panelBody} data-task-panel="">
         <PhoneHeaderRow view={view} />
@@ -798,7 +796,6 @@ function TaskPage({
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
         {cancel}
         <ReviewSheet view={view} />
-        {phone && detailed && <DetailsDrawer view={view} />}
       </article>
     );
   }

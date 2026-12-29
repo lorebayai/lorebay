@@ -26,7 +26,13 @@ import {
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
 import { ChevronDown, ChevronsDown, EyeOff } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
 import { CommentsPanel } from "../../comments/comments-panel";
@@ -304,7 +310,7 @@ function ResultDecisionBar({
   const hadUnread = useRef(false);
   const unread = unreadResultPart(view, view.version);
   const isUnread = Boolean(unread);
-  const failedDocs = view.failedDocuments ?? [];
+  const failedDocs = view.failedDocuments;
   const hiddenCount = hiddenTextFilesCount(view);
   const canAcceptNow = canAcceptResultNow(view, view.version);
   const canShowMain =
@@ -448,9 +454,9 @@ export function ResultPage({ view }: { view: TaskView }) {
   const body = delivered ? view.content.delivered : undefined;
   const hasBody = resultHasBody(view);
   const found = resultItems(view);
-  const failedDocs = view.failedDocuments ?? [];
-  const selectedFailed = Boolean(
-    failedDocs.some(({ id }) => id === (view.previewFile ?? view.resultFile)),
+  const failedDocs = view.failedDocuments;
+  const selectedFailed = failedDocs.some(
+    ({ id }) => id === (view.previewFile ?? view.resultFile),
   );
   const waitingReview =
     view.decisionAsk?.kind === "verdict" &&
@@ -576,7 +582,10 @@ export function ResultPage({ view }: { view: TaskView }) {
   const selectedIndex = items.findIndex(({ id }) => id === selected);
   const clipPhone = view.phone && waitingReview && !phoneExpanded;
   const textEnd =
-    !view.compareOpen && view.canDecideResult && !selectedFailed && failedDocs.length === 0 ? (
+    !view.compareOpen &&
+    view.canDecideResult &&
+    !selectedFailed &&
+    failedDocs.length === 0 ? (
       <TextEnd
         clipped={clipPhone}
         textKey={resultPartReadKey(

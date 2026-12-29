@@ -26,13 +26,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  isTextRead,
-} from "@lorebay/ui/read-first";
+import { isTextRead } from "@lorebay/ui/read-first";
 import { resultPartReadKey } from "../../requests/read-first-keys";
-import {
-  useDraftMoveHold,
-} from "../../../../shell/hold-move";
+import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
   useForgetOnLeave,

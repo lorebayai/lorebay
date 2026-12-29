@@ -334,22 +334,6 @@ export function ReadFirstButton({
     }
   }, [holdKey, unread, textKey, read]);
 
-  if (textKey === undefined && !needsRest && !hadGuard.current) {
-    return (
-      <Button
-        {...props}
-        className={className}
-        type={type}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        onClick={onClick}
-        onKeyDown={onKeyDown}
-      >
-        {children}
-      </Button>
-    );
-  }
-
   const handleClick: NonNullable<ButtonProps["onClick"]> = (event, details) => {
     if (unread) {
       event.preventDefault();
@@ -357,11 +341,15 @@ export function ReadFirstButton({
       else if (textKey) showRest(textKey);
       return;
     }
-    if (read === undefined) {
+    if (textKey !== undefined && read === undefined) {
       event.preventDefault();
       return;
     }
-    if (event.detail > 0 && performance.now() - shownAt.current < delayMs) {
+    if (
+      (textKey !== undefined || hadGuard.current) &&
+      event.detail > 0 &&
+      performance.now() - shownAt.current < delayMs
+    ) {
       event.preventDefault();
       return;
     }
@@ -369,7 +357,11 @@ export function ReadFirstButton({
   };
 
   const handleKeyDown: NonNullable<ButtonProps["onKeyDown"]> = (event) => {
-    if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+    if (
+      (textKey !== undefined || needsRest || hadGuard.current) &&
+      event.repeat &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
       event.preventDefault();
       return;
     }
@@ -379,7 +371,10 @@ export function ReadFirstButton({
   return (
     <Button
       {...props}
-      className={cx(className, !unread && read === undefined && css.pending)}
+      className={cx(
+        className,
+        !unread && textKey !== undefined && read === undefined && css.pending,
+      )}
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}

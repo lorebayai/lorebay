@@ -110,18 +110,20 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
     await toolWrite(agent, "save_file", {
       space_id: space.id,
       name: "summary.md",
-      content: Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join(
-        "\n\n",
-      ),
+      content: Array.from(
+        { length: 80 },
+        (_, i) => `Paragraph ${String(i + 1)}.`,
+      ).join("\n\n"),
     }),
   );
   const second = toolRecord<{ file_id: string }>(
     await toolWrite(agent, "save_file", {
       space_id: space.id,
       name: "appendix.md",
-      content: Array.from({ length: 80 }, (_, i) => `Appendix ${i + 1}.`).join(
-        "\n\n",
-      ),
+      content: Array.from(
+        { length: 80 },
+        (_, i) => `Appendix ${String(i + 1)}.`,
+      ).join("\n\n"),
     }),
   );
   const { task_id, key } = toolRecord<{ task_id: string; key: string }>(

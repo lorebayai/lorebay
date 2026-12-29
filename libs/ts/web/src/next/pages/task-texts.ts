@@ -55,7 +55,7 @@ export function useTaskFiles(
     const refused = new Map<string, number>();
     const failedFiles: FailedResultFile[] = [];
     const hiddenRuns = new Map<string, number>();
-    for (const [key, count] of Object.entries(hiddenRunsRecord ?? {})) {
+    for (const [key, count] of Object.entries(hiddenRunsRecord)) {
       if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
         hiddenRuns.set(key, count);
       }

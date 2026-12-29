@@ -4,12 +4,7 @@ import { History } from "./history/history";
 import { ResultPage } from "./result-page";
 import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
-import {
-  CanceledView,
-  FailedView,
-  NowView,
-  PlannedView,
-} from "./views";
+import { CanceledView, FailedView, NowView, PlannedView } from "./views";
 import css from "./page.module.css";
 
 function ResultComments({ view }: { view: TaskView }) {

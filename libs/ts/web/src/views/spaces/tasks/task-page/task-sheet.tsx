@@ -74,7 +74,9 @@ export function TaskFolds({ view }: { view: TaskView }) {
             {choices.length > 1 && <VersionSwitcher view={view} />}
             {view.earlierVerdicts.map((record) => (
               <PriorVerdict
-                key={record.id ?? `${String(record.version)}-${record.at ?? ""}`}
+                key={
+                  record.id ?? `${String(record.version)}-${record.at ?? ""}`
+                }
                 record={record}
               />
             ))}

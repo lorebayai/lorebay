@@ -5,7 +5,9 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
+  isTextRead,
   ReadFirstButton,
+  showRest,
   useReadFirstVersion,
 } from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
@@ -492,130 +494,130 @@ export function ReviewSheetBody({
               )}
             </div>
           ) : (
-          <RadioGroup
-            name="verdict"
-            aria-label={t("web.tasks.taskReview.verdictLabel")}
-            variant="cards"
-            size={phone ? "phone" : "default"}
-            layout="inline"
-            value={picked}
-            onValueChange={(value) => {
-              onDraftChange({ ...draft, picked: verdictValue(value) });
-            }}
-          >
-            {mayAccept && (
+            <RadioGroup
+              name="verdict"
+              aria-label={t("web.tasks.taskReview.verdictLabel")}
+              variant="cards"
+              size={phone ? "phone" : "default"}
+              layout="inline"
+              value={picked}
+              onValueChange={(value) => {
+                onDraftChange({ ...draft, picked: verdictValue(value) });
+              }}
+            >
+              {mayAccept && (
+                <RadioOption
+                  value="accepted"
+                  icon={Check}
+                  disabled={pending || locked}
+                  label={acceptWords(t, version, true)}
+                  description={
+                    <>
+                      {t.rich("web.tasks.taskReview.closesAndTells", {
+                        agent,
+                        bdi: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                      {hiddenText > 0 && (
+                        <span className={css.hiddenText}>
+                          <Icon icon={EyeOff} />
+                          {t("web.tasks.taskReview.hiddenTextCount", {
+                            count: hiddenText,
+                          })}
+                        </span>
+                      )}
+                    </>
+                  }
+                />
+              )}
+              {(mayRequestChanges || (locked && picked === "changes")) && (
+                <RadioOption
+                  value="changes"
+                  icon={Pencil}
+                  disabled={pending || locked}
+                  label={t("web.tasks.taskReview.requestChanges")}
+                  description={t(
+                    hearsNextChat
+                      ? "web.tasks.reviewSheet.hearsNextChat"
+                      : "web.tasks.reviewSheet.hearsNextCall",
+                    { agent },
+                  )}
+                  detail={
+                    picked === "changes" ? (
+                      <ReasonField
+                        label={t("web.tasks.taskReview.whatShouldChange")}
+                        variant="required"
+                        size={phone ? "phone" : "default"}
+                        options={changeTags(t)}
+                        placeholder={t("web.tasks.taskReview.inYourOwnWords")}
+                        maxLength={2_000}
+                        disabled={pending}
+                        readOnly={locked}
+                        value={changeValue}
+                        onValueChange={(changes) => {
+                          onDraftChange({ ...draft, changes });
+                        }}
+                      />
+                    ) : undefined
+                  }
+                />
+              )}
               <RadioOption
-                value="accepted"
-                icon={Check}
+                value="declined"
+                icon={X}
                 disabled={pending || locked}
-                label={acceptWords(t, version, true)}
-                description={
-                  <>
-                    {t.rich("web.tasks.taskReview.closesAndTells", {
-                      agent,
-                      bdi: (chunks) => <bdi>{chunks}</bdi>,
-                    })}
-                    {hiddenText > 0 && (
-                      <span className={css.hiddenText}>
-                        <Icon icon={EyeOff} />
-                        {t("web.tasks.taskReview.hiddenTextCount", {
-                          count: hiddenText,
-                        })}
-                      </span>
-                    )}
-                  </>
-                }
-              />
-            )}
-            {(mayRequestChanges || (locked && picked === "changes")) && (
-              <RadioOption
-                value="changes"
-                icon={Pencil}
-                disabled={pending || locked}
-                label={t("web.tasks.taskReview.requestChanges")}
-                description={t(
-                  hearsNextChat
-                    ? "web.tasks.reviewSheet.hearsNextChat"
-                    : "web.tasks.reviewSheet.hearsNextCall",
-                  { agent },
-                )}
+                label={t("web.tasks.taskReview.declineAction")}
+                description={t("web.tasks.taskReview.closesWithReason")}
                 detail={
-                  picked === "changes" ? (
-                    <ReasonField
-                      label={t("web.tasks.taskReview.whatShouldChange")}
-                      variant="required"
-                      size={phone ? "phone" : "default"}
-                      options={changeTags(t)}
-                      placeholder={t("web.tasks.taskReview.inYourOwnWords")}
-                      maxLength={2_000}
-                      disabled={pending}
-                      readOnly={locked}
-                      value={changeValue}
-                      onValueChange={(changes) => {
-                        onDraftChange({ ...draft, changes });
-                      }}
-                    />
+                  picked === "declined" ? (
+                    <div className={css.reasonFields}>
+                      <ReasonField
+                        label={t("web.tasks.taskReview.whyDecline")}
+                        variant="required"
+                        size={phone ? "phone" : "default"}
+                        options={declineResult(t)}
+                        written={false}
+                        disabled={pending || locked}
+                        value={declineValue}
+                        onValueChange={(decline) => {
+                          onDraftChange({ ...draft, decline });
+                        }}
+                      />
+                      {duplicate && (
+                        <Field
+                          className={css.duplicateField}
+                          invalid={duplicateInvalid}
+                        >
+                          <FieldLabel htmlFor={duplicateId}>
+                            {t("web.tasks.taskReview.duplicateTaskKey")}
+                          </FieldLabel>
+                          <Input
+                            id={duplicateId}
+                            required
+                            disabled={pending}
+                            readOnly={locked}
+                            placeholder={t(
+                              "web.tasks.taskReview.duplicateKeyPlaceholder",
+                            )}
+                            value={duplicateKey}
+                            onChange={(event) => {
+                              onDraftChange({
+                                ...draft,
+                                duplicateKey: event.target.value,
+                              });
+                            }}
+                          />
+                          {duplicateInvalid && (
+                            <FieldError>
+                              {t("web.tasks.taskReview.duplicateKeyInvalid")}
+                            </FieldError>
+                          )}
+                        </Field>
+                      )}
+                    </div>
                   ) : undefined
                 }
               />
-            )}
-            <RadioOption
-              value="declined"
-              icon={X}
-              disabled={pending || locked}
-              label={t("web.tasks.taskReview.declineAction")}
-              description={t("web.tasks.taskReview.closesWithReason")}
-              detail={
-                picked === "declined" ? (
-                  <div className={css.reasonFields}>
-                    <ReasonField
-                      label={t("web.tasks.taskReview.whyDecline")}
-                      variant="required"
-                      size={phone ? "phone" : "default"}
-                      options={declineResult(t)}
-                      written={false}
-                      disabled={pending || locked}
-                      value={declineValue}
-                      onValueChange={(decline) => {
-                        onDraftChange({ ...draft, decline });
-                      }}
-                    />
-                    {duplicate && (
-                      <Field
-                        className={css.duplicateField}
-                        invalid={duplicateInvalid}
-                      >
-                        <FieldLabel htmlFor={duplicateId}>
-                          {t("web.tasks.taskReview.duplicateTaskKey")}
-                        </FieldLabel>
-                        <Input
-                          id={duplicateId}
-                          required
-                          disabled={pending}
-                          readOnly={locked}
-                          placeholder={t(
-                            "web.tasks.taskReview.duplicateKeyPlaceholder",
-                          )}
-                          value={duplicateKey}
-                          onChange={(event) => {
-                            onDraftChange({
-                              ...draft,
-                              duplicateKey: event.target.value,
-                            });
-                          }}
-                        />
-                        {duplicateInvalid && (
-                          <FieldError>
-                            {t("web.tasks.taskReview.duplicateKeyInvalid")}
-                          </FieldError>
-                        )}
-                      </Field>
-                    )}
-                  </div>
-                ) : undefined
-              }
-            />
-          </RadioGroup>
+            </RadioGroup>
           )}
           {error && (
             <div className={css.error}>
@@ -829,7 +831,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
   const partUnread = unreadResultPart(view, version);
   const acceptBlocked =
     Boolean(partUnread) ||
-    Boolean(view.failedDocuments?.length) ||
+    view.failedDocuments.length > 0 ||
     view.compareOpen ||
     view.version !== version;
   const revealUnread = () => {

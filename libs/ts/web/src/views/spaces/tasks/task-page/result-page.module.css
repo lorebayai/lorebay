@@ -234,7 +234,7 @@
   inline-size: 16px;
   block-size: 16px;
   margin-inline-start: auto;
-  transition: transform 150ms var(--easing-out);
+  transition: transform var(--disclosure-chevron-motion-size) var(--easing-out);
 }
 
 .checksTrigger[aria-expanded="true"] .checksArrow {

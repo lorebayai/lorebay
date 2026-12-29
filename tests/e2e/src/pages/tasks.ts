@@ -245,9 +245,7 @@ export class TaskPage {
     await sheet
       .getByRole("textbox", { name: "What should change?", exact: true })
       .fill(reason);
-    await sheet
-      .getByRole("button", { name: /^Send to /u })
-      .click();
+    await sheet.getByRole("button", { name: /^Send to /u }).click();
     await expect(sheet).toBeHidden();
   }
 
@@ -264,7 +262,9 @@ export class TaskPage {
       for (let step = 0; step < 20 && (await readRest.isVisible()); step++) {
         await readRest.click();
       }
-      await bar.getByRole("button", { name: "Looks good", exact: true }).click();
+      await bar
+        .getByRole("button", { name: "Looks good", exact: true })
+        .click();
       await expect(bar).toBeHidden();
       return;
     }
