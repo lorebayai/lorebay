@@ -138,6 +138,9 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             reason: "Capacity this week".into(),
             quote: None,
         };
+        let refusal = f.state.run_write(async |w| decline_goal(w, &viewer, at("G-1"), decline.clone()).await).await.unwrap_err();
+        assert_eq!(refusal.problem().unwrap().code.code, "request.not_decider");
+        let repeat = decline.clone();
         let kept = f
             .state
             .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline).await)
@@ -145,6 +148,7 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             .unwrap();
         assert_eq!(kept.owner.id.to_string(), f.person.person_id());
         assert!(kept.waiting.is_empty());
+        f.state.run_write(async |w| decline_goal(w, &sam, at("G-1"), repeat).await).await.unwrap();
         assert_decline_recipients(f, &lead).await;
     })
     .await;

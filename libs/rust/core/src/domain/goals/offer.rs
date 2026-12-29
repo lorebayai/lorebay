@@ -233,14 +233,12 @@ pub(super) async fn declining_request(
         .await?
         .filter(|r| r.goal_id == Some(goal.id))
     } else {
-        repo.waiting_on_goal(
-            goal.id,
-            require_stored_id(caller.person_id())?,
-            super::health::now(write)?,
-        )
-        .await?
-        .into_iter()
-        .find(|r| r.kind == "ownership")
+        let own = repo.decision_for_goal(goal.id, require_stored_id(caller.person_id())?, &["goal_proposal", "goal_change", "ownership"]).await?;
+        match own {
+            Some(row) => Some(row),
+            None if stored_id(caller.person_id()) != Some(goal.owner_person_id) => open_ownership(write, goal).await?,
+            None => None,
+        }
     };
     let Some(row) = row.filter(|r| r.kind == "ownership") else {
         return Ok(None);
