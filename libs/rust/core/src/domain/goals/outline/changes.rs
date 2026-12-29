@@ -226,6 +226,8 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.health_changed"
         | "goal.goal_mode_bound"
         | "goal.ready_to_confirm"
+        | "goal.blocked"
+        | "goal.unblocked"
         | "spend_report.added" => return Ok(()),
         _ => return Err(from_task(reset())),
     }

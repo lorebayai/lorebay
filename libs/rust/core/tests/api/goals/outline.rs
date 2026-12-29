@@ -208,6 +208,15 @@ async fn outline_changes_include_round_finding_used_result_and_answer() {
         let question: AskQuestion = serde_json::from_value(json!({"to": t.sam.person_id(), "question":"Which region?", "task_id":parent.task_id.expose()})).unwrap();
         let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
+        let block = GoalBlock { on: t.sam.person_id().into(), needs: "Vendor login".into() };
+        t.state.run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await).await.unwrap();
+        let blocked = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
+        assert_eq!(blocked.objects.len(), 1);
+        assert!(matches!(&blocked.objects[0].content, Content::Request(_)));
+        let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
+        t.state.run_write(async |w| answer_goal(w, &t.sam, at("G-1"), answer).await).await.unwrap();
+        let answered = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(blocked.revision))).build()).await.unwrap();
+        assert!(answered.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))));
         let answer = RequestAnswer::builder().text(Some("Start with Europe".into())).build();
         t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &request.details.id, answer).await).await.unwrap();
         let mut round = round_input("Used the draft");
