@@ -956,9 +956,9 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
         PersonRequestError::Validation {
-            field: "Idempotency-Key",
+            field: field @ ("Idempotency-Key" | "preview"),
             ..
-        } => ("Idempotency-Key", "required"),
+        } => (*field, "required"),
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),

@@ -111,6 +111,7 @@ const words = z.intersection(
     z.object({
       action: z.string(),
       values: z.array(z.object({ name: z.string(), value: z.string() })),
+      server_worded: z.boolean().optional(),
       gate: z.string().optional(),
       preview: maybePreview.optional(),
     }),
@@ -162,7 +163,7 @@ const descriptor = z.object({
 });
 const operations = {
   answer_request: version,
-  approve_request: version.extend({ mark: z.string().optional() }),
+  approve_request: version.extend({ preview: z.string().optional() }),
   decline_request: version,
   accept_task: task,
   return_task: task,

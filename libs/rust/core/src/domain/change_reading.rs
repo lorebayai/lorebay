@@ -23,7 +23,7 @@ use crate::{
     Write, WriteOperation,
 };
 
-/// Hex digits of each claim's digest; a mark read under another length matches nothing.
+/// Hex digits of each claim's digest; a value read under another length matches nothing.
 const CLAIM_DIGEST_DIGITS: usize = 16;
 
 /// A pending control Approval as approving it now would word it for its parties.
@@ -47,11 +47,11 @@ pub struct ReadingLine {
 
 impl ChangeReading {
     /// What a reader saw: a digest of each thing the change does, and how much of it.
-    fn mark(&self) -> Result<String, PersonRequestError> {
+    fn confirmation(&self) -> Result<String, PersonRequestError> {
         let action = (claim("", &self.action), 1);
         let lines = self.lines.iter().flat_map(ReadingLine::claimed);
-        let mark: BTreeMap<_, _> = once(action).chain(lines).collect();
-        Ok(serde_json::to_string(&mark).map_err(anyhow::Error::from)?)
+        let claims: BTreeMap<_, _> = once(action).chain(lines).collect();
+        Ok(serde_json::to_string(&claims).map_err(anyhow::Error::from)?)
     }
 
     /// What says the change does something, or more of it, than `read` stands for.
@@ -63,7 +63,7 @@ impl ChangeReading {
             .lines
             .iter()
             .filter(|line| line.claimed().any(more))
-            .map(|line| format!("{}: {}", line.value.name, line.value.value));
+            .map(|line| worded(&line.value));
         action.into_iter().chain(lines).collect()
     }
 }
@@ -150,13 +150,13 @@ pub(super) async fn read_change(
     let Some(reading) = reading else {
         return Ok(());
     };
-    let mark = reading.mark()?;
+    let preview = reading.confirmation()?;
     for decision in &mut item.decisions {
         if let DecisionBound::Version { version } = decision.bound
             && decision.operation == "approve_request"
         {
-            let mark = mark.clone();
-            decision.bound = DecisionBound::Reading { mark, version };
+            let preview = preview.clone();
+            decision.bound = DecisionBound::Reading { preview, version };
         }
     }
     words.action = reading.action;
@@ -183,12 +183,10 @@ pub(super) async fn check_read(
         return Ok(());
     };
     let Some(read) = read else {
-        let preview = reading.lines.into_iter().map(|line| line.value);
-        let preview = preview.map(|line| format!("{}: {}", line.name, line.value));
-        return Err(changed(
-            message!(messages, "request-change-unread"),
-            preview,
-        ));
+        return Err(PersonRequestError::Validation {
+            field: "preview",
+            detail: message!(messages, "core-validation-failed-request-approve-preview"),
+        });
     };
     let grown = reading.grown(read);
     if grown.is_empty() {
@@ -314,9 +312,17 @@ fn changed(detail: Message, preview: impl IntoIterator<Item = String>) -> Person
     PersonRequestError::LeavePreviewChanged { detail, preview }
 }
 
-// A digest keeps the mark short, however long a title or a list of keys is.
+// A digest keeps the confirmation value short, however long a title or a list of keys is.
 fn claim(name: &str, what: &str) -> String {
     let mut digest = sha256_hex(&format!("{name}\n{what}"));
     digest.truncate(CLAIM_DIGEST_DIGITS);
     digest
+}
+
+fn worded(value: &ApprovalValue) -> String {
+    if value.name.is_empty() {
+        value.value.clone()
+    } else {
+        format!("{}: {}", value.name, value.value)
+    }
 }

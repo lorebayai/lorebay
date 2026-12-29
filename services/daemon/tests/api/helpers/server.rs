@@ -550,12 +550,12 @@ pub async fn approval(server: &Server, session: &Value, path: &str) -> Value {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let read: Value = response.json().await.unwrap();
-    let mark = read["decisions"]
+    let preview = read["decisions"]
         .as_array()
         .into_iter()
         .flatten()
-        .find_map(|decision| decision["bound"]["mark"].as_str());
-    json!({"mark": mark})
+        .find_map(|decision| decision["bound"]["preview"].as_str());
+    json!({"preview": preview})
 }
 
 pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {

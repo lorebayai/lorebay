@@ -60,6 +60,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.summary {
+  margin: 0;
+  max-width: var(--space-reading-max);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.details {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-end: var(--space-xs);
+}
+
 .question,
 .longWords {
   margin: 0;

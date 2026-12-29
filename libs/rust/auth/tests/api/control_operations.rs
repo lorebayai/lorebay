@@ -107,18 +107,18 @@ async fn ask(
 }
 
 async fn approve(auth: &AuthState, person: &Caller, id: &str) -> Result<ApproveRequestOutcome> {
-    let mark = read_mark(auth, person, id).await;
-    approve_as_read(auth, person, (id, mark)).await
+    let preview = read_preview(auth, person, id).await;
+    approve_as_read(auth, person, (id, preview)).await
 }
 
-/// Approves as a page that read `mark` earlier would.
+/// Approves as a page that read `preview` earlier would.
 async fn approve_as_read(
     auth: &AuthState,
     person: &Caller,
-    (id, mark): (&str, Option<String>),
+    (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome> {
     let input = RequestApproval {
-        mark,
+        preview,
         ..RequestApproval::default()
     };
     Ok(auth
@@ -127,8 +127,8 @@ async fn approve_as_read(
         .await?)
 }
 
-/// The mark of the change as `person`'s waiting list words it now.
-async fn read_mark(auth: &AuthState, person: &Caller, id: &str) -> Option<String> {
+/// The preview of the change as `person`'s waiting list words it now.
+async fn read_preview(auth: &AuthState, person: &Caller, id: &str) -> Option<String> {
     let page = PageOptions::new(None, None, PageSizes::default()).ok()?;
     let filters = WaitingRequestFilters::default();
     let waiting = list_waiting_requests(&auth.library, person, page, filters, None)
@@ -138,7 +138,7 @@ async fn read_mark(auth: &AuthState, person: &Caller, id: &str) -> Option<String
     item.decisions
         .into_iter()
         .find_map(|decision| match decision.bound {
-            DecisionBound::Reading { mark, .. } => Some(mark),
+            DecisionBound::Reading { preview, .. } => Some(preview),
             _ => None,
         })
 }
@@ -322,10 +322,10 @@ async fn approve_request_is_refused_when_removal_ends_more_sign_ins_than_read() 
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let arguments = json!({"person":target.person_id});
         let request = ask(&auth, &agent, "remove_person", arguments).await?;
-        let mark = read_mark(&auth, &person, &request).await;
-        assert!(mark.is_some());
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
         cli_sign_in(&auth, "bob").await?;
-        let error = approve_as_read(&auth, &person, (&request, mark))
+        let error = approve_as_read(&auth, &person, (&request, preview))
             .await
             .unwrap_err();
         let refusal = error
@@ -362,10 +362,10 @@ async fn approve_request_is_refused_when_role_it_sets_changed_since_read() -> Re
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let arguments = json!({"person":target.person_id, "name":"Robert", "role":"member"});
         let request = ask(&auth, &agent, "change_person", arguments).await?;
-        let mark = read_mark(&auth, &person, &request).await;
-        assert!(mark.is_some());
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
         seed_org_admin(&harness, &target.person_id).await?;
-        let error = approve_as_read(&auth, &person, (&request, mark))
+        let error = approve_as_read(&auth, &person, (&request, preview))
             .await
             .unwrap_err();
         let refusal = error

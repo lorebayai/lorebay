@@ -676,10 +676,10 @@ async function prepareDecision(
   const authorized = row.decisions.find(
     (decision) =>
       decision.operation === operation &&
-      // The server judges a mark: a change that now does less than was read still goes through.
+      // The server judges a preview: a change that now does less than was read still goes through.
       sameBinding(
-        { ...decision.bound, mark: undefined },
-        { ...bound, mark: undefined },
+        { ...decision.bound, preview: undefined },
+        { ...bound, preview: undefined },
       ),
   );
   if (knowledgeDecision) {
@@ -810,7 +810,7 @@ async function prepareDecision(
         requestWrites.approve_request[path].input.parse({
           ...base,
           version: bound.version,
-          mark: bound.mark,
+          preview: bound.preview,
         }),
       );
     case "decline_request":

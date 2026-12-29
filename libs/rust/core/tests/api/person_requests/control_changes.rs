@@ -560,14 +560,14 @@ async fn refuses_new_setting(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
     let person = browser(&fixture.person);
-    let mark = read_mark(&fixture.state, &person, &id).await;
+    let preview = read_preview(&fixture.state, &person, &id).await;
     let changes = SpaceChanges::new(Some("Squad".into()), None, None, None, None)?;
     fixture
         .state
         .run_write(async |w| change_space(w, &person, SPACE, changes).await)
         .await?;
 
-    let error = approve_as_read(&fixture.state, &person, (&id, mark))
+    let error = approve_as_read(&fixture.state, &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -591,7 +591,7 @@ async fn refuses_new_version(fixture: &Fixture) -> anyhow::Result<()> {
     let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
     let id = asked.request.details.id;
     let person = browser(owner);
-    let mark = read_mark(state, &person, &id).await;
+    let preview = read_preview(state, &person, &id).await;
     let text = Some("More text".into());
     let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, text, None)?;
     let found = KnowledgeTarget::from_reference(entry.id.to_string())?;
@@ -600,11 +600,36 @@ async fn refuses_new_version(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
         .await?;
 
-    let error = approve_as_read(state, &person, (&id, mark))
+    let error = approve_as_read(state, &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
     assert!(error.to_string().contains("Versions: 2"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_without_preview() {
+    with_postgres(async |fixture| refuses_no_preview(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_no_preview(fixture).await.unwrap()).await;
+}
+
+async fn refuses_no_preview(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+
+    let error = approve_as_read(&fixture.state, &person, (&id, None))
+        .await
+        .unwrap_err();
+    let field = match &error {
+        PersonRequestError::Validation { field, .. } => Some(*field),
+        _ => None,
+    };
+    assert_eq!(field, Some("preview"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
     Ok(())
 }
 
@@ -619,10 +644,10 @@ async fn refuses_new_work(fixture: &Fixture) -> anyhow::Result<()> {
     let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
     let id = asked.request.details.id;
     let person = browser(&fixture.person);
-    let mark = read_mark(&fixture.state, &person, &id).await;
+    let preview = read_preview(&fixture.state, &person, &id).await;
     fixture.task("Draft the release note").await;
 
-    let error = approve_as_read(&fixture.state, &person, (&id, mark))
+    let error = approve_as_read(&fixture.state, &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -644,7 +669,7 @@ async fn archives_less(fixture: &Fixture) -> anyhow::Result<()> {
     let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
     let id = asked.request.details.id;
     let person = browser(&fixture.person);
-    let mark = read_mark(&fixture.state, &person, &id).await;
+    let preview = read_preview(&fixture.state, &person, &id).await;
     let cancel = CancelTaskInput {
         reason: TaskCancelReason::Agent {
             code: TaskCancelCode::Stopped,
@@ -659,7 +684,7 @@ async fn archives_less(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), cancel).await)
         .await?;
 
-    assert_resolved(&approve_as_read(&fixture.state, &person, (&id, mark)).await?);
+    assert_resolved(&approve_as_read(&fixture.state, &person, (&id, preview)).await?);
     Ok(())
 }
 
@@ -791,18 +816,18 @@ pub(super) async fn approve(
     caller: &Caller,
     id: &str,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
-    let mark = read_mark(state, caller, id).await;
-    approve_as_read(state, caller, (id, mark)).await
+    let preview = read_preview(state, caller, id).await;
+    approve_as_read(state, caller, (id, preview)).await
 }
 
-/// Approves as a page that read `mark` earlier would.
+/// Approves as a page that read `preview` earlier would.
 pub(super) async fn approve_as_read(
     state: &LibraryState,
     caller: &Caller,
-    (id, mark): (&str, Option<String>),
+    (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
     let input = RequestApproval {
-        mark,
+        preview,
         ..RequestApproval::default()
     };
     state
@@ -810,8 +835,12 @@ pub(super) async fn approve_as_read(
         .await
 }
 
-/// The mark of the change as `caller`'s waiting list words it now.
-pub(super) async fn read_mark(state: &LibraryState, caller: &Caller, id: &str) -> Option<String> {
+/// The preview of the change as `caller`'s waiting list words it now.
+pub(super) async fn read_preview(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Option<String> {
     let page = PageOptions::new(None, None, PageSizes::default()).ok()?;
     let filters = WaitingRequestFilters::default();
     let waiting = list_waiting_requests(state, caller, page, filters, None)
@@ -819,8 +848,8 @@ pub(super) async fn read_mark(state: &LibraryState, caller: &Caller, id: &str) -
         .ok()?;
     let item = waiting.items.into_iter().find(|item| item.id == id)?;
     item.decisions.into_iter().find_map(|decision| {
-        if let DecisionBound::Reading { mark, .. } = decision.bound {
-            Some(mark)
+        if let DecisionBound::Reading { preview, .. } = decision.bound {
+            Some(preview)
         } else {
             None
         }
@@ -933,7 +962,7 @@ async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
         let asked = ask(f, &f.agent, "delete_file", arguments).await.unwrap();
         let id = asked.request.details.id;
         let person = browser(&f.person);
-        let mark = read_mark(&f.state, &person, &id).await;
+        let preview = read_preview(&f.state, &person, &id).await;
         change_space_hold(&f.state, TENANT_ID, SpaceHoldScope::Tenant, None)
             .await
             .unwrap();
@@ -943,7 +972,7 @@ async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
             .await
             .unwrap();
 
-        let error = approve_as_read(&f.state, &person, (&id, mark))
+        let error = approve_as_read(&f.state, &person, (&id, preview))
             .await
             .unwrap_err();
 

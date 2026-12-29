@@ -72,7 +72,7 @@ export type WriteIntent =
   | { kind: "undo"; version: number }
   | { kind: "option"; optionId: string; label: string; version: number }
   | { kind: "text"; text: string; version: number }
-  | { kind: "approve"; version: number; mark?: string }
+  | { kind: "approve"; version: number; preview?: string }
   | { kind: "decline"; reason?: string; version: number; dismiss?: true }
   | { kind: "approve_knowledge"; proposal: string; hash: string }
   | {
@@ -173,8 +173,8 @@ export function decisionIntent(
         : model.decisionVersions.decline;
     if (version === undefined) return undefined;
     if (verb === "Approved") {
-      const mark = model.decisionVersions.approveMark;
-      return { kind: "approve", version, mark };
+      const preview = model.decisionVersions.approvePreview;
+      return { kind: "approve", version, preview };
     }
     return {
       kind: "decline",
@@ -225,7 +225,7 @@ export async function sendDecision(
         ...writeTarget,
         operation: "approve_request",
         version: intent.version,
-        mark: intent.mark,
+        preview: intent.preview,
         idempotencyKey,
       });
     case "decline":

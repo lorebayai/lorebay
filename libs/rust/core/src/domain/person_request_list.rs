@@ -91,7 +91,7 @@ pub enum DecisionBound {
     GoalVersion { goal: String, version: i64 },
     Proposal { proposal: String, hash: String },
     ProposalId { proposal: String },
-    Reading { mark: String, version: i64 },
+    Reading { preview: String, version: i64 },
     Task { task: String, version: i64 },
     Version { version: i64 },
 }

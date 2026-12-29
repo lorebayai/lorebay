@@ -122,7 +122,7 @@ function sameWriteIntent(
       return (
         left.kind === "approve" &&
         left.version === right.version &&
-        left.mark === right.mark
+        left.preview === right.preview
       );
     case "undo":
       return left.kind === "undo" && left.version === right.version;

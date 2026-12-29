@@ -34,7 +34,7 @@ use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::control_changes::{
     OneMore, approve, approve_as_read, ask_on, assert_resolved, disconnect, lead_with_agent,
-    read_mark, request,
+    read_preview, request,
 };
 use super::writes::{member, person};
 
@@ -605,14 +605,14 @@ async fn refuses_new_name(fixture: &Fixture) -> anyhow::Result<()> {
     let wanted = json!({"member": "lee", "role": "admin"});
     let id = ask(fixture, "change_member", wanted).await?;
     let approver = browser(&fixture.person);
-    let mark = read_mark(&fixture.state, &approver, &id).await;
+    let preview = read_preview(&fixture.state, &approver, &id).await;
     let renamed = PersonDetails::new("old-lee".into(), "old-lee".into())?;
     fixture
         .state
         .run_write(async |w| change_person(w, TENANT_ID, &lee.person_id, renamed).await)
         .await?;
 
-    let error = approve_as_read(&fixture.state, &approver, (&id, mark))
+    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -666,11 +666,11 @@ async fn refuses_new_agent(fixture: &Fixture) -> anyhow::Result<()> {
     let (lee, old) = lead_with_agent(fixture, "lee").await?;
     let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
     let approver = browser(&fixture.person);
-    let mark = read_mark(&fixture.state, &approver, &id).await;
+    let preview = read_preview(&fixture.state, &approver, &id).await;
     remove_agent(&fixture.state, &fixture.person, SPACE, old.agent()?, true).await?;
     fixture.agent_named(&lee, "lee agent").await;
 
-    let error = approve_as_read(&fixture.state, &approver, (&id, mark))
+    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");

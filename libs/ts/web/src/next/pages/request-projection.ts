@@ -74,7 +74,7 @@ export type FocusedRequestModel = {
     answer?: number;
     approve?: number;
     /** The mark of a change as it was read, which approving it sends back. */
-    approveMark?: string;
+    approvePreview?: string;
     decline?: number;
   }>;
   hold?: FocusedRequestHold;
@@ -624,13 +624,13 @@ export function projectFocusedRequest(
 
   const approval =
     kind === "Approval" && words && "values" in words
-      ? { values: words.values }
+      ? { values: words.values, serverWorded: words.server_worded }
       : undefined;
 
   const decisionVersions: {
     answer?: number;
     approve?: number;
-    approveMark?: string;
+    approvePreview?: string;
     decline?: number;
   } = {};
   const allowedVerbs: string[] = [];
@@ -656,8 +656,8 @@ export function projectFocusedRequest(
         decisionVersions.answer = version;
       } else if (decision.operation === "approve_request") {
         decisionVersions.approve = version;
-        if (typeof decision.bound.mark === "string") {
-          decisionVersions.approveMark = decision.bound.mark;
+        if (typeof decision.bound.preview === "string") {
+          decisionVersions.approvePreview = decision.bound.preview;
         }
       } else if (decision.operation === "decline_request") {
         decisionVersions.decline = version;

@@ -84,7 +84,7 @@ export const requestWrites = {
   answer_request: requestWrite("/answer", answer),
   approve_request: requestWrite(
     "/approve",
-    requestVersion.extend({ mark: z.string().optional() }).strict(),
+    requestVersion.extend({ preview: z.string().optional() }).strict(),
   ),
   decline_request: requestWrite(
     "/decline",

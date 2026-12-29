@@ -297,6 +297,7 @@
     "earlierDecision": "{outcome} · {takenBack}",
     "takenBackByShort": "by {name} (Not me)",
     "previewChanged": "What this undoes changed. Review it and take it back again.",
+    "nothingApplied": "Nothing was applied.",
     "tookChangeBack": "You took this change back.",
     "takeChangeBackFailed": "{brand} couldn’t take this change back.",
     "takeChangeBackFailedRetry": "{brand} couldn’t take this change back. Try again.",

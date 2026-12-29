@@ -42,7 +42,7 @@ const approvalSchema = z.strictObject({
   request: requestRef,
   operation: z.enum(["approve_request", "decline_request"]),
   version: z.int().positive(),
-  mark: z.string().optional(),
+  preview: z.string().optional(),
   reason: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
@@ -235,7 +235,7 @@ export async function decideApprovalAction(
     request,
     operation,
     version,
-    mark,
+    preview,
     reason,
   } = checked.data;
   const result = await answerAction(
@@ -245,12 +245,12 @@ export async function decideApprovalAction(
         return space
           ? call(
               requestWrites.approve_request.space,
-              { namespace, space, request, version, mark },
+              { namespace, space, request, version, preview },
               { idempotencyKey },
             )
           : call(
               requestWrites.approve_request.namespace,
-              { namespace, request, version, mark },
+              { namespace, request, version, preview },
               { idempotencyKey },
             );
       }

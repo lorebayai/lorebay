@@ -137,6 +137,7 @@ type ClientText =
       fieldErrors?: readonly { field: string; detail: string }[];
       fallback: WebMessageKey;
       brand?: boolean;
+      short?: WebMessageKey;
     }
   | {
       kind: "unavailable";
@@ -576,8 +577,8 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
     next.operation === earlier.operation &&
     next.targetId === earlier.targetId &&
     samePayload(
-      { ...next.bound, mark: undefined },
-      { ...earlier.bound, mark: undefined },
+      { ...next.bound, preview: undefined },
+      { ...earlier.bound, preview: undefined },
     )
   );
 }
@@ -1428,6 +1429,10 @@ export function InboxClient({
             "fieldErrors" in response ? response.fieldErrors : undefined,
           fallback: "web.catchUp.inbox.saveFailed",
           brand: true,
+          short:
+            response.code === "request.preview_changed"
+              ? "web.catchUp.inbox.nothingApplied"
+              : undefined,
         };
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });
@@ -2426,6 +2431,11 @@ export function InboxClient({
   const shownErrors = Object.fromEntries(
     Object.entries(errorRows).map(([id, text]) => [id, showText(t, text)]),
   );
+  const shortErrors = Object.fromEntries(
+    Object.entries(errorRows).flatMap(([id, text]) =>
+      text.kind === "refusal" && text.short ? [[id, t(text.short)]] : [],
+    ),
+  );
   const shownReceipt = receipt && {
     ...receipt,
     message: showText(t, receipt.message),
@@ -2712,6 +2722,7 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      shortErrors={shortErrors}
       heldNotes={Object.fromEntries(
         Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
       )}
