@@ -285,6 +285,41 @@ async fn relayed_continuation(fixture: &Fixture) {
     );
 }
 
+#[tokio::test]
+async fn list_relayed_decisions_omits_short_link_to_removed_knowledge() {
+    with_sqlite(async |fixture, _| removed_relay_target(fixture).await).await;
+    with_postgres(removed_relay_target).await;
+}
+
+async fn removed_relay_target(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Guide")
+        .await
+        .unwrap()
+        .person_request;
+    let approved = relay_approval(&state, &agent, &pending, 0).await;
+    let entry = &approved.details.proposals[0].target.id;
+    state
+        .run_write(async |write| {
+            let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+            let target = VersionedKnowledgeTarget::new(target, 1).unwrap();
+            delete_knowledge_entry(write, &fixture.person, SPACE, target).await
+        })
+        .await
+        .unwrap();
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let target = page.items[0].expect_full().target.as_ref().unwrap();
+    assert_eq!(&target.id, entry);
+    assert!(target.short_link.is_none());
+}
+
 pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     fixture.space().await;
     relay_state(fixture, Gates::default())

@@ -17,6 +17,7 @@ use super::super::super::{
     request_ask::invalid,
     request_decide::{decision_outcome, relay_outcome},
     request_reads::waiting_notice,
+    short_links::{request_short_link, short_link},
     space_access::check_active_person,
     waiting_requests::{WaitingRequestFilters, resolve_request_space},
 };
@@ -25,7 +26,7 @@ use crate::repository::{GoalPursuitRepository, MemberRepository, RequestRelayRep
 use crate::{
     LibraryState, LinkKind, NotMeRequest, OperationHandle, PageOptions, PersonRequestError,
     PersonRequestPerson, PersonRequestStatus, RelayOption, RequestAsker, RequestAudience,
-    RequestRead, RequestRelay, encode_task_id, messages, short_link_address,
+    RequestRead, RequestRelay, encode_task_id, messages,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -66,7 +67,7 @@ pub struct RelayedDecisionTarget {
     pub id: String,
     pub key: String,
     pub title: String,
-    pub short_link: String,
+    pub short_link: Option<String>,
     pub version: Option<i64>,
     pub path: Option<String>,
 }
@@ -324,7 +325,7 @@ async fn project_relay_rows(
             relayed_item(
                 (row, &places[&row.space_id]),
                 (targets, &names),
-                (&pursuits, settings.web_base.as_str()),
+                (&pursuits, settings),
                 not_me,
                 !caller.is_agent(),
             )
@@ -336,7 +337,7 @@ async fn project_relay_rows(
 fn relayed_item(
     (row, space): (&relay::Model, &InboxSpace),
     (targets, names): (&RelayTargets, &HashMap<(Uuid, Uuid), String>),
-    (pursuits, web): (&[space_goal_pursuit::Model], &str),
+    (pursuits, settings): (&[space_goal_pursuit::Model], &LibrarySettings),
     not_me: Option<NotMe>,
     person_read: bool,
 ) -> RelayedDecisionItem {
@@ -346,7 +347,7 @@ fn relayed_item(
         .cloned()
         .unwrap_or_default();
     let channel = DecisionChannel::relayed(row, &agent);
-    let target = targets.target(row, web);
+    let target = targets.target(row, settings);
     let mapped = request.and_then(|request| {
         let id = row.mapped_option_id?.to_string();
         option_label(request, &id).map(|label| RelayOption { id, label })
@@ -381,7 +382,7 @@ fn relayed_item(
                 .number
                 .map(|number| format_key(KeyKind::Request, number))
                 .unwrap_or_default(),
-            short_link: Some(short_link_address(web, LinkKind::Request, &row.link_token)),
+            short_link: request_short_link(settings, &row.link_token),
         }),
         asker: request.and_then(|row| targets.asker(row, names)),
         target,
@@ -468,7 +469,11 @@ impl RelayTargets {
         })
     }
 
-    fn target(&self, row: &relay::Model, web: &str) -> Option<RelayedDecisionTarget> {
+    fn target(
+        &self,
+        row: &relay::Model,
+        settings: &LibrarySettings,
+    ) -> Option<RelayedDecisionTarget> {
         let request = row.request_id.and_then(|id| self.requests.get(&id));
         let (key, title) = relay_target(row, self, request);
         let result = self.results.get(&row.id);
@@ -479,7 +484,7 @@ impl RelayTargets {
                     "entry",
                     LinkKind::Knowledge,
                     entry.id.to_string(),
-                    &entry.link_token,
+                    entry.deleted_at.is_none().then_some(&entry.link_token),
                     version,
                     path,
                 )
@@ -492,7 +497,7 @@ impl RelayTargets {
                     "goal",
                     LinkKind::Goal,
                     goal.id.to_string(),
-                    &goal.link_token,
+                    Some(&goal.link_token),
                     version,
                     None,
                 )
@@ -503,14 +508,21 @@ impl RelayTargets {
                 let task = self.tasks.get(&task_id)?;
                 let version = result.map(|row| row.version);
                 let id = encode_task_id(task.random_id);
-                ("task", LinkKind::Task, id, &task.link_token, version, None)
+                (
+                    "task",
+                    LinkKind::Task,
+                    id,
+                    Some(&task.link_token),
+                    version,
+                    None,
+                )
             };
         Some(RelayedDecisionTarget {
             kind,
             id,
             key: key?,
             title: title?,
-            short_link: short_link_address(web, link_kind, token),
+            short_link: token.and_then(|token| short_link(settings, link_kind, token)),
             version,
             path,
         })
