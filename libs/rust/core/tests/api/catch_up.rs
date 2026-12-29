@@ -3861,10 +3861,7 @@ async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Eve
         .unwrap()
 }
 
-fn find_line<'a>(
-    cards: &'a [lorebay_core::FeedCard],
-    pred: impl Fn(&FeedLine) -> bool,
-) -> &'a FeedLine {
+fn find_line(cards: &[lorebay_core::FeedCard], pred: impl Fn(&FeedLine) -> bool) -> &FeedLine {
     fn walk<'a>(lines: &'a [FeedLine], pred: &impl Fn(&FeedLine) -> bool) -> Option<&'a FeedLine> {
         for line in lines {
             if pred(line) {
@@ -3879,7 +3876,7 @@ fn find_line<'a>(
     cards
         .iter()
         .find_map(|card| walk(&card.lines, &pred))
-        .expect("expected feed line")
+        .unwrap()
 }
 
 #[tokio::test]
@@ -3971,13 +3968,13 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
         "sam · former member was removed"
     );
     let goal_dep = find_line(&page.items, |l| l.text.contains("G-1"));
-    let dep_actor = goal_dep.actor.as_ref().expect("agent actor on goal_ended");
+    let dep_actor = goal_dep.actor.as_ref().unwrap();
     assert_eq!(dep_actor.kind, "agent");
     assert_eq!(dep_actor.name, "Harbor");
     assert!(dep_actor.sponsor.as_ref().unwrap().former);
     assert_eq!(goal_dep.text, "Stopped working on G-1");
     let goal_manual = find_line(&page.items, |l| l.text.contains("G-2"));
-    let manual_actor = goal_manual.actor.as_ref().expect("agent actor on G-2");
+    let manual_actor = goal_manual.actor.as_ref().unwrap();
     assert_eq!(manual_actor.kind, "agent");
     assert_eq!(manual_actor.name, "Beacon");
     assert!(!manual_actor.sponsor.as_ref().unwrap().former);
