@@ -90,11 +90,9 @@ pub(in crate::domain) fn format_waiting_request_whole(
             );
             lines.extend(a.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
         }
-        Some(RequestWords::BlockedGoal { needs }) => {
-            lines.push(format!("  Needs: {needs}"));
-        }
+        Some(RequestWords::BlockedGoal { needs }) => lines.push(format!("  Needs: {needs}")),
         Some(RequestWords::Achievement(a)) => {
-            lines.push(format!("  Confirm achievement: {}", a.wordings()));
+            lines.push(format!("  Confirm achievement: {}", a.wordings()))
         }
         Some(RequestWords::Result(r)) => {
             lines.push(format!("  Result review v{}: {}", r.version, r.headline))
