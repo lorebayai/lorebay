@@ -277,10 +277,11 @@ this section wins.
 
 1. **One question, one sentence, three facts.** Everything else waits behind one closed line ("See
    what changes").
-2. **Buttons always sit in the same place:** bottom of the sheet, side by side, equally wide, edge
-   to edge.
-3. **Two widths:** 460px to answer, 560px to read. Always centered; everything inside shares both
-   edges.
+2. **Buttons always sit in the same place:** bottom of the sheet; from 600px up, side by side,
+   equally wide, edge to edge when labels fit (stacking main-first if a label wraps, and below 600px
+   as a bottom sheet — see Phones below).
+3. **Two widths (from 600px up):** 460px to answer, 560px to read, centered, everything inside
+   sharing both edges. Below 600px, dialogs rise as full-width bottom sheets.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -340,7 +341,7 @@ page's question, never a row of numbers.
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
   Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
   people ("You" first, then names in order, no bars). **Files** opens directly on its list (no card
-  page before it). **Logs:** sentences under date headings; keys in opened row.
+  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -350,7 +351,8 @@ page's question, never a row of numbers.
   "Agents read most" (5 bars) and 14-day reads in folder colors.
 - **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Bars:** one
   part per check (8 periods for repeating goals); timeline bars show time only. **Results:** full
-  page, named file tabs (phone `1 of 3`), `1 of 3 checked` beside the answer.
+  page, named file tabs (phone `1 of 3`), `1 of 3 checked` directly above the decision buttons on
+  desktop and phone.
 
 ### Disclosures, words, marks, sheets and phones
 
@@ -378,11 +380,11 @@ page's question, never a row of numbers.
   (failed or off track), gray (everything else, at risk and others' waits too), always with a word.
   Agent squares carry their tool mark (14px on 24px, 16px on 32px), named on hover and for screen
   readers.
-- **Sheets, waiting cards and phones:** from 600px up, dialogs/sheets are 460px (questions,
-  one-field editors, one choice, small public page) or 560px (reading, approving, copy panels, two
-  or more choices to compare), no other width, centered, 24px edge, on `surface-raised` with
-  `shadow-float`, hairlines, ≤1 quiet filled area; center text only without rows or fields. Settings
-  "Edit" opens the 460px sheet; switches/menus apply in the row. One card for what waits (Inbox,
+- **Sheets, waiting cards and phones:** from 600px up, dialogs and floating sheets are 460px
+  (questions, one-field editors, one choice, small public page) or 560px (reading, approving, copy
+  panels, two or more choices to compare), no other width, centered, 24px edge, on `surface-raised`
+  with `shadow-float` over `scrim`, hairlines, ≤1 quiet filled area; center text only without rows
+  or fields. (Fixed workspace and tray sheets use `shadow-sheet` without a scrim.) Settings "Edit" opens the 460px sheet; switches/menus apply in the row. One card for what waits (Inbox,
   Home, own page, chat): who asks, question (never scrolls away), ≤4 answers (recommended first,
   filled; more behind "Show N more answers"), one closed line; 10s Undo only for a picked list
   answer. "New for you" stays open first in Inbox. Critical failures take top place (what stopped,
@@ -418,7 +420,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `surface-tray` | The window behind the app shell and standalone pages. |
 | `surface-hover` | Hovered and current items, and disabled buttons and fields. |
 | `button-hover` | Hovered secondary, ghost and icon buttons and disabled secondary icon buttons. |
-| `surface-overlay` | Menus and popovers (dialogs and sheets use `surface-raised`). |
+| `surface-overlay` | Menus and popovers (dialogs and floating sheets use `surface-raised`). |
 | `outline-subtle` | Dividers and card borders. |
 | `outline` | Stronger dividers and table borders. |
 | `button-outline` | Secondary button borders (`outline` in light, lifted to at least 3:1 in dark). |
@@ -509,8 +511,8 @@ button labels only.
 | Level | Use |
 | --- | --- |
 | `display-lg` | Welcome and empty-workspace screens. |
-| `home-sentence` | Legacy greeting token (unused; Home uses a 28px title). |
-| `headline-lg` | Page titles (28px on desktop, Home included; 22px on a phone). |
+| `home-sentence` | Unused legacy token. |
+| `headline-lg` | Legacy page-title token (do not use it to set the 28px/22px target sizes). |
 | `headline-md` | Section and empty-state titles. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
@@ -530,9 +532,11 @@ button labels only.
 | `mono-xs` | Axis labels and the smallest data marks in figures. |
 | `mono-label` | Eyebrows, set in capitals. |
 
-- Fraunces appears in `display-lg`, `home-sentence`, `headline-lg` and
-  `headline-md`. Enable optical sizing and use the variation of each
-  type token.
+- On desktop, page titles are 28px (Home and Space Overview included); on a
+  phone, single-object page titles are 22px serif (tab pages carry no title
+  under the tab).
+- Fraunces appears in `display-lg`, `headline-lg` and `headline-md`. Enable
+  optical sizing and use the variation of each type token.
 - Interface text is `body-md` (at least 14px). Long-form reading uses `body-lg`
   (16px) in a column no wider than 680px in Knowledge.
 - Instrument Sans uses weights 400, 500 and 600 only.
@@ -582,11 +586,12 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Search (not a dialog) | 640px |
   | Sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
 
-- Home and Space Overview open with a 28px title, what waits, and at most
-  three figure cards. All cards share one size with nothing to choose (no wide
-  card, no size picker): two columns, three from 1600px, four cards on at
-  first, no empty card. On a phone, cards become one-line rows (icon, name,
-  one short fact, arrow) and only what waits stays a card.
+- On desktop, Home and Space Overview open with a 28px title (phone tabs show
+  no title under the tab), what waits, and at most three figure cards. All
+  cards share one size with nothing to choose (no wide card, no size picker):
+  two columns, three from 1600px, four cards on at first, no empty card. On a
+  phone, cards become one-line rows (icon, name, one short fact, arrow) and
+  only what waits stays a card.
 
 ## Devices and input
 
@@ -699,16 +704,19 @@ and the soft shadow of a sheet.
   lines.
 - A `surface-raised` knob on a `surface-sunken` track, such as the selected
   segment of a segmented control, takes `shadow-control`.
-- Menus, popovers, tooltips, toasts, dialogs and sheets float and use
-  `shadow-float` over `scrim` (for dialogs and sheets) on `surface-raised`.
-  Light shadows are tinted with ink, not black.
+- Fixed workspace panels and tray sheets (such as the Knowledge workspace and
+  cards on a tray) use `surface-raised` with `shadow-sheet` and no scrim.
+- Menus and popovers use `surface-overlay` with `shadow-float`.
+- Tooltips and toasts use `inverse-surface` with `shadow-float`.
+- Dialogs and floating sheets use `surface-raised` with `shadow-float` over
+  `scrim`. Light shadows are tinted with ink, not black.
 - No glass, blur or translucency, except `scrim`.
-- In the dark theme a sheet stands out by a 1px `outline-subtle` ring, and
-  the card and control shadows are none.
-- In the dark theme a floating layer stands out by its lighter
-  `surface-overlay` for menus and popovers (dialogs and sheets use
-  `surface-raised`; tooltips and toasts use `inverse-surface`) and an
-  `outline-subtle` border, not by its shadow.
+- In the dark theme a fixed sheet stands out by a 1px `outline-subtle` ring,
+  and the card and control shadows are none.
+- In the dark theme a floating layer stands out by its border
+  (`outline-subtle`) and fill (`surface-overlay` for menus and popovers,
+  `surface-raised` for dialogs and floating sheets, `inverse-surface` for
+  tooltips and toasts), not by its shadow.
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
@@ -1176,8 +1184,8 @@ here.
   organization-only member fields sit in Display. People who haven't answered
   stand above the list, never only in a tab. Clicking a person opens the 400px
   panel (a screen on phone).
-- **Audit rows.** One sentence says who did what. Dates are headings; keys and
-  addresses sit in the opened row.
+- **Audit rows.** One sentence says who did what. Dates are headings; Details
+  inside the opened row holds keys and addresses.
 - **Supporting files.** The FileTile composition opens and closes its
   supporting rows with a `duration-slow` height fold and a 200ms fade.
   Both directions keep these durations. Reduced motion shows or hides the
@@ -1235,8 +1243,8 @@ here.
   then 16px reading text up to 680px wide. Closed sections sit at the end
   ("Links N", "Used by N tasks", "Versions N", "Details").
 - **Object references.** Link the title with an `outline-strong` underline and
-  use `primary` on fine-pointer hover. Keys and version numbers never appear
-  in sight (`T-19`, `G-1`, `v2`); they live in Details. Unavailable and deleted
+  use `primary` on fine-pointer hover. Keys and version numbers appear only in
+  Details, and in Search when someone typed one. Unavailable and deleted
   references use muted, inert text, with the deleted title struck through.
 - **Halo.** Show the first unseen change below an object's name and detail.
   A status change shows the current status, the previous status, who made
@@ -1246,8 +1254,8 @@ here.
   keeps the change in its accessible description when focus clears it.
   The disclosure has its own focus stop and remains available when entered
   directly. On phones tapping the object opens it and clears the lines.
-- **Cards.** A staged sheet: `surface-raised` with `shadow-sheet` and no
-  border. When the whole card is a link, hover tints it `surface-hover`; the
+- **Cards.** A fixed sheet on a tray: `surface-raised` with `shadow-sheet`
+  and no border. When the whole card is a link, hover tints it `surface-hover`; the
   card never lifts.
 - **Phone rows.** Flat one-line row: mark or face, name, one short word,
   ending in `…`. No second line, no button in a row; wait time sits at the
@@ -1286,14 +1294,15 @@ here.
   health bar (14px) and health word; extra counts live in Display or the
   opened space. On phones, show one flat line with identity, health word and
   count.
-- **Home and Overview cards.** Home and Space Overview open with a 28px
-  title, what waits, and at most three figure cards. All cards have the same
-  size with nothing to choose (no S/M/L picker, no wide card). Two columns,
-  three from 1600px, four cards on at first so there is no hole, and no empty
-  card. "Edit layout" (grid icon) stands in the title line and holds one list:
-  toggle a card on or off and drag to reorder. On a phone, each card becomes a
-  one-line row (icon, name, one short fact, arrow); only what waits stays a
-  card. Files has no page of cards before its list.
+- **Home and Overview cards.** On desktop, Home and Space Overview open with a
+  28px title (phone tabs show no title under the tab), what waits, and at most
+  three figure cards. All cards have the same size with nothing to choose (no
+  S/M/L picker, no wide card). Two columns, three from 1600px, four cards on
+  at first so there is no hole, and no empty card. "Edit layout" (grid icon)
+  stands in the title line and holds one list: toggle a card on or off and drag
+  to reorder. On a phone, each card becomes a one-line row (icon, name, one
+  short fact, arrow); only what waits stays a card. Files has no page of cards
+  before its list.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -1429,19 +1438,15 @@ here.
 - **Tokens on a phone.** New token opens the form in a bottom sheet; after
   creation the secret shows once with Copy first at the foot and Done below.
   Revoke opens a bottom-sheet confirmation.
-- **StorageBar.** The Storage widget shows what is stored as named marks on
-  the meter: a space's current files, older versions and evidence copies,
-  then other spaces. Where the server sets a limit and shows it, mark where
-  new files stop; with no limit, mark nothing, and print the amount alone
-  where the parts aren't known. Nothing stored uses a dashed track. Past the
-  limit, print the amount past it beside the reading. Amounts step from KB
-  to TB, so a small store never reads as zero, and an amount just off the
-  limit takes a second decimal, so it never reads as the limit. Under the bar,
-  a goal's name stays as its author wrote it, while the storage categories
-  start in lowercase. A name too long for one line is cut with an ellipsis
-  only where its part's tip on the bar gives it whole; past the limit the
-  parts have no tips, so names wrap there. From 80% of the limit, show the
-  consequence; show the update age for stale readings.
+- **StorageBar.** On the Storage card, show only the marked bar, free space
+  and, when nearly full, one line (one summary line on phones). In the opened
+  view, show the stored breakdown as named marks on the meter (current files,
+  older versions and evidence copies, then other spaces), with where new files
+  stop when a limit exists, category names in lowercase and goal names as
+  written (truncating only when a part's tip gives the full name; wrapping past
+  the limit). Nothing stored uses a dashed track; past the limit, show the
+  amount past it. Amounts step from KB to TB (adding a second decimal just off
+  the limit); show the update age for stale readings.
 - **Storage.** One card of the common size showing the marked storage bar,
   free space and, when it is nearly full, one line. The full breakdown,
   12-week projection, table and Trim older versions action are in what it
@@ -1471,8 +1476,9 @@ here.
   its target and baseline, and its provenance opens with a Target tag. A
   judgment check's opens with its decider, such as "Dana decides", or with the
   person deciding in their place, such as "Priya decides in Dana's place".
-  Place the named state and its mark alongside the wording, below it on
-  narrow desktop containers when needed. Newer readings and other people's
+  Place the named state and its mark inline with the wording on the closed row
+  (truncate the wording with `…`; show the full wording and provenance on
+  expansion). Newer readings and other people's
   judgment findings sit in muted lines inside the opened row. A target check
   draws TargetReadings when opened. Expansion shows what proof to look for and
   the latest finding in a sunken well, including any evidence link. The check
@@ -1491,9 +1497,9 @@ here.
   or tap. The reading that sets the state is the emphasized point, so it
   stays visible at any density. Never fill between baseline and target,
   and never print a percent. With no reading on the current wording, draw
-  only the two lines. List earlier versions below in words, newest first,
-  each under its "Version N" line, each reading in the unit it was
-  recorded in. The figure takes the latest 100
+  only the two lines. List earlier readings below in words, newest first, each
+  in the unit it was recorded in (exact version numbers live in Details on the
+  check). The figure takes the latest 100
   readings, and the one that sets the state when it is older; when it is
   given a count of older ones left out, end with a muted line, such as
   "and 12 earlier readings". A visually hidden list carries the page's
@@ -3372,7 +3378,7 @@ layout, so they read as the same product.
   underlined, in `primary`.
 - Email has no icons. A status shows as a word on its `-subtle` fill.
 - A digest request or goal row starts with at most one chip and the
-  underlined target title link, including its key. Blocking is the only
+  underlined target title link (no key in the link). Blocking is the only
   request chip, and health is the only goal chip. The link ends at the
   title. The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
@@ -3380,7 +3386,7 @@ layout, so they read as the same product.
   rows with `md` spacing and sections with `lg` spacing and a rule, each
   under a semibold `body-lg` heading.
 - In a relay copy, each entry gives the decision in bold `body-lg`, then
-  its request or entry with its key last, then its provenance in muted
+  its request or entry title (no key), then its provenance in muted
   `body-sm`. Reported words follow in body ink when they differ beyond
   case. The one-decision copy uses the navigation button. For several
   decisions, each entry uses its own underlined text link.
