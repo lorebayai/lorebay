@@ -4,22 +4,25 @@ use std::time::SystemTime;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileError, AgentFileName, AttachKnowledgeInput, AttachmentKind, CallTarget, Caller,
-    CompletedUpload, DisplayNameChange, FileAt, FileDetailBody, KnowledgeChanges, KnowledgeTarget,
-    KnowledgeWriteOutcome, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    RequestWords, SpaceRole, StorePart, StoreReport, VersionedKnowledgeTarget, WriteCall,
-    WriteOperation, Written, change_knowledge_entry, complete_upload, prepare_agent_file_report,
-    put_agent_file_part, read_knowledge_entry, read_person_request, read_space_file_detail,
-    reject_person_request, start_knowledge_file, submit_person_request, write_once,
+    CompletedUpload, DisplayNameChange, FileAt, FileDetailBody, KnowledgeChanges,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, PersonRequestContent,
+    PersonRequestError, PersonRequestRejection, PersonRequestSource, RequestWords, SpaceRole,
+    StorePart, StoreReport, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
+    change_knowledge_entry, complete_upload, prepare_agent_file_report, put_agent_file_part,
+    read_knowledge_entry, read_person_request, read_space_file_detail, reject_person_request,
+    start_knowledge_file, submit_person_request, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall,
 };
 use lorebay_storage::BlobStore;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use super::{Fixture, SPACE, create, member, person, with_postgres, with_sqlite};
-use crate::helpers::JournalingBlobStore;
+use crate::helpers::{JournalingBlobStore, wait_for_database_lock_waiters, wait_for_events};
 use crate::person_requests::approve;
 
 #[tokio::test]
@@ -88,6 +91,37 @@ async fn waiting_file_visibility(fixture: &Fixture) {
     );
     let refused = read_space_file_detail(&fixture.state, &viewer, at, None).await;
     assert!(matches!(refused, Err(AgentFileError::NotFound)));
+    let KnowledgeWriteOutcome::Proposed(request) = upload.outcome else {
+        panic!("expected a proposal");
+    };
+    let child = &request.person_request.details.proposals[0];
+    approve(
+        &fixture.state,
+        &fixture.person,
+        &child.id,
+        child.hash.clone(),
+    )
+    .await
+    .unwrap();
+    assert_attachment_event(fixture, &entry.id).await;
+}
+
+async fn assert_attachment_event(fixture: &Fixture, entry_id: &str) {
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.file_attached"
+    })
+    .await
+    .unwrap();
+    let event = events
+        .iter()
+        .find(|event| event.kind == "knowledge.file_attached")
+        .unwrap();
+    let record = event.refs.record.as_ref().unwrap();
+    assert_eq!(record.kind, "knowledge");
+    assert_eq!(record.id.to_string(), entry_id);
+    assert_eq!(event.refs.version, Some(2));
+    let version_id = event.metadata["version_id"].as_str().unwrap();
+    assert!(version_id.parse::<Uuid>().is_ok());
 }
 
 #[tokio::test]
@@ -216,19 +250,7 @@ async fn assert_declined_file_history(fixture: &Fixture) {
         panic!("expected a proposal");
     };
     let child = &request.person_request.details.proposals[0];
-    fixture
-        .state
-        .run_write(async |write| {
-            let answer = PersonRequestRejection::new(
-                child.hash.clone(),
-                None,
-                None,
-                Some("Replaced by the updated guide.".to_owned()),
-            )?;
-            reject_person_request(write, owner, SPACE, &child.id, answer).await
-        })
-        .await
-        .unwrap();
+    decline_attachment(fixture, child).await.unwrap();
     let request = read_person_request(
         &fixture.state,
         &contributor,
@@ -244,6 +266,82 @@ async fn assert_declined_file_history(fixture: &Fixture) {
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains(&attachment.file.name));
     assert!(!lines[0].contains("]("));
+}
+
+#[tokio::test]
+async fn decline_locks_attachment_parent_then_version_before_cleanup() {
+    with_postgres(verify_removal_lock_order).await;
+}
+
+async fn verify_removal_lock_order(fixture: &Fixture) {
+    fixture.space().await;
+    let entry = create(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Details",
+    )
+    .await
+    .unwrap();
+    let contributor = person(fixture, "editor").await.unwrap();
+    member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let attachment = attach(fixture, contributor, (&entry.id, 1)).await;
+    let KnowledgeWriteOutcome::Proposed(request) = attachment.outcome else {
+        panic!("expected a proposal");
+    };
+    let file_id = attachment.file.id.parse::<Uuid>().unwrap();
+    let parent = fixture.database.begin().await.unwrap();
+    let version = fixture.database.begin().await.unwrap();
+    lock_attachment_row(&parent, "space_agent_file", "id", file_id).await;
+    lock_attachment_row(&version, "space_agent_file_version", "file_id", file_id).await;
+    let decline = decline_attachment(fixture, &request.person_request.details.proposals[0]);
+    tokio::pin!(decline);
+    for (table, lock) in [
+        ("space_agent_file", parent),
+        ("space_agent_file_version", version),
+    ] {
+        let select = format!("SELECT \"{table}\".\"id\",");
+        tokio::select! {
+            result = &mut decline => panic!("decline finished while {table} was locked: {result:?}"),
+            waiting = wait_for_database_lock_waiters(&fixture.database, 1, |queries| {
+                queries[0].starts_with(&select)
+            }) => waiting.unwrap(),
+        }
+        lock.commit().await.unwrap();
+    }
+    decline.await.unwrap();
+}
+
+async fn lock_attachment_row(tx: &DatabaseTransaction, table: &str, column: &str, file_id: Uuid) {
+    let row = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new(table))
+        .and_where(Expr::col(Alias::new(column)).eq(file_id))
+        .lock(LockType::Update)
+        .to_owned();
+    assert!(tx.query_one(&row).await.unwrap().is_some());
+}
+
+async fn decline_attachment(
+    fixture: &Fixture,
+    child: &KnowledgeProposal,
+) -> Result<(), PersonRequestError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            let answer = PersonRequestRejection::new(
+                child.hash.clone(),
+                None,
+                None,
+                Some("Replaced by the updated guide.".to_owned()),
+            )?;
+            reject_person_request(write, &fixture.person, SPACE, &child.id, answer).await?;
+            Ok(())
+        })
+        .await
 }
 
 fn removal_key(owner: &Caller, entry: &str) -> KeyedWrite {
