@@ -259,33 +259,31 @@ pub(crate) async fn pass_ineligible_requests(
         departure_summary: BTreeMap::new(),
         org_departure: matches!(cause, "person_left" | "person_removed"),
     };
-    for mut row in pending {
-        let Some(space_id) = row.space_id else {
-            continue;
-        };
-        if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
-            continue;
-        }
-        let roster = rosters
-            .get(&space_id)
-            .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
-        let rule_change = rule_requests.contains(&row.id);
-        let goal_owner = row.goal_id.and_then(|id| goal_owners.get(&id)).copied();
-        let Some((from, to, waiter)) = next_waiter(
-            write,
-            &row,
-            roster,
-            (person, removing_lead),
-            (rule_change, approvals.get(&row.id), goal_owner),
-        )
-        .await?
-        else {
-            continue;
-        };
-        let hold = holds.remove(&row.id);
-        settle_passing_request(write, &mut row, (hold, &accounts), (now, cause, person)).await?;
-        record_passing_row(&mut state, row, (space_id, from, to, waiter), cause)?;
+    let context = DepartureRoutingContext {
+        waiting: &waiting,
+        rosters: &rosters,
+        rule_requests: &rule_requests,
+        approvals: &approvals,
+        goal_owners: &goal_owners,
+        accounts: &accounts,
+        person,
+        removing_lead,
+        cause,
+        now,
+    };
+    for row in pending {
+        route_departure_row(write, &mut state, &mut holds, row, &context).await?;
     }
+    finish_departure_pass(write, tenant, spaces, (person, cause, now), state).await
+}
+
+async fn finish_departure_pass(
+    write: &mut Write<'_>,
+    tenant: &str,
+    spaces: &[Uuid],
+    (person, cause, now): (Uuid, &str, DateTime<Utc>),
+    state: DeparturePass,
+) -> anyhow::Result<()> {
     withdraw_returned_offers(write, tenant, state.returned_offers, now).await?;
     commit_handoffs(
         write,
@@ -297,6 +295,65 @@ pub(crate) async fn pass_ineligible_requests(
     .await?;
     record_departure_request_summaries(write, tenant, person, cause, state.departure_summary);
     end_lost_keeping(write, tenant, spaces, person).await
+}
+
+struct DepartureRoutingContext<'a> {
+    waiting: &'a BTreeSet<Uuid>,
+    rosters: &'a SpaceRosters,
+    rule_requests: &'a HashSet<Uuid>,
+    approvals: &'a BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
+    goal_owners: &'a HashMap<Uuid, Uuid>,
+    accounts: &'a HashMap<Uuid, Uuid>,
+    person: Uuid,
+    removing_lead: Option<Uuid>,
+    cause: &'a str,
+    now: DateTime<Utc>,
+}
+
+async fn route_departure_row(
+    write: &mut Write<'_>,
+    state: &mut DeparturePass,
+    holds: &mut BTreeMap<Uuid, space_request_hold::Model>,
+    mut row: space_person_request::Model,
+    context: &DepartureRoutingContext<'_>,
+) -> anyhow::Result<()> {
+    let Some(space_id) = row.space_id else {
+        return Ok(());
+    };
+    if row.status != "pending"
+        || !(context.waiting.contains(&row.id) || row.waits_on == Some(context.person))
+    {
+        return Ok(());
+    }
+    let roster = context
+        .rosters
+        .get(&space_id)
+        .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
+    let rule_change = context.rule_requests.contains(&row.id);
+    let goal_owner = row
+        .goal_id
+        .and_then(|id| context.goal_owners.get(&id))
+        .copied();
+    let Some((from, to, waiter)) = next_waiter(
+        write,
+        &row,
+        roster,
+        (context.person, context.removing_lead),
+        (rule_change, context.approvals.get(&row.id), goal_owner),
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let hold = holds.remove(&row.id);
+    settle_passing_request(
+        write,
+        &mut row,
+        (hold, context.accounts),
+        (context.now, context.cause, context.person),
+    )
+    .await?;
+    record_passing_row(state, row, (space_id, from, to, waiter), context.cause)
 }
 
 struct DeparturePass {

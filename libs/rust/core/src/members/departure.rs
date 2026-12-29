@@ -405,11 +405,11 @@ pub struct SpaceOwnersPreview {
     pub space_id: String,
     pub space_name: String,
     pub owners: Vec<PreviewPerson>,
-    #[builder(default)]
+    #[builder(default = false)]
     pub private: bool,
-    #[builder(default)]
+    #[builder(default = false)]
     pub gains_access: bool,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub gaining_owner_ids: Vec<String>,
 }
 
@@ -803,6 +803,26 @@ async fn preview_space_owners(
     if owners.is_empty() {
         return Ok((Vec::new(), None));
     }
+    let active_pairs: HashSet<_> = roster
+        .iter()
+        .map(|row| (row.space_id, row.account_id))
+        .collect();
+    let visible = space_owner_visibility(state, tx, caller, (&spaces, &roster), viewer).await?;
+    Ok(render_space_owners(
+        spaces,
+        &visible,
+        (owners, &active_pairs),
+        viewer,
+    ))
+}
+
+async fn space_owner_visibility(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (spaces, roster): (&[space::Model], &[member::Model]),
+    viewer: Uuid,
+) -> anyhow::Result<HashSet<Uuid>> {
     let joined = roster
         .iter()
         .filter(|row| row.account_id == viewer)
@@ -816,24 +836,14 @@ async fn preview_space_owners(
         })
         .map(|space| space.id)
         .collect();
-    let active_pairs: HashSet<_> = roster
-        .iter()
-        .map(|row| (row.space_id, row.account_id))
-        .collect();
-    let visible = load_findable_ids(
+    Ok(load_findable_ids(
         tx,
-        tenant,
+        &caller.tenant_id,
         (viewer, &joined),
         open,
         state.sees_open_spaces(tx, caller).await?,
     )
-    .await?;
-    Ok(render_space_owners(
-        spaces,
-        &visible,
-        (owners, &active_pairs),
-        viewer,
-    ))
+    .await?)
 }
 
 fn render_space_owners(

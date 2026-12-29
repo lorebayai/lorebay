@@ -1211,20 +1211,7 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
         RemovalConfirmation::Confirmed,
     )
     .await?;
-    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Admin), "Team policy")?;
-    state
-        .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                &dave.tenant_id,
-                TenantKind::Org,
-                &dave.person_id,
-                cap,
-                true,
-            )
-            .await
-        })
-        .await?;
+    cap_member_role(state, &dave, SpaceRole::Admin).await?;
     // Visible goal with no pending requests, plus a hidden goal in a private space.
     let visible_goal = state
         .run_write(async |w| set_goal(w, &bob, &open.id, goals::input()).await)
@@ -1252,6 +1239,28 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
         ],
     )
     .await
+}
+
+async fn cap_member_role(
+    state: &LibraryState,
+    person: &Caller,
+    role: SpaceRole,
+) -> anyhow::Result<()> {
+    let cap = SpaceRoleCapInput::new(Some(role), "Team policy")?;
+    state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &person.tenant_id,
+                TenantKind::Org,
+                &person.person_id,
+                cap,
+                true,
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }
 
 async fn assert_departure_roles(

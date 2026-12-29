@@ -1401,13 +1401,7 @@ async fn complete(
             agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
-            if kind == MEMBER_ADDED
-                && changed_person(event).and_then(|person| roles.get(&person))
-                    == Some(&SpaceRole::Owner)
-            {
-                event.metadata.insert(ROLE.into(), Value::from("owner"));
-            }
-            member_moment(event, record.operation);
+            member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1422,26 +1416,44 @@ async fn complete(
         REQUEST_PASSED_ON => take_passed_on_request(event),
         REQUEST_PASSED_IN_DEPARTURE => take_owner(event),
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED
-            if matches!(
-                event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left" | "person_left" | "person_removed")
-            ) =>
-        {
-            take_owner(event)
-        }
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
-        PERSON_REMOVED => {
-            let left = person_moment(transaction, event).await?;
-            event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
-            Ok(())
-        }
+        GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
+        PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn member_change_moment(
+    event: &mut Event,
+    kind: EventKind,
+    operation: WriteOperation,
+    roles: &Roles,
+) {
+    if kind == MEMBER_ADDED
+        && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
+    {
+        event.metadata.insert(ROLE.into(), Value::from("owner"));
+    }
+    member_moment(event, operation);
+}
+
+fn is_automatic_goal_transfer(event: &Event) -> bool {
+    matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("role_changed" | "member_left" | "person_left" | "person_removed")
+    )
+}
+
+async fn person_change_moment(
+    transaction: &DatabaseTransaction,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let left = person_moment(transaction, event).await?;
+    if kind == PERSON_REMOVED {
+        event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
+    }
+    Ok(())
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {
