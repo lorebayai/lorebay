@@ -104,6 +104,89 @@ import {
   type TaskResultHistory,
 } from "./space-tasks";
 
+function comparisonFiles(state: string): FileViewRecord[] {
+  const files = fileFixtures(state);
+  const first = requiredFixture(files[0], "file view");
+  if (state === "restored-list") {
+    const earlier = requiredFixture(
+      first.versions.find(({ number }) => number === 1),
+      first.title,
+    );
+    return [
+      {
+        ...first,
+        versions: [
+          {
+            ...earlier,
+            number: 3,
+            author: { name: sharedFrame.viewer.name },
+            restoredFrom: 1,
+            result: undefined,
+            verdict: undefined,
+            verified: undefined,
+            checkIds: undefined,
+          },
+          ...first.versions,
+        ],
+      },
+      ...files.slice(1),
+    ];
+  }
+  if (
+    !["compare", "compare-csv", "compare-large", "compare-deleted"].includes(
+      state,
+    )
+  )
+    return files;
+  const csv = state === "compare-csv";
+  const file = csv
+    ? requiredFixture(
+        files.find(({ kindCode }) => kindCode === "csv"),
+        "CSV file",
+      )
+    : first;
+  const versions = file.versions.length >= 2 ? file.versions : first.versions;
+  const difference = csv
+    ? "  request,channel\n- Troubleshooting,phone\n+ Troubleshooting,email\n"
+    : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ <!-- Confirm the help address with Support. -->\n+ Requests from the help center\u200B reach the same queue.\n";
+  const unavailable =
+    state === "compare-large"
+      ? "too_large"
+      : state === "compare-deleted"
+        ? "deleted"
+        : undefined;
+  const sample: FileViewRecord = {
+    ...file,
+    document: undefined,
+    versions: versions.map((version) =>
+      unavailable === "deleted" && version.number === 1
+        ? {
+            ...version,
+            deleted: {
+              by: sharedFrame.viewer.name,
+              date: version.date,
+              reason: "Removed a draft with an outdated support number",
+            },
+          }
+        : version,
+    ),
+    comparison: {
+      difference: unavailable ? null : difference,
+      unavailable,
+      largest: unavailable === "too_large" ? "256 KB" : undefined,
+      sides: [1, 2].map((number) => ({
+        number,
+        hiddenRuns: !csv && !unavailable && number === 2 ? 2 : undefined,
+        download:
+          unavailable === "too_large"
+            ? `data:text/markdown,${encodeURIComponent(versions.find((copy) => copy.number === number)?.source ?? "")}`
+            : undefined,
+      })),
+    },
+  };
+  return [sample, ...files.filter(({ id }) => id !== sample.id)];
+}
+
 function blobDownload(name: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -345,7 +428,7 @@ function FileRecordStory({
   const spaceName = routed?.space.name ?? "Crew launch";
   const spaceHref = routed?.space.href ?? crewAddress;
   const allFilesHref = spaceHref + "/files";
-  const [fixtures] = useState(() => records ?? fileFixtures(state));
+  const [fixtures] = useState(() => records ?? comparisonFiles(state));
   const ownSession = useFileSession();
   const pins = useStoryPins();
   const routedPinReader = useSpaceStoryReader();
@@ -359,37 +442,12 @@ function FileRecordStory({
   const [address, setAddress] = useState<FileAddress>(() => {
     const first = requiredFixture(sourceFiles[0], "file view");
     const suffix =
-      state === "older-version"
+      state === "older-version" || state === "restore-refused"
         ? "?v=1"
-        : state === "compare" || state === "compare-picture"
+        : state.startsWith("compare")
           ? "?compare=1..2"
           : "";
     return resolveFileAddress(sourceFiles, recordHref ?? first.href + suffix);
-  });
-  const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
-    const file = sourceFiles.find(({ id }) => id === address.record);
-    const action =
-      state === "delete-version"
-        ? ({ kind: "delete", version: 2 } as const)
-        : state === "remove-attachment"
-          ? ({ kind: "remove" } as const)
-          : undefined;
-    if (!action || !file) return;
-    const version =
-      "version" in action
-        ? action.version
-        : (address.version ?? file.versions[0]?.number);
-    if (version === undefined) return;
-    return {
-      offerId: `${state}:${file.id}:${String(version)}`,
-      action,
-      subject: {
-        namespace: world.org.slug,
-        spaceId,
-        recordId: file.id,
-        version,
-      },
-    };
   });
   const [availability, setAvailability] = useState(() =>
     availabilityFor(state),
@@ -459,6 +517,34 @@ function FileRecordStory({
     routedPinReader?.access.id ?? access.id,
     viewer,
   );
+  const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
+    const file = sourceFiles.find(({ id }) => id === address.record);
+    const action =
+      state === "delete-version"
+        ? ({ kind: "delete", version: 2 } as const)
+        : state === "remove-attachment"
+          ? ({ kind: "remove" } as const)
+          : undefined;
+    if (!action || !file) return;
+    const version =
+      "version" in action
+        ? action.version
+        : (address.version ?? file.versions[0]?.number);
+    if (version === undefined) return;
+    return {
+      offerId: `${state}:${file.id}:${String(version)}`,
+      action,
+      selectedVersion: version,
+      subject: {
+        namespace: world.org.slug,
+        namespaceId: world.org.id,
+        viewerId: pinReader.id,
+        spaceId,
+        recordId: file.id,
+        version,
+      },
+    };
+  });
   const pinSpace = routed?.space.id ?? routedPinReader?.spaceId ?? "crew";
   const pinAccess = {
     readable: !unavailable,
@@ -737,7 +823,8 @@ function FileRecordStory({
   ): FileActionResult {
     const refusal = { kind: "refused" } as const;
     if (
-      subject.namespace !== world.org.slug ||
+      subject.namespaceId !== world.org.id ||
+      subject.viewerId !== pinReader.id ||
       subject.spaceId !== spaceId ||
       subject.recordId !== file.id ||
       ("version" in action && subject.version !== action.version) ||
@@ -792,6 +879,12 @@ function FileRecordStory({
         setNotice(`Version ${String(action.version)} deleted`);
         break;
       case "restore": {
+        if (state === "restore-refused")
+          return {
+            kind: "refused",
+            message: "There isn’t enough storage to restore this file.",
+            limit: { figure: "2 GB", setBy: world.org.name },
+          };
         const rawFile = sourceFiles.find(({ href }) => href === file.href);
         if (!rawFile) return refusal;
         const number =

@@ -18,7 +18,7 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
-import { McpAuthenticationChallenge } from "../mcp";
+import { McpAuthenticationChallenge, type Agent } from "../mcp";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
@@ -31,6 +31,23 @@ interface Shown extends TaskRecord {
 }
 
 const fileName = "bugs résumé.txt";
+
+function uploadText(
+  agent: Agent,
+  task_id: string,
+  name: string,
+  description: string,
+  content: string,
+) {
+  return toolWrite(agent, "upload_file", {
+    task_id,
+    name,
+    description,
+    size: Buffer.byteLength(content),
+    content,
+    encoding: "utf-8",
+  });
+}
 
 test("core/spaces/files: Attach the files my work made to my task", async ({
   target,
@@ -78,14 +95,13 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
         }),
       );
       toolRecord(
-        await toolWrite(agent, "upload_file", {
-          task_id: task.task_id,
-          name: fileName,
-          description: "Bugs closed each week",
-          size: Buffer.byteLength(report),
-          content: report,
-          encoding: "utf-8",
-        }),
+        await uploadText(
+          agent,
+          task.task_id,
+          fileName,
+          "Bugs closed each week",
+          report,
+        ),
       );
       expect(
         toolRecord<TaskRecord>(
@@ -266,4 +282,103 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       McpAuthenticationChallenge,
     );
   });
+});
+
+async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
+  const { task_id, key } = toolRecord<{ task_id: string; key: string }>(
+    await toolWrite(agent, "start_task", {
+      space_id: spaceId,
+      title: "Publish the weekly report",
+    }),
+  );
+  toolRecord(
+    await uploadText(
+      agent,
+      task_id,
+      name,
+      "Weekly bug counts",
+      "# Weekly report\n\nDraft count: 12\n",
+    ),
+  );
+  const file = toolRecord<{ id: string; version: number }>(
+    await uploadText(
+      agent,
+      task_id,
+      name,
+      "Weekly bug counts",
+      "# Weekly report\n\nPublished count: 9\n\n",
+    ),
+  );
+  expect(file.version).toBe(2);
+  toolRecord(
+    await toolWrite(agent, "finish_task", {
+      task_id,
+      state: "done",
+      result: { headline: "Published the weekly report." },
+    }),
+  );
+  return { ...file, key };
+}
+
+test("web/spaces/files: Restore an earlier version and compare as a member", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const org = await target.makeOrg(2);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+    ))
+  )
+    return;
+  const [lead, member] = [personAt(org, 0), personAt(org, 1)];
+  const owner = await signIn(org, lead);
+  const space = await spaceWith(owner, "Weekly reports", [
+    [member, "contributor"],
+  ]);
+  const agent = await connect(org, lead, "Recorder");
+  await joinSpace(owner, agent, space, "Recorder");
+  const name = "weekly-report.md";
+  const file = await publishTwoVersions(agent, space.id, name);
+  const web = org.web ?? discovery.bases.web;
+  const address = at(web, `${org.slug}/${space.slug}/files/${file.id}`);
+  await owner.page.goto(address.href);
+  if (!test.needs("surface.space_pages")) {
+    await expectLinkNotice(owner.page);
+    return;
+  }
+  const versions = owner.page.getByRole("region", { name: "Versions" });
+  await versions.getByRole("button", { name: "Restore v1…" }).click();
+  const confirm = owner.page.getByRole("alertdialog", {
+    name: "Restore file v1?",
+  });
+  await confirm.getByRole("button", { name: "Restore version" }).click();
+  await expect(versions).toContainText(/Restored by .+ from v1/u);
+  await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
+
+  const reader = (await signIn(org, member)).page;
+  await reader.goto(`${address.href}?compare=1..2`);
+  const source = reader.getByRole("button", { name: "Source" });
+  await source.click();
+  const preview = reader.getByRole("region", { name: "File preview" });
+  await expect(preview).toContainText("- Draft count: 12");
+  await expect(preview).toContainText("+ Published count: 9");
+  await expect(reader.getByRole("button", { name: /^Restore v/u })).toHaveCount(
+    0,
+  );
+  await reader.reload();
+  await expect(reader).toHaveURL(/\?compare=1\.\.2$/u);
+  await expect(source).toBeVisible();
+
+  await new TaskPage(owner.page, web).open(org.slug, space.slug, file.key);
+  await owner.page.getByRole("tab", { name, exact: true }).click();
+  await expect(
+    owner.page.getByText("Published count: 9", { exact: true }),
+  ).toBeVisible();
 });

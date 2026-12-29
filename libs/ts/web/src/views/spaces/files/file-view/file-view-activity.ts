@@ -2,7 +2,13 @@
 
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { createContext, useCallback, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 export const FileViewActivity = createContext(true);
 
@@ -11,6 +17,8 @@ export type FileActionResult =
   | {
       kind: "refused" | "pending" | "unknown";
       message?: string;
+      blocked?: boolean;
+      limit?: { figure: string; setBy: string; end?: ReactNode };
     };
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
@@ -24,6 +32,7 @@ type OperationReceipt = {
   outcome?: FileActionResult;
   generation: number;
   offers?: ReadonlyMap<string, number | null>;
+  submittedOffer?: string;
 };
 
 function isOperationLocked(receipt?: OperationReceipt) {
@@ -31,9 +40,17 @@ function isOperationLocked(receipt?: OperationReceipt) {
   return !!outcome && outcome.kind !== "refused";
 }
 
-function canSubmitOperation(receipt?: OperationReceipt, offerId?: string) {
+function canSubmitOperation(
+  receipt?: OperationReceipt,
+  offerId?: string,
+  retry = false,
+) {
   return (
-    !isOperationLocked(receipt) &&
+    (!isOperationLocked(receipt) ||
+      (retry &&
+        receipt?.outcome?.kind === "unknown" &&
+        receipt.submittedOffer === offerId)) &&
+    !receipt?.outcome?.blocked &&
     (offerId === undefined ||
       receipt?.offers?.get(offerId) === (receipt?.generation ?? 0))
   );
@@ -121,10 +138,18 @@ export function useFileOperations() {
     [recordOperation],
   );
 
-  function submit(key: string, send: FileSubmission, offerId?: string) {
+  function submit(
+    key: string,
+    send: FileSubmission,
+    offerId?: string,
+    retry?: boolean,
+  ) {
     const current = operationClaims.current.get(key);
-    if (!canSubmitOperation(current, offerId)) return;
-    recordOperation(key, { outcome: { kind: "pending" } });
+    if (!canSubmitOperation(current, offerId, retry)) return;
+    recordOperation(key, {
+      outcome: { kind: "pending" },
+      submittedOffer: offerId,
+    });
     async function run() {
       try {
         const outcome = await send();
@@ -141,13 +166,13 @@ export function useFileOperations() {
     void run();
   }
 
-  function operation(key: string, offerId?: string) {
+  function operation(key: string, offerId?: string, retry?: boolean) {
     const receipt = results.get(key);
     return {
       outcome: receipt?.outcome,
-      pending: !canSubmitOperation(receipt, offerId),
+      pending: !canSubmitOperation(receipt, offerId, retry),
       submit: (send: FileSubmission) => {
-        submit(key, send, offerId);
+        submit(key, send, offerId, retry);
       },
     };
   }

@@ -338,17 +338,9 @@ function checkRouteMessages() {
     ],
     "libs/ts/web/src/next/pages/file.tsx": [
       "libs/ts/web/src/views/spaces/goals/goal-page/checks-tab.tsx:ChecksTab",
-      "libs/ts/ui/src/patterns/diff-view/diff-view.tsx:DiffView",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:DiffMark",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:InlineDiff",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:ComparedDiff",
     ],
     "libs/ts/web/src/next/pages/file-panel.tsx": [
       "libs/ts/web/src/views/spaces/goals/goal-page/checks-tab.tsx:ChecksTab",
-      "libs/ts/ui/src/patterns/diff-view/diff-view.tsx:DiffView",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:DiffMark",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:InlineDiff",
-      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:ComparedDiff",
     ],
     "libs/ts/web/src/next/pages/tasks.tsx": [
       "libs/ts/web/src/views/spaces/tasks/tasks-board/goal-map-view.tsx:GoalMapView",

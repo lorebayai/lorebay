@@ -7,12 +7,18 @@ import { cx } from "../../styles/cx";
 import { diffLines, type LineRow } from "./diff";
 import { DiffCells } from "./diff-context";
 import { DiffMark } from "./diff-body";
+import { reviewText } from "../markdown-view/review-text";
 import styles from "./diff-view.module.css";
 
-export type PlainTextDiffProps = {
+type TextPair = {
   before: string;
   after: string;
   side: "before" | "after";
+};
+
+export type PlainTextDiffProps = (
+  TextPair | { difference: string; dir: "ltr" | "auto" }
+) & {
   className?: string;
 };
 
@@ -54,12 +60,27 @@ function renderChangedLine(
 }
 
 /** Shows one side of a plain-text comparison whole, with changed lines marked. */
-export function PlainTextDiff({
+export function PlainTextDiff(props: PlainTextDiffProps) {
+  if ("difference" in props) {
+    const source = reviewText(props.difference, false, true).replaceAll(
+      "\t",
+      "[U+0009]",
+    );
+    return (
+      <pre dir={props.dir} className={props.className}>
+        {source}
+      </pre>
+    );
+  }
+  return <TextPairDiff {...props} />;
+}
+
+function TextPairDiff({
   before,
   after,
   side,
   className,
-}: PlainTextDiffProps) {
+}: TextPair & { className?: string }) {
   const t = useTranslations();
   const diffCells = useContext(DiffCells);
   const blankLineLabel = t("ui.diffView.diffView.blankLine");

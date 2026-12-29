@@ -457,3 +457,34 @@
 .description p {
   margin: 0;
 }
+
+.compareTools[data-phone] .compareSelect {
+  flex-basis: 100%;
+}
+.compareSelect {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+.comparison {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+.comparison p {
+  margin: 0;
+}
+.compareSource {
+  min-inline-size: 0;
+}
+.compareSource pre {
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  white-space: pre;
+  font: var(--type-mono-sm);
+  background: var(--color-surface-raised);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm);
+}

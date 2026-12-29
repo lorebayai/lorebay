@@ -95,6 +95,7 @@
     "knowledgeRestored": "Restored a Knowledge entry",
     "knowledgeRuleChanged": "Changed a Knowledge rule",
     "fileUploaded": "Uploaded a file",
+    "fileRestored": "Restored a file version",
     "fileLinked": "Linked a file",
     "fileVersionDeleted": "Deleted a file’s version",
     "fileStoreEnded": "Ended an unfinished upload",

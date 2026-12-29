@@ -99,10 +99,61 @@ export const OlderVersionPhone: Story = {
 export const Compare: Story = {
   ...story("compare"),
   name: "Compare two versions",
+  tags: ["rtl"],
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByText("Support for your crew")).toBeVisible();
+    await expect(canvas.getByText(/contains 2 hidden runs/)).toBeVisible();
+    const source = canvas.getByRole("button", { name: "Source" });
+    await userEvent.click(source);
+    const preview = canvas.getByRole("region", { name: "File preview" });
+    await expect(preview).toHaveTextContent(
+      "+ <!-- Confirm the help address with Support. -->",
+    );
+    await expect(preview).toHaveTextContent("[U+200B]");
+    await expect(preview).toHaveTextContent(/\+ \n\+ <!--/u, {
+      normalizeWhitespace: false,
+    });
+    await userEvent.click(source);
+    await expect(canvas.getByText("Support for your crew")).toBeVisible();
+  },
+};
+export const CompareCsv: Story = {
+  ...story("compare-csv"),
+  name: "Compare CSV versions",
+};
+export const CompareLarge: Story = {
+  ...story("compare-large"),
+  name: "Comparison exceeds the limit",
+};
+export const CompareDeleted: Story = {
+  ...story("compare-deleted"),
+  name: "Comparison with a deleted version",
+};
+export const RestoredVersionList: Story = {
+  ...story("restored-list"),
+  name: "Version list with a restored copy",
+};
+export const RefusedRestore: Story = {
+  ...story("restore-refused"),
+  name: "Restore refused by a storage limit",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Restore v1…" }));
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+      "alertdialog",
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Restore version" }),
+    );
+    await expect(
+      await within(dialog).findByText(/Nothing was restored/),
+    ).toBeVisible();
+    await expect(dialog).toHaveTextContent("2 GB");
+  },
 };
 export const ComparePhone: Story = {
   ...story("compare", true),
-  name: "Compare two versions on a phone",
+  name: "Compare two versions · phone",
+  play: Compare.play,
 };
 export const ComparePicture: Story = {
   ...story("compare-picture"),
@@ -253,7 +304,9 @@ export const RestoreTheOlderCopy: Story = {
     await expect(await canvas.findByText("Restored v1 as v3")).toBeVisible();
     const file = within(canvas.getByRole("article", { name: "Crew FAQ" }));
     await expect(file.getByText("crew-faq.md")).toBeVisible();
-    await expect(file.getByText("Restored from v1")).toBeVisible();
+    await expect(
+      file.getByRole("region", { name: "Versions" }),
+    ).toHaveTextContent(/Restored by .+ from v1/u);
   },
 };
 
@@ -380,7 +433,16 @@ function FileActionLifetime({
                   Math.max(...current.versions.map((copy) => copy.number)) + 1;
                 return {
                   versions: [
-                    { ...earlier, number, restoredFrom: subject.version },
+                    {
+                      ...earlier,
+                      number,
+                      restoredFrom: subject.version,
+                      author: { name: sharedFrame.viewer.name },
+                      verdict: undefined,
+                      result: undefined,
+                      checkIds: undefined,
+                      verified: undefined,
+                    },
                     ...current.versions,
                   ],
                 };
@@ -434,15 +496,17 @@ export const AcceptedRestoreSurvivesRecordChange: Story = {
       canvas.getByRole("article", { name: other.title }),
     ).toBeVisible();
     await expect(
-      canvas.queryByText("Restored from v1"),
-    ).not.toBeInTheDocument();
+      canvas.getByRole("article", { name: other.title }),
+    ).not.toHaveTextContent(/Restored by .+ from v1/u);
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the restored version" }),
     );
     const original = within(
       await canvas.findByRole("article", { name: opening.title }),
     );
-    await expect(original.getByText("Restored from v1")).toBeVisible();
+    await expect(
+      original.getByRole("region", { name: "Versions" }),
+    ).toHaveTextContent(/Restored by .+ from v1/u);
     await expect(
       canvas.getByLabelText("File action deliveries"),
     ).toHaveTextContent(/^1$/);

@@ -11,10 +11,17 @@ import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import {
-  fileVersionParam,
+  fileSelection,
+  type FileComparison,
   type FileDetail,
   type FileVersion,
   type SpaceFileSummary,
@@ -29,10 +36,13 @@ import type {
   FileCopy,
   FileViewRecord,
 } from "../../views/spaces/files/file-view/file-record";
+import { isComparableText } from "../../views/spaces/files/file-view/file-record";
 import {
   FileView,
   type FileActionResult,
+  type FileDialog,
 } from "../../views/spaces/files/file-view/file-view";
+import { DeletedFileComparison } from "../../views/spaces/files/file-view/file-comparison";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
 import {
   fileBasename,
@@ -49,6 +59,15 @@ import {
 import { useSpacePanelKept } from "../layouts/space-panel";
 import FileLoading from "./file-loading";
 import FilePanelLoading from "./file-panel-loading";
+import { restoreFileVersionAction } from "../actions/file";
+import {
+  connectionMissingKey,
+  isBrowserOffline,
+  newIdempotencyKey,
+  noAnswerKey,
+  refusalText,
+} from "../../shell/action-result";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import type { readFileView } from "../handlers/file-detail";
 import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
@@ -61,7 +80,17 @@ type FileScene = {
   navigation: RouteNavigation;
 };
 
-const noop = () => {};
+function watchConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
+const initiallyOnline = () => false;
+
 const refusedAction = (t: Translate): FileActionResult => ({
   kind: "refused",
   message: t("web.files.fileClient.unavailableAction"),
@@ -164,6 +193,7 @@ function versionCopy(
             harness: author.vendor?.name,
           },
     state: version.state,
+    restoredFrom: version.restored_from_version,
     scanned: version.scanned,
     href: address,
   };
@@ -175,12 +205,14 @@ export function FileUnavailable({
   layout,
   version,
   tombstone,
+  retry,
 }: {
   scene: FileScene;
   webBase: string;
   layout: "page" | "panel";
   version?: string;
-  tombstone?: string;
+  tombstone?: string | string[];
+  retry?: () => void;
 }) {
   const t = useTranslations();
   const files = spaceFilesHref(webBase, scene);
@@ -193,7 +225,16 @@ export function FileUnavailable({
           ? t("web.files.fileClient.fileVersion", { version })
           : t("web.files.fileClient.fileUnavailable")
       }
-      detail={[tombstone ?? t("web.files.fileClient.readError")]}
+      detail={
+        Array.isArray(tombstone)
+          ? tombstone
+          : [tombstone ?? t("web.files.fileClient.readError")]
+      }
+      home={
+        retry && (
+          <Button onClick={retry}>{t("web.files.fileView.tryAgain")}</Button>
+        )
+      }
       back={
         files && (
           <Button render={<a href={files} />}>
@@ -209,15 +250,13 @@ export function FileClient({
   path,
   filePath,
   fileId,
-  version,
-  notKept,
+  selection,
   ...props
 }: {
   path: string;
   filePath: string;
   fileId?: string;
-  version?: string;
-  notKept?: string;
+  selection: NonNullable<ReturnType<typeof fileSelection>>;
   scene: FileScene;
   webBase: string;
   namespaceId: string;
@@ -231,45 +270,43 @@ export function FileClient({
   const t = useTranslations();
   const locale = useLocale();
   const currentPath = usePathname();
-  const selector = fileVersionParam(useSearchParams());
-  const [landed, setLanded] = useState<{ path: string; version: string }>();
-  if (
-    currentPath === path &&
-    selector?.success &&
-    notKept !== undefined &&
-    selector.data === notKept
-  ) {
-    if (landed?.path !== path || landed.version !== notKept)
-      setLanded({ path, version: notKept });
-  } else if (
-    landed &&
-    (landed.path !== path ||
-      currentPath !== path ||
-      !selector?.success ||
-      (selector.data !== undefined && selector.data !== landed.version))
-  ) {
-    setLanded(undefined);
-  }
-  const missing =
-    notKept ?? (landed?.path === path ? landed.version : undefined);
+  const { v, compare } = selection;
+  const search = useSearchParams();
+  const selector = fileSelection(search);
+  const [cleared, setCleared] = useState(false);
+  const [readRevision, setReadRevision] = useState(0);
+  const retry = () => {
+    setReadRevision((revision) => revision + 1);
+  };
+  const frameOffline = useContext(FrameOfflineRetry) !== null;
+  const browserOffline = useSyncExternalStore(
+    watchConnection,
+    isBrowserOffline,
+    initiallyOnline,
+  );
+  const offline = frameOffline || browserOffline;
   const { panelOpen } = useSpacePanelKept();
   const active =
     (props.layout === "page" && panelOpen) ||
     (currentPath === path &&
-      selector?.success &&
-      (selector.data === version ||
-        (missing !== undefined && selector.data === missing)));
+      selector &&
+      ((selector.v === v && selector.compare === compare) ||
+        (cleared &&
+          selector.v === undefined &&
+          selector.compare === undefined)));
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({
-    namespace: scene.navigation.namespaceId ?? scene.namespace,
+    namespace: props.namespaceId,
     space: scene.spaceId,
     file: fileId ?? filePath,
-    ...(version && { v: version }),
+    ...(v && { v }),
+    ...(compare && { compare }),
   }).toString();
+  const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
   const detail = useFreshRead(
     active ? url.href : undefined,
-    readAt,
+    `${String(readAt)}:${String(readRevision)}`,
     async (signal): Promise<Awaited<ReturnType<typeof readFileView>>> => {
       const response = await fetch(url, { signal, cache: "no-store" });
       if (!response.ok) throw new Error("Couldn’t read this file.");
@@ -278,25 +315,24 @@ export function FileClient({
       >;
     },
   );
-  const asked =
-    (detail?.kind === "open" ? detail.notKept : undefined) ?? missing;
+  const missingPair =
+    detail && "missingPair" in detail ? detail.missingPair : undefined;
+  const missingVersion = detail?.kind === "open" ? detail.notKept : undefined;
+  const asked = missingPair ?? missingVersion;
   useEffect(() => {
-    if (
-      !active ||
-      currentPath !== path ||
-      missing === undefined ||
-      !selector?.success ||
-      selector.data !== missing
-    )
-      return;
+    if (!active || currentPath !== path || !asked) return;
     // Next installs its history patch after child effects on a document load.
     const timer = window.setTimeout(() => {
       const address = new URL(window.location.href);
+      const current = fileSelection(address.searchParams);
       if (
         address.pathname !== path ||
-        address.searchParams.get("v") !== missing
+        (missingPair ? current?.compare : current?.v) !== asked
       )
         return;
+      setMissing({ value: asked, pair: !!missingPair });
+      setCleared(true);
+      address.searchParams.delete("compare");
       address.searchParams.delete("v");
       // Next skips router updates when its own history state is passed back.
       window.history.replaceState(null, "", address.href);
@@ -304,27 +340,47 @@ export function FileClient({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [active, currentPath, path, missing, selector?.success, selector?.data]);
+  }, [active, currentPath, path, asked, missingPair]);
   if (!active) return null;
-  if (detail === undefined)
+  if (detail === undefined && !offline)
     return props.layout === "panel" ? <FilePanelLoading /> : <FileLoading />;
+  if (detail?.kind === "erased-comparison") {
+    const comparison = detail.comparison;
+    return (
+      <DeletedFileComparison
+        headingLevel={props.layout === "panel" ? 2 : 1}
+        href={spaceFileHref(webBase, scene, comparison.id)}
+        tombstones={[comparison.from, comparison.to].flatMap((side) =>
+          "tombstone" in side
+            ? [
+                fileTombstoneText(
+                  t,
+                  side,
+                  { locale, now: readAt, timeZone: props.timeZone },
+                  side.number,
+                ),
+              ]
+            : [],
+        )}
+      />
+    );
+  }
   if (!detail || detail.kind === "erased") {
     return (
       <FileUnavailable
         {...props}
-        version={detail && "number" in detail ? String(detail.number) : version}
+        version={detail && "number" in detail ? String(detail.number) : v}
+        retry={!detail ? retry : undefined}
         tombstone={
-          detail?.tombstone !== undefined
-            ? fileTombstoneText(
-                t,
-                { ...detail, tombstone: detail.tombstone },
-                {
-                  locale,
-                  now: props.readAt,
-                  timeZone: props.timeZone,
-                },
-              )
-            : undefined
+          detail
+            ? fileTombstoneText(t, detail, {
+                locale,
+                now: readAt,
+                timeZone: props.timeZone,
+              })
+            : offline
+              ? t(connectionMissingKey)
+              : undefined
         }
       />
     );
@@ -334,10 +390,21 @@ export function FileClient({
   return (
     <FileDetailView
       {...props}
+      key={JSON.stringify([
+        props.reader,
+        props.namespaceId,
+        scene.spaceId,
+        detail.file.id,
+      ])}
       pin={matchedPin}
       file={detail.file}
       siblings={detail.siblings}
-      notKept={asked}
+      comparison={detail.comparison}
+      restorable={detail.restorable}
+      offline={offline}
+      missing={
+        missing ?? (asked ? { value: asked, pair: !!missingPair } : undefined)
+      }
     />
   );
 }
@@ -354,7 +421,10 @@ function FileDetailView({
   readAt,
   timeZone,
   layout,
-  notKept,
+  missing,
+  comparison,
+  restorable,
+  offline,
 }: {
   scene: FileScene;
   webBase: string;
@@ -367,7 +437,10 @@ function FileDetailView({
   readAt: number;
   timeZone: string;
   layout: "page" | "panel";
-  notKept?: string;
+  missing?: { value: string; pair: boolean };
+  comparison?: FileComparison;
+  restorable: boolean;
+  offline: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -414,6 +487,17 @@ function FileDetailView({
       ? selected.author.for
       : undefined;
 
+  const [dialog, setDialog] = useState<FileDialog>();
+  const offer = useRef<
+    { id: string; key?: string; refreshOnDismiss?: boolean } | undefined
+  >(undefined);
+  function changeDialog(next?: FileDialog) {
+    const refreshOnDismiss = !next && offer.current?.refreshOnDismiss;
+    offer.current = next && { id: next.offerId };
+    setDialog(next);
+    if (refreshOnDismiss) refresh();
+  }
+
   const record: FileViewRecord = {
     id: file.id,
     href: recordHref,
@@ -444,6 +528,21 @@ function FileDetailView({
     text: file.link ? undefined : file.text,
     hiddenRuns: file.hidden_runs,
     textCut: file.text_cut,
+    comparison: comparison && {
+      difference: comparison.difference,
+      unavailable: comparison.unavailable ?? undefined,
+      largest:
+        comparison.largest === null
+          ? undefined
+          : format.size(comparison.largest),
+      sides: [comparison.from, comparison.to].map((side) => ({
+        number: side.number,
+        hiddenRuns: side.hidden_runs,
+        download: side.download
+          ? spaceFileDownloadHref(webBase, scene, file.id, side.number)
+          : undefined,
+      })),
+    },
     pins:
       !file.link &&
       recordPin.pin?.pinned &&
@@ -546,24 +645,29 @@ function FileDetailView({
       }
     : undefined;
 
-  const downloadHref = spaceFileDownloadHref(
-    webBase,
-    scene,
-    file.id,
-    file.version,
-  );
-  const missingVersion = file.versions.find(
-    ({ number }) => String(number) === notKept,
-  );
+  const missingVersion =
+    !missing?.pair &&
+    file.versions.find(({ number }) => String(number) === missing?.value);
+  const mayRestore =
+    restorable &&
+    !space.closed &&
+    (space.role === "owner" || space.role === "admin");
+  const currentPair =
+    comparison && ([comparison.from.number, comparison.to.number] as const);
 
   return (
     <>
-      {notKept !== undefined && (
+      {missing && (
         <Banner
           tone="neutral"
           titleElement="span"
           icon={History}
-          title={t("web.files.fileClient.versionNotKept", { asked: notKept })}
+          title={t(
+            missing.pair
+              ? "web.files.fileClient.pairNotKept"
+              : "web.files.fileClient.versionNotKept",
+            { asked: missing.value },
+          )}
         >
           {missingVersion && "tombstone" in missingVersion && (
             <>
@@ -591,14 +695,18 @@ function FileDetailView({
         headingLevel={inPanel && !phone ? 2 : 1}
         paneHeader={false}
         hideBack={inPanel}
-        state="ready"
-        address={{ record: file.id, version: file.version }}
+        state={offline ? "offline" : "ready"}
+        address={{
+          record: file.id,
+          version: file.version,
+          compare: currentPair,
+        }}
         files={fileRecords}
-        permissions={{}}
+        permissions={{ restore: mayRestore }}
         link={linkCard}
         mayReportLink={false}
         showVersions={!file.link}
-        canCompare={false}
+        canCompare={isComparableText(file.kind)}
         namespaceId={namespaceId}
         viewer={reader}
         viewerId={reader}
@@ -625,13 +733,16 @@ function FileDetailView({
           }
         }}
         onAddress={(next) => {
+          changeDialog();
           if (next.record === file.id) {
-            const target = record.versions.find(
-              ({ number }) => number === next.version,
-            )?.href;
-            if (!target || next.version === file.version) return;
-            if (inPanel) router.replace(target, { scroll: false });
-            else window.location.assign(target);
+            const target = new URL(recordHref, webBase);
+            if (next.compare)
+              target.searchParams.set("compare", next.compare.join(".."));
+            else if (next.version !== undefined)
+              target.searchParams.set("v", String(next.version));
+            if (target.href === window.location.href) return;
+            if (inPanel) router.replace(target.href, { scroll: false });
+            else router.push(target.href, { scroll: false });
             return;
           }
           const target = hrefById.get(next.record);
@@ -639,19 +750,94 @@ function FileDetailView({
           if (inPanel) router.replace(target, { scroll: false });
           else window.location.assign(target);
         }}
-        onDialog={noop}
+        dialog={dialog}
+        onDialog={changeDialog}
         onRetry={refresh}
         onBack={() => {
-          router.back();
+          if (comparison) router.push(recordHref, { scroll: false });
+          else router.back();
         }}
         onDownload={
           file.link
             ? undefined
-            : () => {
-                window.location.assign(downloadHref);
+            : (_file, copy) => {
+                window.location.assign(
+                  spaceFileDownloadHref(webBase, scene, file.id, copy.number),
+                );
               }
         }
-        onAction={() => refusedAction(t)}
+        onAction={async (_file, action, _words, subject) => {
+          const attempt = offer.current;
+          if (
+            action.kind !== "restore" ||
+            !mayRestore ||
+            offline ||
+            isBrowserOffline() ||
+            !attempt ||
+            attempt.id !== dialog?.offerId ||
+            subject.recordId !== file.id ||
+            subject.namespaceId !== namespaceId ||
+            subject.spaceId !== scene.spaceId ||
+            subject.viewerId !== reader ||
+            subject.version !== action.version
+          )
+            return refusedAction(t);
+          const address = window.location.href;
+          attempt.key ??= newIdempotencyKey();
+          const result = await restoreFileVersionAction({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            file: file.id,
+            viewer: reader,
+            version: subject.version,
+            idempotencyKey: attempt.key,
+          }).catch(() => undefined);
+          if (
+            result?.ok &&
+            result.value.id === file.id &&
+            result.value.namespace_id === namespaceId &&
+            result.value.space_id === scene.spaceId &&
+            result.value.restored_from_version === subject.version
+          ) {
+            if (offer.current === attempt && window.location.href === address) {
+              changeDialog();
+              if (new URL(recordHref, webBase).href === address) refresh();
+              else router.replace(recordHref, { scroll: false });
+            }
+            return;
+          }
+          if (
+            !result ||
+            result.ok ||
+            result.code === "unavailable" ||
+            result.code === "idempotency.in_progress"
+          )
+            return {
+              kind: "unknown",
+              message:
+                result && !result.ok
+                  ? (refusalText(t, result) ?? t(noAnswerKey))
+                  : t(noAnswerKey),
+            };
+          attempt.key = undefined;
+          attempt.refreshOnDismiss =
+            result.code === "file.version_deleted" ||
+            result.code === "task.state_invalid";
+          const parts = [
+            refusalText(t, result) ??
+              t("web.files.fileClient.unavailableAction"),
+            "suggestion" in result ? result.suggestion : undefined,
+          ];
+          return {
+            kind: "refused",
+            message: parts.filter(Boolean).join(" "),
+            blocked: attempt.refreshOnDismiss,
+            limit:
+              "limit" in result && result.limit
+                ? { ...result.limit, figure: format.size(result.limit.stop) }
+                : undefined,
+          };
+        }}
         onReportLink={() => refusedAction(t)}
       />
       {recordPin.toaster}
