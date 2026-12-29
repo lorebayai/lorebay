@@ -25,6 +25,7 @@ import {
 import { matchedQuestion, taskResultFor } from "../../tasks/task-page/model";
 
 import { Button } from "@lorebay/ui/button";
+import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DialogClose } from "@lorebay/ui/dialog";
 import { FullScreenView } from "@lorebay/ui/full-screen-view";
@@ -986,6 +987,7 @@ function ScopedTaskLive(
         things: [],
         notes: chapter.notes.length,
         tasksDone: 0,
+        hasFailure: chapter.failed,
         live:
           !isStopped(displayed) &&
           displayed.status !== "Quiet" &&
@@ -1181,10 +1183,10 @@ function ScopedTaskLive(
     markSeen(chapterId);
     requestAnimationFrame(() => {
       const target = outlineChapter(chapterId)?.querySelector<HTMLElement>(
-        "summary, [data-story-now] button",
+        "button[aria-expanded], [data-story-now]",
       );
       const now = page.current?.querySelector<HTMLElement>(
-        "[data-live-outline] [data-story-now] button",
+        "[data-live-outline] [data-story-now]",
       );
       (target ?? now)?.focus();
     });
@@ -1194,10 +1196,10 @@ function ScopedTaskLive(
     requestAnimationFrame(() => {
       const selector = chapterId
         ? outlined
-          ? `[data-outline-chapter="${CSS.escape(chapterId)}"] summary`
+          ? `[data-outline-chapter="${CSS.escape(chapterId)}"] button[aria-expanded]`
           : "[data-open-chapter] h2"
         : outlined
-          ? "[data-live-outline] [data-story-now] button"
+          ? "[data-live-outline] [data-story-now]"
           : undefined;
       if (selector)
         page.current
@@ -1404,6 +1406,38 @@ function ScopedTaskLive(
           ...displayed,
           detail: taskDetail,
         }}
+        outline={{
+          backHref: displayed.href,
+          backLabel: displayed.title,
+          byline: {
+            actor: actor(displayed.agent, displayed.harness),
+            text:
+              displayed.status === "Quiet"
+                ? (displayed.quietWords ?? t("web.outlines.live.quietFallback"))
+                : t("web.outlines.live.agentWrote", {
+                    agent: displayed.agent,
+                    age: displayed.liveAge
+                      ? t("web.outlines.live.ageAgo", {
+                          age: displayed.liveAge,
+                        })
+                      : displayed.updated,
+                  }),
+          },
+          onOpenCanvas: () => {
+            changeMode(false);
+          },
+          mapLabel: t("web.outlines.live.mapLabel"),
+          extraSheet:
+            displayed.files.length > 0 ? (
+              <PhoneSheetAction
+                onClick={() => {
+                  open({ kind: "files" });
+                }}
+              >
+                {t("web.outlines.live.filesLabel")}
+              </PhoneSheetAction>
+            ) : undefined,
+        }}
         phone={phone}
         loading={loading}
         pin={props.pin}
@@ -1469,7 +1503,6 @@ function ScopedTaskLive(
           {outlined && (
             <div className={css.reading}>
               {rail}
-              {summary}
               {catchUpCount > 0 && catchUpScene.chapters.length > 0 && (
                 <CatchUp
                   chapters={catchUpScene.chapters}
@@ -1513,17 +1546,33 @@ function ScopedTaskLive(
                 phone={phone}
                 active={address.chapterId}
                 atEarlier={earlier}
-                order={props.outlineOrder ?? outlineOrder}
-                more={props.chapterPage}
+                order={{
+                  value: props.outlineOrder ?? outlineOrder,
+                  onChange: (order: "newest" | "oldest") => {
+                    setOutlineOrder(order);
+                    props.onOutlineOrderChange?.(order);
+                  },
+                }}
+                more={
+                  props.chapterPage?.has
+                    ? {
+                        label: t(
+                          props.chapterPage.loading
+                            ? "web.outlines.live.loadingChapters"
+                            : "web.outlines.live.moreChaptersButton",
+                        ),
+                        loading: props.chapterPage.loading,
+                        onClick: props.chapterPage.load,
+                      }
+                    : undefined
+                }
+                quietPrompt={props.quietPrompt}
+                askSponsor={props.askSponsor}
                 spaceId={props.spaceId}
                 webBase={props.webBase}
                 navigation={props.navigation}
                 onNavigate={props.onNavigate}
                 onCopyLink={props.onCopyLink}
-                onOrderChange={(order) => {
-                  setOutlineOrder(order);
-                  props.onOutlineOrderChange?.(order);
-                }}
                 onChapter={changeChapter}
                 onOpenChapter={openChapter}
               />

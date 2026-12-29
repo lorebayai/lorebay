@@ -1,0 +1,32 @@
+.checksSlot {
+  container: checks / inline-size;
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.checksTrigger {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: start;
+}
+
+.checksInline {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.checksTrigger:hover {
+  color: var(--color-on-surface);
+}
+
+.checksPlain {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

@@ -225,8 +225,8 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     params: { key: goalKey },
   });
   return (
-    <div className={css.page} data-page-column="wide">
-      {props.phone && goalHref && (
+    <div className={css.page} data-page-column="narrow">
+      {goalHref && (
         <Button
           className={css.back}
           variant="ghost"
@@ -234,7 +234,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           leadingIcon={ArrowLeft}
           render={<a href={goalHref} />}
         >
-          {t("web.goalPages.history.goal")}
+          {props.title}
         </Button>
       )}
       <PageHeader

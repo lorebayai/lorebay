@@ -458,3 +458,101 @@
     max-block-size: none;
   }
 }
+
+.compactHeader {
+  container: live-outline-header / inline-size;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.compactInner {
+  display: grid;
+  gap: var(--space-xs);
+  max-inline-size: calc(640px + 2 * var(--space-lg));
+  margin-inline: auto;
+  padding: var(--space-md) var(--space-lg) var(--space-xs);
+}
+
+@container live-outline-header (inline-size >= 1000px) {
+  .compactInner {
+    max-inline-size: calc(740px + 64px + 304px + 2 * var(--space-xl));
+    padding-inline: var(--space-xl);
+  }
+}
+
+.backPath {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  justify-self: start;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-decoration: none;
+}
+
+.backPath:hover {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+}
+
+.compactByline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.compactBylineActor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.compactPhoneBar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: 56px;
+  padding: var(--space-2xs) var(--space-2xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.compactBackButton {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  color: var(--color-on-surface);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    transform var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .compactBackButton:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.compactBackButton:active {
+  background: var(--color-surface-sunken);
+  transform: scale(0.97);
+}
+
+.compactPhoneTitle {
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--font-display, var(--font-serif, serif));
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

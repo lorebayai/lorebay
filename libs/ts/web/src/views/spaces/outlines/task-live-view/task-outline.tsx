@@ -5,14 +5,19 @@ import { Button } from "@lorebay/ui/button";
 import {
   GoalOutline,
   type Chapter,
+  type GoalOutlineProps,
+  type LiveNowStep,
+  type LiveQuietState,
+  type LiveStep,
   type RoadActor,
-  type TaskOutlineProps,
 } from "@lorebay/ui/goal-live-road";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
+import { PromptCopyAction } from "../../prompt-copy-action";
+import { ChecksFold } from "../../tasks/task-page/checks-fold";
+import { checkedWords } from "../../tasks/task-page/use-task";
 import { TaskFold } from "../../tasks/tasks-list/task-fold";
-import { OutlineCardMenu } from "../outline-menu";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
@@ -20,7 +25,7 @@ import {
   type TaskLiveChapter,
   type TaskLiveScene,
 } from "./model";
-import { TaskNow, TaskShelf, type OpenTaskRecord } from "./task-now";
+import { TaskShelf, type OpenTaskRecord } from "./task-now";
 import css from "./task-live-view.module.css";
 
 export function TaskOutline({
@@ -37,6 +42,8 @@ export function TaskOutline({
   order,
   onOrderChange,
   more,
+  quietPrompt,
+  askSponsor,
 }: {
   scene: TaskLiveScene;
   chapters: readonly Chapter[];
@@ -48,19 +55,27 @@ export function TaskOutline({
   atEarlier: boolean;
   onChapter: (id?: string) => void;
   onOpenChapter: (id?: string) => void;
+  quietPrompt?: string;
+  askSponsor?: {
+    label: string;
+    onClick: (trigger: HTMLElement) => void;
+    receipt?: string;
+  };
   spaceId?: string;
   webBase?: string;
   navigation?: SceneNavigation["navigation"];
   onNavigate?: (href: string) => void;
   onCopyLink?: (href: string) => void;
-} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange" | "more">) {
+} & Pick<GoalOutlineProps, "order" | "more"> & {
+    onOrderChange?: (order: "newest" | "oldest") => void;
+  }) {
   const t = useTranslations();
-  const [expanded, setExpanded] = useState(true);
+  const [nowOpen, setNowOpen] = useState(false);
   const latest = scene.chapters.at(-1);
-  // A phone reads one chapter at a time.
-  const latestOpen =
-    phone && active ? latest?.id === active : expanded || latest?.id === active;
+  const isTerminal = Boolean(scene.terminal || isStopped(scene));
   const anchor = latest?.records[0];
+  const latestFile = scene.files.at(0);
+  const isQuiet = scene.status === "Quiet";
 
   const chapterActions = (chapter: TaskLiveChapter) => {
     const index = scene.chapters.findIndex(({ id }) => id === chapter.id);
@@ -97,7 +112,7 @@ export function TaskOutline({
             size={phone ? "touch" : "page-action"}
             onClick={() => {
               if (next.id === latest?.id) {
-                setExpanded(true);
+                setNowOpen(true);
                 onOpenChapter(undefined);
                 return;
               }
@@ -125,84 +140,205 @@ export function TaskOutline({
     </>
   );
 
+  const nowStep: LiveNowStep | undefined =
+    latest && !isTerminal
+      ? {
+          id: latest.id,
+          title: latest.title,
+          progress: scene.steps,
+          age: scene.liveAge
+            ? t("web.outlines.live.ageAgo", { age: scene.liveAge })
+            : undefined,
+          file: latestFile
+            ? {
+                name: latestFile.title,
+                actionLabel: t("web.outlines.live.openAction"),
+                onOpen: () => {
+                  open({
+                    kind: "file",
+                    id: latestFile.id,
+                    version: latestFile.version,
+                  });
+                },
+              }
+            : undefined,
+          open: nowOpen || active === latest.id,
+          onOpenChange: (next) => {
+            setNowOpen(next);
+            if (!next && active === latest.id) onChapter(undefined);
+          },
+          body: (
+            <>
+              {chapterBody(latest)}
+              {scene.canSuggest && anchor && (
+                <Button
+                  className={css.outlineSuggest}
+                  size="page-action"
+                  density="compact"
+                  variant="ghost"
+                  trailingIcon={ChevronRight}
+                  onClick={() => {
+                    open({
+                      kind: "suggest",
+                      id: anchor.id,
+                      revision: anchor.revision,
+                    });
+                  }}
+                >
+                  {t("web.outlines.task.suggestEllipsis")}
+                </Button>
+              )}
+            </>
+          ),
+        }
+      : undefined;
+
+  const doneChapters = isTerminal ? chapters : chapters.slice(0, -1);
+  const orderedDone =
+    order?.value === "oldest" ? doneChapters : [...doneChapters].reverse();
+  const doneSteps: LiveStep[] = orderedDone.map((chapter) => {
+    const record = byId.get(chapter.id);
+    return {
+      id: chapter.id,
+      title: chapter.name,
+      age: chapter.dates,
+      failed: Boolean(record?.failed || chapter.hasFailure),
+      open: active === chapter.id,
+      onOpenChange: (next) => {
+        onChapter(next ? chapter.id : undefined);
+      },
+      body: record ? (
+        <>
+          {chapterBody(record)}
+          <p className={css.muted}>
+            {checkpointTally(t, record) || t("web.outlines.task.noRecordsYet")}
+          </p>
+        </>
+      ) : null,
+    };
+  });
+
+  const checksStates = scene.tested.map((item) =>
+    item.state === "claimed" ? ("says" as const) : item.state,
+  );
+  const hasFolds =
+    scene.tested.length > 0 ||
+    scene.files.length > 0 ||
+    Boolean(scene.proposal);
+  const folds = hasFolds ? (
+    <>
+      {scene.tested.length > 0 && (
+        <ChecksFold
+          states={checksStates}
+          summary={checkedWords(scene.tested, t)}
+        >
+          <ul className={css.checkList}>
+            {scene.tested.map((item) => (
+              <li key={item.id} className={css.checkItem}>
+                <strong>{item.title}</strong>
+                {item.stateLine && (
+                  <span className={css.muted}>{item.stateLine}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </ChecksFold>
+      )}
+      {scene.files.length > 0 && (
+        <TaskFold
+          label={t("web.outlines.live.filesLabel")}
+          count={scene.files.length}
+        >
+          <TaskShelf
+            scene={scene}
+            actor={actor(scene.agent)}
+            open={open}
+            outline
+          />
+        </TaskFold>
+      )}
+      {scene.proposal && (
+        <TaskFold label={t("web.outlines.live.proposalLabel")} count={1}>
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "md"}
+            onClick={() => {
+              open({ kind: "proposal" });
+            }}
+          >
+            {scene.proposal.title}
+          </Button>
+        </TaskFold>
+      )}
+    </>
+  ) : undefined;
+
+  const quietAction = quietPrompt ? (
+    <PromptCopyAction
+      text={quietPrompt}
+      label={t("web.outlines.live.copyPromptFor", { agent: scene.agent })}
+      fallbackLabel={t("web.outlines.live.copyPromptFallback")}
+      variant="primary"
+      size={phone ? "touch" : "md"}
+    />
+  ) : askSponsor ? (
+    <>
+      <Button
+        variant="primary"
+        size={phone ? "touch" : "md"}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          askSponsor.onClick(event.currentTarget);
+        }}
+      >
+        {askSponsor.label}
+      </Button>
+      {askSponsor.receipt && (
+        <small role="status" className={css.muted}>
+          {askSponsor.receipt}
+        </small>
+      )}
+    </>
+  ) : undefined;
+
+  const quiet: LiveQuietState | undefined = isQuiet
+    ? {
+        actor: { ...actor(scene.agent), harness: scene.harness },
+        title: scene.quietWords ?? t("web.outlines.live.quietFallback"),
+        quote: latest
+          ? t("web.outlines.live.agentLastWrote", {
+              agent: scene.agent,
+              headline: latest.title,
+            })
+          : "",
+        primaryAction: quietAction,
+        seeStepsLabel: t("web.outlines.live.seeSteps"),
+      }
+    : undefined;
+
   return (
     <GoalOutline
-      task={{
-        chapters,
-        active:
-          active && active !== latest?.id && byId.has(active)
-            ? active
-            : undefined,
-        atEarlier,
-        phone,
-        onChapter,
-        order,
-        onOrderChange,
-        more,
-        current: latest && (
-          <>
-            <OutlineCardMenu>
-              <TaskNow
-                scene={scene}
-                chapter={latest}
-                actor={actor}
-                open={open}
-                onDetail={() => {
-                  // On a phone, opening the latest closes the earlier one.
-                  if (active === latest.id || (phone && !latestOpen))
-                    onChapter(undefined);
-                  setExpanded(!latestOpen);
-                }}
-                incoming={false}
-                outline
-              />
-            </OutlineCardMenu>
-            {latestOpen && chapterBody(latest)}
-            {scene.canSuggest && !isStopped(scene) && anchor && (
-              <Button
-                className={css.outlineSuggest}
-                size="page-action"
-                density="compact"
-                variant="ghost"
-                trailingIcon={ChevronRight}
-                onClick={() => {
-                  open({
-                    kind: "suggest",
-                    id: anchor.id,
-                    revision: anchor.revision,
-                  });
-                }}
-              >
-                {t("web.outlines.task.suggestEllipsis")}
-              </Button>
-            )}
-          </>
-        ),
-        renderChapter: (chapter) => {
-          const record = byId.get(chapter.id);
-          return record && chapterBody(record);
-        },
-        tally: (chapter) => {
-          const record = byId.get(chapter.id);
-          return record
-            ? checkpointTally(t, record) || t("web.outlines.task.noRecordsYet")
-            : "";
-        },
-        shelf:
-          scene.files.length > 0 ? (
-            <TaskFold
-              label={t("web.outlines.menu.latestFiles")}
-              count={scene.files.length}
-            >
-              <TaskShelf
-                scene={scene}
-                actor={actor(scene.agent)}
-                open={open}
-                outline
-              />
-            </TaskFold>
-          ) : undefined,
-      }}
+      label={t("web.outlines.live.taskOutlineLabel")}
+      next={
+        scene.next
+          ? t("web.outlines.live.nextStep", { step: scene.next })
+          : undefined
+      }
+      now={nowStep}
+      done={doneSteps}
+      order={
+        onOrderChange
+          ? {
+              value: order?.value ?? "newest",
+              onChange: onOrderChange,
+            }
+          : undefined
+      }
+      more={more}
+      folds={folds}
+      quiet={quiet}
+      phone={phone}
+      atEarlier={atEarlier}
     />
   );
 }

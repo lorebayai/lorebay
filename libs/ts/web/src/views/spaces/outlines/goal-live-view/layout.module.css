@@ -121,6 +121,30 @@
   padding-inline: 0 calc(var(--overlay-width) + var(--space-xs));
 }
 
+.foldList {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bareGroups {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.bareGroup {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.bareGroupTitle {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
 .confirmationBrand {
   display: flex;
   align-items: center;

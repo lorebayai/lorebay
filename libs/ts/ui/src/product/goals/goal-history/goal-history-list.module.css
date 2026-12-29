@@ -65,17 +65,47 @@
 .chapterRow {
   position: relative;
   display: grid;
-  gap: var(--space-md);
+  gap: var(--space-xs);
   align-items: center;
   inline-size: 100%;
-  padding: var(--space-md);
+  padding: var(--space-xs) var(--space-md);
   background: none;
   border: 0;
   color: inherit;
   font: inherit;
   text-align: start;
-  grid-template-columns: 8rem minmax(0, 1fr) 5.5rem 1rem;
-  min-block-size: 4.875rem;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  min-block-size: 52px;
+}
+
+.doneIcon {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--color-success);
+}
+
+.failIcon {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--color-danger);
+}
+
+.failedLabel {
+  flex: none;
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chapterMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  margin-block-end: var(--space-sm);
 }
 
 .chapterControl {
@@ -134,8 +164,18 @@
 }
 
 .headline q {
-  font: var(--type-headline-md);
-  overflow-wrap: normal;
+  display: block;
+  overflow: hidden;
+  font: var(--type-body-md);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapterControl[aria-expanded="true"] ~ .headline q {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cover {
@@ -185,29 +225,17 @@
 
 @container (inline-size < 39rem) {
   .chapterRow {
-    grid-template-columns: minmax(0, 1fr) 3.5rem 1rem;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: var(--space-xs);
-    min-block-size: 0;
+    min-block-size: 56px;
   }
 
-  .byline {
-    grid-column: 1 / -2;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-xs) var(--space-sm);
-  }
-
-  .headline {
-    grid-row: 2;
-  }
-
-  .headline q {
-    font: var(--type-headline-sm);
+  .chapterRow > .date {
+    display: none;
   }
 
   .chevron {
-    grid-row: 1 / 3;
+    grid-column: -2;
   }
 
   .event {

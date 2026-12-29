@@ -122,6 +122,18 @@
   align-items: center;
   gap: var(--space-2xs);
 }
+.checkList {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checkItem {
+  display: grid;
+  gap: 2px;
+  font: var(--type-body-sm);
+}
 .verdictLabel {
   color: var(--color-on-surface);
   font: var(--type-body-sm);

@@ -30,6 +30,10 @@ export const OutlineChapterMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
+    const nowTrigger =
+      canvasElement.querySelector<HTMLElement>("[data-story-now]");
+    await expect(nowTrigger).not.toBeNull();
+    if (nowTrigger) await userEvent.click(nowTrigger);
     const allRecords = await page.findByRole("button", {
       name: "All records",
     });
@@ -49,11 +53,11 @@ export const OutlineObjectMenuPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const filesToggle = await page.findByRole("button", {
-      name: /^Latest files/u,
+      name: /^Files/u,
     });
     await userEvent.click(filesToggle);
     const region = await page.findByRole("region", {
-      name: /^Latest files/iu,
+      name: /^Files/iu,
     });
     const openFile = await within(region).findByRole("button", {
       name: /Crew FAQ/u,

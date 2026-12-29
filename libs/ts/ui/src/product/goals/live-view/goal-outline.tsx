@@ -1,496 +1,360 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Button } from "../../../primitives/button";
-import { ChapterMark, Finish, stepSymbol } from "./road-parts";
-import { StationGlyph } from "./station-art";
-import { Icon } from "../../../icon";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CanvasActorTile, RecordMark, type RoadActor } from "./record-mark";
 import {
-  liveChapter,
-  pastChapters,
-  plannedSteps,
-  tallies,
-  type GoalRoad,
-  type Chapter,
-  type Step,
-} from "./records";
-import { useMedia } from "./use-media";
-import type { RoadDestination } from "./goal-road-canvas";
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/react/collapsible";
+import {
+  ChevronDown,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  FileText,
+} from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "../../../icon";
+import { Button } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
-import css from "./road.module.css";
+import { RecordMark, type RoadActor } from "./record-mark";
 import local from "./outline.module.css";
-export function GoalOutline(props: GoalOutlineProps | TaskOutlineProps) {
-  return "task" in props ? (
-    <TaskOutline {...props} />
-  ) : (
-    <GoalReading {...props} />
-  );
+
+export interface LiveStep {
+  id: string;
+  title: string;
+  age?: string;
+  failed?: boolean;
+  body?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-function GoalReading({
-  atEarlier,
-  scene,
-  actor,
-  actorByName,
+export interface LiveNowStep {
+  id?: string;
+  title: string;
+  progress?: { done: number; total: number };
+  age?: string;
+  file?: {
+    name: string;
+    actionLabel: string;
+    onOpen: () => void;
+  };
+  body?: ReactNode;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+export interface LiveQuietState {
+  actor: RoadActor;
+  title: string;
+  quote: string;
+  primaryAction?: ReactNode;
+  seeStepsLabel: string;
+}
+
+export interface GoalOutlineProps {
+  label: string;
+  next?: string;
+  now?: LiveNowStep;
+  done: readonly LiveStep[];
+  lead?: ReactNode;
+  order?: {
+    value: "newest" | "oldest";
+    onChange: (value: "newest" | "oldest") => void;
+  };
+  more?: {
+    label: string;
+    loading?: boolean;
+    onClick: () => void;
+  };
+  empty?: string;
+  folds?: ReactNode;
+  quiet?: LiveQuietState;
+  phone: boolean;
+  atEarlier?: boolean;
+  defaultShowSteps?: boolean;
+}
+
+export function GoalOutline({
+  label,
+  next,
+  now,
+  done,
+  lead,
+  order,
+  more,
+  empty,
+  folds,
+  quiet,
   phone,
-  open,
-  renderNow,
-  renderChapter,
-  chapterAction,
-  stepAction,
+  atEarlier = false,
+  defaultShowSteps = false,
 }: GoalOutlineProps) {
   const t = useTranslations();
-  const live = liveChapter(scene);
-  const compact = useMedia("(max-width: 1024px)");
-  const large = useMedia("(min-width: 1920px)");
-  const pierWidth = phone || compact ? 72 : large ? 96 : 88;
-  const allPast = pastChapters(scene);
-  const [showAll, setShowAll] = useState(atEarlier);
-  const earlierHeading = useEarlierHeading(atEarlier);
-  const earlier = allPast.slice(0, -1).toReversed();
-  const older = earlier.slice(0, showAll ? undefined : 3);
-  const previous = allPast.at(-1);
-  const next = plannedSteps(scene);
-  const archived = !!scene.ended;
-  const period = Boolean(scene.periodEnd);
-  const starting = !!live && allPast.length === 0;
-  const dropped = scene.endState === "dropped";
-  const chapterRow = (chapter: Chapter, isEarlier = false) => (
-    <OutlineChapter
-      key={chapter.id}
-      chapter={chapter}
-      period={period}
-      tally={
-        isEarlier
-          ? period
-            ? t("ui.goalLive.goalOutline.tasksEnded", {
-                count: chapter.tasksDone,
-              })
-            : tallies(t, chapter)
-                .map(({ text }) => text)
-                .join(" · ")
-          : undefined
-      }
-      action={chapterAction?.(chapter)}
-    >
-      {renderChapter(chapter)}
-    </OutlineChapter>
+  const [showingSteps, setShowingSteps] = useState(
+    defaultShowSteps || atEarlier,
   );
-  return (
-    <OutlineFrame phone={phone}>
-      <div
-        className={local.outlineReading}
-        data-started={starting || undefined}
-        data-kept={scene.keptVersion || undefined}
-      >
-        {starting && (
-          <div className={local.outlineStart} data-road-start="">
-            <i aria-hidden="true" /> <span>{scene.startLabel}</span>
-          </div>
-        )}
-        {previous && (
-          <div className={local.outlinePast}>{chapterRow(previous)}</div>
-        )}
-        {live && (
-          <div className={local.outlineNow}>
-            <span className={local.nowNode} aria-hidden="true">
-              <CanvasActorTile actor={actor} size={29} />
-            </span>
-            {renderNow(live)}
-          </div>
-        )}
-        {!live && !archived && scene.chapters.length === 0 && (
-          <p>
-            {t(
-              scene.unassigned
-                ? "ui.goalLive.goalOutline.noAgent"
-                : "ui.goalLive.goalOutline.noChapters",
-            )}
-          </p>
-        )}
-        {dropped && (
-          <span
-            className={local.outlineStop}
-            data-stop-mark=""
-            role="img"
-            aria-label={t("ui.goalLive.goalOutline.workStopped")}
-          />
-        )}
-        <div
-          className={local.outlineNext}
-          data-ended={archived || undefined}
-          data-stopped={dropped || undefined}
-        >
-          {next.length > 0 && <h2>{t("ui.goalLive.goalOutline.next")}</h2>}
-          {next.slice(0, 2).map((step) => {
-            const action = stepAction?.(step);
-            const button = (
-              <button
-                type="button"
-                className={local.outlineFold}
-                key={step.id}
-                onClick={() => {
-                  open({ kind: "step", id: step.id });
-                }}
-              >
-                <span
-                  className={cx(css.nextDisc, local.nextDisc)}
-                  data-proposed={step.proposed || undefined}
-                >
-                  {step.needs ? (
-                    <RecordMark actor={actorByName(step.needs)} />
-                  ) : (
-                    <StationGlyph kind={stepSymbol(step)} />
-                  )}
-                </span>
-                <strong>{step.title}</strong>
-              </button>
-            );
-            return action ? (
-              <div key={step.id} className={local.outlineStepRow}>
-                {button}
-                {action}
-              </div>
-            ) : (
-              button
-            );
-          })}
-          {next.length > 2 && (
-            <Button
-              className={local.outlineMore}
-              variant="ghost"
-              size="touch"
-              trailingIcon={ChevronRight}
-              onClick={() => {
-                open({ kind: "plan" });
-              }}
-            >
-              {t("ui.goalLive.goalOutline.moreInPlan", {
-                count: next.length - 2,
-              })}
-            </Button>
-          )}
-        </div>
-        <div
-          className={local.outlineFinish}
-          data-ended={archived || undefined}
-          data-stopped={dropped || undefined}
-        >
-          {!dropped && (
-            <svg
-              className={local.outlineFinishRoad}
-              viewBox="0 0 64 64"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              <path d="M3 0v29a16 16 0 0 0 16 16h45" />
-            </svg>
-          )}
-          <Finish
-            scene={scene}
-            compact={false}
-            outlinePierWidth={pierWidth}
-            open={() => {
-              if (period && live && !archived && !scene.endState)
-                open({ kind: "chapter", id: live.id });
-              else open({ kind: "checks" });
-            }}
-          />
-        </div>
-      </div>
-      {earlier.length > 0 && (
-        <section
-          className={local.earlierChapters}
-          aria-label={t("ui.goalLive.goalOutline.earlierChapters")}
-          data-spaced-earlier={
-            (phone && (scene.endState === "achieved" || dropped)) || undefined
-          }
-        >
-          <h2 tabIndex={-1} ref={earlierHeading}>
-            {t("ui.goalLive.goalOutline.earlierChapters")}
-          </h2>
-          <div className={local.earlierList}>
-            {older.map((chapter) => chapterRow(chapter, true))}
-          </div>
-          {!showAll && earlier.length > older.length && (
-            <Button
-              className={local.outlineMore}
-              data-periods={period || undefined}
-              size="touch"
-              variant="ghost"
-              onClick={() => {
-                setShowAll(true);
-                if (period) earlierHeading.current?.focus();
-              }}
-            >
-              {period
-                ? t("ui.goalLive.goalOutline.morePeriods", {
-                    count: earlier.length - older.length,
-                  })
-                : t("ui.goalLive.goalOutline.moreChapters", {
-                    count: earlier.length - older.length,
-                  })}
-            </Button>
-          )}
-        </section>
-      )}
-    </OutlineFrame>
-  );
-}
+  const earlierRef = useRef<HTMLDivElement>(null);
 
-interface GoalOutlineProps {
-  atEarlier: boolean;
-  scene: GoalRoad & {
-    periodEnd?: string;
-    ended?: string;
-    due: string;
-    keptVersion?: boolean;
-    unassigned?: boolean;
-    finishException?: string;
-    finishDecision?: string;
-  };
-  actor: RoadActor;
-  actorByName: (name: string) => RoadActor;
-  phone: boolean;
-  open: (target: RoadDestination) => void;
-  renderNow: (chapter: Chapter) => ReactNode;
-  renderChapter: (chapter: Chapter) => ReactNode;
-  chapterAction?: (chapter: Chapter) => ReactNode;
-  stepAction?: (step: Step) => ReactNode;
-}
-
-export interface TaskOutlineProps {
-  task: {
-    chapters: readonly Chapter[];
-    active?: string;
-    atEarlier: boolean;
-    phone: boolean;
-    order: "newest" | "oldest";
-    onOrderChange: (order: "newest" | "oldest") => void;
-    shelf: ReactNode;
-    current: ReactNode;
-    renderChapter: (chapter: Chapter) => ReactNode;
-    chapterAction?: (chapter: Chapter) => ReactNode;
-    chapterFooter?: (chapter: Chapter) => ReactNode;
-    tally: (chapter: Chapter) => string;
-    onChapter: (chapterId?: string) => void;
-    /** Set when chapters arrive by page; without it the list folds locally. */
-    more?: { has: boolean; loading: boolean; load: () => void };
-  };
-}
-
-function TaskOutline({ task }: TaskOutlineProps) {
-  const t = useTranslations();
-  const oldest = task.order === "oldest";
-  const [expanded, setExpanded] = useState(false);
-  const earlierHeading = useEarlierHeading(task.atEarlier);
-  const earlier = oldest
-    ? task.chapters.slice(0, -1)
-    : task.chapters.slice(0, -1).reverse();
-  const more = task.more;
-  const shown =
-    !more && task.phone && !task.atEarlier && !expanded && !task.active
-      ? earlier.slice(0, 3)
-      : earlier;
-  return (
-    <OutlineFrame task phone={task.phone}>
-      <div className={local.taskOutlineMain}>
-        <div className={local.taskOutlineCurrent}>{task.current}</div>
-        {(earlier.length > 0 || more?.has) && (
-          <section
-            className={local.taskOutlineEarlier}
-            aria-labelledby="task-earlier-chapters"
-          >
-            <div className={local.taskOutlineHeading}>
-              <h2 tabIndex={-1} ref={earlierHeading} id="task-earlier-chapters">
-                {t("ui.goalLive.goalOutline.earlierChapters")}
-              </h2>
-              <Button
-                size="page-action"
-                density="compact"
-                variant="ghost"
-                trailingIcon={ChevronDown}
-                onClick={() => {
-                  task.onOrderChange(oldest ? "newest" : "oldest");
-                }}
-              >
-                {t(
-                  oldest
-                    ? "ui.goalLive.goalOutline.oldestFirst"
-                    : "ui.goalLive.goalOutline.newestFirst",
-                )}
-              </Button>
-            </div>
-            {shown.map((chapter) => (
-              <OutlineChapter
-                key={chapter.id}
-                chapter={chapter}
-                tally={task.tally(chapter)}
-                control={{
-                  open: task.active === chapter.id,
-                  onChange: task.onChapter,
-                }}
-                action={task.chapterAction?.(chapter)}
-                footer={task.chapterFooter?.(chapter)}
-              >
-                {task.active === chapter.id
-                  ? task.renderChapter(chapter)
-                  : null}
-              </OutlineChapter>
-            ))}
-            {earlier.length > shown.length && (
-              <Button
-                size="page-action"
-                density="compact"
-                variant="ghost"
-                trailingIcon={ChevronRight}
-                onClick={() => {
-                  setExpanded(true);
-                }}
-              >
-                {t("ui.goalLive.goalOutline.moreChapters", {
-                  count: earlier.length - shown.length,
-                })}
-              </Button>
-            )}
-            {more?.has && (
-              <Button
-                size="page-action"
-                density="compact"
-                variant="ghost"
-                trailingIcon={ChevronRight}
-                disabled={more.loading}
-                focusableWhenDisabled
-                onClick={more.load}
-              >
-                {t(
-                  more.loading
-                    ? "ui.goalLive.goalOutline.loadingChapters"
-                    : "ui.goalLive.goalOutline.moreChaptersButton",
-                )}
-              </Button>
-            )}
-          </section>
-        )}
-      </div>
-      {task.shelf}
-    </OutlineFrame>
-  );
-}
-
-function useEarlierHeading(atEarlier: boolean) {
-  const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (!atEarlier) return;
-    heading.current?.focus({ preventScroll: true });
-    heading.current?.scrollIntoView({ block: "start" });
+    earlierRef.current?.focus({ preventScroll: true });
+    earlierRef.current?.scrollIntoView({ block: "start" });
   }, [atEarlier]);
-  return heading;
-}
 
-function OutlineFrame({
-  task,
-  phone,
-  children,
-}: {
-  task?: boolean;
-  phone: boolean;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
+  if (phone && quiet && !showingSteps) {
+    return (
+      <section
+        className={local.shell}
+        aria-label={label}
+        data-live-outline=""
+        data-phone=""
+        data-quiet=""
+      >
+        <div className={local.quietPhone}>
+          <div className={local.quietCenter}>
+            <RecordMark actor={quiet.actor} size="lg" badge />
+            <h1 className={local.quietTitle}>{quiet.title}</h1>
+            <p className={local.quietQuote}>{quiet.quote}</p>
+          </div>
+          <div className={local.quietActions}>
+            {quiet.primaryAction}
+            <Button
+              variant="secondary"
+              size="touch"
+              className={local.quietButton}
+              onClick={() => {
+                setShowingSteps(true);
+              }}
+            >
+              {quiet.seeStepsLabel}
+            </Button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const hasSteps = Boolean(now || done.length > 0 || more);
+  const hasSide = Boolean(folds);
+
   return (
     <section
-      className={task ? local.taskOutline : local.outline}
-      aria-label={t(
-        task
-          ? "ui.goalLive.goalOutline.taskOutlineLabel"
-          : "ui.goalLive.goalOutline.goalOutlineLabel",
-      )}
-      data-live-outline={task ? "" : undefined}
+      className={local.shell}
+      aria-label={label}
+      data-live-outline=""
       data-phone={phone || undefined}
+      data-has-side={hasSide || undefined}
     >
-      {children}
+      <div className={cx(local.layout, hasSide && local.layoutWithSide)}>
+        <div className={local.main}>
+          {lead}
+          {!phone && quiet && (
+            <div className={local.quietCard} data-quiet-card="">
+              <div className={local.quietCardCopy}>
+                <strong className={local.quietCardTitle}>{quiet.title}</strong>
+                <p className={local.quietCardQuote}>{quiet.quote}</p>
+              </div>
+              {quiet.primaryAction && (
+                <div className={local.quietCardAction}>
+                  {quiet.primaryAction}
+                </div>
+              )}
+            </div>
+          )}
+          {next && (
+            <p className={local.nextLine}>
+              <Icon icon={CircleDashed} className={local.nextIcon} />
+              <span>{next}</span>
+            </p>
+          )}
+          {now && <NowSheet now={now} phone={phone} />}
+          {!hasSteps && empty && <p className={local.empty}>{empty}</p>}
+          {(done.length > 0 || more) && (
+            <div ref={earlierRef} tabIndex={-1} className={local.doneSection}>
+              {order && done.length > 1 && (
+                <div className={local.orderRow}>
+                  <Button
+                    size="page-action"
+                    density="compact"
+                    variant="ghost"
+                    trailingIcon={ChevronDown}
+                    onClick={() => {
+                      order.onChange(
+                        order.value === "oldest" ? "newest" : "oldest",
+                      );
+                    }}
+                  >
+                    {t(
+                      order.value === "oldest"
+                        ? "ui.goalLive.goalOutline.oldestFirst"
+                        : "ui.goalLive.goalOutline.newestFirst",
+                    )}
+                  </Button>
+                </div>
+              )}
+              {done.length > 0 && (
+                <div className={local.doneCard}>
+                  {done.map((step) => (
+                    <DoneStepRow key={step.id} step={step} phone={phone} />
+                  ))}
+                </div>
+              )}
+              {more && (
+                <div className={local.moreRow}>
+                  <Button
+                    variant="ghost"
+                    size={phone ? "touch" : "md"}
+                    disabled={more.loading}
+                    focusableWhenDisabled
+                    onClick={more.onClick}
+                  >
+                    {more.label}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {folds && <aside className={local.side}>{folds}</aside>}
+      </div>
     </section>
   );
 }
 
-function OutlineChapter({
-  chapter,
-  control,
-  period,
-  tally,
-  action,
-  footer,
-  children,
-}: {
-  chapter: Chapter;
-  control?: { open: boolean; onChange: (id?: string) => void };
-  period?: boolean;
-  tally?: string;
-  action?: ReactNode;
-  footer?: ReactNode;
-  children: ReactNode;
-}) {
+function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
   const t = useTranslations();
-  const details = (
-    <details
-      className={control ? local.taskOutlineChapter : local.outlineChapter}
-      data-outline-chapter={control ? chapter.id : undefined}
-      open={control?.open}
+  const hasProgress = Boolean(now.progress && now.progress.total > 0);
+  const doneCount = now.progress?.done ?? 0;
+  const totalCount = now.progress?.total ?? 0;
+  const percent = hasProgress
+    ? Math.min(100, Math.round((doneCount / totalCount) * 100))
+    : 0;
+  const progressText = hasProgress
+    ? t("ui.goalLive.goalOutline.stepsOfTotal", {
+        done: doneCount,
+        total: totalCount,
+      })
+    : undefined;
+
+  return (
+    <Collapsible
+      className={local.nowCard}
+      defaultOpen={now.defaultOpen}
+      open={now.open}
+      onOpenChange={now.onOpenChange}
     >
-      <summary
-        onClick={
-          control
-            ? (event) => {
-                event.preventDefault();
-                control.onChange(control.open ? undefined : chapter.id);
-              }
-            : undefined
-        }
-      >
-        {control ? (
-          <Icon icon={ChevronRight} />
+      <div className={local.nowHead}>
+        {now.body ? (
+          <CollapsibleTrigger className={local.nowTrigger} data-story-now="">
+            <NowHeaderContent
+              title={now.title}
+              progressText={phone ? undefined : progressText}
+            />
+          </CollapsibleTrigger>
         ) : (
-          <span className={cx(css.disc, local.chapterDisc)} data-outline="">
-            <ChapterMark chapter={chapter} />
-          </span>
+          <div className={local.nowStatic} data-story-now="">
+            <NowHeaderContent
+              title={now.title}
+              progressText={phone ? undefined : progressText}
+            />
+          </div>
         )}
-        <span>
-          <strong>{chapter.name}</strong>
-          {!control && <small>{chapter.dates}</small>}
-          {period && (
-            <span className={local.periodSpend}>
-              {chapter.spend ?? t("ui.goalLive.goalOutline.spendNotReported")}
-            </span>
-          )}
-          {tally && <small>{tally}</small>}
-        </span>
-        {control ? <time>{chapter.dates}</time> : <Icon icon={ChevronDown} />}
-      </summary>
-      {children}
-    </details>
+        {hasProgress && (
+          <div
+            className={local.progressTrack}
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={totalCount}
+            aria-valuenow={doneCount}
+            aria-label={progressText}
+          >
+            <span
+              className={local.progressFill}
+              style={{ inlineSize: `${String(percent)}%` }}
+            />
+          </div>
+        )}
+        {phone && (progressText || now.age) && (
+          <div className={local.nowPhoneMeta}>
+            <span>{progressText}</span>
+            {now.age && <time>{now.age}</time>}
+          </div>
+        )}
+      </div>
+      {now.file && (
+        <div className={local.nowFile}>
+          <span className={local.nowFileInfo}>
+            <Icon icon={FileText} className={local.nowFileIcon} />
+            <span className={local.nowFileName}>{now.file.name}</span>
+          </span>
+          <Button
+            variant="secondary"
+            size={phone ? "touch" : "md"}
+            onClick={now.file.onOpen}
+          >
+            {now.file.actionLabel}
+          </Button>
+        </div>
+      )}
+      {now.body && (
+        <CollapsiblePanel className={local.stepPanel}>
+          <div className={local.nowBody}>{now.body}</div>
+        </CollapsiblePanel>
+      )}
+    </Collapsible>
   );
-  if (!action && !footer) return details;
-  const row = action ? (
-    <div
-      className={
-        control ? local.taskOutlineChapterRow : local.outlineChapterRow
-      }
-    >
-      {details}
-      {action}
-    </div>
-  ) : (
-    details
-  );
-  if (!footer) return row;
+}
+
+function NowHeaderContent({
+  title,
+  progressText,
+}: {
+  title: string;
+  progressText?: string;
+}) {
   return (
     <>
-      {row}
-      {footer}
+      <span className={local.liveArc} aria-hidden="true" />
+      <h2 className={local.nowTitle}>{title}</h2>
+      {progressText && (
+        <span className={local.nowProgress}>{progressText}</span>
+      )}
     </>
+  );
+}
+
+function DoneStepRow({ step, phone }: { step: LiveStep; phone: boolean }) {
+  const t = useTranslations();
+  return (
+    <Collapsible
+      className={local.doneRow}
+      data-outline-chapter={step.id}
+      data-failed={step.failed || undefined}
+      open={step.open}
+      onOpenChange={step.onOpenChange}
+    >
+      <CollapsibleTrigger className={local.doneTrigger}>
+        <Icon
+          icon={step.failed ? CircleX : CircleCheck}
+          className={step.failed ? local.failIcon : local.doneIcon}
+        />
+        <span className={local.doneTitle}>{step.title}</span>
+        {step.failed && (
+          <span className={local.failedLabel}>
+            {t("ui.goalLive.goalOutline.stepFailed")}
+          </span>
+        )}
+        {!phone && step.age && (
+          <time className={local.doneAge}>{step.age}</time>
+        )}
+        {!phone && <Icon icon={ChevronDown} className={local.chevron} />}
+      </CollapsibleTrigger>
+      <CollapsiblePanel className={local.stepPanel}>
+        <div className={local.doneBody}>{step.body}</div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }

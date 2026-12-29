@@ -10,16 +10,11 @@ import {
   TaskRow,
   type NowCanvasLayout,
 } from "@lorebay/ui/goal-live-road";
-import { OutlineActionRow } from "../outline-menu";
 import { useActor } from "./actors";
 import { openThing } from "./chapter-panel";
-import {
-  GoalThingMenu,
-  type OpenGoalPanel,
-  type OpenGoalSuggest,
-} from "./goal-outline-menus";
 import type { Ask, Chapter, Thing } from "./records";
-import type { LiveView } from "./view-model";
+import type { LiveView, OpenGoalPanel } from "./view-model";
+import local from "./layout.module.css";
 
 const about = (ask: Ask, thing: Thing) =>
   ask.id === thing.requestId || ask.about.includes(thing.id);
@@ -32,7 +27,6 @@ export function StoryTask({
   detail,
   outline,
   canvas,
-  onSuggest,
 }: {
   thing: Thing;
   view: LiveView;
@@ -41,7 +35,6 @@ export function StoryTask({
   detail?: boolean;
   outline?: boolean;
   canvas?: NowCanvasLayout;
-  onSuggest?: OpenGoalSuggest;
 }) {
   const t = useTranslations();
   const other = view.scene.otherAsks?.find((ask) => about(ask, thing));
@@ -81,21 +74,7 @@ export function StoryTask({
       }}
     />
   );
-  if (!outline || !view.phone || !onSuggest) return row;
-  return (
-    <OutlineActionRow
-      action={
-        <GoalThingMenu
-          thing={thing}
-          view={view}
-          open={open}
-          onSuggest={onSuggest}
-        />
-      }
-    >
-      {row}
-    </OutlineActionRow>
-  );
+  return row;
 }
 
 export function NowCard({
@@ -105,7 +84,7 @@ export function NowCard({
   rowsVisible = 3,
   outline,
   canvas,
-  onSuggest,
+  bare,
 }: {
   view: LiveView;
   chapter: Chapter;
@@ -113,7 +92,7 @@ export function NowCard({
   rowsVisible?: number;
   outline?: boolean;
   canvas?: NowCanvasLayout;
-  onSuggest?: OpenGoalSuggest;
+  bare?: boolean;
 }) {
   const t = useTranslations();
   const things = chapter.things.filter((item) =>
@@ -174,7 +153,6 @@ export function NowCard({
       answeredDate={thing.answeredDate}
       outline={outline}
       canvas={canvas}
-      onSuggest={onSuggest}
     />
   );
   const titles = {
@@ -207,6 +185,21 @@ export function NowCard({
         : t("web.goalOutlines.now.underWay"),
       rows: working.map(row),
     });
+  if (bare) {
+    return (
+      <div className={local.bareGroups}>
+        {groups.map(({ id, title, rows }) => (
+          <div key={id} className={local.bareGroup}>
+            {title && <h3 className={local.bareGroupTitle}>{title}</h3>}
+            {rows}
+          </div>
+        ))}
+        {view.standing && (
+          <p>{chapter.spend ?? t("web.goalOutlines.history.spendMissing")}</p>
+        )}
+      </div>
+    );
+  }
   return (
     <NowChapterCard
       title={chapter.name}
