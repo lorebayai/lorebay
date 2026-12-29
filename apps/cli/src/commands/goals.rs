@@ -94,9 +94,13 @@ async fn decline_named(
             None,
         )
         .await?;
+    let person = match &space.session.sign_in.credential {
+        Credential::Person(person) => person.person_id.clone(),
+        Credential::Agent(agent) => Some(crate::agent_shell::read_names(&space.session.store, agent).await?.sponsor_id),
+    };
     if read["waiting"]
         .as_array()
-        .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership"))
+        .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership" && person.as_deref().is_some_and(|person| r["waits_on"]["id"] == person)))
     {
         let mut input = json!({"reason":reason,"quote":quote});
         if let Some(version) = version {
