@@ -3140,6 +3140,8 @@ components:
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
+  harness-logo-antigravity: {textColor: "#121317"}
+  harness-logo-antigravity-dark: {textColor: "#ffffff"}
   agent-mark-picker: {width: 320px, rounded: 12px}
   agent-mark-picker-option: {rounded: 8px}
   agent-quote: {backgroundColor: "color-mix(in oklab, var(--color-agent-tint-1) 14%, var(--color-surface-raised))", typography: "400 0.875rem/1.45 var(--font-instrument-sans)", rounded: "{rounded.md}", padding: 10px}

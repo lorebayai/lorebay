@@ -18,10 +18,13 @@ const toolLabels: Readonly<Record<JoinPromptTool, string>> = {
   other: "Other compatible tool",
 };
 
-export const joinToolCatalog = joinPromptToolCodes.map((code) => ({
-  code,
-  label: toolLabels[code],
-})) as readonly { code: JoinPromptTool; label: string }[];
+// Gemini CLI stays in toolLabels and joinToolLabel so connected and saved agents keep their name.
+export const joinToolCatalog = joinPromptToolCodes
+  .filter((code) => code !== "gemini-cli")
+  .map((code) => ({
+    code,
+    label: toolLabels[code],
+  })) as readonly { code: JoinPromptTool; label: string }[];
 
 export function joinToolLabel(
   code: string,
