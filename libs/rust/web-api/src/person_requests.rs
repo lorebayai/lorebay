@@ -300,6 +300,7 @@ pub(crate) struct DecisionRequest {
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ReviseRequest {
     #[serde(default)]
     proposal_id: String,

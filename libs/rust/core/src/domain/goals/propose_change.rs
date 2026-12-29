@@ -21,6 +21,7 @@ use crate::{Caller, Write, WriteOperation, messages};
 /// A change against the goal's current terms, or a proposed drop.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct ProposedGoalChange {
     pub version: i64,
     pub rationale: String,

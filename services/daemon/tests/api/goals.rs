@@ -807,6 +807,7 @@ async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
         "/v1/namespaces/team/spaces/team/requests/{}/revisions",
         key.as_str().unwrap()
     );
+    refuse_unknown_proposal_fields(&server, &person, key, &path).await;
     let revised = request(
         &server,
         &agent,
@@ -839,4 +840,27 @@ async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
     assert_eq!(status, StatusCode::OK, "{review}");
     assert!(review["edit_hash"].is_string());
     server.stop().await;
+}
+
+async fn refuse_unknown_proposal_fields(server: &Server, person: &Value, key: &Value, path: &str) {
+    for (route, body) in [
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/changes"),
+            json!({"version":1,"rationale":"Keep scope","deadline":"2099-12-30"}),
+        ),
+        (path.to_owned(), json!({"contents":"typo"})),
+    ] {
+        let response = request(server, person, Method::POST, &route, body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{route}");
+    }
+    let waiting = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(waiting["waiting"][0]["request"]["key"], *key);
 }

@@ -81,6 +81,7 @@ pub struct EditReview {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GoalEditReviewInput {
     pub request: String,
     pub version: i64,

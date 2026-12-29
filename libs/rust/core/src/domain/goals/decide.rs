@@ -44,6 +44,7 @@ use crate::{Caller, GOAL_APPROVED, GOAL_DECLINED, Write, WriteOperation};
 /// The exact proposal version the owner approves.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalApproval {
     #[serde(flatten)]
     #[builder(default = GoalEdits::default())]
