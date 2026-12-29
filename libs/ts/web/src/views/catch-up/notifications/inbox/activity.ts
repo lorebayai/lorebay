@@ -56,7 +56,9 @@ export type Activity = {
   /** One fact about the object, shown in the pane. */
   fact?: string;
   approvedText?: { summary?: string | null; content?: string | null };
-  approvedGoal?: Extract<DecisionReview, { kind: "goal-terms" }>;
+  approvedGoal?:
+    | Extract<DecisionReview, { kind: "goal-terms" }>
+    | { kind: "goal-changes"; lines: string[] };
   result?: ResultEvidence;
   kind?: ActivityKind;
   group?: UpdateKind;

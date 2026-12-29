@@ -71,6 +71,8 @@
       "checkState": "{state, select, passed {Passed} failed {Failed} claimed_pass {Claimed pass} other {Not checked}}",
       "termsLabel": "Proposed goal terms",
       "termsTitle": "Proposed terms · version {version, number}",
+      "approvedTermsLabel": "Approved goal terms",
+      "approvedTermsTitle": "Approved terms · version {version, number}",
       "owner": "Owner",
       "budget": "Budget",
       "askBefore": "Ask before",

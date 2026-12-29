@@ -418,7 +418,7 @@ async function approvedKnowledgeText(
   }
 }
 
-// The terms of the version a relayed approval approved, which later changes don't move.
+// What a relayed approval approved, which later changes don't move.
 async function approvedGoalTerms(
   scope: InboxScope,
   { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
@@ -441,27 +441,29 @@ async function approvedGoalTerms(
       !resolution?.not_me ||
       !sameTarget(resolution.not_me, target) ||
       !["approve_goal", "approve_request"].includes(resolution.decision) ||
-      resolution.drops_goal ||
       subject?.kind !== "goal" ||
       !words ||
       !("proposals" in words)
     )
       return;
     const [proposal] = words.proposals;
-    const base =
-      proposal && "base_version" in proposal ? proposal.base_version : null;
+    // A change carries its changed lines or its drop; only a new goal has no base.
+    if (proposal && "base_version" in proposal && proposal.base_version)
+      return {
+        kind: "goal-changes" as const,
+        lines: proposal.difference,
+      };
     // A proposed goal can't be changed, so approving it approves version 1.
-    const version = (base ?? 0) + 1;
     const goal = await call(getGoal, {
       namespace: scope.namespaceId,
       space: space.id,
       goal: subject.id,
-      v: version,
+      v: 1,
     });
     if (
       goal.id === subject.id &&
       goal.space.id === space.id &&
-      goal.terms?.version === version &&
+      goal.terms?.version === 1 &&
       goal.owner
     )
       return {

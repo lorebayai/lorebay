@@ -772,7 +772,18 @@ export function ActivityDetail({
           variant="review"
         />
       )}
-      {item.approvedGoal && <GoalProposal review={item.approvedGoal} />}
+      {item.approvedGoal?.kind === "goal-terms" && (
+        <GoalProposal review={item.approvedGoal} approved />
+      )}
+      {item.approvedGoal?.kind === "goal-changes" && (
+        <ul className={css.approvedChanges}>
+          {item.approvedGoal.lines.map((line) => (
+            <li key={line} dir="auto">
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

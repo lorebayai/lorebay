@@ -325,6 +325,15 @@
   outline: none;
 }
 
+.approvedChanges {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .objectCard {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
