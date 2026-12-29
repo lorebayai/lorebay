@@ -180,6 +180,11 @@
   min-width: 0;
 }
 
+.workspace:has([data-page-column="task"], [data-page-column="task-result"]) {
+  /* Scoped so fixed descendants on other routes keep the viewport as their containing block. */
+  container: page-frame / inline-size;
+}
+
 .workspace {
   display: flex;
   grid-column: 3;
@@ -490,6 +495,10 @@ a:is(.area, .tab, .section) {
       [data-phone-header-pending]
     )
     .phoneSections {
+    display: none;
+  }
+
+  .frame[data-phone-page="full"]:has([data-phone-no-dock]) .dock {
     display: none;
   }
 
