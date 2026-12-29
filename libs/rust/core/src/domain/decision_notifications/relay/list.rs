@@ -28,7 +28,7 @@ use crate::repository::{
 use crate::{
     LibraryState, LinkKind, NotMeRequest, OperationHandle, PageOptions, PersonRequestError,
     PersonRequestPerson, PersonRequestStatus, RelayOption, RequestAsker, RequestAudience,
-    RequestRead, RequestRelay, encode_task_id, messages,
+    RequestRead, RequestRelay, check_length, encode_task_id, messages,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -86,9 +86,11 @@ pub async fn list_relayed_decisions(
         caller.agent()?;
     }
     validate_request_filters(filters.space.as_deref(), filters.kind.as_deref(), None)?;
-    if filters.agent.as_deref().is_some_and(|agent| {
-        agent.trim().is_empty() || agent.chars().count() > 100 || agent.contains('\0')
-    }) {
+    if let Some(Reference::Name(name)) = filters.agent.as_deref().map(Reference::parse)
+        && (name.trim().is_empty()
+            || name.contains('\0')
+            || check_length(name, state.settings().core.texts.name).is_err())
+    {
         return Err(PersonRequestError::InvalidFilter);
     }
     state

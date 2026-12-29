@@ -8,12 +8,12 @@ use lorebay_core::{
     KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
     PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
-    WaitingRequestFilters, add_space_member, answer_request, answer_request_in_namespace,
-    approve_person_request, delete_knowledge_entry, list_agent_waiting_requests,
-    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TextSettings,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_space_member, answer_request,
+    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -21,12 +21,75 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, target as task_target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 
 const WORDS: &str = "Please decline this change.";
+
+#[tokio::test]
+async fn list_relayed_decisions_uses_configured_agent_name_limit() {
+    with_sqlite(async |fixture, _| relayed_agent_references(fixture).await).await;
+    with_postgres(relayed_agent_references).await;
+}
+
+async fn relayed_agent_references(fixture: &Fixture) {
+    let name = "Équipe de validation des livraisons et du suivi opérationnel pour les intégrations régionales et les appels externes";
+    fixture.space().await;
+    let (state, sign_in) = relay_state(
+        fixture,
+        Gates {
+            texts: Some(TextSettings::builder().name(150_usize).build()),
+            ..Gates::default()
+        },
+    );
+    let agent = Caller {
+        agent: fixture.agent_named(&fixture.person, name).await.agent,
+        ..sign_in
+    };
+    let request = super::submit(&state, &fixture.person, "Publish the release notes")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &request.details.id).await;
+
+    let short_names = fixture.state_with(Gates {
+        texts: Some(TextSettings::builder().name(20_usize).build()),
+        ..Gates::default()
+    });
+    let agent_id = agent.agent_id().unwrap().to_string();
+    for (state, reference) in [(&state, name), (&short_names, agent_id.as_str())] {
+        let result = lorebay_core::list_relayed_decisions(
+            state,
+            &fixture.person,
+            page(),
+            WaitingRequestFilters {
+                agent: Some(reference.into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.total, 1);
+        assert_eq!(
+            result.items[0].expect_full().request.as_ref().unwrap().id,
+            request.details.id
+        );
+    }
+    let error = lorebay_core::list_relayed_decisions(
+        &short_names,
+        &fixture.person,
+        page(),
+        WaitingRequestFilters {
+            agent: Some(name.into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, PersonRequestError::InvalidFilter));
+}
 
 #[tokio::test]
 async fn list_relayed_decisions_counts_only_visible_rows() {
