@@ -1558,6 +1558,12 @@ fn state_words(state: &str) -> String {
     })
 }
 
+fn escape_markers(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+}
+
 fn record_line(body: &Value) -> String {
     let state = if body["state"] == "dropped" {
         format!("Dropped: '{}'", display_value(&body["finished"]["reason"]))
@@ -1580,8 +1586,8 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .flatten()
         .map(
             |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
-                (Some(quoted), _) => quoted.to_owned(),
-                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
+                (Some(quoted), _) => escape_markers(quoted),
+                (_, Some(inferred)) => format!("[inferred: {}]", escape_markers(inferred)),
                 _ => String::new(),
             },
         )

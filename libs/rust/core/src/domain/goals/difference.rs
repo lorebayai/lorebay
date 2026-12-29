@@ -4,27 +4,6 @@ use super::change::{Draft, text_words};
 use crate::entity::{space_goal_term_check, space_goal_terms};
 use crate::messages;
 
-#[derive(PartialEq, Eq)]
-enum Part<'a> {
-    Inferred(&'a str),
-    Quoted(&'a str, Option<&'a str>),
-}
-
-#[derive(Clone, Copy)]
-enum PartStyle {
-    Explicit,
-    Plain,
-    WithAuthor,
-}
-
-#[derive(Clone, Copy)]
-enum Tag {
-    Easier,
-    Harder,
-    Neutral,
-    Reworded,
-}
-
 pub(super) fn reworded(base: &Draft, draft: &Draft) -> bool {
     draft.checks.iter().any(|check| {
         base.checks.iter().any(|old| {
@@ -65,6 +44,26 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
     }
     gates_lines(&mut lines, &base.terms.gates, &draft.terms.gates);
     lines
+}
+
+#[derive(PartialEq, Eq)]
+enum Part<'a> {
+    Inferred(&'a str),
+    Quoted(&'a str, Option<&'a str>),
+}
+
+#[derive(Clone, Copy)]
+enum PartStyle {
+    Plain,
+    WithAuthor,
+}
+
+#[derive(Clone, Copy)]
+enum Tag {
+    Easier,
+    Harder,
+    Neutral,
+    Reworded,
 }
 
 fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<String> {
@@ -275,26 +274,25 @@ fn format_parts(parts: &[Part<'_>], style: PartStyle) -> String {
     parts
         .iter()
         .map(|part| match part {
-            Part::Inferred(text) => format!("[inferred: {text}]"),
-            Part::Quoted(text, by) => match style {
-                PartStyle::Explicit => format!("[quoted: {text}]"),
-                PartStyle::Plain => (*text).to_owned(),
-                PartStyle::WithAuthor => match by {
-                    Some(id) => format!("{text} [quoted by {id}]"),
-                    None => format!("{text} [quoted]"),
-                },
-            },
+            Part::Inferred(text) => format!("[inferred: {}]", escape_markers(text)),
+            Part::Quoted(text, by) => {
+                let text = escape_markers(text);
+                match style {
+                    PartStyle::Plain => text,
+                    PartStyle::WithAuthor => match by {
+                        Some(id) => format!("{text} [quoted by {id}]"),
+                        None => format!("{text} [quoted]"),
+                    },
+                }
+            }
         })
         .collect()
 }
 
-fn same_kind_and_text(before: &[Part<'_>], after: &[Part<'_>]) -> bool {
-    before.len() == after.len()
-        && before.iter().zip(after).all(|(a, b)| match (a, b) {
-            (Part::Inferred(x), Part::Inferred(y)) => x == y,
-            (Part::Quoted(x, _), Part::Quoted(y, _)) => x == y,
-            _ => false,
-        })
+fn escape_markers(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
 }
 
 fn changed_attributed(
@@ -311,14 +309,9 @@ fn changed_attributed(
     let plain_before = format_parts(&before_parts, PartStyle::Plain);
     let plain_after = format_parts(&after_parts, PartStyle::Plain);
     let (rendered_before, rendered_after) = if plain_before == plain_after {
-        let style = if same_kind_and_text(&before_parts, &after_parts) {
-            PartStyle::WithAuthor
-        } else {
-            PartStyle::Explicit
-        };
         (
-            format_parts(&before_parts, style),
-            format_parts(&after_parts, style),
+            format_parts(&before_parts, PartStyle::WithAuthor),
+            format_parts(&after_parts, PartStyle::WithAuthor),
         )
     } else {
         (plain_before, plain_after)
@@ -462,41 +455,46 @@ mod tests {
     }
 
     #[test]
-    fn preserves_inferred_attribution_in_difference_lines() {
-        let mut quoted = terms(None, None);
-        quoted.outcome = json!({"parts":[{"quoted":"Ship a release"}]});
-        let mut inferred = terms(None, None);
-        inferred.outcome = json!({"parts":[{"inferred":"Ship a release"}]});
-        assert_eq!(
-            terms_lines(&quoted, &inferred),
-            vec!["Outcome: Ship a release → [inferred: Ship a release]"]
-        );
-        inferred.outcome = json!({"parts":[{"quoted":"Ship"},{"inferred":" soon"}]});
-        assert_eq!(
-            terms_lines(&quoted, &inferred),
-            vec!["Outcome: Ship a release → Ship[inferred:  soon]"]
-        );
-    }
-
-    #[test]
-    fn distinguishes_literal_markers_and_quoted_authors() {
-        let mut literal = terms(None, None);
-        literal.outcome = json!({"parts":[{"quoted":"[inferred: Launch]","by":"alice"}]});
-        let mut inferred = terms(None, None);
-        inferred.outcome = json!({"parts":[{"inferred":"Launch"}]});
-        assert_eq!(
-            terms_lines(&literal, &inferred),
-            vec!["Outcome: [quoted: [inferred: Launch]] → [inferred: Launch]"]
-        );
-
-        let mut alice = terms(None, None);
-        alice.outcome = json!({"parts":[{"quoted":"Launch","by":"alice"}]});
-        let mut bob = terms(None, None);
-        bob.outcome = json!({"parts":[{"quoted":"Launch","by":"bob"}]});
-        assert_eq!(
-            terms_lines(&alice, &bob),
-            vec!["Outcome: Launch [quoted by alice] → Launch [quoted by bob]"]
-        );
+    fn formats_outcome_attribution_in_difference_lines() {
+        let cases = [
+            (
+                json!({"parts":[{"quoted":"Ship a release"}]}),
+                json!({"parts":[{"inferred":"Ship a release"}]}),
+                "Outcome: Ship a release → [inferred: Ship a release]",
+            ),
+            (
+                json!({"parts":[{"quoted":"Ship a release"}]}),
+                json!({"parts":[{"quoted":"Ship"},{"inferred":" soon"}]}),
+                "Outcome: Ship a release → Ship[inferred:  soon]",
+            ),
+            (
+                json!({"parts":[{"quoted":"Launch","by":"alice"}]}),
+                json!({"parts":[{"quoted":"[inferred: Launch]","by":"alice"}]}),
+                r"Outcome: Launch → \[inferred: Launch\]",
+            ),
+            (
+                json!({"parts":[{"quoted":"[inferred: Launch]","by":"alice"}]}),
+                json!({"parts":[{"inferred":"Launch"}]}),
+                r"Outcome: \[inferred: Launch\] → [inferred: Launch]",
+            ),
+            (
+                json!({"parts":[{"quoted":"Launch","by":"alice"}]}),
+                json!({"parts":[{"quoted":"Launch","by":"bob"}]}),
+                "Outcome: Launch [quoted by alice] → Launch [quoted by bob]",
+            ),
+            (
+                json!({"parts":[{"quoted":"Launch now","by":"alice"}]}),
+                json!({"parts":[{"quoted":"Launch ","by":"bob"},{"quoted":"now","by":"bob"}]}),
+                "Outcome: Launch now [quoted by alice] → Launch  [quoted by bob]now [quoted by bob]",
+            ),
+        ];
+        for (before_outcome, after_outcome, expected) in cases {
+            let mut before = terms(None, None);
+            before.outcome = before_outcome;
+            let mut after = terms(None, None);
+            after.outcome = after_outcome;
+            assert_eq!(terms_lines(&before, &after), vec![expected]);
+        }
     }
 
     #[test]
@@ -518,29 +516,22 @@ mod tests {
             target_value: None,
             decider_person_id: None,
         };
-        let mut lines = Vec::new();
-        check_lines(
-            &mut lines,
-            "C-1",
+        let cases = [
             (
-                &make(json!({"parts":[{"quoted":"Ready"}]})),
-                &make(json!({"parts":[{"inferred":"Ready"}]})),
+                json!({"parts":[{"quoted":"Ready"}]}),
+                json!({"parts":[{"inferred":"Ready"}]}),
+                "C-1: Ready → [inferred: Ready]",
             ),
-        );
-        assert_eq!(lines, vec!["C-1: Ready → [inferred: Ready]"]);
-
-        lines.clear();
-        check_lines(
-            &mut lines,
-            "C-1",
             (
-                &make(json!({"parts":[{"quoted":"Ready"}]})),
-                &make(json!({"parts":[{"quoted":"Ready to ship"}]})),
+                json!({"parts":[{"quoted":"Ready"}]}),
+                json!({"parts":[{"quoted":"Ready to ship"}]}),
+                "C-1: Ready → Ready to ship · reworded · review it as making it easier",
             ),
-        );
-        assert_eq!(
-            lines,
-            vec!["C-1: Ready → Ready to ship · reworded · review it as making it easier"]
-        );
+        ];
+        for (before, after, expected) in cases {
+            let mut lines = Vec::new();
+            check_lines(&mut lines, "C-1", (&make(before), &make(after)));
+            assert_eq!(lines, vec![expected]);
+        }
     }
 }

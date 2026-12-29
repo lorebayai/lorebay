@@ -199,21 +199,6 @@ pub(super) async fn detail(
     Ok(())
 }
 
-fn check_effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
-    before
-        .terms
-        .checks
-        .iter()
-        .filter_map(|old| {
-            let new = preview.terms.checks.iter().find(|c| c.id == old.id)?;
-            (old.state != new.state).then(|| match &new.reset {
-                Some(reset) => format!("{}: {} → {} ({reset})", old.key, old.state, new.state),
-                None => format!("{}: {} → {}", old.key, old.state_line, new.state_line),
-            })
-        })
-        .collect()
-}
-
 pub(super) async fn lock_requests(
     write: &Write<'_>,
     goal: uuid::Uuid,
@@ -237,6 +222,21 @@ pub(super) async fn lock_requests(
     );
     repo.locked_ids(&ids).await?;
     Ok(())
+}
+
+fn check_effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
+    before
+        .terms
+        .checks
+        .iter()
+        .filter_map(|old| {
+            let new = preview.terms.checks.iter().find(|c| c.id == old.id)?;
+            (old.state != new.state).then(|| match &new.reset {
+                Some(reset) => format!("{}: {} → {} ({reset})", old.key, old.state, new.state),
+                None => format!("{}: {} → {}", old.key, old.state_line, new.state_line),
+            })
+        })
+        .collect()
 }
 
 async fn store_version(
