@@ -158,12 +158,12 @@ impl From<AccessError> for NamedAgentError {
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             AccessError::AccountStopped => Self::Caller(CallerError::AccountStopped),
             AccessError::AgentSponsorDeparted(sentence) => {
-                Self::Caller(CallerError::AgentSponsorDeparted(sentence.into()))
+                Self::Caller(CallerError::AgentSponsorDeparted(agent_only(sentence)))
             }
             AccessError::AgentEnded { reason, sentence } => {
                 Self::Caller(CallerError::AgentSignInEnded {
                     reason,
-                    sentence: sentence.into(),
+                    sentence: agent_only(sentence),
                 })
             }
             AccessError::Database(error) => Self::Database(error),
@@ -3796,7 +3796,7 @@ pub(super) async fn disconnected_refusal(
         .or_else(|| agent.disconnected_at.map(|at| (agent.disconnected_by, at)))
         .ok_or_else(|| DbErr::Type("Missing stored agent disconnection time".into()))?;
     let sentence = agent_disconnected_sentence(transaction, &agent, by, at).await?;
-    Ok(CallerError::AgentDisconnected(sentence.into()))
+    Ok(CallerError::AgentDisconnected(agent_only(sentence)))
 }
 
 #[derive(Clone, Copy, TypedBuilder)]
@@ -5355,7 +5355,7 @@ async fn require_sponsored_manage_agents(
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Rule)
                 .code("access.role_not_allowed")
-                .sentence(sentence)
+                .sentence(agent_only(sentence))
                 .build(),
         )
         .into());

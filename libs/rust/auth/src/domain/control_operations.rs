@@ -149,7 +149,7 @@ impl ControlOperation for AgentOperation {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("access.role_not_allowed")
-                        .sentence(sentence)
+                        .sentence(agent_only(sentence))
                         .build(),
                 )
                 .into());

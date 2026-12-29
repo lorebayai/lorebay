@@ -210,11 +210,11 @@ impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence.into()).into()
+                CallerError::AgentSponsorDeparted(agent_only(sentence)).into()
             }
             AccessError::AgentEnded { reason, sentence } => CallerError::AgentSignInEnded {
                 reason,
-                sentence: sentence.into(),
+                sentence: agent_only(sentence),
             }
             .into(),
             AccessError::AccountDeleted => account_deleted().into(),
@@ -365,11 +365,11 @@ impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence.into()).into()
+                CallerError::AgentSponsorDeparted(agent_only(sentence)).into()
             }
             LoginError::AgentSignInEnded { reason, sentence } => CallerError::AgentSignInEnded {
                 reason,
-                sentence: sentence.into(),
+                sentence: agent_only(sentence),
             }
             .into(),
             LoginError::Idempotency(error) => idempotency_problem(error),
@@ -526,7 +526,7 @@ impl IntoResponse for AuthProblem {
         let delay = problem.retry_after;
         let document = if let Some(sentence) = notice.as_deref() {
             let mut rendered = problem.clone();
-            prepend_problem_notice(&mut rendered, &sentence.into());
+            prepend_problem_notice(&mut rendered, &agent_only(sentence));
             rendered.document(ExitCodes::Include)
         } else {
             problem.document(ExitCodes::Include)
@@ -552,7 +552,7 @@ impl IntoResponse for AuthProblem {
         if let Some(sentence) = notice {
             response
                 .extensions_mut()
-                .insert(ProblemNotice(sentence.into()));
+                .insert(ProblemNotice(agent_only(sentence)));
         }
         response
     }

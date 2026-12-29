@@ -25,7 +25,7 @@ use lorebay_http::{ApiTime, KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
-use crate::error::ToolError;
+use crate::error::{ToolError, agent_only};
 use crate::idempotency::{WriteCall, keyed_write, rekey_verified_item, take_key};
 use crate::registry::{RegisteredTool, ToolHandler};
 use crate::times;
@@ -835,7 +835,7 @@ impl Arguments {
                 InvalidField::builder()
                     .field(name)
                     .code("invalid")
-                    .detail(format!("`{name}` is not accepted."))
+                    .detail(agent_only(format!("`{name}` is not accepted.")))
                     .build()
             })
             .collect();
@@ -1079,7 +1079,7 @@ fn invalid_field(field: String, detail: String) -> InvalidField {
     InvalidField::builder()
         .field(field)
         .code("invalid")
-        .detail(detail)
+        .detail(agent_only(detail))
         .build()
 }
 
@@ -1143,7 +1143,7 @@ fn unknown_fields(
                 InvalidField::builder()
                     .field(field)
                     .code("invalid")
-                    .detail(detail)
+                    .detail(agent_only(detail))
                     .build(),
             );
         } else {
@@ -1156,7 +1156,9 @@ fn unknown_fields(
             InvalidField::builder()
                 .field("arguments")
                 .code("invalid")
-                .detail(format!("{omitted} more unknown argument{suffix} omitted."))
+                .detail(agent_only(format!(
+                    "{omitted} more unknown argument{suffix} omitted."
+                )))
                 .build(),
         );
     }
@@ -1306,7 +1308,7 @@ fn required_field(name: &str) -> InvalidField {
     InvalidField::builder()
         .field(name)
         .code("required")
-        .detail(format!("`{name}` is required."))
+        .detail(agent_only(format!("`{name}` is required.")))
         .build()
 }
 

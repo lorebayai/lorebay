@@ -31,6 +31,7 @@ use lorebay_core::{
     notification_names_in, people_in_tenant, read_notifications_in, register_positions,
     tenants_by_id,
 };
+use lorebay_messages::Message;
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
 use lorebay_jobs::{
@@ -564,20 +565,26 @@ pub(super) fn take_hints(message: LiveMessage) -> Result<Vec<Hint>> {
     }
 }
 
+/// Test fixture text that reads the same in every language.
+pub(crate) fn verbatim(text: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
+    Message::verbatim(text.into())
+}
+
 /// The text with its messages worded in English, so a test compares them as text.
 pub(super) fn in_english(text: RenderedText) -> RenderedText {
     RenderedText {
-        subject: text.subject.english().into(),
-        preheader: text.preheader.map(|words| words.english().into()),
+        subject: verbatim(text.subject.english()),
+        preheader: text.preheader.map(|words| verbatim(words.english())),
         lines: text
             .lines
             .iter()
-            .map(|line| line.english().into())
+            .map(|line| verbatim(line.english()))
             .collect(),
         action: text.action.map(|action| Action {
-            sentence: action.sentence.map(|words| words.english().into()),
+            sentence: action.sentence.map(|words| verbatim(words.english())),
             link: action.link.map(|link| Link {
-                label: link.label.english().into(),
+                label: verbatim(link.label.english()),
                 url: link.url,
             }),
         }),

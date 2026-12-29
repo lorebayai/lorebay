@@ -22,6 +22,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
+use lorebay_messages::Message;
 use lorebay_server::{AppState, OssMigrator, Server, ServerBuilder, ServerConfig};
 use lorebay_testkit::database::{
     PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate, postgres, sqlite,
@@ -992,7 +993,7 @@ impl CallerPolicy for ConfigurableReadPolicy {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code(code)
-                        .sentence(sentence)
+                        .sentence(verbatim(sentence))
                         .build(),
                 )
             } else {
@@ -1000,6 +1001,12 @@ impl CallerPolicy for ConfigurableReadPolicy {
             })
         })
     }
+}
+
+/// Test fixture text that reads the same in every language.
+pub(crate) fn verbatim(text: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
+    Message::verbatim(text.into())
 }
 
 pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
