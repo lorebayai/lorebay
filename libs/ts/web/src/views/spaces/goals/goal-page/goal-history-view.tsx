@@ -80,6 +80,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         className={css.page}
         data-page-column="wide"
         data-loading=""
+        data-phone-header-pending={props.phone ? "" : undefined}
         aria-busy="true"
         role="status"
         aria-label={t("web.goalPages.history.loadingLabel")}

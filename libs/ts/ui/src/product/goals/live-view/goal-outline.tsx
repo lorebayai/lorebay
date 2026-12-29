@@ -33,6 +33,7 @@ export interface LiveStep {
 export interface LiveNowStep {
   id?: string;
   title: string;
+  failed?: boolean;
   progress?: { done: number; total: number };
   age?: string;
   file?: {
@@ -243,6 +244,7 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
   return (
     <Collapsible
       className={local.nowCard}
+      data-failed={now.failed || undefined}
       defaultOpen={now.defaultOpen}
       open={now.open}
       onOpenChange={now.onOpenChange}
@@ -253,6 +255,7 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
             <CollapsibleTrigger className={local.nowTrigger} data-story-now="">
               <NowHeaderContent
                 title={now.title}
+                failed={now.failed}
                 progressText={phone ? undefined : progressText}
               />
             </CollapsibleTrigger>
@@ -262,6 +265,7 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
             <span className={local.nowStatic} data-story-now="">
               <NowHeaderContent
                 title={now.title}
+                failed={now.failed}
                 progressText={phone ? undefined : progressText}
               />
             </span>
@@ -315,17 +319,33 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
 
 function NowHeaderContent({
   title,
+  failed,
   progressText,
 }: {
   title: string;
+  failed?: boolean;
   progressText?: string;
 }) {
+  const t = useTranslations();
   return (
     <>
-      <span className={local.liveArc} aria-hidden="true" />
+      {failed ? (
+        <Icon icon={CircleX} className={local.failIcon} />
+      ) : (
+        <span className={local.liveArc} aria-hidden="true" />
+      )}
       <span className={local.nowTitle}>{title}</span>
-      {progressText && (
-        <span className={local.nowProgress}>{progressText}</span>
+      {(failed || progressText) && (
+        <span className={local.nowTrailing}>
+          {failed && (
+            <span className={local.failedLabel}>
+              {t("ui.goalLive.goalOutline.stepFailed")}
+            </span>
+          )}
+          {progressText && (
+            <span className={local.nowProgress}>{progressText}</span>
+          )}
+        </span>
       )}
     </>
   );

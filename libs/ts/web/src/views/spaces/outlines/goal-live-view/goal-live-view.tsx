@@ -1285,6 +1285,11 @@ function LiveSurface({
                     strong: (chunks) => <strong>{chunks}</strong>,
                   })}
                 </>
+              ) : scene.tone === "off" && scene.status ? (
+                <>
+                  <strong className={local.statusAlert}>{scene.status}</strong>
+                  {scene.why ? ` · ${scene.why}` : null}
+                </>
               ) : (
                 `${scene.status} · ${scene.why}`
               ),

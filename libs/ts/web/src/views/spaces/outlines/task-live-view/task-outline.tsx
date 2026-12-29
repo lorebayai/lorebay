@@ -142,11 +142,21 @@ export function TaskOutline({
     </>
   );
 
+  const latestHasFailure = Boolean(
+    latest &&
+    (latest.failed ||
+      chapters.find(({ id }) => id === latest.id)?.hasFailure ||
+      scene.children.some(
+        (child) => child.chapter === latest.id && child.status === "Failed",
+      )),
+  );
+
   const nowStep: LiveNowStep | undefined =
     latest && !isTerminal
       ? {
           id: latest.id,
           title: latest.title,
+          failed: latestHasFailure,
           progress: scene.steps,
           age: scene.liveAge
             ? t("web.outlines.live.ageAgo", { age: scene.liveAge })

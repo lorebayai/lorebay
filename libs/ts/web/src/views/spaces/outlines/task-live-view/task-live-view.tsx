@@ -1522,7 +1522,10 @@ function ScopedTaskLive(
         <ArrivalLog scene={scene} paused={paused} readerId={props.readerId} />
       )}
       {loading ? (
-        <div className={css.loading}>
+        <div
+          className={css.loading}
+          data-phone-header-pending={phone ? "" : undefined}
+        >
           <LoadingLiveStage phone={phone} task />
         </div>
       ) : (

@@ -577,10 +577,8 @@
 .compactPhoneTitle {
   margin: 0;
   overflow: hidden;
-  font-family: var(--font-display, var(--font-serif, serif));
-  font-weight: 600;
-  font-size: 22px;
-  line-height: 1.2;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
