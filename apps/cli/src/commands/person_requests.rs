@@ -1886,7 +1886,7 @@ fn append_channel(line: &mut String, channel: &str) {
 fn utc_clock(timestamp: &str) -> Option<String> {
     DateTime::parse_from_rfc3339(timestamp)
         .ok()
-        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p").to_string())
+        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p UTC").to_string())
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
