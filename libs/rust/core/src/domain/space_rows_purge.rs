@@ -9,7 +9,7 @@ use lorebay_storage::{
 use sea_orm::sea_query::{DeleteStatement, Expr, ExprTrait, Order, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, Iterable,
-    PrimaryKeyToColumn, QueryFilter,
+    PrimaryKeyToColumn, QueryFilter, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,17 +33,17 @@ use crate::entity::{
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
     space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
     space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
-    space_knowledge_version as knowledge_version, space_person_request as request,
-    space_personal_context as context, space_personal_context_proposal as context_proposal,
-    space_request_assignment as assignment, space_request_attachment_span as span,
-    space_request_hold as request_hold, space_request_opener as request_opener,
-    space_request_relay as relay, space_request_rotation as rotation,
-    space_search_name as search_name, space_slug as slug, space_step_up as step_up,
-    space_task as task, space_task_blocker as blocker, space_task_knowledge as task_knowledge,
-    space_task_result as result, space_task_result_decision as decision,
-    space_task_result_deliverable as deliverable, space_task_result_open_note as note,
-    space_task_verdict as verdict, space_task_verified_item as item,
-    space_task_verified_outcome as outcome,
+    space_knowledge_read as knowledge_read, space_knowledge_version as knowledge_version,
+    space_person_request as request, space_personal_context as context,
+    space_personal_context_proposal as context_proposal, space_request_assignment as assignment,
+    space_request_attachment_span as span, space_request_hold as request_hold,
+    space_request_opener as request_opener, space_request_relay as relay,
+    space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
+    space_step_up as step_up, space_task as task, space_task_blocker as blocker,
+    space_task_knowledge as task_knowledge, space_task_result as result,
+    space_task_result_decision as decision, space_task_result_deliverable as deliverable,
+    space_task_result_open_note as note, space_task_verdict as verdict,
+    space_task_verified_item as item, space_task_verified_outcome as outcome,
 };
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceRepository,
@@ -584,6 +584,25 @@ async fn clear_knowledge_versions(
     let removed = tx.execute(&marks).await?.rows_affected();
     if removed != 0 {
         return Ok(removed);
+    }
+    if let Some(tenant_id) = space::Entity::find_by_id(id)
+        .select_only()
+        .column(space::Column::TenantId)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+    {
+        let reads = delete_batch(
+            knowledge_read::Entity,
+            knowledge_read::Column::TenantId
+                .eq(tenant_id)
+                .and(knowledge_read::Column::SpaceId.eq(id)),
+            limit,
+        );
+        let removed = tx.execute(&reads).await?.rows_affected();
+        if removed != 0 {
+            return Ok(removed);
+        }
     }
     let versions = delete_batch(
         knowledge_version::Entity,

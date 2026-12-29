@@ -448,6 +448,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
+        | RecordKnowledgeReads
         | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile
@@ -633,6 +634,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp
+        | RecordKnowledgeReads
         | RecordStepUpOpener
         | RefuseAgentFile
         | RegisterAgentFile

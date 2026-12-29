@@ -752,6 +752,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", detail),
             KnowledgeError::InvalidHealthFlag => Self::invalid("flag", "invalid", detail),
             KnowledgeError::InvalidHealthFolder => Self::invalid("folder", "invalid", detail),
+            KnowledgeError::InvalidInput { field, code, .. } => Self::invalid(field, code, detail),
             KnowledgeError::InvalidMarkBatch { .. }
             | KnowledgeError::InvalidMarkVersionConflict => {
                 Self::invalid("entries", "invalid", detail)
@@ -765,6 +766,7 @@ impl From<KnowledgeError> for ApiProblem {
             } => proposal_conflict(detail, request_key, request_id),
             KnowledgeError::NotFound => Self::not_found(),
             KnowledgeError::OwnVersionMark => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
+            KnowledgeError::RelayNotAllowed(_) => Self::new(REQUEST_RELAY_NOT_ALLOWED, detail),
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, detail)
             }

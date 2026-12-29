@@ -286,8 +286,35 @@ pub(super) fn approve_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn not_me_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::NotMeKnowledge,
-        "Take back a relayed Knowledge approval on your person's word. Leave out space_id to take it from entry_id. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
-        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string", "maxLength":texts.note}}),
+        "Take back a relayed Knowledge approval or relayed mark up to date on your person's word. Leave out space_id to take it from entry_id. Send exactly one of version or mark. First send without confirm; no quote is needed to read the preview. Tell your person what voiding does, then send confirm: true with their own words in quote.",
+        json!({"space_id":space_id(), "entry_id":entry_id(), "version":{"type":"integer","minimum":1}, "mark":{"type":"string"}, "confirm":{"type":"boolean","default":false}, "quote":{"type":"string", "maxLength":texts.note}}),
+        &["entry_id"],
+        false,
+    )
+}
+
+pub(super) fn up_to_date_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::UpToDateKnowledge,
+        "Record your person's mark up to date on one or several Knowledge entries in their name, with their exact words in quote. Only act on your person's own word; never use your own judgment. Leave out space_id to take it from entry_id. Marking an entry whose version in force you wrote is refused.",
+        json!({
+            "space_id": space_id(),
+            "entry_id": entry_id(),
+            "version": {"type": "integer", "minimum": 1},
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "entry": entry_id(),
+                        "version": {"type": "integer", "minimum": 1}
+                    },
+                    "required": ["entry", "version"],
+                    "additionalProperties": false
+                }
+            },
+            "quote": {"type": "string", "maxLength": texts.note}
+        }),
         &["entry_id", "version"],
         false,
     )

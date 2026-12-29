@@ -732,6 +732,10 @@ impl Arguments {
             .transpose()
     }
 
+    pub(crate) fn value(&self, name: &str) -> Option<&Value> {
+        self.values.get(name)
+    }
+
     pub(crate) fn optional_i64(&self, name: &str) -> Option<i64> {
         self.values.get(name).and_then(Value::as_i64)
     }

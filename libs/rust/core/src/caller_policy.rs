@@ -272,6 +272,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
             | WriteOperation::CreateStepUp
+            | WriteOperation::RecordKnowledgeReads
             | WriteOperation::RecordStepUpOpener
             | WriteOperation::BindAgentSession
             | WriteOperation::AddRun
@@ -287,13 +288,13 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkUnusedAgentSignIn
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
+            | WriteOperation::UpToDateKnowledge
             | WriteOperation::ArchiveSpace
             | WriteOperation::ChangeSpaceHold
             | WriteOperation::RestoreSpace
             | WriteOperation::ReviewDateKnowledge
             | WriteOperation::RotateJoinCode
             | WriteOperation::RuleKnowledge
-            | WriteOperation::UpToDateKnowledge
             | WriteOperation::WithdrawPersonRequest
             | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember
