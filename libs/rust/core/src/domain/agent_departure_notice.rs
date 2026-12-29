@@ -37,7 +37,11 @@ impl ConsumedDeparture {
     pub fn into_refusal(self) -> CallerError {
         CallerError::Refused(
             Refusal::builder()
-                .kind(RefusalKind::Rule)
+                .kind(if self.code == "space.archived" {
+                    RefusalKind::Conflict
+                } else {
+                    RefusalKind::Rule
+                })
                 .code(self.code)
                 .sentence(super::agent_only(self.sentence))
                 .build(),
@@ -92,10 +96,10 @@ pub async fn read_departure_notice_in(
     if memberships.iter().any(|member| member.state == "active") {
         return Ok(None);
     }
-    if row.cause == "space_archived" {
-        return archive_notice(transaction, caller, &row).await;
-    }
     let space = departed_space_name(&row, &memberships);
+    if row.cause == "space_archived" {
+        return archive_notice(transaction, caller, &row, space).await;
+    }
     let departed = match row.cause.as_str() {
         "sponsor_left" => Some("left"),
         "sponsor_removed" => Some("was removed from"),
@@ -129,6 +133,7 @@ async fn archive_notice(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     row: &agent_departure_notice::Model,
+    departed_space: &str,
 ) -> anyhow::Result<Option<ConsumedDeparture>> {
     let id = row.space_id.to_string();
     if read_role(transaction, caller.person_id(), &id)
@@ -148,17 +153,21 @@ async fn archive_notice(
     let (code, sentence, archive_restored) = match shut_state(transaction, &space).await? {
         Some("archived") => (
             "space.archived",
-            message!(
-                messages,
-                "space-archived-session-start",
-                space = Value::Text(space.name)
-            )
-            .english(),
+            if departed_space == UNNAMED_SPACE {
+                SpaceAccessError::unnamed_archive().message().english()
+            } else {
+                message!(
+                    messages,
+                    "space-archived-session-start",
+                    space = Value::Text(departed_space.to_owned())
+                )
+                .english()
+            },
             false,
         ),
         None => (
             "agent.disconnected",
-            departure_sentence(row, &space.name),
+            departure_sentence(row, departed_space),
             true,
         ),
         Some(_) => return Ok(None),
@@ -384,7 +393,11 @@ pub(super) async fn departure_space_name(
     let notice = notices.by_agent(agent, member.tenant_id).await?;
     let departed_at = member.removed_at.unwrap_or(member.updated_at);
     Ok(notice
-        .filter(|row| row.space_id == member.space_id && row.occurred_at == departed_at)
+        .filter(|row| {
+            row.space_id == member.space_id
+                && row.occurred_at == departed_at
+                && row.space_name != UNNAMED_SPACE
+        })
         .map(|row| row.space_name))
 }
 

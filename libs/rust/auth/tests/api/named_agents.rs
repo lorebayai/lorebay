@@ -3996,12 +3996,57 @@ async fn session_start_names_archived_space() -> Result<()> {
             start["notice"],
             "Team is archived and only an Owner can restore it."
         );
-        assert!(
-            !start["next_step"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("create_space")
+        let next_step = start["next_step"].as_str().context("next step")?;
+        assert!(next_step.contains("join prompt"), "{start}");
+        let raw = agent_caller(&auth, token(&tool)?).await?;
+        let rejoin = lorebay_auth::join_org(
+            &auth,
+            &raw,
+            lorebay_auth::JoinOrgInput::builder()
+                .name(Some("Alpha".into()))
+                .build(),
+            None,
+        )
+        .await?;
+        assert_eq!(rejoin.next_step.as_deref(), Some(next_step));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_hides_a_private_rename_when_a_pending_return_is_archived() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let team = NewSpace::new("Team".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let team = create_space_as_owner(&auth.library, &owner, team).await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &team.id).await?;
+        let tool = connection(&auth, token(&person)?, "Workbench").await?;
+        let agent = join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
+        let bearer = token(&tool)?;
+        lorebay_core::remove_agent(&auth.library, &owner, &team.id, &agent, true).await?;
+        let changes = SpaceChanges::new(Some("New plans".into()), None, None, Some(true), None)?;
+        auth.library
+            .run_write(async |write| change_space(write, &owner, &team.id, changes).await)
+            .await?;
+        let target = (team.id.as_str(), prompt.join_code.as_str());
+        join(&auth, bearer, target, "Alpha", StatusCode::ACCEPTED).await?;
+        lorebay_core::archive_space(&auth.library, &owner, &team.id, true).await?;
+
+        let bare = start_query(&auth, bearer, "", StatusCode::OK).await?;
+        assert_eq!(
+            bare["notice"],
+            "The space is archived. Ask an Owner to restore it in the space's Settings."
         );
+        let query = format!("?space={}", team.id);
+        let targeted = start_query(&auth, bearer, &query, StatusCode::CONFLICT).await?;
+        let replay = join(&auth, bearer, target, "Alpha", StatusCode::CONFLICT).await?;
+        for refusal in [targeted, replay] {
+            assert_eq!(refusal["code"], "space.archived");
+            assert!(!refusal.to_string().contains("New plans"), "{refusal}");
+        }
         Ok(())
     })
     .await
@@ -4016,14 +4061,21 @@ async fn session_start_after_space_restore_tells_why_agent_was_disconnected() ->
         let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let person = cli_sign_in(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+        let team = NewSpace::new("Team".into(), None)?.with_visibility(SpaceVisibility::Private);
+        create_space_as_owner(&auth.library, &owner, team).await?;
         let (agent, tool) = join_then_restore_team(&auth, &owner, token(&person)?).await?;
+        let changes = SpaceChanges::new(Some("New plans".into()), None, None, None, None)?;
+        auth.library
+            .run_write(async |write| change_space(write, &owner, "team", changes).await)
+            .await?;
 
         let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
         let start =
             lorebay_auth::get_session_start(&auth, &caller, Some(&agent), None, None).await?;
 
-        assert!(start["notice"].is_string(), "{start}");
+        let notice = start["notice"].as_str().context("departure notice")?;
+        assert!(notice.contains("Team"), "{notice}");
+        assert!(!notice.contains("New plans"), "{notice}");
         let next_step = start["next_step"].as_str().unwrap_or("create_space");
         assert!(!next_step.contains("create_space"), "{start}");
         Ok(())
