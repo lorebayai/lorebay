@@ -12,7 +12,7 @@ use crate::domain::task_outline::changes::{
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
-use crate::events::{Event, Position, backfill_position, outline_event_id};
+use crate::events::Event;
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -156,7 +156,9 @@ pub(super) async fn select(
     (chapters, records, tasks): (&[Chapter], &Records, &[space_task::Model]),
     (objects, headings): (&mut Objects, &mut BTreeMap<i64, GoalOutlineChapter>),
 ) -> Result<(), GoalError> {
-    validate(read, walk, base).await?;
+    base.validate(&read.cursor, walk.through)
+        .await
+        .map_err(from_task)?;
     if base.position == walk.through {
         objects.clear();
         headings.retain(|number, _| {
@@ -192,26 +194,6 @@ pub(super) async fn select(
     );
     super::work::tasks(read, chapters, objects, tasks, Some(&changes.tasks)).await?;
     changes.filter(chapters, objects, headings);
-    Ok(())
-}
-
-async fn validate(read: &Read<'_>, walk: &Walk, base: &Revision) -> Result<(), GoalError> {
-    let tx = read.cursor.handle.transaction();
-    let age = read
-        .cursor
-        .state
-        .now_millis()?
-        .saturating_sub(base.issued_at);
-    if age < 0
-        || age as u128 >= read.cursor.state.settings().core.changes_kept.as_millis()
-        || base.position > walk.through
-        || (base.position != Position::START
-            && (base.anchor.is_none()
-                || base.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
-                || outline_event_id(tx, base.position).await? != base.anchor))
-    {
-        return Err(from_task(reset()));
-    }
     Ok(())
 }
 

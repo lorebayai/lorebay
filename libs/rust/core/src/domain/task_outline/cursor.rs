@@ -13,7 +13,9 @@ use super::super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::changes::{Guard, reset};
 use super::{PageArgument, Position, TaskError, TaskOutlineInput};
 use crate::entity::{space_goal, space_task};
-use crate::events::{Position as EventPosition, head_position, outline_event_id};
+use crate::events::{
+    Position as EventPosition, backfill_position, head_position, outline_event_id,
+};
 use crate::{Caller, LibraryState, OperationHandle, messages};
 use typed_builder::TypedBuilder;
 
@@ -196,6 +198,26 @@ impl Walk {
 }
 
 impl Revision {
+    pub async fn validate(
+        &self,
+        read: &CursorRead<'_>,
+        through: EventPosition,
+    ) -> Result<(), TaskError> {
+        let tx = read.handle.transaction();
+        let age = read.state.now_millis()?.saturating_sub(self.issued_at);
+        if age < 0
+            || age as u128 >= read.state.settings().core.changes_kept.as_millis()
+            || self.position > through
+            || (self.position != EventPosition::START
+                && (self.anchor.is_none()
+                    || self.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
+                    || outline_event_id(tx, self.position).await? != self.anchor))
+        {
+            return Err(reset());
+        }
+        Ok(())
+    }
+
     async fn issue(
         read: &CursorRead<'_>,
         floor: Option<DateTimeWithTimeZone>,

@@ -18,7 +18,7 @@ use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
     KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position,
     REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK,
-    TASK_PLANNED, TASK_VERDICT_VOIDED, backfill_position, outline_event_id, read_events,
+    TASK_PLANNED, TASK_VERDICT_VOIDED, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
@@ -124,17 +124,17 @@ impl Changes {
         through: Position,
         continuation: bool,
     ) -> Result<Self, TaskError> {
-        let tx = read.handle.transaction();
-        let age = read.state.now_millis()?.saturating_sub(base.issued_at);
-        if age < 0
-            || age as u128 >= read.state.settings().core.changes_kept.as_millis()
-            || (!continuation && base.parent_id != read.task.parent_id)
-            || base.position > through
-            || (base.position != Position::START
-                && (base.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
-                    || base.anchor.is_none()
-                    || outline_event_id(tx, base.position).await? != base.anchor))
-        {
+        base.validate(
+            &CursorRead {
+                handle: read.handle,
+                state: read.state,
+                caller: read.caller,
+                subject: Subject::Task(read.task),
+            },
+            through,
+        )
+        .await?;
+        if !continuation && base.parent_id != read.task.parent_id {
             return Err(reset());
         }
         if base.position == through {
