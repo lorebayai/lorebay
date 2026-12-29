@@ -7,16 +7,22 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
-use lorebay_auth::AuthState;
+use lorebay_auth::{AuthState, NewOrg, account_purge_functions, create_org, delete_org_tenant};
+use lorebay_core::{ActorChannel, EventLog, EventWake, TenantDetails, TenantSlug};
 use lorebay_database::Database;
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{InboxQuery, list_deliveries, list_inbox};
 use lorebay_server::{
     AccountAction, ActAction, OperatorHooks, Server, ServerCommand, ServerConfig,
 };
+use lorebay_storage::{
+    BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, S3Config,
+    Scope, ScopeKind, Settings as StorageSettings, default_blob_store, erase, journal_entry,
+};
 use lorebay_testkit::MailStub;
+use lorebay_testkit::object_store::{LockMode, object_store};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, InsertStatement, Query, UpdateStatement};
-use sea_orm::{ConnectionTrait, Value as SeaValue};
+use sea_orm::{ConnectionTrait, DbErr, Value as SeaValue};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -44,6 +50,7 @@ async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -
     let account = account_id(&auth, "alice").await?;
     let out = fixture.directory.path().join("export.json");
 
+    give_address(&auth, "alice").await?;
     assert_bad_args_refused(&cfg, account, &out).await?;
     assert_ineligible_and_held_refused(&cfg, &auth, account, &out).await?;
     assert_eq!(act_count(&auth.database).await?, 0);
@@ -56,6 +63,7 @@ async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -
 
 async fn assert_bad_args_refused(cfg: &ServerConfig, account: Uuid, out: &Path) -> Result<()> {
     for (by, reason, proofs) in [
+        ("ops", REASON, vec![]),
         ("ops", REASON, vec!["mailbox"]),
         ("ops", REASON, vec!["same", "same"]),
         ("   ", REASON, vec!["mailbox", "call"]),
@@ -76,10 +84,6 @@ async fn assert_ineligible_and_held_refused(
     out: &Path,
 ) -> Result<()> {
     let cmd = export_cmd(&account.to_string(), out, "ops", REASON, &["m", "c"]);
-    assert!(run_cmd(cfg.clone(), cmd.clone()).await.is_err());
-    assert!(!out.exists());
-
-    give_address(auth, "alice").await?;
     let stopped = Some(Utc::now().fixed_offset());
     set_stopped_at(&auth.database, account, stopped).await?;
     assert!(run_cmd(cfg.clone(), cmd.clone()).await.is_err());
@@ -201,6 +205,9 @@ fn assert_export_file(out: &Path, account: Uuid, org: Uuid, seeded: &Seeded) -> 
         Ok(doc[key].as_array().context(key)?.iter().any(f))
     };
     assert!(has("addresses", &|a| a["address"] == "alice@example.com")?);
+    assert!(has("sessions", &|s| {
+        s["id"] == seeded.session_id.to_string()
+    })?);
     assert!(has("linked_sign_ins", &|i| {
         i["id"] == seeded.identity_id.to_string()
     })?);
@@ -221,6 +228,7 @@ fn assert_export_file(out: &Path, account: Uuid, org: Uuid, seeded: &Seeded) -> 
 }
 
 struct Seeded {
+    session_id: Uuid,
     identity_id: Uuid,
     cli_id: Uuid,
     agent_id: Uuid,
@@ -234,10 +242,12 @@ async fn seed_export_rows(
     person: Uuid,
 ) -> Result<Seeded> {
     let now = Utc::now().fixed_offset();
-    let (device_hash, identity_id) = seed_session_and_identity(auth, account, now).await?;
+    let (session_id, device_hash, identity_id) =
+        seed_session_and_identity(auth, account, now).await?;
     let cli_id = seed_cli_sign_in(auth, account, org, person, now).await?;
     let agent_id = seed_agent_sign_in(auth, account, org, person, now).await?;
     Ok(Seeded {
+        session_id,
         identity_id,
         cli_id,
         agent_id,
@@ -249,14 +259,14 @@ async fn seed_session_and_identity(
     auth: &AuthState,
     account: Uuid,
     now: DateTime<FixedOffset>,
-) -> Result<(String, Uuid)> {
+) -> Result<(Uuid, String, Uuid)> {
     let row = auth
         .database
         .connection()
-        .query_one(&qeq("session", "device_hash", "account_id", account))
+        .query_one(&qeq("session", "id,device_hash", "account_id", account))
         .await?
         .context("missing session")?;
-    let device_hash: String = col(&row, 0)?;
+    let (session_id, device_hash): (Uuid, String) = (col(&row, 0)?, col(&row, 1)?);
     exec_update(
         &auth.database,
         Query::update()
@@ -276,7 +286,7 @@ async fn seed_session_and_identity(
         identity_id.into(),
     ];
     exec_insert(&auth.database, insert("account_identity", &cols, vals)).await?;
-    Ok((device_hash, identity_id))
+    Ok((session_id, device_hash, identity_id))
 }
 
 async fn seed_cli_sign_in(
@@ -504,7 +514,7 @@ async fn account_id(auth: &AuthState, name: &str) -> Result<Uuid> {
         .query_one(&qeq("account", "id", "name", name))
         .await?
         .context("missing account")?;
-    Ok(col(&row, 0)?)
+    col(&row, 0)
 }
 
 async fn org_person_id(auth: &AuthState, org: Uuid, account: Uuid) -> Result<Uuid> {
@@ -520,7 +530,7 @@ async fn org_person_id(auth: &AuthState, org: Uuid, account: Uuid) -> Result<Uui
         .query_one(&query)
         .await?
         .context("missing account_person")?;
-    Ok(col(&row, 0)?)
+    col(&row, 0)
 }
 
 async fn act_count(db: &Database) -> Result<i64> {
@@ -534,5 +544,141 @@ async fn act_count(db: &Database) -> Result<i64> {
         )
         .await?
         .context("missing count")?;
-    Ok(col(&row, 0)?)
+    col(&row, 0)
+}
+
+#[tokio::test]
+async fn operator_export_refuses_account_erased_in_journal() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let service = object_store().await?;
+    let journal = service.locked_bucket(LockMode::Compliance, 42).await?;
+    let mut cfg = fixture.config.clone();
+    cfg.storage.blob_store = BlobStoreKind::S3;
+    cfg.storage.s3 = S3Config::builder()
+        .bucket(service.bucket().to_owned())
+        .journal_bucket(journal)
+        .endpoint(service.endpoint().to_owned())
+        .region(service.region().to_owned())
+        .access_key_id(service.access_key_id().to_owned())
+        .secret_access_key(service.secret_access_key().to_owned())
+        .build();
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg.clone())).await?;
+    let _alice = browser_session(internal, "alice").await;
+    let account = give_address(&auth, "alice").await?;
+    journal_and_drop_account_erasure(&cfg, &auth.database, account).await?;
+    let out = fixture.directory.path().join("erased.json");
+    let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
+    assert!(run_cmd(cfg, cmd).await.is_err());
+    assert!(!out.exists());
+    assert_eq!(act_count(&auth.database).await?, 0);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+async fn journal_and_drop_account_erasure(
+    cfg: &ServerConfig,
+    database: &Database,
+    account: Uuid,
+) -> Result<()> {
+    let blobs = default_blob_store(&cfg.storage, &StorageSettings::default()).await?;
+    let events = EventLog::new(Vec::new(), EventWake::default());
+    let registry = ErasureRegistry::new(account_purge_functions(events), Vec::new())?;
+    let erasure = Erasure {
+        scope: Scope::builder()
+            .kind(ScopeKind::Account)
+            .id(account)
+            .build(),
+        tenant_id: None,
+        space_id: None,
+        cause: ErasureCause::Deletion,
+        class: PurgeClass::Day,
+    };
+    let parts = ErasureParts::from([(
+        "auth.account_deletion".into(),
+        json!((account, Uuid::now_v7())),
+    )]);
+    let record = database
+        .write(async |tx| erase(tx, &registry, &[erasure], &parts).await)
+        .await?;
+    let timeout = StorageSettings::default().storage_timeout;
+    journal_entry(database, blobs.as_ref(), timeout, &record).await?;
+    database
+        .write(async |tx| {
+            for table in ["purge_rows", "erasure_tombstones", "erasure_entries"] {
+                tx.execute(&Query::delete().from_table(Alias::new(table)).to_owned())
+                    .await?;
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_export_hides_erased_org_names() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg.clone())).await?;
+    let _cookie = browser_session(internal, "alice").await;
+    let account = give_address(&auth, "alice").await?;
+    let org = create_org(
+        &auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Doomed Org".to_owned(),
+                TenantSlug::try_from("doomed".to_owned())?,
+            )?)
+            .creator(account)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let org_id = Uuid::parse_str(&org.tenant.id)?;
+    let person = org_person_id(&auth, org_id, account).await?;
+    delete_org_tenant(&auth, None, &org.tenant.id).await?;
+    let now = Utc::now().fixed_offset();
+    // Simulate restored sign-in rows awaiting purge for the deleted org.
+    let cli_id = seed_cli_sign_in(&auth, account, org_id, person, now).await?;
+    let agent_id = seed_agent_sign_in(&auth, account, org_id, person, now).await?;
+    let out = fixture.directory.path().join("deleted-org.json");
+    let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
+    run_cmd(cfg, cmd).await?;
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&out)?)?;
+    let deleted = doc["orgs"]
+        .as_array()
+        .context("orgs")?
+        .iter()
+        .find(|o| o["tenant_id"] == org.tenant.id)
+        .context("missing deleted org")?;
+    assert_eq!(deleted["state"], "tenant_deleting");
+    assert_eq!(deleted["slug"], Value::Null);
+    assert_eq!(deleted["role"], Value::Null);
+    assert_eq!(deleted["name"], Value::Null);
+    let cli = doc["cli_sign_ins"]
+        .as_array()
+        .context("cli")?
+        .iter()
+        .find(|c| c["id"] == cli_id.to_string())
+        .context("missing cli")?;
+    assert_eq!(cli["device_name"], Value::Null);
+    let agent = doc["agent_sign_ins"]
+        .as_array()
+        .context("agents")?
+        .iter()
+        .find(|a| a["id"] == agent_id.to_string())
+        .context("missing agent")?;
+    assert_eq!(agent["client_id"], Value::Null);
+    assert_eq!(agent["client_name"], Value::Null);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
 }

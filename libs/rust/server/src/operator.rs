@@ -16,8 +16,8 @@ use lorebay_core::LibraryState;
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue, message};
 use lorebay_notifications::{
-    Action, Delivery, EmailClass, EmailSettings, ExportEmailSettings, HostFooter, HostMail, Link,
-    Notifier, RenderedText, read_export_settings_in, render_host_mail,
+    Action, Channel, Delivery, EmailClass, EmailSettings, ExportEmailSettings, HostFooter,
+    HostMail, Link, Notifier, RenderedText, read_export_settings_in, render_host_mail,
 };
 use lorebay_types::{Clock, HashKey};
 use sea_orm::DatabaseTransaction;
@@ -115,9 +115,12 @@ struct ExportSettings {
     notifications: ExportEmailSettings,
 }
 
+const MAX_TEXT: usize = 1024;
+const MAX_REASON: usize = 2048;
+
 pub(crate) async fn list_acts(database: &Database, by: &str, reason: &str) -> Result<String> {
-    validate_text("--by", by)?;
-    validate_text("--reason", reason)?;
+    validate_text("--by", by, MAX_TEXT)?;
+    validate_text("--reason", reason, MAX_REASON)?;
     let acts = list_operator_acts(database).await?;
     if acts.is_empty() {
         return Ok("No operator acts recorded.".to_owned());
@@ -144,49 +147,30 @@ pub(crate) async fn list_acts(database: &Database, by: &str, reason: &str) -> Re
 }
 
 pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> Result<String> {
-    let by = validate_text("--by", &cmd.by)?;
-    let reason = validate_text("--reason", &cmd.reason)?;
+    let by = validate_text("--by", &cmd.by, MAX_TEXT)?;
+    let reason = validate_text("--reason", &cmd.reason, MAX_REASON)?;
     let (proof_one, proof_two) = validate_proofs(&cmd.proofs)?;
     let (account_id, expected_email_key) =
         resolve_account_target(deps.database, deps.hash_key, &cmd.account).await?;
     let mut file = create_owner_only_file(&cmd.to)?;
-    let run = async {
-        let (act_id, binding) = record_export(
-            deps.database,
-            RecordExportInput::builder()
-                .account_id(account_id)
-                .expected_email_key(expected_email_key)
-                .proof_one(proof_one)
-                .proof_two(proof_two)
-                .by_name(by)
-                .reason(reason.clone())
-                .now(deps.clock.now())
-                .build(),
-        )
-        .await?;
-        let (core, notifications, host) = read_snapshot(&deps, &binding).await?;
-        let language = core.language;
-        let document = build_document(core, notifications, host);
-        let bytes = serde_json::to_vec_pretty(&document)?;
-        file.write_all(&bytes)
-            .context("could not write export file")?;
-        file.sync_all().context("could not sync export file")?;
-        drop(file);
-        finish_export(
-            deps.database,
-            deps.library,
-            act_id,
-            &binding,
-            deps.clock.now(),
-        )
-        .await?;
-        Ok::<_, anyhow::Error>((act_id, binding.email, language))
-    }
+    let run = run_export_steps(
+        &deps,
+        account_id,
+        expected_email_key,
+        (by, &reason, proof_one, proof_two),
+        &mut file,
+    )
     .await;
     let (act_id, address, language) = match run {
         Ok(done) => done,
         Err(error) => {
-            let _ = fs::remove_file(&cmd.to);
+            drop(file);
+            if let Err(cleanup) = fs::remove_file(&cmd.to) {
+                return Err(error.context(format!(
+                    "could not remove incomplete export file {}: {cleanup}",
+                    cmd.to.display()
+                )));
+            }
             return Err(error);
         }
     };
@@ -198,12 +182,51 @@ pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> 
     })
 }
 
+async fn run_export_steps(
+    deps: &ExportDeps<'_>,
+    account_id: Uuid,
+    expected_email_key: Option<String>,
+    (by, reason, proof_one, proof_two): (String, &str, String, String),
+    file: &mut File,
+) -> Result<(Uuid, String, AccountLanguage)> {
+    let (act_id, binding) = record_export(
+        deps.database,
+        deps.library,
+        RecordExportInput::builder()
+            .account_id(account_id)
+            .expected_email_key(expected_email_key)
+            .proof_one(proof_one)
+            .proof_two(proof_two)
+            .by_name(by)
+            .reason(reason.to_owned())
+            .now(deps.clock.now())
+            .build(),
+    )
+    .await?;
+    let (core, notifications, host) = read_snapshot(deps, &binding).await?;
+    let language = core.language;
+    let document = build_document(core, notifications, host);
+    let bytes = serde_json::to_vec_pretty(&document)?;
+    file.write_all(&bytes)
+        .context("could not write export file")?;
+    file.sync_all().context("could not sync export file")?;
+    finish_export(
+        deps.database,
+        deps.library,
+        act_id,
+        &binding,
+        deps.clock.now(),
+    )
+    .await?;
+    Ok((act_id, binding.email, language))
+}
+
 async fn read_snapshot(
     deps: &ExportDeps<'_>,
     binding: &AccountExportBinding,
 ) -> Result<(AccountExportCore, ExportEmailSettings, Map<String, Value>)> {
     let tx = begin_read(deps.database.connection()).await?;
-    let core = read_account_export_in(&tx, binding).await?;
+    let core = read_account_export_in(&tx, binding, deps.clock.now()).await?;
     let notifications =
         read_export_settings_in(&tx, binding.account_id, deps.emails.digest_hour).await?;
     let host = deps
@@ -249,12 +272,12 @@ async fn send_export_mail(
     language: &AccountLanguage,
     reason: &str,
 ) -> Option<String> {
-    if !deps
-        .notifier
-        .capabilities()
-        .offers_email(EmailClass::Security)
-    {
+    let capabilities = deps.notifier.capabilities();
+    if !capabilities.channels.contains(&Channel::Email) {
         return None;
+    }
+    if !capabilities.offers_email(EmailClass::Security) {
+        return Some(format!("unmailed={address}"));
     }
     let text = RenderedText::builder()
         .subject(message!(messages, "server-account-export-subject"))
@@ -294,16 +317,20 @@ async fn send_export_mail(
     }
 }
 
-fn validate_text(flag: &str, value: &str) -> Result<String> {
+fn validate_text(flag: &str, value: &str, max_chars: usize) -> Result<String> {
     let trimmed = value.trim();
     ensure!(!trimmed.is_empty(), "{flag} must not be empty");
+    ensure!(
+        trimmed.chars().count() <= max_chars,
+        "{flag} must be at most {max_chars} characters"
+    );
     Ok(trimmed.to_owned())
 }
 
 fn validate_proofs(proofs: &[String]) -> Result<(String, String)> {
     ensure!(proofs.len() == 2, "--proof must be given exactly twice");
-    let one = validate_text("--proof", &proofs[0])?;
-    let two = validate_text("--proof", &proofs[1])?;
+    let one = validate_text("--proof", &proofs[0], MAX_TEXT)?;
+    let two = validate_text("--proof", &proofs[1], MAX_TEXT)?;
     ensure!(one != two, "the two --proof values must differ");
     Ok((one, two))
 }

@@ -38,7 +38,7 @@ server-email-change-subject = Confirm your new email for Lorebay
 server-email-change-body = Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.
 
 server-account-export-subject = The server's operator exported a copy of your Lorebay account
-server-account-export-body = The server's operator exported a copy of your account. Reason: { $reason }
+server-account-export-body = Your account data was exported by the server's operator for this reason: { $reason }
 server-account-export-action = Open Lorebay
 
 # Changed goals and work outside goals in a summary email.

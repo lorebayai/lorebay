@@ -511,7 +511,6 @@ impl ServerBuilder {
         database: &Database,
         command: ServerCommand,
     ) -> Result<String> {
-        restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
         match command {
             ServerCommand::Account {
                 action:
@@ -534,7 +533,10 @@ impl ServerBuilder {
             }
             ServerCommand::Act {
                 action: ActAction::List { by, reason },
-            } => operator::list_acts(database, &by, &reason).await,
+            } => {
+                restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+                operator::list_acts(database, &by, &reason).await
+            }
             _ => Err(anyhow!("unexpected operator command")),
         }
     }
@@ -1469,11 +1471,19 @@ impl ServerBuilder {
         let blobs = default_blob_store(&self.config.storage, &storage)
             .await
             .context("could not open the blob store selected by storage.blob_store")?;
-        self.parts.insert(blobs);
+        self.parts.insert(blobs.clone());
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         insert_rate_limit_store(&mut self.parts, database)?;
         self.prepare_live(database).await?;
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        reapply_journal(database, blobs.as_ref(), &erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
         register_log_positions(&self.parts, database).await?;
         self.parts.insert(OrgTenant::default());
         self.open_library_state(database, false).await?;

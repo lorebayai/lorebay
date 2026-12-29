@@ -16,13 +16,6 @@ pub(crate) struct AccountEmailChangeRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AccountEmailChangeRepository<'_, C> {
-    pub async fn by_account(&self, account_id: Uuid) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::AccountId.eq(account_id))
-            .one(self.connection)
-            .await
-    }
-
     pub async fn live_by_account(
         &self,
         account_id: Uuid,
