@@ -289,7 +289,7 @@ function taskFacts(
 
 type Status = Pick<
   Scene,
-  "kind" | "tone" | "word" | "why" | "face" | "statusBy"
+  "kind" | "tone" | "word" | "why" | "settledAge" | "face" | "statusBy"
 >;
 
 /** A state with the person who set it when applicable, and the day. */
@@ -316,6 +316,7 @@ function settledStatus(
           date: on,
         })
       : t("web.tasks.taskPage.settledOn", { state: task.state, date: on }),
+    settledAge: age(task.ended_at ?? task.state_changed_at, clock),
     statusBy: person,
   };
 }
@@ -1159,7 +1160,7 @@ function failedRetryAsk(
     short: agent
       ? t("web.tasks.taskPage.retryShortWithAgent", { agent })
       : t("web.tasks.taskPage.retryShort"),
-    act: t("web.tasks.retry"),
+    act: t("web.tasks.taskReview.copyPromptShort"),
     prompt: {
       button: t("web.tasks.taskPage.retryButton"),
       text: prompt,

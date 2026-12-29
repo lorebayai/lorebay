@@ -21,6 +21,20 @@ export function ApprovalStepUp({ view }: { view: TaskView }) {
   );
 }
 
-export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
-  return <TaskApprovalControls view={view} ask={ask} />;
+export function ApprovalControls({
+  view,
+  ask,
+  initialDeclining,
+}: {
+  view: TaskView;
+  ask: Ask;
+  initialDeclining?: boolean;
+}) {
+  return (
+    <TaskApprovalControls
+      view={view}
+      ask={ask}
+      initialDeclining={initialDeclining}
+    />
+  );
 }

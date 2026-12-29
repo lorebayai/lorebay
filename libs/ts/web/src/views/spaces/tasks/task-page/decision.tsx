@@ -277,18 +277,26 @@ export function Controls({
   ask,
   onLeave,
   inline,
+  initialDeclining,
 }: {
   view: TaskView;
   ask: Ask;
   onLeave?: () => void;
   inline?: boolean;
+  initialDeclining?: boolean;
 }) {
   if (ask.kind === "verdict")
     return <Verdict view={view} onLeave={onLeave} inline={inline} />;
   if (ask.kind === "prompt") return <Prompt view={view} ask={ask} />;
   if (ask.kind === "approval")
-    return <ApprovalControls view={view} ask={ask} />;
-  return <TaskQuestionControls view={view} ask={ask} />;
+    return (
+      <ApprovalControls
+        view={view}
+        ask={ask}
+        initialDeclining={initialDeclining}
+      />
+    );
+  return <TaskQuestionControls view={view} ask={ask} onCloseSheet={onLeave} />;
 }
 
 function Receipt({ view }: { view: TaskView }) {
