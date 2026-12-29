@@ -14,9 +14,9 @@ use lorebay_core::{
     StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskState, TenantKind,
     VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject,
     add_pin, agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
-    cancel_task, change_knowledge_entry, change_space, claim_task, create_space, decline_request,
-    end_agent_work, list_arrivals, list_person_requests, list_waiting_requests, plan_task,
-    read_person_request_by_id, read_space,
+    cancel_task, change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
+    decline_request, end_agent_work, list_arrivals, list_person_requests, list_waiting_requests,
+    plan_task, read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -934,6 +934,9 @@ async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
         let id = asked.request.details.id;
         let person = browser(&f.person);
         let mark = read_mark(&f.state, &person, &id).await;
+        change_space_hold(&f.state, TENANT_ID, SpaceHoldScope::Tenant, None)
+            .await
+            .unwrap();
         let target = (file.key.as_str(), None);
         f.state
             .run_write(async |w| add_pin(w, &f.person, SPACE, target, None).await)
