@@ -150,10 +150,22 @@ export function SpaceMembersClient({
   const [removal, setRemoval] = useState<RemovalData>();
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmError, setConfirmError] = useState<string>();
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewError, setPreviewError] = useState<string>();
+  const [previewReset, setPreviewReset] = useState<{
+    id: number;
+    recipients: Readonly<Record<string, string>>;
+  }>();
   const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
   const leavePreviewSeqRef = useRef(0);
+  const previewResetSeqRef = useRef(0);
+  const lastReviewedRef = useRef<
+    | { data: RemovalData; recipients: Readonly<Record<string, string>> }
+    | undefined
+  >(undefined);
+  const pendingRecipientsRef = useRef<Readonly<Record<string, string>>>({});
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -174,6 +186,11 @@ export function SpaceMembersClient({
   function clearConfirmationState() {
     leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
+    lastReviewedRef.current = undefined;
+    pendingRecipientsRef.current = {};
+    setPreviewPending(false);
+    setPreviewError(undefined);
+    setPreviewReset(undefined);
     setConfirmPending(false);
     setConfirmError(undefined);
     setRemoval(undefined);
@@ -200,6 +217,9 @@ export function SpaceMembersClient({
     recipients: Readonly<Record<string, string>>,
   ) {
     const seq = ++leavePreviewSeqRef.current;
+    pendingRecipientsRef.current = recipients;
+    setPreviewPending(true);
+    setPreviewError(undefined);
     const goals: Record<string, string> = {};
     let requests: string | undefined;
     for (const [key, value] of Object.entries(recipients)) {
@@ -219,24 +239,45 @@ export function SpaceMembersClient({
       });
       if (seq !== leavePreviewSeqRef.current) return;
       if (answer.ok && answer.value.kind === "preview") {
-        setRemoval(
-          buildLeaveData(
-            t,
-            answer.value,
-            person,
-            rows,
-            {
-              label: (count) =>
-                t("web.spaceManage.leave.requestsPassingOn", { count }),
-              fallback: t("web.spaceManage.leave.requestsFallback"),
-            },
-            requests,
-          ),
+        const nextData = buildLeaveData(
+          t,
+          answer.value,
+          person,
+          rows,
+          {
+            label: (count) =>
+              t("web.spaceManage.leave.requestsPassingOn", { count }),
+            fallback: t("web.spaceManage.leave.requestsFallback"),
+          },
+          requests,
         );
+        setRemoval(nextData);
+        lastReviewedRef.current = { data: nextData, recipients };
+        setPreviewPending(false);
+        setPreviewError(undefined);
+        return;
       }
+      setPreviewPending(false);
+      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
     } catch {
-      // Keep the last confirmed preview if refresh fails.
+      if (seq !== leavePreviewSeqRef.current) return;
+      setPreviewPending(false);
+      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
     }
+  }
+
+  function restoreLeavePreview() {
+    leavePreviewSeqRef.current += 1;
+    setPreviewPending(false);
+    setPreviewError(undefined);
+    const last = lastReviewedRef.current;
+    if (!last) return;
+    setRemoval(last.data);
+    previewResetSeqRef.current += 1;
+    setPreviewReset({
+      id: previewResetSeqRef.current,
+      recipients: last.recipients,
+    });
   }
 
   async function openLeaveDialog(person: RosterPerson) {
@@ -284,6 +325,11 @@ export function SpaceMembersClient({
           t("web.spaceManage.leave.requestsPassingOn", { count }),
         fallback: t("web.spaceManage.leave.requestsFallback"),
       });
+      lastReviewedRef.current = { data, recipients: {} };
+      pendingRecipientsRef.current = {};
+      setPreviewPending(false);
+      setPreviewError(undefined);
+      setPreviewReset(undefined);
       setRemoval(data);
       setDialog({ kind: "leave", id: person.id });
     } catch (error) {
@@ -897,6 +943,9 @@ export function SpaceMembersClient({
       refusal={refusal ?? targetGoneRefusal}
       confirmPending={confirmPending}
       confirmError={confirmError}
+      previewPending={previewPending}
+      previewError={previewError}
+      previewReset={previewReset}
       onAddress={handleAddress}
       onDialog={handleDialog}
       onRole={(target, role) => {
@@ -912,6 +961,11 @@ export function SpaceMembersClient({
         const self = rows.find((entry) => entry.id === leaveId && !entry.left);
         if (self) void refreshLeavePreview(self, recipients);
       }}
+      onRetryPreview={() => {
+        const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+        if (self) void refreshLeavePreview(self, pendingRecipientsRef.current);
+      }}
+      onRestorePreview={restoreLeavePreview}
       onDecideJoin={noop}
       onAnswer={noop}
       onRetry={refresh}

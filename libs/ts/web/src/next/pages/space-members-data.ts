@@ -580,7 +580,7 @@ export function buildLeaveData(
     defaultName: group.recipient.name,
   }));
   const requestOverride =
-    totalRequests > 0
+    totalRequests > 0 || Boolean(overrideRequestRecipient)
       ? {
           id: "requests",
           label: requestsCopy.label(totalRequests),

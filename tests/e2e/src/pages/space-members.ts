@@ -86,8 +86,15 @@ export class SpaceMembersPage {
     await dialog
       .getByRole("button", { name: "See what changes", exact: true })
       .click();
-    await expect(dialog.getByText(agentName, { exact: true })).toBeVisible();
-    for (const effect of effects) {
+    const section = dialog
+      .getByRole("heading", { name: agentName, exact: true })
+      .locator("..");
+    await expect(section).toBeVisible();
+    const row = section.locator("div").filter({ hasText: effects[0] ?? "" });
+    for (const effect of effects.slice(0, 2)) {
+      await expect(row.getByText(effect, { exact: true })).toBeVisible();
+    }
+    for (const effect of effects.slice(2)) {
       await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
     }
     if (phone) {

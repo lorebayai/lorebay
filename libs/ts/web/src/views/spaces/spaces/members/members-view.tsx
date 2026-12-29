@@ -150,6 +150,12 @@ export interface MembersViewProps {
   refusal?: string;
   confirmPending?: boolean;
   confirmError?: string;
+  previewPending?: boolean;
+  previewError?: string;
+  previewReset?: {
+    id: number;
+    recipients: Readonly<Record<string, string>>;
+  };
   answer?: {
     requestId: string;
     submittedVersion?: number;
@@ -166,6 +172,8 @@ export interface MembersViewProps {
     recipients: Readonly<Record<string, string>>,
   ) => void;
   onRefreshPreview?: (recipients: Readonly<Record<string, string>>) => void;
+  onRetryPreview?: () => void;
+  onRestorePreview?: () => void;
   onDecideJoin: (id: string, approve: boolean) => void;
   onAnswer: (id: string, ...decision: Parameters<Decide>) => ReturnType<Decide>;
   onCopyPrompt?: (text: string) => void;
@@ -440,6 +448,9 @@ function Roster({
   refusal,
   confirmPending,
   confirmError,
+  previewPending,
+  previewError,
+  previewReset,
   answer,
   personal,
   onAddress,
@@ -448,6 +459,8 @@ function Roster({
   onAdd,
   onChange,
   onRefreshPreview,
+  onRetryPreview,
+  onRestorePreview,
   onDecideJoin,
   onAnswer,
   onCopyPrompt,
@@ -1612,6 +1625,9 @@ function Roster({
             presence={presence}
             confirmPending={confirmPending}
             confirmError={confirmError}
+            previewPending={previewPending}
+            previewError={previewError}
+            previewReset={previewReset}
             onClose={() => {
               onDialog();
             }}
@@ -1619,6 +1635,8 @@ function Roster({
               confirm(dialog, recipients);
             }}
             onRefreshPreview={onRefreshPreview}
+            onRetryPreview={onRetryPreview}
+            onRestorePreview={onRestorePreview}
           />
         )}
       </ConfirmDialogPresence>

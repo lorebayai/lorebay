@@ -148,7 +148,11 @@
     "leavesSpace": "{count, plural, one {Leaves this space} other {Leave this space}}",
     "otherSpacesStay": "Other spaces stay connected.",
     "goalsPassingOnCount": "{count, plural, one {# goal passing on} other {# goals passing on}}",
-    "openRequestsPassingOn": "Open requests passing on"
+    "openRequestsPassingOn": "Open requests passing on",
+    "previewChecking": "Checking where work goes…",
+    "previewRefreshFailed": "Couldn’t check where work goes.",
+    "previewRetry": "Try again",
+    "previewKeepPrevious": "Keep previous"
   },
   "members": {
     "roleActionsRead": "Read everything in the space",

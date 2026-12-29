@@ -18,8 +18,8 @@ Stories in Storybook
 ## Remove someone, picking who takes the work
 
 When leaving a space, recipient pickers sit inside "See what changes" and the
-visible handoff row updates to reflect the chosen recipient. The removing lead
-holds a goal until the person picked accepts its Ownership request.
+preview refreshes with the chosen recipients before Leave can confirm. Goal
+transfers apply immediately when Leave succeeds.
 
 Stories in Storybook
 

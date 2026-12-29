@@ -67,10 +67,19 @@ export interface RemoveSomeoneViewProps {
   person: RosterPerson;
   data: RemovalData;
   confirmPending?: boolean;
+  confirmPending?: boolean;
   confirmError?: string;
+  previewPending?: boolean;
+  previewError?: string;
+  previewReset?: {
+    id: number;
+    recipients: Readonly<Record<string, string>>;
+  };
   onClose: () => void;
   onConfirm: (recipients: Readonly<Record<string, string>>) => void;
   onRefreshPreview?: (recipients: Readonly<Record<string, string>>) => void;
+  onRetryPreview?: () => void;
+  onRestorePreview?: () => void;
 }
 
 export function RemoveSomeoneView({
@@ -82,9 +91,14 @@ export function RemoveSomeoneView({
   data,
   confirmPending,
   confirmError,
+  previewPending,
+  previewError,
+  previewReset,
   onClose,
   onConfirm,
   onRefreshPreview,
+  onRetryPreview,
+  onRestorePreview,
 }: RemoveSomeoneViewProps) {
   const t = useTranslations();
   const questionPhone = usePhonePreference() === true;
@@ -118,9 +132,18 @@ export function RemoveSomeoneView({
     ...(requestOverride ? [requestOverride] : []),
   ];
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const [appliedReset, setAppliedReset] = useState<number>();
+  if (previewReset && previewReset.id !== appliedReset) {
+    setAppliedReset(previewReset.id);
+    setChosen(previewReset.recipients);
+  }
   const recipients = Object.fromEntries(
     selectable.map(({ id, defaultId, recipients }) => {
+      const hasOverride = Object.hasOwn(chosen, id);
       const current = chosen[id];
+      if (id === "requests" && hasOverride && current === "") {
+        return [id, ""];
+      }
       return [
         id,
         current && recipients?.some(({ id }) => id === current)
@@ -215,9 +238,9 @@ export function RemoveSomeoneView({
           disabled={confirmPending}
           value={recipients[handoff.id]}
           onValueChange={(value) => {
+            if (confirmPending || typeof value !== "string") return;
             if (
-              !confirmPending &&
-              typeof value === "string" &&
+              (handoff.id === "requests" && value === "") ||
               handoff.recipients?.some(({ id }) => id === value)
             ) {
               pickRecipient(handoff.id, value);
@@ -246,6 +269,11 @@ export function RemoveSomeoneView({
             }
           >
             <SelectList>
+              {handoff.id === "requests" && (
+                <SelectItem value="" key="__default__">
+                  {t("web.spaceManage.removeSomeone.requestOverrideCurrent")}
+                </SelectItem>
+              )}
               {handoff.recipients.map(({ id, name }) => (
                 <SelectItem value={id} key={id}>
                   {name}
@@ -650,6 +678,8 @@ export function RemoveSomeoneView({
       </div>
     ) : undefined;
 
+  const previewBlocked = Boolean(leaving && (previewPending || previewError));
+
   return (
     <ConfirmDialog
       {...presence}
@@ -663,6 +693,34 @@ export function RemoveSomeoneView({
           <Notice role="alert" tone="danger" variant="tinted">
             {confirmError}
           </Notice>
+        ) : leaving && previewPending ? (
+          <Notice role="status" tone="info">
+            {t("web.spaceManage.removeSomeone.previewChecking")}
+          </Notice>
+        ) : leaving && previewError ? (
+          <Notice role="alert" tone="warning" variant="tinted">
+            <span>{previewError}</span>{" "}
+            {onRetryPreview && (
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={onRetryPreview}
+              >
+                {t("web.spaceManage.removeSomeone.previewRetry")}
+              </Button>
+            )}
+            {onRestorePreview && (
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={onRestorePreview}
+              >
+                {t("web.spaceManage.removeSomeone.previewKeepPrevious")}
+              </Button>
+            )}
+          </Notice>
         ) : undefined
       }
       presentation={questionPhone ? "sheet" : "dialog"}
@@ -670,7 +728,7 @@ export function RemoveSomeoneView({
       cancelLabel={cancel}
       tone={demoting ? "default" : "danger"}
       dismissible={!confirmPending}
-      confirmDisabled={confirmPending}
+      confirmDisabled={confirmPending || previewBlocked}
       confirmLoading={confirmPending || undefined}
       confirmLoadingLabel={actionPlain}
       onOpenChange={(open, details) => {
@@ -680,6 +738,7 @@ export function RemoveSomeoneView({
           return;
         }
         details.cancel();
+        if (previewBlocked) return;
         onConfirm(recipients);
       }}
     />

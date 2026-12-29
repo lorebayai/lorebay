@@ -178,7 +178,8 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.openMember(targetMember.username, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
     await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal loses its agent",
+      "1 goal it worked on",
+      "Free for others",
       `${goal.key} ${goal.title}`,
       ownerMember.name,
     ]);
@@ -204,7 +205,12 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.expectViewerDialog(
       targetMember.name,
       "Planner",
-      ["1 goal loses its agent", `${goal.key} ${goal.title}`, ownerMember.name],
+      [
+        "1 goal it worked on",
+        "Free for others",
+        `${goal.key} ${goal.title}`,
+        ownerMember.name,
+      ],
       true,
     );
     await members.confirmViewer(targetMember.name);
