@@ -1,16 +1,10 @@
 import { CommentsPanel } from "../../comments/comments-panel";
 import type { ReactNode } from "react";
 import { History } from "./history/history";
-import { ResultPage } from "./result-page";
+import { isWaitingResultReview, ResultPage } from "./result-page";
+import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
-import {
-  CanceledView,
-  FailedView,
-  NowView,
-  outlineChapter,
-  PlannedView,
-  Subtasks,
-} from "./views";
+import { CanceledView, FailedView, NowView, PlannedView } from "./views";
 import css from "./page.module.css";
 
 function ResultComments({ view }: { view: TaskView }) {
@@ -28,23 +22,37 @@ function ResultComments({ view }: { view: TaskView }) {
 export function TaskBody({
   view,
   compact,
+  wide = false,
+  strip,
 }: {
   view: TaskView;
   compact?: boolean;
+  wide?: boolean;
+  strip?: ReactNode;
 }): ReactNode {
   const { kind } = view.scene;
-  if (kind === "result" || kind === "delivered")
+  if (kind === "result" || kind === "delivered") {
+    const useWideLayout =
+      wide && !view.phone && !view.historyRequest && !view.compareOpen;
     return (
       <>
-        <ResultPage view={view} />
-        {!view.historyRequest && !view.compareOpen && <Subtasks view={view} />}
+        <ResultPage
+          view={view}
+          wide={useWideLayout}
+          strip={useWideLayout ? strip : undefined}
+          folds={useWideLayout ? <TaskFolds view={view} /> : undefined}
+        />
+        {!view.historyRequest && !view.compareOpen && (
+          <>
+            {!view.phone && !useWideLayout && <TaskFolds view={view} />}
+            {!isWaitingResultReview(view) && <SeeDetailsLine view={view} />}
+          </>
+        )}
         {view.historyRequest && <TaskHistory view={view} />}
       </>
     );
+  }
   if (view.historyRequest) return <TaskHistory view={view} />;
-  const filesShown =
-    view.tab === "files" &&
-    (view.files.length > 0 || view.adding !== undefined);
   const body =
     kind === "now" ? (
       <NowView view={view} content={view.content.now} compact={compact} />
@@ -58,15 +66,9 @@ export function TaskBody({
   return (
     <>
       {body}
-      {view.tab !== "details" && !filesShown && <Subtasks view={view} />}
-      {kind === "canceled" && view.tab !== "details" && !filesShown && (
-        <ResultComments view={view} />
-      )}
-      {!(
-        kind === "now" &&
-        view.content.now &&
-        outlineChapter(view) !== undefined
-      ) && <TaskHistory view={view} />}
+      {kind === "canceled" && <ResultComments view={view} />}
+      {!view.phone && <TaskFolds view={view} />}
+      <SeeDetailsLine view={view} />
     </>
   );
 }

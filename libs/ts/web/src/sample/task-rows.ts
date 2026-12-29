@@ -345,9 +345,9 @@ export const scenes = {
       age: "1 day",
       title: "Share the deck, then start again",
       short: "Harbor needs the deck",
-      act: "Retry",
+      act: "Copy prompt",
       prompt: {
-        button: "Copy a prompt to retry",
+        button: "Copy prompt",
         text: "",
         hint: "Paste it in your Claude chat.",
       },
