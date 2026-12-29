@@ -333,7 +333,7 @@ export function TaskLiveClient({
   const permissions = scene.navigation.permissions;
   const canAct =
     (permissions?.has("write_content") ?? false) && canActInSpace(space);
-  const task = liveTask(detail, index);
+  const task = useMemo(() => liveTask(detail, index), [detail, index]);
   const sponsorQuestion = useTaskSponsorQuestion(
     phone,
     { namespace: namespaceId, space: scene.spaceId },

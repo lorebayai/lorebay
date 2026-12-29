@@ -1465,16 +1465,18 @@ function LiveSurface({
                   const passedChecks = checkStates.filter(
                     (state) => state === "passed",
                   ).length;
-                  const urgentNow =
-                    scene.asks.length > 0 ||
-                    Boolean(
-                      current?.things.some(
+                  const currentFailed = Boolean(
+                    current &&
+                    (current.hasFailure ||
+                      (current.tasksFailed ?? 0) > 0 ||
+                      current.things.some(
                         (thing) =>
                           thing.kind === "stopped" ||
                           (thing.kind === "checked" &&
                             thing.state === "failed"),
-                      ),
-                    );
+                      )),
+                  );
+                  const urgentNow = scene.asks.length > 0 || currentFailed;
                   const earlierPeriods = standing?.earlierPeriods ?? [];
                   const hasFolds =
                     scene.checks.length > 0 ||
@@ -1636,6 +1638,7 @@ function LiveSurface({
                               id: current.id,
                               title: current.name,
                               age: current.dates,
+                              failed: currentFailed,
                               defaultOpen: urgentNow,
                               body: (
                                 <NowCard
