@@ -48,6 +48,8 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
    the backup. Preserve the current blob store, including its restore marks,
    and keep the key files needed to read it. If you must restore the whole
    directory, keep a separate copy of any surviving blobs, marks, and keys.
+   Set the restored SQLite files' owner to `lorebay` on a native install or
+   UID `65532` on Compose, and make them writable by that user.
 3. Run the hold command for your installation against the restored database.
    Do this even if you restored the entire data directory. Keep the services
    stopped until the command prints a hold ID.
@@ -68,7 +70,7 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
 
 4. Start the services in the hold. Health probes pass and application requests
    return `503 server.restored`. Use `restore status` with the same configuration
-   to inspect the restore before resuming service.
+   to inspect the hold. It persists across restarts and this build has no release command.
 
 ### Maintenance
 
