@@ -1245,6 +1245,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     Condition::all()
                         .add(Column::AcknowledgedFor.is_null())
                         .add(Column::CreatedAt.lte(cutoff))
+                        // Opened by the person it waits on, so it owes them no reminder.
                         .add(
                             Column::OpenedBy
                                 .is_null()
