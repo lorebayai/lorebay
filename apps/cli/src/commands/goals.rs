@@ -1144,7 +1144,7 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
     line
 }
 
-fn gate_lines(body: &Value) -> Vec<String> {
+pub(super) fn gate_lines(body: &Value) -> Vec<String> {
     body["terms"]["gates"]
         .as_array()
         .into_iter()
@@ -1515,7 +1515,7 @@ fn goal_field(item: &Value, field: &str) -> String {
     }
 }
 
-fn health_line(health: &Value) -> String {
+pub(super) fn health_line(health: &Value) -> String {
     match health["health"].as_str() {
         Some(name) => format!(
             "{}: {}",
@@ -1565,7 +1565,7 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .join("")
 }
 
-fn check_lines(terms: &Value) -> Vec<String> {
+pub(super) fn check_lines(terms: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
         lines.push(format!(

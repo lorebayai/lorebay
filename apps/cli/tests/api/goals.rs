@@ -1221,24 +1221,11 @@ async fn goal_change_proposal_waits_for_request_approval() {
     let space = create(&server, "Launch proposals").await;
     let flags = ["--check", "Ready", "--evidence", "Report"];
     assert_success(&set(&server, &space, &flags).await);
-    let tokens = server.agent("Harbor").await;
-    let agent_id = find_agent_id(&server, "Harbor").await;
-    let env = agent_shell(
+    let goal = propose_goal_change(
         &server,
-        Some(&tokens),
-        (Some(&agent_id), Some(&space)),
+        &space,
         "change-proposal",
-    )
-    .await;
-    let proposed = run_shell(
-        &server,
-        &env,
         &[
-            "goal",
-            "propose",
-            "G-1",
-            "--space",
-            &space,
             "--edit-check",
             "C-1",
             "--kind",
@@ -1249,24 +1236,11 @@ async fn goal_change_proposal_waits_for_request_approval() {
             "outcome",
             "--rationale",
             "Keep the release focused",
-            "--json",
         ],
     )
     .await;
-    assert_success(&proposed);
-    let goal = body(&proposed);
     assert_eq!(goal["terms"]["version"], 1);
     let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
-    let shown = show_request_text(&server, &space, key).await;
-    for expected in [
-        "Asked by: Harbor",
-        "Goal: G-1 (terms v1)",
-        "Rationale: Keep the release focused",
-        "Outcome: Launch the partner program → Ship a smaller release",
-    ] {
-        assert!(shown.contains(expected), "{shown}");
-    }
-    assert!(!shown.contains("Proposed goal"), "{shown}");
     let approved = server
         .run(&["request", "approve", key, "--space", &space, "--json"])
         .await;
@@ -1274,18 +1248,155 @@ async fn goal_change_proposal_waits_for_request_approval() {
     assert_eq!(body(&approved)["terms"]["version"], 2);
 }
 
-async fn show_request_text(server: &Server, space: &str, key: &str) -> String {
-    let shown = server
-        .run(&["request", "show", key, "--space", space])
-        .await;
-    assert_success(&shown);
-    String::from_utf8_lossy(&shown.stdout).into_owned()
+#[tokio::test]
+async fn request_show_displays_goal_change_with_inferred_attribution() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Inferred change").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let goal = propose_goal_change(
+        &server,
+        &space,
+        "inferred-change",
+        &[
+            "--outcome",
+            "Ship a smaller release",
+            "--inferred",
+            "outcome",
+            "--rationale",
+            "Keep the release focused",
+        ],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let shown = show_request_text(&server, &space, key).await;
+    for expected in [
+        "Asked by: Harbor",
+        "Goal: G-1 (terms v1)",
+        "Rationale: Keep the release focused",
+        "Outcome: Launch the partner program → [inferred: Ship a smaller release]",
+        "If approved:",
+        "C-1 · Ready · Not checked · wording version 1",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+    assert!(!shown.contains("Proposed goal"), "{shown}");
 }
 
 #[tokio::test]
-async fn request_show_displays_goal_drop_and_stale_reason() {
-    let (server, space, key) = propose_goal_drop_with_plan().await;
-    let text = show_request_text(&server, &space, &key).await;
+async fn request_show_displays_goal_change_attribution_only() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Attribution only").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let goal = propose_goal_change(
+        &server,
+        &space,
+        "attribution-only",
+        &[
+            "--outcome",
+            "Launch the partner program",
+            "--inferred",
+            "outcome",
+            "--rationale",
+            "Mark outcome as inferred",
+        ],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let shown = show_request_text(&server, &space, key).await;
+    assert!(
+        shown.contains(
+            "Outcome: Launch the partner program → [inferred: Launch the partner program]"
+        ),
+        "{shown}"
+    );
+}
+
+#[tokio::test]
+async fn request_show_displays_goal_gate_person_and_judgment_decider() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--role",
+                "contributor",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    let goal = propose_goal_change(
+        &server,
+        &space,
+        "gate-decider",
+        &[
+            "--gate",
+            "Before publishing",
+            "--person",
+            SECOND_USERNAME,
+            "--check",
+            "Launch feels ready",
+            "--decided-by",
+            SECOND_USERNAME,
+            "--rationale",
+            "Review first",
+        ],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let shown = show_request_text(&server, &space, key).await;
+    for expected in [
+        "Add gate: Before publishing · makes it harder",
+        "If approved:",
+        "1. Before publishing · asks user-two",
+        "C-2 · Launch feels ready · user-two decides · not decided yet · wording version 2",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn request_show_displays_reworded_passing_check_effect() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Reworded check").await;
+    assert_success(&set(&server, &space, &["--check", "Ready", "--check", "Other"]).await);
+    assert_success(&check_goal(&server, &space, "C-1", &["--pass"]).await);
+    let goal = propose_goal_change(
+        &server,
+        &space,
+        "reword-pass",
+        &[
+            "--edit-check",
+            "C-1",
+            "--wording",
+            "Ready to ship",
+            "--rationale",
+            "Clarify wording",
+        ],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let shown = show_request_text(&server, &space, key).await;
+    let reset = shown.contains("C-1: passed ") && shown.contains(" on version 1 → not_checked");
+    assert!(shown.contains("Effects:") && reset, "{shown}");
+    for expected in [
+        "If approved:",
+        "C-1 · Ready to ship · passed ",
+        "on version 1 · wording version 2",
+        "New · no agent yet",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn request_show_displays_goal_drop() {
+    let (server, space, dropped) = propose_goal_drop_with_plan().await;
+    let key = dropped["waiting"][0]["request"]["key"].as_str().unwrap();
+    let text = show_request_text(&server, &space, key).await;
     for expected in [
         "Asked by: Harbor",
         "Drop G-1: Partner paused",
@@ -1295,6 +1406,21 @@ async fn request_show_displays_goal_drop_and_stale_reason() {
     ] {
         assert!(text.contains(expected), "{text}");
     }
+}
+
+#[tokio::test]
+async fn request_show_displays_stale_goal_change_reason() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Stale goal change").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let goal = propose_goal_change(
+        &server,
+        &space,
+        "stale-change",
+        &["--title", "Small launch", "--rationale", "Focus scope"],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
     let due = [
         "goal",
         "change",
@@ -1305,13 +1431,33 @@ async fn request_show_displays_goal_drop_and_stale_reason() {
         "2099-12-01",
     ];
     assert_success(&server.run(&due).await);
-    let text = show_request_text(&server, &space, &key).await;
+    let text = show_request_text(&server, &space, key).await;
     assert!(text.contains("Status: stale: G-1 is at terms v2"), "{text}");
     assert!(!text.contains("Entry was removed"), "{text}");
     assert!(!text.contains("Waits on: Unassigned"), "{text}");
 }
 
-async fn propose_goal_drop_with_plan() -> (Server, String, String) {
+async fn propose_goal_change(server: &Server, space: &str, name: &str, flags: &[&str]) -> Value {
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(server, "Harbor").await;
+    let env = agent_shell(server, Some(&tokens), (Some(&agent_id), Some(space)), name).await;
+    let mut args = vec!["goal", "propose", "G-1", "--space", space];
+    args.extend_from_slice(flags);
+    args.push("--json");
+    let proposed = run_shell(server, &env, &args).await;
+    assert_success(&proposed);
+    body(&proposed)
+}
+
+async fn show_request_text(server: &Server, space: &str, key: &str) -> String {
+    let shown = server
+        .run(&["request", "show", key, "--space", space])
+        .await;
+    assert_success(&shown);
+    String::from_utf8_lossy(&shown.stdout).into_owned()
+}
+
+async fn propose_goal_drop_with_plan() -> (Server, String, Value) {
     let server = Server::signed_in().await;
     let space = create(&server, "Proposal display").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
@@ -1347,11 +1493,7 @@ async fn propose_goal_drop_with_plan() -> (Server, String, String) {
     ];
     let dropped = run_shell(&server, &env, &drop).await;
     assert_success(&dropped);
-    let key = body(&dropped)["waiting"][0]["request"]["key"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (server, space, key)
+    (server, space, body(&dropped))
 }
 
 #[tokio::test]

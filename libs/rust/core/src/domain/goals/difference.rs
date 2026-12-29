@@ -32,7 +32,11 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
         {
             check_lines(&mut lines, &key, (old, check));
         } else {
-            lines.push(add_remove(&key, &words(Some(&check.wording)), true));
+            lines.push(add_remove(
+                &key,
+                &attributed_words(Some(&check.wording)),
+                true,
+            ));
         }
     }
     for old in base
@@ -42,7 +46,7 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
     {
         lines.push(add_remove(
             &check_key(base, old),
-            &words(Some(&old.wording)),
+            &attributed_words(Some(&old.wording)),
             false,
         ));
     }
@@ -56,18 +60,18 @@ fn terms_lines(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Vec<
         (label("title"), a.title.clone(), b.title.clone()),
         (
             label("outcome"),
-            words(Some(&a.outcome)),
-            words(Some(&b.outcome)),
+            attributed_words(Some(&a.outcome)),
+            attributed_words(Some(&b.outcome)),
         ),
         (
             label("constraints"),
-            words(a.constraints.as_ref()),
-            words(b.constraints.as_ref()),
+            attributed_words(a.constraints.as_ref()),
+            attributed_words(b.constraints.as_ref()),
         ),
         (
             label("budget_words"),
-            words(a.budget_words.as_ref()),
-            words(b.budget_words.as_ref()),
+            attributed_words(a.budget_words.as_ref()),
+            attributed_words(b.budget_words.as_ref()),
         ),
     ] {
         changed(&mut lines, &field, (&before, &after), Tag::Neutral);
@@ -143,14 +147,17 @@ fn check_lines(
     changed(
         lines,
         key,
-        (&words(Some(&a.wording)), &words(Some(&b.wording))),
+        (
+            &attributed_words(Some(&a.wording)),
+            &attributed_words(Some(&b.wording)),
+        ),
         Tag::Reworded,
     );
     for (field, before, after) in [
         (
             "evidence",
-            words(a.evidence_needed.as_ref()),
-            words(b.evidence_needed.as_ref()),
+            attributed_words(a.evidence_needed.as_ref()),
+            attributed_words(b.evidence_needed.as_ref()),
         ),
         ("kind", a.kind.clone(), b.kind.clone()),
         (
@@ -181,7 +188,7 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
         }) {
             lines.push(add_remove(
                 &label("gate"),
-                &words(gate.get("wording")),
+                &attributed_words(gate.get("wording")),
                 adding,
             ));
         }
@@ -231,6 +238,21 @@ fn target(check: &space_goal_term_check::Model) -> String {
 
 fn words(value: Option<&serde_json::Value>) -> String {
     value.and_then(|v| text_words(v).ok()).unwrap_or_default()
+}
+
+fn attributed_words(value: Option<&serde_json::Value>) -> String {
+    value
+        .and_then(|v| v["parts"].as_array())
+        .into_iter()
+        .flatten()
+        .map(
+            |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
+                (Some(quoted), _) => quoted.to_owned(),
+                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
+                _ => String::new(),
+            },
+        )
+        .collect()
 }
 
 fn changed(lines: &mut Vec<String>, field: &str, (before, after): (&str, &str), tag: Tag) {
@@ -354,5 +376,22 @@ mod tests {
             &terms(None, Some((400.0, "EUR"))),
         );
         assert_eq!(cross_unit, vec!["Budget: 400 USD → 400 EUR"]);
+    }
+
+    #[test]
+    fn preserves_inferred_attribution_in_difference_lines() {
+        let mut quoted = terms(None, None);
+        quoted.outcome = json!({"parts":[{"quoted":"Ship a release"}]});
+        let mut inferred = terms(None, None);
+        inferred.outcome = json!({"parts":[{"inferred":"Ship a release"}]});
+        assert_eq!(
+            terms_lines(&quoted, &inferred),
+            vec!["Outcome: Ship a release → [inferred: Ship a release]"]
+        );
+        inferred.outcome = json!({"parts":[{"quoted":"Ship"},{"inferred":" soon"}]});
+        assert_eq!(
+            terms_lines(&quoted, &inferred),
+            vec!["Outcome: Ship a release → Ship[inferred:  soon]"]
+        );
     }
 }

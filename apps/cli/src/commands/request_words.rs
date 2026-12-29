@@ -43,51 +43,6 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
     fields
 }
 
-fn goal_proposal_fields(proposal: &Value) -> Vec<Field> {
-    if proposal["base_version"].is_number() || proposal["rationale"].is_string() {
-        return goal_change_fields(proposal);
-    }
-    if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
-        return vec![Field::Multiline(
-            "Proposed goal",
-            format!("\n{}", goals::goal_lines(goal).join("\n")),
-        )];
-    }
-    Vec::new()
-}
-
-fn goal_change_fields(proposal: &Value) -> Vec<Field> {
-    let key = display_value(&proposal["target"]["key"]);
-    let goal = match proposal["base_version"].as_i64() {
-        Some(version) => format!("{key} (terms v{version})"),
-        None => key,
-    };
-    let mut fields = vec![Field::SingleLine("Goal", goal)];
-    if let Some(rationale) = proposal["rationale"]
-        .as_str()
-        .filter(|text| !text.is_empty())
-    {
-        fields.push(Field::Multiline("Rationale", multiline_indent(rationale)));
-    }
-    if let Some(change) = indented_lines(&proposal["difference"]) {
-        fields.push(Field::Multiline("Change", change));
-    }
-    if let Some(effects) = indented_lines(&proposal["effects"]) {
-        fields.push(Field::Multiline("Effects", effects));
-    }
-    fields
-}
-
-fn indented_lines(value: &Value) -> Option<String> {
-    let lines = value
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(|line| format!("\n  {}", line.replace('\n', "\n    ")))
-        .collect::<String>();
-    (!lines.is_empty()).then_some(lines)
-}
-
 /// What a proposal changes in its entry, as the server words it.
 pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
     if proposal["action"] == "create" {
@@ -103,6 +58,115 @@ pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
         .map(readable_change)
         .collect::<String>();
     (!lines.is_empty()).then_some(Field::Multiline("Change", lines))
+}
+
+fn goal_proposal_fields(proposal: &Value) -> Vec<Field> {
+    if let Some(version) = proposal["base_version"].as_i64() {
+        return goal_change_fields(proposal, version);
+    }
+    if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
+        return vec![Field::Multiline(
+            "Proposed goal",
+            format!("\n{}", goals::goal_lines(goal).join("\n")),
+        )];
+    }
+    Vec::new()
+}
+
+fn goal_change_fields(proposal: &Value, base_version: i64) -> Vec<Field> {
+    let key = display_value(&proposal["target"]["key"]);
+    let mut fields = vec![Field::SingleLine(
+        "Goal",
+        format!("{key} (terms v{base_version})"),
+    )];
+    if let Some(rationale) = proposal["rationale"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+    {
+        fields.push(Field::Multiline("Rationale", multiline_indent(rationale)));
+    }
+    if let Some(change) = indented_lines(&proposal["difference"]) {
+        fields.push(Field::Multiline("Change", change));
+    }
+    if let Some(effects) = format_lines(effect_lines(proposal, base_version)) {
+        fields.push(Field::Multiline("Effects", effects));
+    }
+    if let Some(preview) = format_lines(preview_lines(proposal)) {
+        fields.push(Field::Multiline("If approved", preview));
+    }
+    fields
+}
+
+fn effect_lines(proposal: &Value, base_version: i64) -> Vec<String> {
+    let raw: Vec<&str> = proposal["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut lines = Vec::new();
+    let mut resets = Vec::new();
+    for check in proposal["goal"]["terms"]["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if check["wording_version"]
+            .as_i64()
+            .is_some_and(|version| version > base_version)
+            && let Some(reset) = check["reset"]
+                .as_str()
+                .filter(|text| !text.is_empty() && raw.contains(text))
+        {
+            resets.push(reset);
+            lines.push(format!(
+                "{}: {reset} → {}",
+                display_value(&check["key"]),
+                display_value(&check["state"])
+            ));
+        }
+    }
+    for effect in raw {
+        if !resets.contains(&effect) {
+            lines.push(effect.to_owned());
+        }
+    }
+    lines
+}
+
+fn preview_lines(proposal: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let goal = proposal.get("goal").filter(|goal| goal.is_object());
+    if let Some(goal) = goal {
+        lines.extend(goals::check_lines(&goal["terms"]));
+        lines.extend(goals::gate_lines(goal));
+    }
+    let health = proposal
+        .get("preview")
+        .filter(|health| health.is_object())
+        .or_else(|| goal.and_then(|goal| goal.get("health").filter(|h| h.is_object())));
+    if let Some(health) = health {
+        lines.push(goals::health_line(health));
+    }
+    lines
+}
+
+fn indented_lines(value: &Value) -> Option<String> {
+    format_lines(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    )
+}
+
+fn format_lines(lines: impl IntoIterator<Item = String>) -> Option<String> {
+    let text = lines
+        .into_iter()
+        .map(|line| format!("\n  {}", line.replace('\n', "\n    ")))
+        .collect::<String>();
+    (!text.is_empty()).then_some(text)
 }
 
 fn readable_change(line: &str) -> String {
