@@ -1271,7 +1271,7 @@ function Roster({
                 phone={phone}
                 mark={
                   <span aria-hidden="true">
-                    <Face name={person.name} />
+                    <Face name={person.name} pale={Boolean(person.left)} />
                   </span>
                 }
                 name={person.name}

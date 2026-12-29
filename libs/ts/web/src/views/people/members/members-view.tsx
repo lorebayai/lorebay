@@ -1,6 +1,20 @@
 "use client";
 
 import type { Translate } from "@lorebay/ui/messages";
+import {
+  DisplayMenu,
+  useDisplayChoice,
+  type DisplayMenuProps,
+} from "@lorebay/ui/display-menu";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import { SidePanel } from "@lorebay/ui/side-panel";
+import { Ellipsis, Search } from "lucide-react";
 import { Card } from "@lorebay/ui/card";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Delayed } from "@lorebay/ui/delayed";
@@ -16,12 +30,20 @@ import {
 import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "#translator";
 import { coreRoleList } from "../../../core-roles";
 import { releasedRoles, type HostRole } from "../../../host";
-import { FrameWebBase } from "../../../shell/app-frame";
-import { Choice } from "../../../shell/dialog-parts";
+import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
+import { useWebSettings } from "../../../shell/web-settings";
+import type { MemberDisplayColumn } from "../../../slots";
 import {
   NoListMatches,
   OfflineNotice,
@@ -29,6 +51,7 @@ import {
 } from "../../../shell/state-view";
 import { MemberRoster } from "./member-roster";
 import {
+  peopleHref,
   peopleText,
   type MemberRecord,
   type MembersAvailability,
@@ -60,8 +83,20 @@ export interface MembersViewProps extends PeopleNavigation {
   availability?: MembersAvailability;
   onRetry?: () => void;
   membersHeader?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
+  memberColumns?: readonly MemberDisplayColumn[];
+  hostOrdered?: boolean;
+  activePeopleCount?: number;
+  activeAgentsCount?: number;
+  canReadRegistry?: boolean;
+  renderFrame?: (body: ReactNode, headerAction: ReactNode) => ReactNode;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
+}
+
+function isHostRole(role: string | undefined) {
+  return role !== undefined && role !== "admin" && role !== "member";
 }
 
 const paginationLabels = (t: Translate, former: boolean): PaginationLabels => ({
@@ -125,6 +160,19 @@ export function MembersView({
   availability = "ready",
   onRetry,
   membersHeader,
+  membersAction,
+  membersWaiting,
+  memberColumns = [],
+  hostOrdered = false,
+  activePeopleCount,
+  activeAgentsCount,
+  canReadRegistry = activeAgentsCount !== undefined,
+  renderFrame = (body, action) => (
+    <>
+      {action}
+      {body}
+    </>
+  ),
   memberRowEnd,
   membersFooter,
   webBase,
@@ -145,8 +193,54 @@ export function MembersView({
   });
   const focusRecord = useRef(false);
   const query = filters.q ?? "";
+  const [findOpen, setFindOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const searchAfter = useWebSettings().lists.searchAfter;
+  const [choice, updateDisplay, resetDisplay] = useDisplayChoice({
+    listKind: "members",
+    person: viewerId,
+    defaults: {
+      sort: "name",
+      facts: {
+        work: false,
+        former: false,
+        ...Object.fromEntries(
+          memberColumns.map(({ id }) => [`column:${id}`, false]),
+        ),
+      },
+    },
+    allowedSorts: ["name", "role"],
+  });
+  const sort = hostOrdered ? undefined : (filters.sort ?? "name");
+  const savedSort = choice.sort === "role" ? "role" : undefined;
+  const storedFormer = choice.facts.former;
+  const shownColumns = memberColumns.filter(
+    ({ id }) => choice.facts[`column:${id}`],
+  );
+  const hrefs = {
+    released: navigation.released,
+    restrictedTo: navigation.restrictedTo,
+    webBase: webBase ?? frameBase,
+  };
+  const back = peopleHref("members", { namespace: namespace.slug }, hrefs);
+  const registry =
+    canReadRegistry &&
+    peopleHref("agent_registry", { namespace: namespace.slug }, hrefs);
+  function follow(href: string) {
+    if (navigation.onNavigate) navigation.onNavigate(href);
+    else window.location.assign(href);
+  }
+  function openFind() {
+    setFindOpen(true);
+    requestAnimationFrame(() => search.current?.focus());
+  }
   const role = filters.role;
-  const availableRoles = releasedRoles(roles, navigation.released);
+  const availableRoles = releasedRoles(roles, navigation.released).filter(
+    ({ id }) => hostOrdered || !isHostRole(id),
+  );
   const currentRole =
     role && !availableRoles.some(({ id }) => id === role)
       ? {
@@ -168,6 +262,142 @@ export function MembersView({
   ];
   const former = filters.former ?? false;
   const labels = paginationLabels(t, former);
+  const showTools =
+    findOpen ||
+    Boolean(query || role || former) ||
+    (activePeopleCount ?? members.length) > searchAfter;
+  const displayLabel = t("web.people.membersView.display");
+  const actionLabel = t("web.people.membersView.actions");
+
+  useEffect(() => {
+    if (availability !== "ready") return;
+    const restoreSort =
+      !hostOrdered && filters.sort === undefined && savedSort !== undefined;
+    const restoreFormer =
+      filters.former === undefined && storedFormer && !isHostRole(filters.role);
+    if (restoreSort || restoreFormer) {
+      onFiltersChange({
+        ...filters,
+        sort: restoreSort ? savedSort : filters.sort,
+        former: restoreFormer ? true : filters.former,
+      });
+    }
+  }, [
+    availability,
+    filters,
+    hostOrdered,
+    onFiltersChange,
+    savedSort,
+    storedFormer,
+  ]);
+
+  const display: DisplayMenuProps = {
+    presentation: phone ? "sheet" : "popover",
+    open: displayOpen,
+    onOpenChange: setDisplayOpen,
+    finalFocus: phone ? () => more.current : undefined,
+    sorts: sort && {
+      value: sort,
+      options: [
+        { id: "name", label: t("web.people.membersView.name") },
+        { id: "role", label: t("web.people.membersView.role") },
+      ],
+      onChange: (id) => {
+        const sort = id === "role" ? "role" : "name";
+        updateDisplay({ sort });
+        onFiltersChange({ ...filters, sort, former });
+      },
+    },
+    facts: [
+      ...(!phone
+        ? [
+            {
+              id: "work",
+              label: t("web.people.membersView.work"),
+              shown: Boolean(choice.facts.work),
+            },
+            ...memberColumns.map(({ id, label }) => ({
+              id: `column:${id}`,
+              label,
+              shown: Boolean(choice.facts[`column:${id}`]),
+            })),
+          ]
+        : []),
+      {
+        id: "former",
+        label: t("web.people.membersView.formerMembers"),
+        shown: former,
+      },
+    ],
+    onFactChange: (id, shown) => {
+      updateDisplay({ facts: { [id]: shown } });
+      if (id === "former")
+        onFiltersChange({
+          ...filters,
+          sort,
+          former: shown,
+          role: shown && isHostRole(role) ? undefined : role,
+        });
+    },
+    changed:
+      sort === "role" ||
+      former ||
+      Boolean(choice.facts.work) ||
+      shownColumns.length > 0,
+    onReset: () => {
+      resetDisplay();
+      onFiltersChange({
+        ...filters,
+        sort: hostOrdered ? undefined : "name",
+        former: false,
+      });
+    },
+  };
+  const searchAction = (
+    <IconButton
+      data-section-search
+      ref={searchButton}
+      icon={Search}
+      label={t("web.people.membersView.findByName")}
+      onClick={openFind}
+    />
+  );
+  const headActions = (
+    <div className={styles.headActions}>
+      {!phone && !showTools && searchAction}
+      {phone ? (
+        <Menu presentation="sheet">
+          <MenuTrigger
+            ref={more}
+            render={
+              <IconButton
+                data-section-search={showTools ? undefined : ""}
+                icon={Ellipsis}
+                label={actionLabel}
+              />
+            }
+          />
+          <MenuContent aria-label={actionLabel}>
+            <MenuItem
+              onSelect={() => {
+                setDisplayOpen(true);
+              }}
+            >
+              {displayLabel}
+            </MenuItem>
+            <MenuItem onSelect={openFind}>
+              {t("web.people.membersView.findAMemberByName")}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      ) : (
+        <>
+          <DisplayMenu {...display} />
+          {membersAction}
+        </>
+      )}
+    </div>
+  );
   const hasNext =
     "hasNext" in page ? page.hasNext : page.number * page.size < page.total;
 
@@ -178,12 +408,26 @@ export function MembersView({
       previous.attribute !== selectionAttribute
     ) {
       previousSelection.current = { selection, attribute: selectionAttribute };
+      const row =
+        selection &&
+        roster.current?.querySelector<HTMLElement>(
+          `[${selectionAttribute}="${CSS.escape(selection)}"]`,
+        );
+      if (selection) {
+        returnFocus.current =
+          row || search.current || searchButton.current || more.current;
+      }
       focusRecord.current = !previous.selection && Boolean(selection);
-      if (previous.selection && !selection) {
+      if (phone && previous.selection && !selection) {
         const row = roster.current?.querySelector<HTMLAnchorElement>(
           `[${previous.attribute}="${CSS.escape(previous.selection)}"]`,
         );
-        (row ?? search.current)?.focus();
+        (
+          row ??
+          search.current ??
+          searchButton.current ??
+          more.current
+        )?.focus();
       }
     }
 
@@ -202,18 +446,15 @@ export function MembersView({
     focusRecord.current = false;
   });
 
-  if (phone && children)
-    return (
+  if (children && (phone || !back))
+    return renderFrame(
       <div className={styles.content} ref={content}>
         {children}
-      </div>
+      </div>,
+      null,
     );
-  return (
-    <div
-      className={styles.content}
-      data-pane={children ? true : undefined}
-      ref={content}
-    >
+  return renderFrame(
+    <div className={styles.content} ref={content}>
       {availability !== "stale" && <FrameOfflineNotice />}
       <section
         className={styles.roster}
@@ -221,27 +462,52 @@ export function MembersView({
         ref={roster}
       >
         {membersHeader}
+        {membersWaiting}
         {availability === "stale" && (
           <div className={styles.rosterNotice}>
             <OfflineNotice onRetry={onRetry} />
           </div>
         )}
         <div className={styles.memberList}>
-          <div className={styles.filters} data-phone={phone || undefined}>
-            <SearchField
-              data-section-search=""
-              inputRef={search}
-              data-member-search
-              label={t("web.people.membersView.findAMemberByName")}
-              placeholder={t("web.people.membersView.findByName")}
-              value={query}
-              onValueChange={(q) => {
-                onFiltersChange({ ...filters, q });
+          {registry && (
+            <SegmentedControl
+              aria-label={t("web.people.membersView.orgMembers")}
+              value="people"
+              className={styles.switch}
+              onValueChange={(value) => {
+                if (value === "agents") follow(registry);
               }}
-            />
-            {phone ? (
+            >
+              <SegmentedControlIndicator />
+              <SegmentedControlItem value="people">
+                {t("web.people.membersView.peopleCount", {
+                  count: activePeopleCount ?? members.length,
+                })}
+              </SegmentedControlItem>
+              <SegmentedControlItem value="agents">
+                {activeAgentsCount === undefined
+                  ? t("web.people.membersView.agents")
+                  : t("web.people.membersView.agentsCount", {
+                      count: activeAgentsCount,
+                    })}
+              </SegmentedControlItem>
+            </SegmentedControl>
+          )}
+          {showTools && (
+            <div className={styles.filters} data-phone={phone || undefined}>
+              <SearchField
+                data-section-search
+                inputRef={search}
+                data-member-search
+                label={t("web.people.membersView.findAMemberByName")}
+                placeholder={t("web.people.membersView.findByName")}
+                value={query}
+                onValueChange={(q) => {
+                  onFiltersChange({ ...filters, q });
+                }}
+              />
               <FilterBar
-                variant="staged"
+                variant={phone ? "staged" : "inline"}
                 fields={[
                   {
                     id: "role",
@@ -249,79 +515,37 @@ export function MembersView({
                     single: true,
                     options: roleChoices,
                   },
-                  {
-                    id: "former",
-                    label: t("web.people.membersView.show"),
-                    single: true,
-                    options: [
-                      {
-                        value: "former",
-                        label: t("web.people.membersView.formerMembers"),
-                      },
-                    ],
-                  },
+                  ...(former
+                    ? [
+                        {
+                          id: "former",
+                          label: t("web.people.membersView.show"),
+                          single: true,
+                          options: [
+                            {
+                              value: "former",
+                              label: t("web.people.membersView.formerMembers"),
+                            },
+                          ],
+                        },
+                      ]
+                    : []),
                 ]}
                 value={{
                   role: role ? [`role:${role}`] : [],
                   former: former ? ["former"] : [],
                 }}
                 onValueChange={(next) => {
-                  onFiltersChange({
-                    ...filters,
-                    role: next.role?.[0]?.slice("role:".length),
-                    former: Boolean(next.former?.length),
-                  });
+                  const role = next.role?.[0]?.slice("role:".length);
+                  const former =
+                    !isHostRole(role) && Boolean(next.former?.length);
+                  if (former !== filters.former)
+                    updateDisplay({ facts: { former } });
+                  onFiltersChange({ ...filters, role, former });
                 }}
               />
-            ) : (
-              <>
-                <div className={styles.choice}>
-                  <Choice
-                    label={t("web.people.membersView.filterByRole")}
-                    value={role ? `role:${role}` : "all"}
-                    choices={[
-                      {
-                        value: "all",
-                        label: t("web.people.membersView.allRoles"),
-                      },
-                      ...roleChoices,
-                    ]}
-                    onChange={(value) => {
-                      onFiltersChange({
-                        ...filters,
-                        role:
-                          value === "all"
-                            ? undefined
-                            : value.slice("role:".length),
-                      });
-                    }}
-                  />
-                </div>
-                <div className={styles.choice}>
-                  <Choice
-                    label={t("web.people.membersView.membership")}
-                    value={former ? "former" : "current"}
-                    choices={[
-                      {
-                        value: "current",
-                        label: t("web.people.membersView.currentMembers"),
-                      },
-                      {
-                        value: "former",
-                        label: t("web.people.membersView.currentAndFormer"),
-                      },
-                    ]}
-                    onChange={(value) => {
-                      onFiltersChange({
-                        ...filters,
-                        former: value === "former",
-                      });
-                    }}
-                  />
-                </div>
-              </>
-            )}
-          </div>
+            </div>
+          )}
           {availability === "loading" ? (
             <RosterLoading phone={phone} />
           ) : availability === "failed" ? (
@@ -351,6 +575,8 @@ export function MembersView({
                   phone={phone}
                   navigation={{ ...navigation, webBase: webBase ?? frameBase }}
                   memberRowEnd={memberRowEnd}
+                  work={Boolean(choice.facts.work)}
+                  columns={shownColumns}
                 />
               ) : page.number > 1 ? (
                 <p className={styles.muted} role="status">
@@ -361,7 +587,7 @@ export function MembersView({
                   message={t("web.people.membersView.noMatch")}
                   onClear={() => {
                     search.current?.focus();
-                    onFiltersChange({ former });
+                    onFiltersChange({ former, sort });
                   }}
                 />
               )}
@@ -413,7 +639,33 @@ export function MembersView({
         </div>
         {membersFooter}
       </section>
-      {children}
-    </div>
+      {phone && membersAction && (
+        <PhoneWorkspaceFooter>
+          <div className={styles.phoneAction}>{membersAction}</div>
+        </PhoneWorkspaceFooter>
+      )}
+      {phone && <DisplayMenu {...display} />}
+      <SidePanel
+        variant="overlay"
+        open={Boolean(children)}
+        label={t("web.people.membersView.memberRecord")}
+        className={styles.recordPanel}
+        returnFocus={returnFocus}
+        onOpenChangeComplete={(open) => {
+          if (!open) {
+            const target = returnFocus.current;
+            if (target?.isConnected) target.focus({ preventScroll: true });
+            else
+              (search.current ?? searchButton.current ?? more.current)?.focus();
+          }
+        }}
+        onOpenChange={(open) => {
+          if (!open && back) follow(back);
+        }}
+      >
+        {children}
+      </SidePanel>
+    </div>,
+    headActions,
   );
 }

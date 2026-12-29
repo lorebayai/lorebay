@@ -21,6 +21,7 @@ import { membersQuery, membersSearch } from "./members-query";
 import {
   isCoreRole,
   projectMember,
+  readActivePeopleCount,
   readHostMembersPage,
   readMemberById,
   readMemberByUsername,
@@ -62,14 +63,20 @@ export async function MembersPageView({
       namespace,
       locale,
     );
-    const query = membersQuery(
+    const requested = membersQuery(
       search,
       roles.map(({ id }) => id),
     );
-    const listMembers = query.former
-      ? undefined
-      : adapter?.listMembers?.bind(adapter);
-    if (!listMembers && !isCoreRole(query.role)) query.role = undefined;
+    const hostList = adapter?.listMembers?.bind(adapter);
+    const hostRole = requested.role && !isCoreRole(requested.role);
+    const query = {
+      ...requested,
+      role: !hostList && hostRole ? undefined : requested.role,
+      sort: hostList ? undefined : requested.sort,
+      former:
+        hostList && hostRole && requested.former ? false : requested.former,
+    };
+    const listMembers = query.former ? undefined : hostList;
     const canManageAgents = namespace.permissions.has("manage_agents");
     const canReadRegistry =
       canManageAgents && isReleased("agent_registry", released);
@@ -78,7 +85,11 @@ export async function MembersPageView({
     const [roster, agentsBySponsor] = await Promise.all([
       listMembers
         ? readHostMembersPage(listMembers, namespace.id, query, membersPageSize)
-        : readPeoplePage(namespace.id, query, membersPageSize),
+        : readPeoplePage(
+            namespace.id,
+            hostList ? { ...query, sort: "role" } : query,
+            membersPageSize,
+          ),
       readSponsoredAgents(namespace.id, canReadRegistry).catch(
         (error: unknown) => {
           endSessionOnRefusal(error, address);
@@ -166,6 +177,27 @@ export async function MembersPageView({
     const ctx = slotContext(discovery, namespace, null, locale);
     const members = roster.items.map(project);
     const selectedMember = selectedPerson ? project(selectedPerson) : undefined;
+    const activePeopleCount =
+      "total" in roster.page && !query.q && !query.role && !query.former
+        ? roster.page.total
+        : await readActivePeopleCount(namespace.id);
+    const activeAgentsCount =
+      canReadRegistry && agentsBySponsor
+        ? [...agentsBySponsor.values()].reduce(
+            (count, agents) => count + agents.length,
+            0,
+          )
+        : undefined;
+    const memberColumns = await host.slots.memberColumns?.(
+      ctx,
+      [
+        ...members,
+        ...(selectedMember &&
+        !members.some(({ id }) => id === selectedMember.id)
+          ? [selectedMember]
+          : []),
+      ].map(({ id, username, name }) => ({ id, username, name })),
+    );
 
     const memberRowEnd = Object.fromEntries(
       members.flatMap((person) => {
@@ -187,11 +219,17 @@ export async function MembersPageView({
       query,
       members,
       page: roster.page,
+      hostOrdered: hostList !== undefined,
+      activePeopleCount,
+      activeAgentsCount,
       selectedMember,
       canManage: namespace.permissions.has("manage_members"),
       canReadRegistry,
       agentDetailsUnavailable: agentsBySponsor === undefined,
       membersHeader: host.slots.membersHeader?.(ctx),
+      membersAction: host.slots.membersAction?.(ctx),
+      membersWaiting: host.slots.membersWaiting?.(ctx),
+      memberColumns,
       memberRowEnd,
       membersFooter: host.slots.membersFooter?.(ctx),
     } as const;
@@ -245,6 +283,12 @@ export async function MembersPageView({
         canReadRegistry={data.canReadRegistry}
         agentDetailsUnavailable={data.agentDetailsUnavailable}
         membersHeader={data.membersHeader}
+        membersAction={data.membersAction}
+        membersWaiting={data.membersWaiting}
+        memberColumns={data.memberColumns}
+        hostOrdered={data.hostOrdered}
+        activePeopleCount={data.activePeopleCount}
+        activeAgentsCount={data.activeAgentsCount}
         memberRowEnd={data.memberRowEnd}
         membersFooter={data.membersFooter}
       />

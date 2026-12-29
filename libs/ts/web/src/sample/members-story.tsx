@@ -2090,6 +2090,8 @@ export function OrgMembersStory({
   addressedUsername,
   receipt,
   membersHeader,
+  membersAction,
+  membersWaiting,
   memberRowEnd,
   membersFooter,
 }: {
@@ -2101,6 +2103,8 @@ export function OrgMembersStory({
   addressedUsername?: string;
   receipt?: string;
   membersHeader?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
 }) {
@@ -2363,12 +2367,19 @@ export function OrgMembersStory({
     };
   }
   const current = records.find(({ id }) => id === selected);
+  const hostOrdered = state.startsWith("host-role");
   const visible = records.filter(
     (row) =>
       (!row.removed_at || filters.former) &&
       (!filters.role || memberRole(row, orgRoles) === filters.role) &&
       matchesFoldedText(row.name, filters.q ?? ""),
   );
+  if (!hostOrdered)
+    visible.sort(
+      (left, right) =>
+        (filters.sort === "role" ? left.role.localeCompare(right.role) : 0) ||
+        left.name.localeCompare(right.name),
+    );
   function follow(href: string) {
     const url = new URL(href, window.location.origin);
     const route = matchRoute(url.pathname);
@@ -2406,9 +2417,9 @@ export function OrgMembersStory({
     },
     scope,
   );
-  const released = offersHostRole
-    ? new Set([...mountedFrame.released, "reader_role"])
-    : mountedFrame.released;
+  const released = new Set(mountedFrame.released);
+  if (offersHostRole) released.add("reader_role");
+  if (state === "host-role-off") released.delete("reader_role");
   const crewSpaceName =
     world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch";
   const coreRoleChange: NonNullable<
@@ -2544,152 +2555,170 @@ export function OrgMembersStory({
     }
     return Promise.resolve({ applied: true, preview: [], hostLines: [] });
   };
+  function renderFrame(body: ReactNode, headerAction?: ReactNode) {
+    return (
+      <SettingsFrame
+        {...mountedFrame}
+        namespace={
+          organization
+            ? {
+                ...mountedFrame.namespace,
+                name: organization.name,
+                initial: organization.initial,
+              }
+            : mountedFrame.namespace
+        }
+        settingsNavItems={settingsNavItems ?? mountedFrame.settingsNavItems}
+        viewer={person(viewerId) ?? mountedFrame.viewer}
+        settingsNamespace={
+          scope
+            ? mountedFrame.settingsNamespace
+            : storyFrameNamespaceSettings(
+                {
+                  ...sharedFrame,
+                  viewer: person(viewerId) ?? mountedFrame.viewer,
+                },
+                { session },
+              )
+        }
+        initialIndex={state === "settings-index" ? "namespace" : undefined}
+        title="Members"
+        width="list"
+        headerAction={headerAction}
+        hideHeading={phone && Boolean(current)}
+        screen="members"
+        composition="organization"
+      >
+        {receipt && (
+          <Notice role="status" tone="success">
+            {receipt}
+          </Notice>
+        )}
+        {body}
+      </SettingsFrame>
+    );
+  }
+  if (demoState === "loading")
+    return renderFrame(<AddressStateView state="loading" />);
+  if (demoState === "not-found" || demoState === "no-access")
+    return renderFrame(
+      <AddressStateView
+        state={demoState === "not-found" ? "unknown" : "no-access"}
+        phone={phone}
+        onBack={retry}
+      />,
+    );
+  if (offline)
+    return renderFrame(
+      <AddressStateView state="offline" phone={phone} onRetry={retry} />,
+    );
   return (
-    <SettingsFrame
-      {...mountedFrame}
-      namespace={
-        organization
-          ? {
-              ...mountedFrame.namespace,
-              name: organization.name,
-              initial: organization.initial,
-            }
-          : mountedFrame.namespace
+    <OrgRosterView
+      namespace={namespace}
+      released={released}
+      roles={orgRoles}
+      viewerId={viewerId}
+      members={visible.slice((page - 1) * pageSize, page * pageSize)}
+      phone={phone}
+      filters={filters}
+      onFiltersChange={(next) => {
+        setFilters(next);
+        setPage(1);
+      }}
+      page={{ number: page, size: pageSize, total: visible.length }}
+      onPageChange={setPage}
+      selectedMemberId={selected}
+      onNavigate={mountedFrame.onNavigate}
+      availability={listAvailability}
+      onRetry={retry}
+      membersHeader={membersHeader}
+      membersAction={membersAction}
+      membersWaiting={membersWaiting}
+      renderFrame={renderFrame}
+      hostOrdered={hostOrdered}
+      activePeopleCount={records.filter(({ removed_at }) => !removed_at).length}
+      activeAgentsCount={
+        admin
+          ? records.reduce((count, member) => count + member.agents, 0)
+          : undefined
       }
-      settingsNavItems={settingsNavItems ?? mountedFrame.settingsNavItems}
-      viewer={person(viewerId) ?? mountedFrame.viewer}
-      settingsNamespace={
-        scope
-          ? mountedFrame.settingsNamespace
-          : storyFrameNamespaceSettings(
-              {
-                ...sharedFrame,
-                viewer: person(viewerId) ?? mountedFrame.viewer,
-              },
-              { session },
-            )
-      }
-      initialIndex={state === "settings-index" ? "namespace" : undefined}
-      title="Members"
-      hideHeading={phone && Boolean(current)}
-      screen="members"
-      composition="organization"
+      memberRowEnd={memberRowEnd}
+      membersFooter={membersFooter}
     >
-      {receipt && (
-        <Notice role="status" tone="success">
-          {receipt}
-        </Notice>
-      )}
-      {demoState === "loading" ? (
-        <AddressStateView state="loading" />
-      ) : demoState === "not-found" || demoState === "no-access" ? (
-        <AddressStateView
-          state={demoState === "not-found" ? "unknown" : "no-access"}
-          phone={phone}
-          onBack={retry}
-        />
-      ) : offline ? (
-        <AddressStateView state="offline" phone={phone} onRetry={retry} />
-      ) : (
-        <OrgRosterView
+      {current && (
+        <PersonRecordView
           namespace={namespace}
           released={released}
-          roles={orgRoles}
           viewerId={viewerId}
-          members={visible.slice((page - 1) * pageSize, page * pageSize)}
+          roles={orgRoles}
+          member={current}
           phone={phone}
-          filters={filters}
-          onFiltersChange={(next) => {
-            setFilters(next);
-            setPage(1);
-          }}
-          page={{ number: page, size: pageSize, total: visible.length }}
-          onPageChange={setPage}
-          selectedMemberId={selected}
-          onNavigate={mountedFrame.onNavigate}
-          availability={listAvailability}
+          availability={recordAvailability}
+          initialOperation={
+            resumedPreview
+              ? {
+                  kind: "role",
+                  intent: {
+                    kind: "role",
+                    from: memberRole(current, orgRoles),
+                    to: readerRole.id,
+                  },
+                  option: readerRole,
+                  change: readerChange(false),
+                  impact: roleImpact(current, readerChange(false)),
+                  previewChanged: true,
+                  confirm: async () => {
+                    const receipt = await hostChangeRole(
+                      { namespaceId: namespace.id, personId: current.id },
+                      readerRole.id,
+                      true,
+                    );
+                    if ("refusal" in receipt) return receipt;
+                    return receipt.applied
+                      ? { role: readerRole.id }
+                      : { preview: receipt };
+                  },
+                }
+              : sampleOperation(state, current, removalImpact(current))
+          }
           onRetry={retry}
-          membersHeader={membersHeader}
-          memberRowEnd={memberRowEnd}
-          membersFooter={membersFooter}
-        >
-          {current && (
-            <PersonRecordView
-              namespace={namespace}
-              released={released}
-              viewerId={viewerId}
-              roles={orgRoles}
-              member={current}
-              phone={phone}
-              availability={recordAvailability}
-              initialOperation={
-                resumedPreview
-                  ? {
-                      kind: "role",
-                      intent: {
-                        kind: "role",
-                        from: memberRole(current, orgRoles),
-                        to: readerRole.id,
-                      },
-                      option: readerRole,
-                      change: readerChange(false),
-                      impact: roleImpact(current, readerChange(false)),
-                      previewChanged: true,
-                      confirm: async () => {
-                        const receipt = await hostChangeRole(
-                          { namespaceId: namespace.id, personId: current.id },
-                          readerRole.id,
-                          true,
-                        );
-                        if ("refusal" in receipt) return receipt;
-                        return receipt.applied
-                          ? { role: readerRole.id }
-                          : { preview: receipt };
-                      },
-                    }
-                  : sampleOperation(state, current, removalImpact(current))
-              }
-              onRetry={retry}
-              canManage={canManage}
-              canReadRegistry={admin}
-              onNavigate={mountedFrame.onNavigate}
-              roleChange={
-                offersHostRole
-                  ? {
-                      core: coreRoleChange,
-                      host: hostChangeRole,
-                    }
-                  : { core: coreRoleChange }
-              }
-              removal={{
-                preview: (target) => {
-                  const row = targetRecord(target);
-                  return Promise.resolve(
-                    canManage && row
-                      ? removalImpact(row)
-                      : {
-                          refusal:
-                            "This member is no longer available to remove.",
-                        },
-                  );
-                },
-                confirm: (target) => {
-                  if (!canManage || !targetRecord(target))
-                    return Promise.resolve({
+          canManage={canManage}
+          canReadRegistry={admin}
+          onNavigate={mountedFrame.onNavigate}
+          roleChange={
+            offersHostRole
+              ? {
+                  core: coreRoleChange,
+                  host: hostChangeRole,
+                }
+              : { core: coreRoleChange }
+          }
+          removal={{
+            preview: (target) => {
+              const row = targetRecord(target);
+              return Promise.resolve(
+                canManage && row
+                  ? removalImpact(row)
+                  : {
                       refusal: "This member is no longer available to remove.",
-                    });
-                  session.account.setRole(
-                    target.namespaceId,
-                    target.personId,
-                    null,
-                  );
-                  return Promise.resolve({ outcome: "done" });
-                },
-              }}
-            />
-          )}
-        </OrgRosterView>
+                    },
+              );
+            },
+            confirm: (target) => {
+              if (!canManage || !targetRecord(target))
+                return Promise.resolve({
+                  refusal: "This member is no longer available to remove.",
+                });
+              session.account.setRole(
+                target.namespaceId,
+                target.personId,
+                null,
+              );
+              return Promise.resolve({ outcome: "done" });
+            },
+          }}
+        />
       )}
-    </SettingsFrame>
+    </OrgRosterView>
   );
 }

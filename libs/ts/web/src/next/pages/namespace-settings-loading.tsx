@@ -51,6 +51,7 @@ export default function NamespaceSettingsLoading() {
 
   return (
     <SettingsSection
+      width={membersList || memberRecord ? "list" : undefined}
       title={
         membersList || memberRecord
           ? t("web.spaces.namespace.membersTitle")

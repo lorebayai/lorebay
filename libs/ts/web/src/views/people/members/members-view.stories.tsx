@@ -22,23 +22,30 @@ const visibleText = (text: string) =>
 
 export const Members: Story = {
   args: {
-    membersHeader: <SlotPlaceholder name="membersHeader" layout="block" />,
+    membersWaiting: <SlotPlaceholder name="membersWaiting" layout="block" />,
+    membersAction: <SlotPlaceholder name="membersAction" />,
     memberRowEnd: { jordan: <SlotPlaceholder name="memberRowEnd" /> },
     membersFooter: <SlotPlaceholder name="membersFooter" layout="block" />,
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
     const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
     await expect(row).toHaveAttribute(
       "href",
       `${routePath("member", { namespace: world.org.slug, username: "miles" })}?person=miles`,
     );
     await userEvent.click(row);
+    const panel = within(
+      await page.findByRole("dialog", { name: "Member record" }),
+    );
+    await userEvent.click(panel.getByRole("button", { name: /^Agents /u }));
     await expect(
-      await canvas.findByRole("region", { name: "Sponsored agents" }),
+      panel.getByRole("region", { name: "Sponsored agents" }),
     ).toBeVisible();
     await userEvent.click(
-      canvas.getByRole("link", { name: "Back to Members" }),
+      panel.getByRole("button", { name: "Close the panel" }),
     );
+    await waitFor(() => expect(row).toHaveFocus());
   },
 };
 
@@ -50,7 +57,7 @@ export const MembersOnAPhone: Story = {
 
 export const MembersOnANarrowScreen: Story = {
   name: "Members on a narrow screen",
-  args: Members.args,
+  args: { ...Members.args, phone: true },
   globals: phone,
   tags: ["rtl"],
 };
@@ -65,13 +72,18 @@ export const MemberDetailsOnAPhone: Story = {
   name: "Member details on a phone",
   args: { ...MemberDetails.args, phone: true },
   globals: phone,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await expect(
       await canvas.findByRole("button", { name: /^Role for /u }),
     ).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Member actions" }),
+    );
+    const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await canvas.findByRole("button", { name: "Remove" }),
+      await page.findByRole("menuitem", { name: "Remove…" }),
     ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await expect(canvas.queryByText("Change on a computer")).toBeNull();
   },
 };
@@ -103,16 +115,15 @@ export const RolePickerOnAPhone: Story = {
 
 async function openReaderPreview({
   args,
-  canvas,
   canvasElement,
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
+  const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
-    await canvas.findByRole("button", {
+    await page.findByRole("button", {
       name: "Role for \u2068Priya Nair\u2069: Member",
     }),
   );
-  const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
     await page.findByRole(args.phone ? "radio" : "menuitemradio", {
       name: /^Reader\b/u,
@@ -159,7 +170,9 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/Priya Nair loses access to Rowanfield/u),
+      dialog.getByText(/^Priya and Quill lose access now\./u, {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
@@ -188,12 +201,20 @@ export const FormerMemberOnAPhone: Story = {
 export const HeadOfMembers: Story = { name: "The head of Members" };
 
 const openRemoval = async ({
-  canvas,
+  args,
   canvasElement,
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) => {
-  await userEvent.click(await canvas.findByRole("button", { name: "Remove" }));
   const page = within(canvasElement.ownerDocument.body);
+  if (args.phone)
+    await userEvent.click(
+      await page.findByRole("button", { name: "Member actions" }),
+    );
+  await userEvent.click(
+    await page.findByRole(args.phone ? "menuitem" : "button", {
+      name: "Remove…",
+    }),
+  );
   const dialog = await page.findByRole("alertdialog", { name: /Remove/ });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -207,16 +228,17 @@ export const RemoveMember: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+      dialog.getByText("Priya Nair and Quill lose access to Rowanfield now.", {
         normalizer: visibleText,
       }),
     ).toBeVisible();
+    await context.userEvent.click(
+      dialog.getByRole("button", { name: "See what changes" }),
+    );
     for (const effect of [
-      "Quill",
-      "1 goal loses its agent",
-      "1 task canceled",
-      "1 planned task returned to Planned",
-      "1 task request withdrawn",
+      "Disconnected",
+      "1 planned task",
+      "1 goal it worked on",
       "1 goal · Launch FAQ",
       "1 request · Crew copy review",
       "You become the owner of Crew launch and Ops & support",
@@ -457,7 +479,7 @@ export const RoleUnanswered: Story = {
 export const RoleResumedChangedPreview: Story = {
   name: "A role change whose preview changed after sign-in",
   args: { state: "role-resumed-changed-preview", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent, args }) => {
+  play: async ({ canvasElement, userEvent, args }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
       name: "Make \u2068Priya Nair\u2069 a reader?",
@@ -481,12 +503,12 @@ export const RoleResumedChangedPreview: Story = {
       await userEvent.click(inside.getByRole("button", { name: "Back" }));
     }
     await expect(
-      canvas.getByRole("button", {
+      page.getByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     ).toBeVisible();
     await userEvent.click(inside.getByRole("button", { name: "Make Reader" }));
-    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(await page.findByText("Saved")).toBeVisible();
   },
 };
 export const RoleResumedChangedPreviewOnAPhone: Story = {
@@ -521,7 +543,10 @@ export const RemovalUnanswered: Story = {
   args: { state: "removal-unanswered", addressedUsername: "priya" },
 };
 
-const checkHeldHostRole: NonNullable<Story["play"]> = async ({ canvas }) => {
+const checkHeldHostRole: NonNullable<Story["play"]> = async ({
+  canvasElement,
+}) => {
+  const canvas = within(canvasElement.ownerDocument.body);
   const record = within(
     await canvas.findByRole("region", { name: /Priya Nair/u }),
   );
@@ -536,13 +561,13 @@ const checkHeldHostRole: NonNullable<Story["play"]> = async ({ canvas }) => {
 export const HostRoleInPicker: Story = {
   name: "A server's role in the role picker",
   args: { state: "host-role", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await canvas.findByRole("button", {
+      await page.findByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     );
-    const page = within(canvasElement.ownerDocument.body);
     const option = await page.findByRole("menuitemradio", {
       name: /^Reader\b/u,
     });
@@ -567,6 +592,9 @@ export const GiveRoleCappingSpaceRoles: Story = {
   play: async (context) => {
     const details = await openReaderPreview(context);
     await expect(details.getByText("Quill")).toBeVisible();
+    await context.userEvent.click(
+      details.getByRole("button", { name: "See what changes" }),
+    );
     await expect(
       details.getByText("Admin", { selector: "bdi" }).closest("li"),
     ).toHaveTextContent("Crew launch · Admin → Viewer");
@@ -584,16 +612,15 @@ export const GiveRoleCappingSpaceRoles: Story = {
 
 async function openLiftPreview({
   args,
-  canvas,
   canvasElement,
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
+  const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
-    await canvas.findByRole("button", {
+    await page.findByRole("button", {
       name: "Role for \u2068Priya Nair\u2069: Reader",
     }),
   );
-  const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
     await page.findByRole(args.phone ? "radio" : "menuitemradio", {
       name: /^Member\b/u,
@@ -632,11 +659,11 @@ export const LiftRoleCappingSpaceRolesOnAPhone: Story = {
 export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
   name: "A Host that lists Core role IDs",
   args: { state: "host-role-core-ids", addressedUsername: "priya" },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const pick = async (from: string, to: RegExp) => {
       await userEvent.click(
-        await canvas.findByRole("button", {
+        await page.findByRole("button", {
           name: `Role for \u2068Priya Nair\u2069: ${from}`,
         }),
       );
@@ -645,11 +672,11 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
       );
     };
     await pick("Member", /^Admin\b/u);
-    await expect(await canvas.findByText("Saved")).toBeVisible();
+    await expect(await page.findByText("Saved")).toBeVisible();
     await expect(page.queryByRole("alertdialog")).toBeNull();
     await pick("Admin", /^Member\b/u);
     await expect(
-      await canvas.findByRole("button", {
+      await page.findByRole("button", {
         name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     ).toBeVisible();
@@ -686,24 +713,36 @@ export const HeldHostRoleWhenOff: Story = {
   play: async (context) => {
     await checkHeldHostRole(context);
     const { canvas, canvasElement, userEvent } = context;
-    const list = within(canvas.getByRole("list", { name: "Members" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Close the panel" }),
+    );
+    const list = within(await canvas.findByRole("list", { name: "Members" }));
     await expect(
       list.getByRole("link", { name: /Priya Nair.*Reader/u }),
     ).toBeVisible();
     await userEvent.click(
-      await canvas.findByRole("combobox", {
-        name: "Filter by role, All roles",
-      }),
+      await canvas.findByRole("button", { name: "Find by name" }),
     );
-    const page = within(canvasElement.ownerDocument.body);
-    const memberOption = await page.findByRole("option", { name: "Member" });
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /^Role$/u }),
+    );
+    const memberOption = await page.findByRole("menuitemcheckbox", {
+      name: "Member",
+    });
     await waitFor(async () => {
       await expect(memberOption).toBeVisible();
     });
-    await expect(page.queryByRole("option", { name: "Reader" })).toBeNull();
+    await waitFor(async () => {
+      await expect(
+        page.queryByRole("menuitemcheckbox", { name: "Reader" }),
+      ).toBeNull();
+    });
     await userEvent.keyboard("{Escape}");
     await waitFor(async () => {
-      await expect(page.queryByRole("option", { name: "Member" })).toBeNull();
+      await expect(
+        page.queryByRole("menuitemcheckbox", { name: "Member" }),
+      ).toBeNull();
     });
   },
 };
@@ -718,15 +757,42 @@ export const HeldHostRoleWhenOffOnAPhone: Story = {
 export const MembersFilteredByHostRole: Story = {
   name: "Members filtered by a server's role",
   args: { state: "host-role-filter" },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await expect(
-      await canvas.findByRole("combobox", { name: "Filter by role, Reader" }),
+      await canvas.findByRole("button", { name: /^Role.*Reader/u }),
     ).toBeVisible();
     const list = within(canvas.getByRole("list", { name: "Members" }));
     await expect(list.getAllByRole("listitem")).toHaveLength(1);
     await expect(
       list.getByRole("link", { name: /Priya Nair.*Reader/u }),
     ).toBeVisible();
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "Display" }));
+    await expect(
+      page.queryByRole("menuitemradio", { name: "Name" }),
+    ).toBeNull();
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Former members" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect(
+      await canvas.findByRole("button", { name: /^Show.*Former/u }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: /^Role.*Reader/u }),
+    ).toBeNull();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Role", exact: true }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Reader" }),
+    );
+    await expect(
+      await canvas.findByRole("button", { name: /^Role.*Reader/u }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: /^Show.*Former/u }),
+    ).toBeNull();
   },
 };
 
@@ -761,8 +827,15 @@ export const MembersFilteredByHostRoleOnAPhone: Story = {
 export const MembersWithoutAgentTiles: Story = {
   name: "Members without agent tiles",
   args: { state: "no-agent-tiles" },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const list = within(await canvas.findByRole("list", { name: "Members" }));
+    await expect(list.queryByText("2 agents", { exact: true })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: /^Display$/u }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Work" }),
+    );
+    await userEvent.keyboard("{Escape}");
     await expect(list.getByText("2 agents", { exact: true })).toBeVisible();
     await expect(list.getAllByText("1 agent", { exact: true })).toHaveLength(3);
   },

@@ -125,6 +125,7 @@ export type SettingsFrameProps = SettingsFrameData & {
   screen?: SettingsScreen;
   composition?: "shell" | "organization";
   title: string;
+  width?: "narrow" | "list";
   description?: ReactNode;
   headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
   hideHeading?: boolean;
@@ -164,6 +165,7 @@ export function SettingsFrame({
   settingsNamespace,
   personalLinks,
   headerAction,
+  width,
   hideHeading,
   unavailable = false,
   initialIndex,
@@ -430,6 +432,7 @@ export function SettingsFrame({
               ) : (
                 <SettingsLayout
                   composition={inlineIndex ? "shell" : composition}
+                  width={inlineIndex ? undefined : width}
                   compact={compact}
                   title={
                     inlineIndex ? t("web.shell.pageNames.settings") : title

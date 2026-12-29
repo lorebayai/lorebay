@@ -10,6 +10,7 @@ import { call } from "./caller";
 import type {
   CoreOrgRole,
   MemberRecord,
+  MemberSort,
   SponsoredAgent,
 } from "../views/people/members/model";
 
@@ -17,6 +18,7 @@ export interface PeopleQuery {
   q?: string;
   role?: string;
   former?: boolean;
+  sort?: MemberSort;
   page: number;
 }
 
@@ -141,6 +143,10 @@ export type PeopleRosterPage = {
 
 export type RosterPerson = Person & { hostRoleId?: string };
 
+export async function readActivePeopleCount(namespace: string) {
+  return (await call(listPeople, { namespace, limit: 1 })).total;
+}
+
 export async function readPeoplePage(
   namespace: string,
   query: PeopleQuery,
@@ -163,7 +169,7 @@ export async function readPeoplePage(
       former: query.former,
       find,
       role,
-      sort: "role",
+      sort: query.sort ?? "name",
     });
     total ??= page.total;
     if (start >= total) break;

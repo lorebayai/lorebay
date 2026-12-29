@@ -6,6 +6,10 @@ import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { FoldRow } from "@lorebay/ui/fold-row";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import type { MemberDisplayColumn } from "../../../slots";
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
@@ -25,7 +29,7 @@ import {
 } from "@lorebay/ui/role-picker";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, Check, ChevronRight } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Ellipsis } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -74,6 +78,7 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   viewerId: string;
   roles: readonly HostRole[];
   member: MemberRecord;
+  factsFromHost?: readonly MemberDisplayColumn[];
   phone?: boolean;
   /** Loading and failed hide the record; use them until the first read succeeds. */
   availability?: MembersAvailability;
@@ -200,12 +205,13 @@ function coreRole(id: string): id is CoreOrgRole {
 
 function displayRoleOption(
   t: Translate,
-  { id, label, description }: MemberRoleOption,
+  { id, label, description, badge }: MemberRoleOption,
 ) {
   return {
     id,
     label: peopleText(t, label),
     description: peopleText(t, description),
+    badge: badge && peopleText(t, badge),
   };
 }
 
@@ -246,11 +252,9 @@ function RecordLoading() {
 
 function SponsoredAgents({
   member,
-  phone,
   children,
 }: {
   member: MemberRecord;
-  phone: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -259,7 +263,6 @@ function SponsoredAgents({
   const agents = member.sponsoredAgents;
   const shown = all ? agents : agents.slice(0, agentsShown);
   const unlisted = member.agents - agents.length;
-  const Count = phone ? "h2" : "h3";
   useLayoutEffect(() => {
     const button = disclosure.current;
     if (button?.matches(":focus-visible")) {
@@ -275,9 +278,6 @@ function SponsoredAgents({
       className={styles.memberAgents}
       aria-label={t("web.people.personRecordView.sponsoredAgents")}
     >
-      <Count>
-        {t("web.people.personRecordView.agents", { count: member.agents })}
-      </Count>
       {shown.length > 0 && (
         <ul>
           {shown.map((agent) => (
@@ -342,6 +342,7 @@ function SponsoredAgents({
 function Record({
   namespace,
   member,
+  factsFromHost = [],
   roles,
   viewerId,
   phone = false,
@@ -829,6 +830,15 @@ function Record({
       label: t("web.people.personRecordView.joined"),
       value: memberDate(member.added_at, format),
     },
+    {
+      label: t("web.people.personRecordView.username"),
+      value: <bdi>{member.username}</bdi>,
+    },
+    ...factsFromHost.flatMap(({ label, values }) =>
+      values[member.id]
+        ? [{ label, value: <bdi>{values[member.id]}</bdi> }]
+        : [],
+    ),
     ...(member.removed_at
       ? [
           {
@@ -949,6 +959,7 @@ function Record({
           <Link
             ref={backLink}
             href={back}
+            data-member-back=""
             className={styles.back}
             onClick={(event) => {
               followPeopleLink(event, back, navigation.onNavigate);
@@ -966,12 +977,33 @@ function Record({
             tabIndex={-1}
             data-pane-heading
           >
-            <PersonFace name={member.name} photo={member.photo} />
+            <PersonFace name={member.name} photo={member.photo} size="lg" />
             <span>
               <bdi>{person.name}</bdi>
               {self && <small>{t("web.people.personRecordView.you")}</small>}
             </span>
           </Title>
+        )}
+        {showRecord && phone && canStart && removal && (
+          <Menu presentation="sheet">
+            <MenuTrigger
+              ref={remove}
+              render={
+                <IconButton
+                  icon={Ellipsis}
+                  label={t("web.people.personRecordView.actions")}
+                />
+              }
+            />
+            <MenuContent aria-label={t("web.people.personRecordView.actions")}>
+              <MenuItem
+                disabled={locked || roleRunning || removalPending}
+                onSelect={() => void previewRemoval()}
+              >
+                {t("web.people.personRecordView.removeAction")}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
         )}
       </header>
       <div className={styles.paneBody}>
@@ -1011,28 +1043,59 @@ function Record({
                 </Notice>
               )}
             </div>
-            <FactList
-              facts={removed ? membershipFacts : [roleFact, ...membershipFacts]}
-              variant="detail"
-              valueStyle="plain"
-              phone={phone}
-              className={styles.facts}
-            />
             {!removed && (
-              <SponsoredAgents member={member} phone={phone}>
-                {registry && member.agents > 0 && (
-                  <Link
-                    className={styles.registryLink}
-                    href={registry}
-                    onClick={(event) => {
-                      followPeopleLink(event, registry, navigation.onNavigate);
-                    }}
-                  >
-                    {t("web.people.personRecordView.seeAgentsInTheRegistry")}
-                  </Link>
-                )}
-              </SponsoredAgents>
+              <FactList
+                facts={[roleFact]}
+                variant="detail"
+                valueStyle="plain"
+                phone={phone}
+                className={styles.facts}
+              />
             )}
+            {!removed &&
+              (member.agents > 0 || member.sponsoredAgents.length > 0) && (
+                <FoldRow
+                  variant="panel"
+                  disabled={!registry && member.sponsoredAgents.length === 0}
+                  label={t("web.people.personRecordView.agents", {
+                    count: Math.max(
+                      member.agents,
+                      member.sponsoredAgents.length,
+                    ),
+                  })}
+                >
+                  <SponsoredAgents member={member}>
+                    {registry && (
+                      <Link
+                        className={styles.registryLink}
+                        href={registry}
+                        onClick={(event) => {
+                          followPeopleLink(
+                            event,
+                            registry,
+                            navigation.onNavigate,
+                          );
+                        }}
+                      >
+                        {t(
+                          "web.people.personRecordView.seeAgentsInTheRegistry",
+                        )}
+                      </Link>
+                    )}
+                  </SponsoredAgents>
+                </FoldRow>
+              )}
+            <FoldRow
+              variant="panel"
+              label={t("web.people.personRecordView.details")}
+            >
+              <FactList
+                facts={membershipFacts}
+                variant="detail"
+                valueStyle="plain"
+                phone={phone}
+              />
+            </FoldRow>
             {((canStart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine
@@ -1047,7 +1110,7 @@ function Record({
                       : undefined
                   }
                 />
-                {canStart && removal && (
+                {!phone && canStart && removal && (
                   <Button
                     ref={remove}
                     type="button"
@@ -1056,7 +1119,7 @@ function Record({
                     loading={removalChecking}
                     onClick={() => void previewRemoval()}
                   >
-                    {t("web.people.personRecordView.remove")}
+                    {t("web.people.personRecordView.removeAction")}
                   </Button>
                 )}
               </div>
