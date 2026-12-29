@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
@@ -22,11 +23,27 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
     pub async fn latest_for(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.latest_in(ids, None).await
+    }
+
+    pub async fn latest_before(
+        &self,
+        ids: &[Uuid],
+        end: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.latest_in(ids, Some(end)).await
+    }
+
+    async fn latest_in(
+        &self,
+        ids: &[Uuid],
+        end: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
         let later = Alias::new("later_update");
-        let newer = Query::select()
+        let mut newer = Query::select()
             .expr(Expr::val(1))
             .from_as(Entity, later.clone())
             .and_where(Expr::col((later.clone(), Column::GoalId)).equals((Entity, Column::GoalId)))
@@ -35,11 +52,18 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
                     .gt(Expr::col((Entity, Column::CreatedAt)))
                     .or(Expr::col((later.clone(), Column::CreatedAt))
                         .eq(Expr::col((Entity, Column::CreatedAt)))
-                        .and(Expr::col((later, Column::Id)).gt(Expr::col((Entity, Column::Id))))),
+                        .and(
+                            Expr::col((later.clone(), Column::Id))
+                                .gt(Expr::col((Entity, Column::Id))),
+                        )),
             )
             .to_owned();
-        Entity::find()
-            .filter(Column::GoalId.is_in(ids.iter().copied()))
+        let mut query = Entity::find().filter(Column::GoalId.is_in(ids.iter().copied()));
+        if let Some(end) = end {
+            newer.and_where(Expr::col((later, Column::CreatedAt)).lt(end.fixed_offset()));
+            query = query.filter(Column::CreatedAt.lt(end.fixed_offset()));
+        }
+        query
             .filter(Expr::exists(newer).not())
             .all(self.connection)
             .await
