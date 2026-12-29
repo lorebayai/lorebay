@@ -6,7 +6,7 @@ use lorebay_messages::{TimeStyle, agent_time};
 use uuid::Uuid;
 
 use super::marked::Marked;
-use crate::domain::person_request_list::{ProposalWords, RequestWords};
+use crate::domain::person_request_list::{ProposalWords, QuestionWords, RequestWords};
 use crate::domain::stored::stored_id;
 use crate::{PersonRequest, PersonRequestStatus};
 
@@ -65,22 +65,7 @@ pub(in crate::domain) fn format_waiting_request_whole(
     let mut deadline = Marked::default();
     match req.details.words.as_ref() {
         Some(RequestWords::Question(q)) => {
-            lines.push(format!("  Question: {}", q.question));
-            lines.extend(q.options.iter().map(|opt| {
-                let rec = if opt.recommended {
-                    " (recommended)"
-                } else {
-                    ""
-                };
-                format!("  - {}{rec}", opt.label)
-            }));
-            lines.extend(q.why.as_ref().map(|w| format!("  Why: {w}")));
-            lines.extend(q.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
-            if let Some(f) = &q.if_no_answer {
-                deadline = agents
-                    .time("\n  If no answer by ", f.by.0.timestamp_millis())
-                    .then(format!(": {}", f.text));
-            }
+            deadline = push_waiting_question_lines(q, agents, &mut lines);
         }
         Some(RequestWords::Approval(a)) => {
             lines.push(format!("  Approval: {}", a.action));
@@ -226,6 +211,29 @@ pub(in crate::domain) fn truncate_chars(text: &str, max: usize) -> String {
         "{}…",
         text.chars().take(max.saturating_sub(1)).collect::<String>()
     )
+}
+
+fn push_waiting_question_lines(
+    q: &QuestionWords,
+    agents: AgentForms<'_>,
+    lines: &mut Vec<String>,
+) -> Marked {
+    lines.push(format!("  Question: {}", q.question));
+    lines.extend(q.options.iter().map(|opt| {
+        let rec = if opt.recommended {
+            " (recommended)"
+        } else {
+            ""
+        };
+        format!("  - {}{rec}", opt.label)
+    }));
+    lines.extend(q.why.as_ref().map(|w| format!("  Why: {w}")));
+    lines.extend(q.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
+    q.if_no_answer.as_ref().map_or_else(Marked::default, |f| {
+        agents
+            .time("\n  If no answer by ", f.by.0.timestamp_millis())
+            .then(format!(": {}", f.text))
+    })
 }
 
 fn push_goal_proposal_lines(kind: &str, words: &ProposalWords, lines: &mut Vec<String>) {
