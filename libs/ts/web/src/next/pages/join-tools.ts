@@ -15,7 +15,7 @@ const toolLabels: Readonly<Record<JoinPromptTool, string>> = {
   "copilot-cli": "Copilot CLI",
   "gemini-cli": "Gemini CLI",
   antigravity: "Antigravity",
-  other: "Other compatible tool",
+  other: "Another tool",
 };
 
 // Gemini CLI stays in toolLabels and joinToolLabel so connected and saved agents keep their name.

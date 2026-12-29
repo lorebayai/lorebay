@@ -337,7 +337,7 @@ export const PromptCopyRefused: Story = {
     });
     await userEvent.click(copy);
     await expect(
-      await page.findByText(/Press (Ctrl|⌘)\+C to copy/u),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
     await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
       joinTargets()[0]?.prompt,
@@ -377,7 +377,7 @@ export const MessageCopyRefused: Story = {
       await page.findByRole("button", { name: "Copy message" }),
     );
     await expect(
-      await page.findByText(/Press (Ctrl|⌘)\+C to copy/u),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
     await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
       tool.message,

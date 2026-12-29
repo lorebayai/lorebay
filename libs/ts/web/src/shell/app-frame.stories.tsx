@@ -316,7 +316,7 @@ export const CopyingRefused: Story = {
       await page.findByRole("button", { name: "Copy prompt" }),
     );
     await expect(
-      await page.findByText(/Press (Ctrl|⌘)\+C to copy/u),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
     await expect(
       context.canvasElement.ownerDocument.getSelection()?.toString(),
