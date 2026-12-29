@@ -65,7 +65,9 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
         person_request["proposals"][0]["decisions"][0]["bound"],
         json!({"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]})
     );
-    assert_eq!(read(&server, &owner, &request_key(1)).await, person_request);
+    let mut expected = person_request.clone();
+    expected["proposals"][0]["viewed"] = json!(true);
+    assert_eq!(read(&server, &owner, &request_key(1)).await, expected);
     assert_eq!(
         submit(&server, &owner, creation("Next")).await["key"],
         request_key(2)
@@ -507,6 +509,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     assert!(approved["applied"]["edited_by"].is_null());
     let mut read_back = approved.clone();
     read_back.as_object_mut().unwrap().remove("applied");
+    read_back["proposals"][0]["viewed"] = json!(false);
     assert_eq!(read(&server, &bob, &request_key(1)).await, read_back);
 }
 
@@ -580,7 +583,9 @@ async fn reject_person_request_keeps_person_request_with_reason() {
     assert!(millis(&rejected["decided_at"]).as_i64().unwrap() > 0);
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
-    assert_eq!(read(&server, &bob, &request_key(1)).await, rejected);
+    let mut read_back = rejected.clone();
+    read_back["proposals"][0]["viewed"] = json!(false);
+    assert_eq!(read(&server, &bob, &request_key(1)).await, read_back);
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])

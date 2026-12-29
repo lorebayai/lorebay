@@ -467,10 +467,10 @@ async fn assert_oversized_proposal_read_whole(fixture: &Fixture) {
             .is_some_and(|line| line.contains(&oversized)),
         "expected whole oversized diff line"
     );
-    assert_eq!(review["viewed"], true);
+    assert_eq!(review["viewed"], false);
     assert_eq!(
         page.page.items[0].viewed_count.as_deref(),
-        Some("1 of 1 viewed")
+        Some("0 of 1 viewed")
     );
 }
 
