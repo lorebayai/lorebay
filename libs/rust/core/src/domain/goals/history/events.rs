@@ -15,12 +15,12 @@ use crate::entity::{
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
     space_goal_update, space_person_request,
 };
-use crate::{StoredReason, messages};
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
     GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalUpdateRepository,
     PersonRequestRepository,
 };
+use crate::{StoredReason, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
