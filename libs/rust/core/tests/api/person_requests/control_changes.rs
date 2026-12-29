@@ -13,7 +13,7 @@ use lorebay_core::{
     SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
     StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskState, TenantKind,
     VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject,
-    agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
+    add_pin, agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
     cancel_task, change_knowledge_entry, change_space, claim_task, create_space, decline_request,
     end_agent_work, list_arrivals, list_person_requests, list_waiting_requests, plan_task,
     read_person_request_by_id, read_space,
@@ -917,6 +917,37 @@ fn limited(fixture: &Fixture) -> LibraryState {
         entitlements: Some(Arc::new(OneMore::PrivateSpace)),
         ..Gates::default()
     })
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Reviewed deletion").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
+        hold_for_review(&f.state, TENANT_ID, SpaceHoldScope::Tenant)
+            .await
+            .unwrap();
+        let arguments = json!({"file": file.file_id, "version": 1, "reason": "Outdated"});
+        let asked = ask(f, &f.agent, "delete_file", arguments).await.unwrap();
+        let id = asked.request.details.id;
+        let person = browser(&f.person);
+        let mark = read_mark(&f.state, &person, &id).await;
+        let target = (file.key.as_str(), None);
+        f.state
+            .run_write(async |w| add_pin(w, &f.person, SPACE, target, None).await)
+            .await
+            .unwrap();
+
+        let error = approve_as_read(&f.state, &person, (&id, mark))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "request.preview_changed");
+        assert!(error.to_string().contains("Pins: pin "), "{error}");
+    })
+    .await;
 }
 
 #[tokio::test]
