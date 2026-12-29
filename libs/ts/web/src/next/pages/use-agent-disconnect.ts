@@ -273,8 +273,13 @@ export function useAgentDisconnect({
         );
         const { work, firstWorking } = finalizeWork(t, summary);
         const stopPrompt = firstWorking
-          ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
-          : `Finish the work you are on in ${space?.name ?? namespaceName}, then stop.`;
+          ? t("web.agentPages.disconnect.stopTaskPrompt", {
+              title: firstWorking.title,
+              space: firstWorking.spaceName,
+            })
+          : t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+              space: space?.name ?? namespaceName,
+            });
         let confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
@@ -425,7 +430,9 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
-          stopPrompt: `Finish the work you are on in ${namespaceName}, then stop.`,
+          stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+            space: namespaceName,
+          }),
           work,
         },
         onClose: close,
