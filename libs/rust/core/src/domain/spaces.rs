@@ -2160,9 +2160,9 @@ fn repeat_roles(
         CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
         CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
         DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
-        DeleteExpiredSignIns, DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
         EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HideHomeSuggestion,
@@ -2203,6 +2203,10 @@ fn repeat_roles(
         ArchiveSpace | DeleteSpace | RestoreSpace => {
             caller.person()?;
             Ok(RepeatAccess::Roles(&[SpaceRole::Owner]))
+        }
+        DeleteFile => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
         CreateExport => {
             caller.person()?;
@@ -2311,7 +2315,6 @@ fn repeat_roles(
         | CreateTenant
         | DeleteAccount
         | DeclineRequest
-        | DeleteAgentFile
         | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredHandOffs

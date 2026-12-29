@@ -9,8 +9,8 @@ use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::notification_accounts_in;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
-    LogHandler, REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED,
-    RESYNC_KIND, Scope, Start, TASK_VERDICT_VOIDED,
+    LogHandler, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
+    REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start, TASK_VERDICT_VOIDED,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -297,7 +297,13 @@ fn targets(event: &Event, accounts: &BTreeMap<(Uuid, Uuid), Uuid>) -> Vec<Scope>
         return Vec::new();
     }
     // A held decision is its holder's alone: no shared page changes until it settles.
-    if [REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str()) {
+    if [
+        REQUEST_ANSWER_NOT_SENT.name,
+        REQUEST_HELD.name,
+        REQUEST_HOLD_TAKEN_BACK.name,
+    ]
+    .contains(&event.kind.as_str())
+    {
         return event
             .metadata
             .get(HOLDER_ACCOUNT_ID)

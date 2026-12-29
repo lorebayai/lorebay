@@ -348,3 +348,27 @@ fn sign_in_event(verified: bool) -> Result<Event> {
         .build();
     Ok(event)
 }
+
+#[tokio::test]
+async fn answer_not_sent_omits_withdrawing_agent() -> Result<()> {
+    let mut event = moment(
+        "request.answer_not_sent",
+        "AnswerRequest",
+        metadata(json!({"reason": "withdrawn"}))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(SAM)
+            .agent_id(HARBOR)
+            .channel(ActorChannel::Web)
+            .build(),
+    );
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .types_for("request.answer_not_sent", 1)
+        .context("missing answer_not_sent type")?;
+    assert_eq!(notice.handler.agent(&event), None);
+    Ok(())
+}

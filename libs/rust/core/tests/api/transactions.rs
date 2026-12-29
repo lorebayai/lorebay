@@ -1,9 +1,10 @@
+use crate::helpers::delete_file_version;
 use lorebay_core::{
     AgentFileError, AgentMembershipEffect, CallTarget, CallerError, CreatedTask, LibraryState,
     NewCheckpoint, RecordRef, Refs, SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation,
-    WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task, delete_agent_file,
-    delete_task, end_sponsored_agent_work, list_space_members, list_task_groups, plan_task,
-    read_space, start_agent_file_store,
+    WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task, delete_task,
+    end_sponsored_agent_work, list_space_members, list_task_groups, plan_task, read_space,
+    start_agent_file_store,
 };
 use std::slice::from_ref;
 
@@ -343,7 +344,7 @@ async fn pending_delete(
     let transaction = fixture.database.begin().await.unwrap();
     let outcome = state
         .run_write_in_transaction(&transaction, async |write| {
-            delete_agent_file(write, &fixture.person, target(task), key).await
+            delete_file_version(write, &fixture.person, target(task), key).await
         })
         .await
         .unwrap();
@@ -431,6 +432,7 @@ async fn reject_handed_file(fixture: &Fixture, task: &CreatedTask, key: &str, re
     let state = fixture.state_with(Gates {
         commit_error: Some("commit refused"),
         records: Some(records.clone()),
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
         ..Gates::default()
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
@@ -462,6 +464,7 @@ async fn finish_handed_file(
     let state = fixture.state_with(Gates {
         before_commit: Some(gate.gate()),
         records: Some(records.clone()),
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
         ..Gates::default()
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;

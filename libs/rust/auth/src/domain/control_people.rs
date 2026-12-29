@@ -5,14 +5,14 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     CallTarget, Caller, CallerError, ChangeReading, ControlOperation, ControlRequest, OrgRole,
     OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError,
-    PrivateAgentWorkPreview, PrivateRequestsPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, RoleChange, SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview,
-    TenantError, TextSanitizer, Verdict, Write, WriteOperation, active_person_by_username,
-    change_holds, departing_agent_line, lock_person_control_change, namespace_name, person_by_id,
-    resolve_tenant,
+    PrivateAgentWorkPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview, ReadingLine,
+    Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview,
+    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer,
+    Verdict, Write, WriteOperation, active_person_by_username, change_holds, departing_agent_line,
+    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, Parts, Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ use super::people_admin::{
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{OrgPersonError, PeopleSource};
+use crate::{OrgPersonError, PeopleSource, messages};
 
 /// The people operations auth owns, assembled before the library is opened.
 pub fn person_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -463,6 +463,8 @@ fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
     let departure = preview.departure;
     let agents = departure.agents.into_iter();
     let mut lines = vec![access];
+    lines.extend(owner_lines(departure.space_owners));
+    lines.extend(departure.private_space_owners.map(private_owners_line));
     lines.extend(agents.map(|agent| departing_agent_line(agent, "")));
     lines.extend(departure.private_work.map(private_work_line));
     let withdrawn = departure.withdrawn_requests.into_iter();
@@ -538,6 +540,83 @@ fn private_requests_line(group: PrivateRequestsPreview) -> ReadingLine {
         ("spaces", group.spaces),
     ];
     ReadingLine::counted("Private requests", text, counts)
+}
+
+// Spaces can share a name, so their lines merge; each owner is still claimed by space.
+fn owner_lines(spaces: Vec<SpaceOwnersPreview>) -> Vec<ReadingLine> {
+    let mut lines = Vec::<ReadingLine>::new();
+    for space in spaces {
+        let line = owner_line(space);
+        match lines
+            .iter_mut()
+            .find(|seen| seen.value.name == line.value.name)
+        {
+            Some(seen) => {
+                seen.value.value = format!("{}; {}", seen.value.value, line.value.value);
+                seen.claims.extend(line.claims);
+            }
+            None => lines.push(line),
+        }
+    }
+    lines
+}
+
+fn owner_line(space: SpaceOwnersPreview) -> ReadingLine {
+    let name = message!(
+        messages,
+        "person-remove-space-owners-label",
+        space = MessageValue::Text(space.space_name.clone())
+    )
+    .english();
+    let (owners, claims): (Vec<_>, Vec<_>) = space
+        .owners
+        .iter()
+        .map(|person| {
+            let owner = format!("{} (@{})", person.name, person.username);
+            let claim = format!("{} {} {owner}", space.space_id, person.id);
+            (owner, (claim, 1))
+        })
+        .unzip();
+    ReadingLine::counted(name, owners.join(", "), claims)
+}
+
+fn private_owners_line(private: PrivateSpaceOwnersPreview) -> ReadingLine {
+    let counts = [
+        ("yours", private.yours),
+        ("others", private.spaces.saturating_sub(private.yours)),
+    ];
+    ReadingLine::counted(
+        message!(messages, "person-remove-private-owners-label").english(),
+        private_owner_text(private.spaces, private.yours),
+        counts,
+    )
+}
+
+fn private_owner_text(spaces: u64, yours: u64) -> String {
+    let mut lines = Vec::new();
+    let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    if yours > 0 {
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-self",
+                count = count(yours)
+            )
+            .english(),
+        );
+    }
+    let others = spaces.saturating_sub(yours);
+    if others > 0 {
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-other",
+                count = count(others)
+            )
+            .english(),
+        );
+    }
+    lines.join(" · ")
 }
 
 fn person_error(error: PersonError) -> PersonRequestError {
