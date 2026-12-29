@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Reference, is_id_shaped};
-use sea_orm::sea_query::SelectStatement;
+use sea_orm::sea_query::{ExprTrait, SelectStatement, SimpleExpr};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType, QueryFilter,
     QuerySelect, QueryTrait, RelationTrait,
@@ -196,6 +196,19 @@ pub fn active_member_space_subquery(tenant_id: Uuid, person_id: Uuid) -> SelectS
         .filter(member::Column::AgentId.is_null())
         .filter(member::Column::State.eq("active"))
         .filter(member::Column::SpaceId.in_subquery(tenant_spaces))
+        .into_query()
+}
+
+/// Selects file targets whose proposal currently keeps them out of the shared audit log.
+pub fn private_audit_file_target(tenant_id: Uuid, target_id: SimpleExpr) -> SelectStatement {
+    use space_agent_file::Column as File;
+    space_agent_file::Entity::find()
+        .select_only()
+        .column(File::Id)
+        .filter(File::TenantId.eq(tenant_id))
+        .filter(File::Id.into_expr().eq(target_id))
+        .filter(File::ProposalId.is_not_null())
+        .filter(File::KnowledgeName.is_null())
         .into_query()
 }
 

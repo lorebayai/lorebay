@@ -4,6 +4,7 @@ use crate::helpers::done_result;
 use crate::idempotency;
 use crate::requests::person_requests::helpers as request_helpers;
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
@@ -11,9 +12,9 @@ use uuid::Uuid;
 
 use crate::tasks::helpers::space_member;
 use api_helpers::{
-    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
-    knowledge_key, list, list_page, list_response, login, namespace_path, namespace_space_path,
-    request, two_people, walk,
+    Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    create_space, grant_org_admin, knowledge_key, list, list_page, list_response, login,
+    namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 use helpers::*;
@@ -22,6 +23,63 @@ mod erase;
 mod health;
 pub(crate) mod helpers;
 mod identification;
+
+#[tokio::test]
+async fn waiting_knowledge_file_preview_stays_out_of_shared_audit() {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["audit"] = json!(true),
+    )
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    grant_org_admin(&server, &owner, TEST_USERNAME).await;
+    let entry = seed(&server, &owner, "Guide").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor = login(&server, "bob").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let response = request(
+        &server,
+        &contributor,
+        Method::POST,
+        &path,
+        json!({
+            "version":1,"name":"photo.png","encoding":"base64",
+            "content":BASE64_STANDARD.encode(include_bytes!("../fixtures/photo.png")),
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let uploaded: Value = response.json().await.unwrap();
+    let file = &uploaded["file"]["id"];
+    let preview = crate::previews::ready_state(&server, &owner, file.as_str().unwrap()).await;
+    assert_eq!(preview["state"], "ready");
+    let later = seed(&server, &owner, "Later guide").await;
+    let audit = audit_page_after(&server, &owner, &later["id"]).await;
+    assert!(audit.iter().all(|event| event["target"]["id"] != *file));
+    server.stop().await;
+}
+
+async fn audit_page_after(server: &Server, reader: &Value, target: &Value) -> Vec<Value> {
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = list_page(
+                server,
+                reader,
+                "/v1/namespaces/team/audit-events",
+                &[("limit", "100")],
+            )
+            .await;
+            let items = page["items"].as_array().unwrap();
+            if items.iter().any(|event| event["target"]["id"] == *target) {
+                return items.clone();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
 
 #[tokio::test]
 async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {

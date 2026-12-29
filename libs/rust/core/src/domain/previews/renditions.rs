@@ -359,6 +359,10 @@ pub(super) async fn version_stands(
 }
 
 fn record_change(write: &mut Write<'_>, locked: &Locked, state: RenditionState) {
+    if locked.file.proposal_id.is_some() && locked.file.knowledge_name.is_none() {
+        write.finish_without_record();
+        return;
+    }
     let mut refs = agent_file_refs(&locked.file);
     refs.version = locked.version.version_number;
     write.record_metadata(
