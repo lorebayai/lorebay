@@ -36,6 +36,7 @@ EXTRA_NOTES = {
     ("lorebay", "knowledge", "approve"): "Conflict: `--content`, `--content-file`, and `--body-file` cannot be combined.",
     ("lorebay", "knowledge", "decline"): "Conditional requirements: `--duplicate-of` requires `--reason` and is required when `--reason duplicate`.",
     ("lorebay", "knowledge", "edit"): "Conflict: `--content` cannot be combined with `--content-file`.",
+    ("lorebay", "knowledge", "erase"): "Requirements: requires exactly one of `<ENTRY>` or `--proposal`.",
     ("lorebay", "knowledge", "not-me"): "Requirements: requires exactly one of `--version` or `--mark`.",
     ("lorebay", "knowledge", "review-date"): "Requirements: requires exactly one of `--on` or `--clear`.",
     ("lorebay", "person", "add"): "Conflict: `--id` cannot be combined with `--username`.",
