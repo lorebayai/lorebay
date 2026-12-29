@@ -52,18 +52,24 @@ export function TakeBackDialog({
   }): ReactNode {
   const t = useTranslations();
   const occurrences = new Map<string, number>();
+  const description = effects.reduce(
+    (text, line) =>
+      text ? `${text}${/[.!?]$/u.test(text) ? " " : ". "}${line}` : line,
+    "",
+  );
   return (
     <ConfirmDialog
       open={open}
       presentation={phone ? "sheet" : "dialog"}
       title={t("web.requests.notMe.takeBackTitle")}
-      description={effects.length > 1 ? undefined : effects[0]}
+      description={phone || effects.length === 1 ? description : undefined}
       consequences={
+        !phone &&
         effects.length > 1 && (
           <ConsequenceList
             variant="counts"
             className={css.effects}
-            summary={t("web.requests.notMe.takeBackSummary")}
+            label={null}
             items={effects.map((content) => {
               const occurrence = (occurrences.get(content) ?? 0) + 1;
               occurrences.set(content, occurrence);
@@ -75,9 +81,7 @@ export function TakeBackDialog({
       confirmLabel={
         pending
           ? t("web.requests.notMe.takingItBack")
-          : outcome?.kind === "failed"
-            ? t("web.requests.notMe.tryAgain")
-            : t("web.requests.notMe.takeItBack")
+          : t("web.requests.notMe.takeItBack")
       }
       cancelLabel={t("web.requests.notMe.cancel")}
       confirmDisabled={confirmDisabled}

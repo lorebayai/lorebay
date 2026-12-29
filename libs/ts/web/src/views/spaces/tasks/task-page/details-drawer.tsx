@@ -9,6 +9,7 @@ import {
   DrawerDescription,
   DrawerTitle,
 } from "@lorebay/ui/drawer";
+import { Notice } from "@lorebay/ui/notice";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { DetailsTab } from "./details-tab";
 import { Facts } from "./task-facts";
@@ -32,6 +33,11 @@ function TaskFiles({ view }: { view: TaskView }) {
 function DetailsBody({ view }: { view: TaskView }) {
   return (
     <div className={css.body} data-phone={view.phone || undefined}>
+      {view.notMeError && (
+        <Notice tone="danger" role="alert">
+          {view.notMeError}
+        </Notice>
+      )}
       <Facts view={view} />
       <DetailsTab view={view} />
       <TaskFiles view={view} />

@@ -1,5 +1,7 @@
 "use client";
 
+import { Notice } from "@lorebay/ui/notice";
+
 import { useTranslations } from "#translator";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -372,6 +374,11 @@ function TaskPage({
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
   if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
+  const notMeNotice = !view.detailsOpen && view.notMeError && (
+    <Notice tone="danger" role="alert">
+      {view.notMeError}
+    </Notice>
+  );
   const action = currentAction(view, t);
   const receipt = view.historyRequest ? undefined : decisionReceipt(view);
   const readOnlyWaiting = !receipt ? readOnlyRequest(view, t) : undefined;
@@ -551,6 +558,7 @@ function TaskPage({
         className={css.embedded}
         data-phone={phone || undefined}
       >
+        {notMeNotice}
         {props.embedded === "board" ? (
           <StatusLine
             icon={chip?.glyph}
@@ -660,7 +668,13 @@ function TaskPage({
             count={earlier.length}
           >
             {earlier.map((record) => (
-              <PriorVerdict key={record.id ?? record.version} record={record} />
+              <PriorVerdict
+                key={record.id ?? record.version}
+                record={record}
+                buttonSize={view.buttonSize}
+                onNotMe={view.takeBackVerdict(record.id)}
+                notMePending={view.pendingTakeBackVerdictId === record.id}
+              />
             ))}
           </TaskFold>
         )}
@@ -750,6 +764,7 @@ function TaskPage({
         <PhoneHeaderRow view={view} />
         <Header view={view} level={2} />
         {props.spaceBanner}
+        {notMeNotice}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
         {!view.historyRequest &&
@@ -795,6 +810,7 @@ function TaskPage({
       <PhoneHeaderRow view={view} />
       <Header view={view} />
       {props.spaceBanner}
+      {notMeNotice}
       <ReadOnlyRequestDrafts view={view} />
       <ReadOnlyCheckDrafts view={view} />
       {view.stale &&

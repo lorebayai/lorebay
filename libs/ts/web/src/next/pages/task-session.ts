@@ -223,6 +223,10 @@ export function resultChoices(
     (_, index) => {
       const version = task.result_version - index;
       const row = rows.find(({ version: loaded }) => loaded === version);
+      const review =
+        task.state === "done" && version === task.result_version
+          ? task.review_words
+          : row?.review_words;
       return {
         key: `saved:${String(version)}`,
         label:
@@ -235,12 +239,8 @@ export function resultChoices(
         version,
         attempt: version,
         kind: "saved",
-        ...(row?.review_words
-          ? {
-              review: row.review_words,
-              date: choiceDate(row.created_at, locale, timeZone),
-            }
-          : {}),
+        review: review || undefined,
+        date: row && choiceDate(row.created_at, locale, timeZone),
       };
     },
   );
@@ -266,6 +266,7 @@ export function useResultVersions(
   task: TaskDetail,
   tab: TaskPageViewProps["tab"] = "result",
   timeZone = "UTC",
+  revalidate?: { id: string; version: number },
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -278,7 +279,9 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const choices = resultChoices(t, locale, task, read.rows, timeZone);
+  const freshRows = read.stale ? [] : read.rows;
+  const choices = resultChoices(t, locale, task, freshRows, timeZone);
+  const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{ version: number; words: string }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(
@@ -482,7 +485,7 @@ export function useResultVersions(
     }
   }
 
-  async function onChoose(version: number | "current") {
+  async function onChoose(version: number | "current", select = true) {
     if (version === "current") {
       setFailure(undefined);
       setChosen(undefined);
@@ -490,15 +493,16 @@ export function useResultVersions(
     }
     if (isPending()) return;
     setFailure(undefined);
-    if (task.state === "done" && version === newest) {
+    if (select && task.state === "done" && version === newest) {
       setChosen(undefined);
       return;
     }
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
     inFlight.current = { seq: callSeq, scope: callScope };
-    setChosen(version);
-    setLoading(version);
+    if (select) setChosen(version);
+    if (select || chosenSavedVersion !== undefined)
+      setLoading(select ? version : chosenSavedVersion);
     let rows: readonly TaskResultVersion[] = [];
     let next: string | undefined;
     try {
@@ -525,7 +529,7 @@ export function useResultVersions(
             stale: false,
           });
           setFailure({
-            version,
+            version: select ? version : (chosenSavedVersion ?? version),
             words: t("web.tasks.taskPage.versionNotFound", { version }),
           });
           break;
@@ -536,7 +540,7 @@ export function useResultVersions(
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
       setFailure({
-        version,
+        version: select ? version : (chosenSavedVersion ?? version),
         words: t("web.tasks.taskPage.versionLoadFailed", { version }),
       });
     } finally {
@@ -551,8 +555,14 @@ export function useResultVersions(
     void loadFirstPage();
   });
 
-  const reloadChosenOnRefresh = useEffectEvent((target: number) => {
-    void onChoose(target);
+  const reloadOnRefresh = useEffectEvent(() => {
+    const affected =
+      revalidate?.id !== revalidated.current ? revalidate : undefined;
+    if (affected) revalidated.current = affected.id;
+    const target = affected
+      ? Math.min(affected.version, chosenSavedVersion ?? affected.version)
+      : chosenSavedVersion;
+    if (target !== undefined) void onChoose(target, false);
   });
 
   const hasEarlierHistory = task.state === "done" ? newest > 1 : newest >= 1;
@@ -562,7 +572,9 @@ export function useResultVersions(
       tab !== "details" ||
       !hasEarlierHistory ||
       read.firstLoaded ||
-      (chosenSavedVersion !== undefined && read.stale)
+      (read.stale &&
+        (chosenSavedVersion !== undefined ||
+          (revalidate && revalidate.id !== revalidated.current)))
     )
       return;
     let cancelled = false;
@@ -578,19 +590,20 @@ export function useResultVersions(
     read.firstLoaded,
     chosenSavedVersion,
     read.stale,
+    revalidate,
     tracked.generation,
   ]);
 
   useEffect(() => {
-    if (chosenSavedVersion === undefined || !read.stale) return;
+    if (!read.stale) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
-      if (!cancelled) reloadChosenOnRefresh(chosenSavedVersion);
+      if (!cancelled) reloadOnRefresh();
     });
     return () => {
       cancelled = true;
     };
-  }, [chosenSavedVersion, read.stale, tracked.generation]);
+  }, [chosenSavedVersion, read.stale, revalidate, tracked.generation]);
 
   function applyVerifiedItem(
     version: number,
@@ -662,7 +675,7 @@ export function useResultVersions(
     selectedChoice,
     resultChoices: choices,
     selectedRow,
-    historyRows: read.rows,
+    historyRows: freshRows,
     result:
       chosenSavedVersion !== undefined
         ? (selectedRow?.result ?? null)

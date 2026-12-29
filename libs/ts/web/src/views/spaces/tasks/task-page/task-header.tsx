@@ -80,13 +80,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
   const relayBy = scene.verdictRelayBy ?? statusName;
-  const notMe =
-    view.canTakeBackVerdict &&
-    view.takeBackVerdict &&
-    scene.standingVerdictId !== undefined &&
-    scene.standingVerdictId === view.takeBackVerdictId
-      ? view.takeBackVerdict
-      : undefined;
+  const notMe = view.takeBackVerdict(scene.standingVerdictId);
   const verdictChannel = scene.verdictChannel;
   const provenance = relayProvenance(
     verdictChannel,
@@ -156,21 +150,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             })}
           </>
         )}
-        {notMe &&
-          (phone ? (
-            <span style={{ display: "block" }}>
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
-            </span>
-          ) : (
-            <>
-              {" "}
-              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                {t("web.tasks.taskReview.notMe")}
-              </Button>
-            </>
-          ))}
       </>
     ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
@@ -219,13 +198,27 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         </div>
       )}
       <TaskStatus
-        scopeKey={view.selectedChoice ?? String(view.version)}
+        scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
         scene={
           recordedReason
             ? { ...scene, why: `${scene.why} · ${recordedReason}` }
             : scene
         }
         verdict={verdict}
+        action={
+          notMe && (
+            <Button
+              variant="ghost"
+              size={view.buttonSize}
+              onClick={notMe}
+              loading={
+                view.pendingTakeBackVerdictId === scene.standingVerdictId
+              }
+            >
+              {t("web.tasks.taskReview.notMe")}
+            </Button>
+          )
+        }
         phone={phone}
       />
       {showHeadline && scene.headline && (

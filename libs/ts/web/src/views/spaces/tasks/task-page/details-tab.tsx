@@ -89,21 +89,17 @@ export function DetailsTab({ view }: { view: TaskView }) {
     view.version,
     voidedVerdict,
   );
-  const matchingNotMe = Boolean(
-    view.canTakeBackVerdict &&
-    view.takeBackVerdictId &&
-    returns.some(
-      (entry) => !entry.voidedBy && entry.id === view.takeBackVerdictId,
-    ),
+  const matchingNotMe = returns.some(
+    (entry) => entry.id !== undefined && entry.id === view.focusVerdictId,
   );
   const [open, setOpen] = useState<string | null>(
     matchingNotMe ? "earlier" : null,
   );
   const [openedForNotMe, setOpenedForNotMe] = useState<string | undefined>(
-    matchingNotMe ? view.takeBackVerdictId : undefined,
+    matchingNotMe ? view.focusVerdictId : undefined,
   );
-  if (matchingNotMe && openedForNotMe !== view.takeBackVerdictId) {
-    setOpenedForNotMe(view.takeBackVerdictId);
+  if (matchingNotMe && openedForNotMe !== view.focusVerdictId) {
+    setOpenedForNotMe(view.focusVerdictId);
     setOpen("earlier");
   }
   const [latestReturn] = returns;
@@ -243,14 +239,8 @@ export function DetailsTab({ view }: { view: TaskView }) {
                     key={entry.id ?? entry.version}
                     record={entry}
                     buttonSize={view.buttonSize}
-                    onNotMe={
-                      view.canTakeBackVerdict &&
-                      !entry.voidedBy &&
-                      entry.id !== undefined &&
-                      entry.id === view.takeBackVerdictId
-                        ? view.takeBackVerdict
-                        : undefined
-                    }
+                    onNotMe={view.takeBackVerdict(entry.id)}
+                    notMePending={view.pendingTakeBackVerdictId === entry.id}
                   >
                     {entry.version === 1 &&
                       view.historyLocations?.verdict !== undefined && (

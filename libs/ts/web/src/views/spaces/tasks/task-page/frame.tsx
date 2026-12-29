@@ -170,11 +170,13 @@ const tints: Partial<Record<Tone, "off" | "risk" | "on">> = {
 export function TaskStatus({
   scene,
   verdict,
+  action,
   phone,
   scopeKey,
 }: {
   scene: Scene;
   verdict?: ReactNode;
+  action?: ReactNode;
   phone?: boolean;
   scopeKey?: string;
 }) {
@@ -251,6 +253,7 @@ export function TaskStatus({
                   : t("web.tasks.taskPage.showAll")}
               </button>
             )}
+            {action}
           </span>
         }
       />
