@@ -1135,20 +1135,16 @@ pub(super) async fn departed_sponsor(
     reason: &str,
     words: &lorebay_core::ServerWords,
 ) -> Result<AccessError, AccessError> {
-    let sponsor = person_by_id(
-        transaction,
-        &sign_in.tenant_id.to_string(),
-        &sign_in.sponsor_person_id.to_string(),
-    )
-    .await?
-    .ok_or(AccessError::Unauthorized)?;
+    let id = sign_in.tenant_id.to_string();
+    let tenant = tenants_by_id(transaction, from_ref(&id))
+        .await?
+        .remove(&id)
+        .ok_or(AccessError::Unauthorized)?;
+    let sponsor = person_by_id(transaction, &id, &sign_in.sponsor_person_id.to_string())
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
     let subject = carried_agent_subject(transaction, sign_in).await?;
     if account_has_active_person(transaction, sign_in.account_id, sign_in.tenant_id).await? {
-        let id = sign_in.tenant_id.to_string();
-        let tenant = tenants_by_id(transaction, from_ref(&id))
-            .await?
-            .remove(&id)
-            .ok_or(AccessError::Unauthorized)?;
         let kind = tenant_kind(transaction, &id).await?;
         let namespace = namespace_name(kind, tenant.name).name;
         let sponsor = sponsor.name;
