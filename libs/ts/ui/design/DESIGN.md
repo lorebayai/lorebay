@@ -1684,13 +1684,16 @@ here.
   column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
   Put title, state and what waits first, then closed sections with counts
   ("Activity 24") and "Details" for keys, exact times and provenance.
-- **Settings layout.** One centered 640px column. On phones, grouped rows open
-  pages above the bottom tabs.
+- **Settings layout.** One centered 640px column (widening to 880px from
+  1000px of page width via container query; 1280px viewports keep 640px). On
+  phones, a single `← <Title>` head line opens pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need, at least 44px high on touch.
-- **Phone settings index.** One grouped sheet opening personal sections from
-  Me, each row navigating to its page with a back arrow.
+- **Phone settings index.** One inline tab page opened from Me, sitting
+  directly above the bottom tabs with Me selected (no dialog, no handle, no
+  back arrow, no org/search header). Each row opens its page with a single
+  `← <Title>` header.
 - **Settings rows.** 52px high on desktop: 160px label, value beside it,
   "Edit" at the end. "Edit" opens the 460px question sheet with that one
   field; switches and menus change in the row at once. On phones (56px high),
@@ -1708,9 +1711,14 @@ here.
   260px wide. The identity leads, Profile and Settings precede the three-way
   Theme control, and Sign out is separated at the foot. Up and Down visit
   Theme once and Left and Right apply a choice while the menu stays open.
-  The phone's Me tab uses grouped 56px rows with summaries. Appearance
-  opens a bottom sheet with Light, Dark and Match my device. Choosing one
-  applies it and closes the sheet.
+  The phone's Me tab renders as an inline page above the bottom tabs with Me
+  selected: face, name and `⋯` (Appearance, available Tokens, Help and Sign
+  out), followed by grouped 56px iconless unmarked rows (My agents with its
+  waiting count when non-zero, Profile, Sign-in & security, Notifications,
+  All settings where additional rows exist, and permitted org rows such as
+  Members). Tapping another tab navigates directly while Back returns to the
+  previous page. Appearance opens a bottom sheet with Light, Dark and Match my
+  device. Choosing one applies it and closes the sheet.
 - **Tooltips.** A short label on `inverse-surface` with `shadow-float`.
   First hover waits `duration-tooltip-delay`, then the tip fades and grows
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard

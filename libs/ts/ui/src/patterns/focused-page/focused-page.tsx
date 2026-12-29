@@ -87,7 +87,11 @@ export function FocusedPage({
           secondary={secondaryAction}
         />
       )}
-      {footer != null && <div className={styles.footer}>{footer}</div>}
+      {footer != null && (
+        <div className={styles.footer} data-slot="focused-page-footer">
+          {footer}
+        </div>
+      )}
       {status !== false && (
         <VisuallyHidden role="status">{status}</VisuallyHidden>
       )}

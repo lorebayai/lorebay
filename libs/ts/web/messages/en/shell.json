@@ -250,6 +250,7 @@
     "help": "Help",
     "pluginCommands": "Plugin commands",
     "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}",
+    "agentsWaiting": "{count, plural, one {# waiting on you} other {# waiting on you}}",
     "notificationSummary": "{requestEnabled, select, true {Requests} other {Requests off}} · {digestFrequency, select, off {Summary email off} weekly {Weekly {time}} other {Daily {time}}}"
   },
   "pinUndo": {

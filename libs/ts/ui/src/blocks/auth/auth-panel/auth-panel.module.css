@@ -7,11 +7,6 @@
   --field-description-typography: var(--type-body-sm);
 }
 
-.focused :is([data-slot="focused-page-footer"], [class*="footer"]) {
-  margin-block-start: -9px;
-  padding-block-start: 0;
-}
-
 .panel {
   --input-height: var(--space-target-touch);
   --input-typography: var(--type-body-md);

@@ -27,7 +27,8 @@
 
 @media (width <= 640px), (pointer: coarse) {
   .lines {
-    --link-target-size: var(--space-target-touch);
+    --link-target-size: auto;
+    --link-touch-hit-area: "";
     --link-target-alignment: center;
   }
 

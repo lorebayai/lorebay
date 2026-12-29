@@ -39,6 +39,7 @@ const meTabDataSchema = z.object({
       notifications: z.string().optional(),
       sessions: z.string().optional(),
       sessionCount: z.number().int().nonnegative().optional(),
+      agentsWaitingCount: z.number().int().nonnegative().optional(),
     })
     .optional(),
 });
@@ -315,6 +316,50 @@ function avatarInitials(name: string): string {
     .toUpperCase();
 }
 
+export function meOrgSection({
+  webBase,
+  namespace,
+  settingsNamespace,
+  navigation,
+  membersLabel,
+}: {
+  webBase: string;
+  namespace: { id: string; slug?: string; name: string };
+  settingsNamespace?: {
+    slug?: string;
+    kind: string;
+    permissions: ReadonlySet<string>;
+  };
+  navigation: {
+    released: ReadonlySet<string>;
+    restrictedTo?: readonly string[] | null;
+    namespace?: string;
+    namespaceId: string;
+  };
+  membersLabel: string;
+}): {
+  orgHeading?: string;
+  orgRows?: { id: string; label: string; href: string }[];
+} {
+  const slug = settingsNamespace?.slug ?? namespace.slug;
+  if (
+    !slug ||
+    settingsNamespace?.kind !== "org" ||
+    !settingsNamespace.permissions.has("read_tenant") ||
+    !routeIsVisible(navigation, "members")
+  ) {
+    return {};
+  }
+  const href = basedRouteHref(webBase, "members", {
+    namespace: slug,
+  });
+  if (!href) return {};
+  return {
+    orgHeading: namespace.name,
+    orgRows: [{ id: "members", label: membersLabel, href }],
+  };
+}
+
 export function MeSheet({
   open,
   fetchSummaries = true,
@@ -326,6 +371,7 @@ export function MeSheet({
   personalLinks,
   personalSettingsNavItems,
   namespace,
+  namespaceId,
   orgHeading,
   orgRows,
   current,
@@ -350,6 +396,7 @@ export function MeSheet({
   personalLinks: Partial<FramePersonalLinks>;
   personalSettingsNavItems?: readonly NavEntry[];
   namespace?: string;
+  namespaceId?: string;
   orgHeading?: string;
   orgRows?: readonly { id: string; label: string; href: string }[];
   current?: string;
@@ -394,7 +441,10 @@ export function MeSheet({
     if (!open || !fetchSummaries || !isReleased("me_tab", released)) return;
     const cycle = ++cycleRef.current;
     const controller = new AbortController();
-    const url = `${base.replace(/\/+$/u, "")}/web/me-tab`;
+    const basePath = `${base.replace(/\/+$/u, "")}/web/me-tab`;
+    const url = namespaceId
+      ? `${basePath}?namespace=${encodeURIComponent(namespaceId)}`
+      : basePath;
 
     void fetch(url, {
       credentials: "same-origin",
@@ -416,7 +466,7 @@ export function MeSheet({
       controller.abort();
       cycleRef.current += 1;
     };
-  }, [base, fetchSummaries, open, released]);
+  }, [base, fetchSummaries, namespaceId, open, released]);
 
   const activeLive = open ? live : undefined;
   const displayName = activeLive?.name ?? viewer.name;
@@ -480,7 +530,14 @@ export function MeSheet({
         })
       : (activeLive?.summaries?.notifications ?? summaries?.notifications)
     : undefined;
-  const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
+  const agentsWaitingCount = activeLive?.summaries?.agentsWaitingCount;
+  const agentsSummary = personalLinks.agents
+    ? agentsWaitingCount !== undefined
+      ? agentsWaitingCount > 0
+        ? t("web.shell.meSheet.agentsWaiting", { count: agentsWaitingCount })
+        : undefined
+      : summaries?.agents
+    : undefined;
   const entries = (personalSettingsNavItems ?? []).map(
     ({ id, label, href }) => ({
       id: `host:${id}`,

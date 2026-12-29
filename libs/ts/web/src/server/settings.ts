@@ -84,10 +84,10 @@ export const readSettingsLayout = cache(
     const access = await gate(match.id);
     if (!access.viewer) return;
     const discovery = await readDiscovery();
-    const namespace = scope === "namespace" ? await pageNamespace() : null;
+    const namespace = await pageNamespace();
     return {
       scope,
-      settingsNamespace: namespace ?? undefined,
+      settingsNamespace: namespace,
       settingsNavItems:
         host.slots.settingsNavItems?.(
           slotContext(discovery, namespace, null, await getLocale()),

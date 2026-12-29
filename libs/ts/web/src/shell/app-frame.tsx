@@ -89,6 +89,7 @@ import { FrameShortcuts } from "./frame-shortcuts";
 import {
   clearMeHistoryFlag,
   MeSheet,
+  meOrgSection,
   popMeHistoryState,
   pushMeHistoryState,
   resolvePersonalLinks,
@@ -272,6 +273,11 @@ export interface AppFrameProps {
   hidePhoneWorkspaceFooter?: boolean;
   phonePage?: "full";
   phoneMeOpen?: boolean;
+  settingsNamespace?: {
+    slug: string;
+    kind: "org" | "personal";
+    permissions: ReadonlySet<string>;
+  };
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
@@ -533,6 +539,7 @@ export function AppFrame({
   hidePhoneWorkspaceFooter,
   phonePage,
   phoneMeOpen = false,
+  settingsNamespace,
   back,
   searchGroups,
   searchRecent,
@@ -587,6 +594,8 @@ export function AppFrame({
       setPortalCount((count) => Math.max(0, count - 1));
     };
   }, []);
+  const [meOpen, setMeOpen] = useState(false);
+  const hideFooter = hidePhoneWorkspaceFooter || meOpen || phoneMeOpen;
   const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
     () =>
       phoneWorkspaceFooter != null
@@ -594,24 +603,18 @@ export function AppFrame({
         : {
             host: footerHost,
             mount: mountPortalFooter,
-            hidden: hidePhoneWorkspaceFooter,
+            hidden: hideFooter,
           },
-    [
-      footerHost,
-      hidePhoneWorkspaceFooter,
-      mountPortalFooter,
-      phoneWorkspaceFooter,
-    ],
+    [footerHost, hideFooter, mountPortalFooter, phoneWorkspaceFooter],
   );
   const hasMountedPhoneFooter =
-    phoneWorkspaceFooter == null &&
-    !hidePhoneWorkspaceFooter &&
-    portalCount > 0;
-  const resolvedPhoneFooter =
-    phoneWorkspaceFooter ??
-    (hasMountedPhoneFooter ? (
-      <div ref={setFooterHost} className={css.phoneFooterHost} />
-    ) : undefined);
+    phoneWorkspaceFooter == null && !hideFooter && portalCount > 0;
+  const resolvedPhoneFooter = hideFooter
+    ? undefined
+    : (phoneWorkspaceFooter ??
+      (hasMountedPhoneFooter ? (
+        <div ref={setFooterHost} className={css.phoneFooterHost} />
+      ) : undefined));
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
   const [searchedPage, setSearchedPage] = useState(pageKey);
@@ -619,7 +622,6 @@ export function AppFrame({
     setSearchedPage(pageKey);
     setSearchOpen(false);
   }
-  const [meOpen, setMeOpen] = useState(false);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
   const [scopeMenu, setScopeMenu] = useState<{
@@ -1024,11 +1026,25 @@ export function AppFrame({
       else openMe(event.currentTarget);
     },
   };
+  const leavingMe = meOpen || phoneMeOpen;
+  function dismissMeForTab(
+    inner?: AppShellItem["onClick"],
+  ): AppShellItem["onClick"] {
+    if (!leavingMe) return inner;
+    return (event) => {
+      if (isPlainClick(event)) {
+        clearMeHistoryFlag();
+        setMeOpen(false);
+      }
+      inner?.(event);
+    };
+  }
   function phoneSpaceTab(item: AppShellItem): AppShellItem {
     return {
       ...item,
       href: allSpacesHref ?? item.href,
       onClick:
+        !leavingMe &&
         area === "spaces" &&
         !inSpace &&
         (restrictedTo == null ? spaces.length > 0 : canSwitchSpaces)
@@ -1041,7 +1057,9 @@ export function AppFrame({
                 focus: "popup",
               });
             }
-          : undefined,
+          : leavingMe
+            ? dismissMeForTab()
+            : undefined,
     };
   }
   const hostItems: AppShellItem[] = (navItems ?? []).map(
@@ -1062,9 +1080,18 @@ export function AppFrame({
       )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
     ...(showMe ? [meTab] : []),
-    ...routeItems("rail"),
-    ...routeItems("tabs"),
-    ...hostItems,
+    ...routeItems("rail").map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
+    ...routeItems("tabs").map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
+    ...hostItems.map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
   ];
 
   const scopeFor = (entry: FrameSpace): AppShellScope => ({
@@ -1762,37 +1789,57 @@ export function AppFrame({
                   }}
                 />
               )}
-              {compact && showMe && !settingsNavigation && (
-                <MeSheet
-                  open={meOpen}
-                  fetchSummaries={Boolean(frameController)}
-                  base={webBase}
-                  viewer={viewer}
-                  released={released}
-                  restrictedTo={restrictedTo}
-                  personalLinks={meLinks}
-                  personalSettingsNavItems={personalSettingsNavItems}
-                  namespace={namespace.slug}
-                  current={area === "agents" ? "agents" : undefined}
-                  summaries={
-                    phoneNotificationsSummary
-                      ? { notifications: phoneNotificationsSummary }
-                      : undefined
-                  }
-                  helpEmail={helpEmail}
-                  onNavigate={followMeLink}
-                  onHelp={() => {
-                    closeMe(true);
-                    showHelp();
-                  }}
-                  onSignOut={() => {
-                    skipMeFocus.current = true;
-                    clearMeHistoryFlag();
-                    setMeOpen(false);
-                    onSignOut();
-                  }}
-                />
-              )}
+              {compact &&
+                showMe &&
+                !settingsNavigation &&
+                (() => {
+                  const meOrg = meOrgSection({
+                    webBase,
+                    namespace,
+                    settingsNamespace,
+                    navigation: {
+                      released,
+                      restrictedTo,
+                      namespace: namespace.slug,
+                      namespaceId: namespace.id,
+                    },
+                    membersLabel: t("web.shell.pageNames.members"),
+                  });
+                  return (
+                    <MeSheet
+                      open={meOpen}
+                      fetchSummaries={Boolean(frameController)}
+                      base={webBase}
+                      viewer={viewer}
+                      released={released}
+                      restrictedTo={restrictedTo}
+                      personalLinks={meLinks}
+                      personalSettingsNavItems={personalSettingsNavItems}
+                      namespace={namespace.slug}
+                      namespaceId={namespace.id}
+                      orgHeading={meOrg.orgHeading}
+                      orgRows={meOrg.orgRows}
+                      current={area === "agents" ? "agents" : undefined}
+                      summaries={
+                        phoneNotificationsSummary
+                          ? { notifications: phoneNotificationsSummary }
+                          : undefined
+                      }
+                      helpEmail={helpEmail}
+                      onNavigate={followMeLink}
+                      onHelp={() => {
+                        closeMe(true);
+                        showHelp();
+                      }}
+                      onSignOut={() => {
+                        skipMeFocus.current = true;
+                        clearMeHistoryFlag();
+                        setMeOpen(false);
+                        onSignOut();
+                      }}
+                    />
+                  );
+                })()}
             </>
           );
         }}

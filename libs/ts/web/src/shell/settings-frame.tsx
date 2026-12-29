@@ -37,6 +37,7 @@ import {
   developerExternals,
   hasOpenMeSession,
   MeSheet,
+  meOrgSection,
   popMeHistoryState,
   pushMeHistoryState,
   resolvePersonalLinks,
@@ -399,6 +400,7 @@ export function SettingsFrame({
         hideDesktopHeader
         phonePage={unavailable ? undefined : "full"}
         phoneMeOpen={index === "me"}
+        settingsNamespace={activeNamespace}
         scrollPhoneWorkspace
         scrollDesktopNavigation
         accountLinks={{ personal }}
@@ -416,12 +418,18 @@ export function SettingsFrame({
           const inlineMe = compact && index === "me";
           const backIndex =
             inNamespace && canOpenNamespace ? "namespace" : "me";
-          const meOrgRows =
-            activeNamespace?.kind === "org"
-              ? indexSections
-                  .filter(({ id }) => id === "members")
-                  .map(({ id, label, href }) => ({ id, label, href }))
-              : undefined;
+          const meOrg = meOrgSection({
+            webBase,
+            namespace,
+            settingsNamespace: activeNamespace,
+            navigation: {
+              released,
+              restrictedTo,
+              namespace: namespace.slug,
+              namespaceId: namespace.id,
+            },
+            membersLabel: t("web.shell.pageNames.members"),
+          });
           const page =
             typeof children === "function" ? children({ compact }) : children;
           return (
@@ -501,12 +509,9 @@ export function SettingsFrame({
                       : (frame.personalSettingsNavItems ?? settingsNavItems)
                   }
                   namespace={namespace.slug}
-                  orgHeading={
-                    meOrgRows && meOrgRows.length > 0
-                      ? activeNamespace?.name
-                      : undefined
-                  }
-                  orgRows={meOrgRows}
+                  namespaceId={namespace.id}
+                  orgHeading={meOrg.orgHeading}
+                  orgRows={meOrg.orgRows}
                   current={unavailable || inNamespace ? undefined : screen}
                   summaries={
                     phoneNotificationsSummary

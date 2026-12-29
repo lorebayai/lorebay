@@ -19,26 +19,26 @@ reader to use a computer.
 
 Stories: Profile · Me on a phone.
 
-Phone Me index:
+Phone Me index (inline page above the bottom tabs, with Me selected):
 
 ```text
 ┌───────────────────────────────┐
 │ (M) Elena Ortiz          [⋯]  │
 ├───────────────────────────────┤
-│ My agents     • 1 waiting  ›  │
+│ My agents  • 1 waiting on you›│
 ├───────────────────────────────┤
 │ Profile                    ›  │
 │ Sign-in & security         ›  │
 │ Notifications              ›  │
 │ All settings               ▾  │
-│   Appearance               ›  │
-│   ‹settingsNavItems›       ›  │
-│   Tokens                   ›  │
-│   Webhooks                 ›  │
-│   Plugin commands          ›  │
+├───────────────────────────────┤
+│ Rowanfield                    │
+│ Members                    ›  │
+├───────────────────────────────┤
+│ Home  Inbox  Feed  Spaces [Me]│
 └───────────────────────────────┘
 ```
-(`⋯` opens Help and Sign out. Desktop omits the breadcrumb above the centered 640 px column.)
+(`⋯` opens Appearance, available Tokens, Help, and Sign out. Desktop omits the breadcrumb above the centered 640 px column, widening to 880 px from 1000 px of page width; 1280 px viewports keep 640 px. Phone settings pages show one `← <Title>` header line without the org/search bar.)
 ```text
 ┌──────────┬─────────────────────────────┐
 │ Acme ▾   │ Settings           │        │
