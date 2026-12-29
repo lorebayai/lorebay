@@ -252,9 +252,18 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         file: Uuid,
         number: i64,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::FileId.eq(file))
-            .filter(Column::VersionNumber.eq(number))
+        numbered_file_version(file, number)
+            .one(self.connection)
+            .await
+    }
+
+    pub(crate) async fn in_tenant_by_file_and_number(
+        &self,
+        (tenant, file): (Uuid, Uuid),
+        number: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        numbered_file_version(file, number)
+            .filter(Column::TenantId.eq(tenant))
             .one(self.connection)
             .await
     }
@@ -475,12 +484,17 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .find(|row| row.id == candidate.id))
     }
 
-    pub async fn supersede_latest(&self, file: Uuid, number: i64) -> Result<(), DbErr> {
+    pub async fn supersede_latest(
+        &self,
+        (tenant, file): (Uuid, Uuid),
+        number: i64,
+    ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(
                 Column::State,
                 Expr::value(FileVersionState::Superseded.as_str()),
             )
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::FileId.eq(file))
             .filter(Column::VersionNumber.eq(number))
             .filter(supersedable_versions())
@@ -527,16 +541,19 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.promote_task_drafts_to_final(task, &drafts).await
     }
 
-    pub async fn latest_live_version(&self, file: Uuid) -> Result<Option<(Uuid, i64)>, DbErr> {
-        self.latest_live_version_excluding(file, &[]).await
+    pub async fn latest_live_version(
+        &self,
+        scope: (Uuid, Uuid),
+    ) -> Result<Option<(Uuid, i64)>, DbErr> {
+        self.latest_live_version_excluding(scope, &[]).await
     }
 
     pub async fn latest_live_version_excluding(
         &self,
-        file: Uuid,
+        (tenant, file): (Uuid, Uuid),
         exclude: &[Uuid],
     ) -> Result<Option<(Uuid, i64)>, DbErr> {
-        let query = live_file_versions(file);
+        let query = live_file_versions(file).filter(Column::TenantId.eq(tenant));
         let query = if exclude.is_empty() {
             query
         } else {
@@ -548,9 +565,10 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     /// Newest kept version visible to pins (which keep `Removal` tombstones until scrubbed).
     pub async fn latest_pin_visible_version(
         &self,
-        file: Uuid,
+        (tenant, file): (Uuid, Uuid),
     ) -> Result<Option<(Uuid, i64)>, DbErr> {
         let query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::FileId.eq(file))
             .filter(Column::CompletedAt.is_not_null())
             .filter(Column::ErasedAt.is_null())
@@ -626,14 +644,25 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     async fn delete_indexed_text(&self, condition: Expr) -> Result<(), DbErr> {
         let mut query = Entity::find()
             .select_only()
-            .column(Column::Id)
+            .columns([Column::TenantId, Column::Id])
             .filter(condition)
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
-        let ids = query.into_tuple::<Uuid>().all(self.connection).await?;
-        FileTextRepository(self.connection).delete(&ids).await
+        let mut tenants = BTreeMap::<Uuid, Vec<Uuid>>::new();
+        for (tenant, version) in query
+            .into_tuple::<(Uuid, Uuid)>()
+            .all(self.connection)
+            .await?
+        {
+            tenants.entry(tenant).or_default().push(version);
+        }
+        let text = FileTextRepository(self.connection);
+        for (tenant, ids) in tenants {
+            text.delete(tenant, &ids).await?;
+        }
+        Ok(())
     }
 
     pub async fn lock_ids(&self, ids: Vec<Uuid>) -> Result<Vec<Model>, DbErr> {
@@ -723,7 +752,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         let deleted_by = row.deleted_by;
         let delete_reason = row.delete_reason.clone();
         FileTextRepository(self.connection)
-            .delete(&[row.id])
+            .delete(row.tenant_id, &[row.id])
             .await?;
         let mut row = row.into_active_model();
         row.deleted_by = sea_orm::Set(deleted_by);
@@ -888,4 +917,10 @@ pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
         .filter(Column::ErasedAt.is_null())
         .filter(scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not())
+}
+
+fn numbered_file_version(file: Uuid, number: i64) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::FileId.eq(file))
+        .filter(Column::VersionNumber.eq(number))
 }

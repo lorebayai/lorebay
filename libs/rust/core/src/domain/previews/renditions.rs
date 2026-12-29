@@ -214,7 +214,9 @@ async fn swap_version_text(
         record_bytes(tx, &old_location, PurgeClass::Hour, due).await?;
     }
     let mut active = version.clone().into_active_model();
-    FileTextRepository(tx).delete(&[version.id]).await?;
+    FileTextRepository(tx)
+        .delete(version.tenant_id, &[version.id])
+        .await?;
     active.text_storage_key = Set(Some(prepared.location.as_str().to_owned()));
     active.text_indexed_at = Set(None);
     active.text_visibility_verified = Set(prepared.visibility_verified.then_some(true));

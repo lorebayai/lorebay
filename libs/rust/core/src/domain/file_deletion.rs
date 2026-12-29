@@ -119,7 +119,7 @@ pub(super) async fn delete_file_version_locked(
         .build();
     let mut lock_ids = vec![row.id];
     if let Some((next_id, _)) = versions
-        .latest_live_version_excluding(file.id, &[row.id])
+        .latest_live_version_excluding((file.tenant_id, file.id), &[row.id])
         .await?
     {
         lock_ids.push(next_id);
@@ -153,7 +153,7 @@ pub(super) async fn delete_file_version_locked(
         .build()
         .scrub_erased(row.clone(), now, FILE_GONE_DELETED.into())
         .await?;
-    refresh_current_version(write.transaction(), file.id).await?;
+    refresh_current_version(write.transaction(), (file.tenant_id, file.id)).await?;
     record_deletion_event(write, caller, &file, &row).await
 }
 

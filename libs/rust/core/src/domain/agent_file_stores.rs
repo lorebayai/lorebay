@@ -1626,9 +1626,7 @@ async fn persist_completed_file(
     let versions = AgentFileVersionRepository::builder()
         .connection(transaction)
         .build();
-    if let Some((_, previous)) = versions.latest_live_version(parent.id).await? {
-        versions.supersede_latest(parent.id, previous).await?;
-    }
+    supersede_kept_version(&versions, &parent).await?;
     let row = versions.update(row).await?;
     RenderJobRepository::builder()
         .connection(transaction)
@@ -1647,6 +1645,19 @@ async fn persist_completed_file(
         .update(parent)
         .await?;
     Ok((parent, row))
+}
+
+async fn supersede_kept_version(
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    parent: &file::Model,
+) -> Result<(), DbErr> {
+    let scope = (parent.tenant_id, parent.id);
+    if parent.latest_version.is_some()
+        && let Some((_, previous)) = versions.latest_live_version(scope).await?
+    {
+        versions.supersede_latest(scope, previous).await?;
+    }
+    Ok(())
 }
 
 pub(super) fn next_file_version(parent: &file::Model) -> Result<i64, AgentFileError> {
@@ -1959,7 +1970,7 @@ pub(super) async fn resolve_file_version(
         AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_live_version(parent.id)
+            .latest_live_version((parent.tenant_id, parent.id))
             .await?
             .map(|(_, number)| number)
     } else {
@@ -1974,7 +1985,7 @@ pub(super) async fn resolve_file_version(
         AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .by_file_and_number(parent.id, number)
+            .in_tenant_by_file_and_number((parent.tenant_id, parent.id), number)
             .await?
             .ok_or(AgentFileError::NotFound)?,
     ))
@@ -2511,9 +2522,9 @@ async fn lock_purge_versions(
         .await
         .map_err(storage_db)?;
     if request.scope.kind == ScopeKind::Version
-        && let Some(file_id) = parent_ids.iter().next().copied()
+        && let Some(parent) = parents.first()
         && let Some((next_id, _)) = versions
-            .latest_live_version_excluding(file_id, &lock_ids)
+            .latest_live_version_excluding((parent.tenant_id, parent.id), &lock_ids)
             .await
             .map_err(storage_db)?
     {
@@ -2563,10 +2574,10 @@ async fn purge_versions(
             .map_err(storage_db)?;
         return Ok(keys.len());
     }
-    let file_id = rows.first().map(|row| row.file_id);
+    let file_scope = rows.first().map(|row| (row.tenant_id, row.file_id));
     finish_version_purge(&versions, rows, erased_at, rule.cause).await?;
-    if let Some(file_id) = file_id {
-        refresh_current_version(tx, file_id)
+    if let Some(scope) = file_scope {
+        refresh_current_version(tx, scope)
             .await
             .map_err(storage_db)?;
     }
@@ -3223,9 +3234,13 @@ async fn lock_store(
         parent
     };
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let row = if lock && completing && candidate.completed_at.is_none() {
+    let row = if lock
+        && completing
+        && candidate.completed_at.is_none()
+        && parent.latest_version.is_some()
+    {
         let previous = versions
-            .latest_live_version(parent.id)
+            .latest_live_version((parent.tenant_id, parent.id))
             .await?
             .map(|(_, number)| number);
         versions.lock_for_completion(&candidate, previous).await?
@@ -4551,16 +4566,16 @@ pub(super) async fn collect_stream(
 /// Copies the newest kept version onto its already-locked parent after a scrub.
 pub(super) async fn refresh_current_version(
     tx: &DatabaseTransaction,
-    file: Uuid,
+    (tenant, file): (Uuid, Uuid),
 ) -> Result<(), DbErr> {
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    let current = match versions.latest_live_version(file).await? {
-        Some((id, _)) => versions.by_id(id, false).await?,
+    let current = match versions.latest_live_version((tenant, file)).await? {
+        Some((id, _)) => versions.in_tenant_by_id((tenant, id), None).await?,
         None => None,
     };
     let files = AgentFileRepository::builder().connection(tx).build();
     let parent = files
-        .by_id(file)
+        .in_tenant_by_id((tenant, file), None)
         .await?
         .ok_or_else(|| DbErr::Type("Missing file".into()))?;
     let current = match current {

@@ -369,21 +369,16 @@ impl Resolver<'_> {
         let versions = AgentFileVersionRepository::builder()
             .connection(self.handle.transaction())
             .build();
+        let scope = (file.tenant_id, file.id);
         let current = match version {
             Some(number) => Some(number),
             None => versions
-                .latest_pin_visible_version(file.id)
+                .latest_pin_visible_version(scope)
                 .await?
                 .map(|(_, number)| number),
         };
         let stored = match current {
-            Some(number) => {
-                AgentFileVersionRepository::builder()
-                    .connection(self.handle.transaction())
-                    .build()
-                    .by_file_and_number(file.id, number)
-                    .await?
-            }
+            Some(number) => versions.in_tenant_by_file_and_number(scope, number).await?,
             None => None,
         };
         let version = match stored.as_ref().filter(|row| live_version(row)) {

@@ -39,9 +39,10 @@ impl<C: ConnectionTrait> FileTextRepository<'_, C> {
         Ok(())
     }
 
-    pub(crate) async fn delete(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+    pub(crate) async fn delete(&self, tenant: Uuid, ids: &[Uuid]) -> Result<(), DbErr> {
         for ids in ids.chunks(RESULT_BATCH) {
             text::Entity::delete_many()
+                .filter(text::Column::TenantId.eq(tenant))
                 .filter(text::Column::VersionId.is_in(ids.iter().copied()))
                 .exec(self.0)
                 .await?;
