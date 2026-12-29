@@ -1,11 +1,15 @@
 use lorebay_core::{
     Caller, GoalChanges, GoalCheckChange, GoalHealthValue, GoalHistory, GoalHistoryInput,
-    LibraryState, NewPlanItem, NewPlanRevision, PageArgument, change_goal, get_goal_history,
-    reopen_goal, set_goal,
+    LibraryState, NewPlanItem, NewPlanRevision, NewTask, PageArgument, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskReason, change_goal, create_task, decode_task_id,
+    finish_task, get_goal_history, reopen_goal, set_goal,
 };
+use lorebay_storage::{ErasureCause, Scope, ScopeKind};
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::json;
 
-use super::findings::{pass, pass_fail, record, start, team};
+use super::findings::{fail, pass, pass_fail, record, start, team};
 use super::health::{clock, tick};
 use super::plans::revise;
 use super::pursuit::{at, drop_key, read, release};
@@ -50,7 +54,7 @@ async fn history_groups_events_in_newest_first_chapters() {
             }],
         )
         .await;
-        record(&t, &t.dana, "C-1", pass()).await;
+        record(&t, &t.dana, "C-1", fail()).await;
         send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
             .await
             .unwrap();
@@ -64,8 +68,11 @@ async fn history_groups_events_in_newest_first_chapters() {
             assert!(kinds.contains(&kind), "{kind}: {kinds:?}");
         }
         assert!(first.items[0].heading.plan_change.contains("+1"));
+        assert!(first.items[0].heading.has_failure);
         t.clock.advance(16 * 24 * 3600);
         tick(&t.state).await;
+        // Agent pass claim after a failure keeps finding.state == "failed" with sets_state == false.
+        record(&t, &t.quill, "C-1", pass()).await;
         let page = get_goal_history(
             &t.state,
             &t.sam,
@@ -77,6 +84,7 @@ async fn history_groups_events_in_newest_first_chapters() {
         .await
         .unwrap();
         assert_eq!(page.items[0].heading.number, 3);
+        assert!(!page.items[0].heading.has_failure);
         let older = get_goal_history(
             &t.state,
             &t.sam,
@@ -90,6 +98,67 @@ async fn history_groups_events_in_newest_first_chapters() {
         assert_eq!(older.items[0].heading.number, 2);
         assert_eq!(older.items[1].heading.number, 1);
         assert_eq!(older.items[0].heading.name, "Update missing");
+        assert!(!older.items[0].heading.has_failure);
+        assert!(older.items[1].heading.has_failure);
+        let erased_task = t
+            .state
+            .run_write(async |w| {
+                create_task(
+                    w,
+                    &t.quill,
+                    SPACE,
+                    NewTask::builder()
+                        .title(crate::helpers::title("Failed task"))
+                        .goal(Some("G-1".into()))
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let failed = TaskFinishInput::builder()
+            .ending(TaskEnding::Failed(
+                TaskFailureInput::builder()
+                    .reason(TaskReason::try_from("Stopped".to_owned()).unwrap())
+                    .build(),
+            ))
+            .build();
+        t.state
+            .run_write(async |w| {
+                finish_task(w, &t.quill, crate::helpers::target(&erased_task), failed).await
+            })
+            .await
+            .unwrap();
+        let with_task = history(&t.state, &t.sam, Some(3)).await;
+        assert!(with_task.items[0].heading.has_failure);
+        let random_id = decode_task_id(erased_task.task_id.expose()).unwrap();
+        let task_id: uuid::Uuid = f
+            .database
+            .query_one(
+                &Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("space_task"))
+                    .and_where(Expr::col(Alias::new("random_id")).eq(random_id))
+                    .to_owned(),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+        let space = crate::pins::space_id(f).await;
+        crate::pins::mark_content(
+            f,
+            space,
+            Scope {
+                kind: ScopeKind::Record,
+                id: task_id,
+            },
+            ErasureCause::Deletion,
+        )
+        .await;
+        let after_erase = history(&t.state, &t.sam, Some(3)).await;
+        assert!(!after_erase.items[0].heading.has_failure);
     })
     .await;
 }

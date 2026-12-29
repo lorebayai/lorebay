@@ -19,7 +19,8 @@ use crate::entity::space_task;
 use crate::repository::TaskOutlineRepository;
 use crate::{
     CallTarget, Caller, DecisionItem, LibraryState, OpenNote, OperationHandle, SpaceFileSummary,
-    TaskResult, TaskResultVersion, TaskVerdict, VerifiedItem, VerifiedOutcome,
+    TaskResult, TaskResultVersion, TaskReviewState, TaskState, TaskVerdict, VerifiedAgentOutcome,
+    VerifiedItem, VerifiedItemState, VerifiedOutcome,
 };
 
 mod changes;
@@ -94,6 +95,7 @@ pub struct TaskOutlineChapter {
     pub closed_at: Option<i64>,
     pub state: TaskOutlineChapterState,
     pub count: usize,
+    pub has_failure: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -256,6 +258,7 @@ impl OutlineRead<'_> {
                     closed_at: None,
                     state: TaskOutlineChapterState::Closed,
                     count: 0,
+                    has_failure: false,
                 },
             })
             .collect::<Vec<_>>();
@@ -303,9 +306,13 @@ impl OutlineRead<'_> {
         let scope = delta
             .filter(|delta| delta.only_summary())
             .map(|_| record_scope(&chapters, &changed_chapters, first_new));
-        let (mut header, mut records) = self.records(&chapters, scope.as_ref(), delta).await?;
+        let (mut header, mut records, extras) = self
+            .records_with_extras(&chapters, scope.as_ref(), delta)
+            .await?;
         let counts = counts(&records);
+        let failed = failed_chapters(&records, &extras);
         if let Some(delta) = delta {
+            changed_chapters.extend(accepted_clears_chapters(&records, &extras, delta));
             delta.filter_records(&mut records, first_new)?;
             changed_chapters.extend(records.keys().map(|key| key.0));
         }
@@ -319,6 +326,7 @@ impl OutlineRead<'_> {
                     && (delta.is_none() || changed_chapters.contains(&chapter.heading.number))
             }),
             counts,
+            &failed,
         );
         let selected_checkpoint = self
             .chapter
@@ -453,14 +461,95 @@ fn counts(records: &Records) -> HashMap<i64, usize> {
     counts
 }
 
+fn is_returned_or_declined(state: TaskReviewState) -> bool {
+    matches!(
+        state,
+        TaskReviewState::ChangesRequested | TaskReviewState::Declined
+    )
+}
+
+fn unreplaced(version: i64, max_accepted: Option<i64>) -> bool {
+    max_accepted.is_none_or(|accepted| accepted < version)
+}
+
+fn content_failed(content: &TaskOutlineContent, extras: &records::OutlineExtras) -> bool {
+    let max_accepted = extras.max_accepted_version;
+    match content {
+        TaskOutlineContent::Verification(_, item) => {
+            item.outcome == VerifiedAgentOutcome::Fail || item.state == VerifiedItemState::Failed
+        }
+        TaskOutlineContent::VerificationOutcome(_, _, outcome) => !outcome.pass,
+        TaskOutlineContent::Child(child) => child.state == TaskState::Failed,
+        TaskOutlineContent::Result(result) => {
+            is_returned_or_declined(result.review) && unreplaced(result.version, max_accepted)
+        }
+        TaskOutlineContent::Verdict(verdict) => {
+            verdict.voided_by.is_none()
+                && is_returned_or_declined(verdict.verdict)
+                && extras
+                    .standing_review
+                    .get(&verdict.version)
+                    .is_some_and(|review| *review == verdict.verdict)
+                && unreplaced(verdict.version, max_accepted)
+        }
+        _ => false,
+    }
+}
+
+fn failed_chapters(records: &Records, extras: &records::OutlineExtras) -> BTreeSet<i64> {
+    records
+        .iter()
+        .filter(|(_, content)| content_failed(content, extras))
+        .map(|(key, _)| key.0)
+        .collect()
+}
+
+fn accepted_clears_chapters(
+    records: &Records,
+    extras: &records::OutlineExtras,
+    delta: &changes::Changes,
+) -> BTreeSet<i64> {
+    let Some(accepted) = delta
+        .results
+        .iter()
+        .copied()
+        .filter(|version| extras.standing_review.get(version) == Some(&TaskReviewState::Accepted))
+        .max()
+    else {
+        return BTreeSet::new();
+    };
+    records
+        .iter()
+        .filter(|(_, content)| match content {
+            TaskOutlineContent::Result(result) => {
+                result.version < accepted
+                    && extras
+                        .standing_review
+                        .get(&result.version)
+                        .copied()
+                        .is_some_and(is_returned_or_declined)
+            }
+            TaskOutlineContent::Verdict(verdict) => {
+                verdict.voided_by.is_none()
+                    && verdict.version < accepted
+                    && is_returned_or_declined(verdict.verdict)
+            }
+            _ => false,
+        })
+        .map(|(key, _)| key.0)
+        .collect()
+}
+
 fn headings(
     chapters: impl Iterator<Item = Chapter>,
     mut counts: HashMap<i64, usize>,
+    failed: &BTreeSet<i64>,
 ) -> BTreeMap<Position, TaskOutlineChapter> {
     chapters
         .map(|chapter| {
             let mut heading = chapter.heading;
             heading.count = counts.remove(&heading.number).unwrap_or_default();
+            heading.has_failure = failed.contains(&heading.number);
             (
                 (
                     heading.number,
