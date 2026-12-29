@@ -20,7 +20,7 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   appearance?: "default" | "decision" | "record" | "outcome" | "sheet";
   /** The way back, at the start of the line above a sheet; `brand` ends that line. */
   back?: ReactNode;
-  width?: "standard" | "wide";
+  width?: "standard" | "wide" | "reading";
   variant?: "centered" | "leading";
   titleSize?: "headline" | "section";
   trust?: ReactNode;

@@ -2198,7 +2198,12 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
-              recipient: recipient.name,
+              spaceName: "Crew launch",
+              recipient: {
+                id: recipient.id,
+                name: recipient.name,
+                username: recipient.username,
+              },
             },
           ]
         : undefined,
@@ -2208,7 +2213,11 @@ export function OrgMembersStory({
             {
               id: "priya-crew-copy-review",
               name: "Crew copy review",
-              recipient: recipient.name,
+              recipient: {
+                id: recipient.id,
+                name: recipient.name,
+                username: recipient.username,
+              },
             },
           ]
         : undefined,

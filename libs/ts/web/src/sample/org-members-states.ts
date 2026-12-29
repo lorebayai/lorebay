@@ -34,12 +34,20 @@ export const manyEffects: RemovalImpact = {
       index === 0
         ? "Reconcile October refunds for Tidewater Print and three partner accounts"
         : `Partner follow-up ${String(index)}`,
-    recipient: index % 2 ? "Elena Ortiz" : "Aleksandra Wiśniewska-Kowalczyk",
+    spaceName: index % 2 ? "Ops & support" : "Crew launch",
+    recipient:
+      index % 2
+        ? { id: "elena", name: "Elena Ortiz", username: "elena" }
+        : {
+            id: "aleksandra",
+            name: "Aleksandra Wiśniewska-Kowalczyk",
+            username: "aleksandra",
+          },
   })),
   requests: Array.from({ length: 4 }, (_, index) => ({
     id: `many-request-${String(index)}`,
     name: `Copy review ${String(index + 1)}`,
-    recipient: "Elena Ortiz",
+    recipient: { id: "elena", name: "Elena Ortiz", username: "elena" },
   })),
   privateTasks: { tasks: 2, spaces: 1 },
   privateGoals: { goals: 1, spaces: 1 },

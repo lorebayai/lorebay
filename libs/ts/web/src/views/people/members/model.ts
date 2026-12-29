@@ -47,6 +47,12 @@ export interface PeopleNavigation {
   onNavigate?: (href: string) => void;
 }
 
+export interface RemovalRecipient {
+  id: string;
+  name: string;
+  username?: string;
+}
+
 export interface RemovalImpact {
   /** The server's own Access line, when present. */
   access?: string;
@@ -64,13 +70,13 @@ export interface RemovalImpact {
     id: string;
     name: string;
     spaceName?: string;
-    recipient: string;
+    recipient: RemovalRecipient;
   }[];
   requests?: readonly {
     id: string;
     name: string;
     count?: number;
-    recipient: string | null;
+    recipient: RemovalRecipient | null;
   }[];
   withdrawnRequests?: readonly {
     id: string;

@@ -128,8 +128,9 @@ Members header opens the index. On a phone the index lists the sections
 in the computer's order, and each opens full screen with Back. An opened
 record fills the screen, keeps the desktop fact labels and has its own
 Back, with the role as a touch button and Remove at the foot of the
-record. The role picker, role change and removal confirmations each fill
-the screen, with their actions stacked at the foot, the main action first.
+record. The role picker and role change confirmations fill the screen,
+with their actions stacked at the foot; removal opens as a bottom sheet
+with the main action first and a nested detail sheet behind See what changes.
 A server's fill at the head of Members keeps its place on a phone.
 Decisions for the org stay in the Inbox.
 

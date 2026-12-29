@@ -105,6 +105,7 @@ type ConfirmationCase =
       variant: "summary";
       width?: "question" | "reading";
       phoneSummary?: ReactNode;
+      phoneSummaryRows?: readonly ConfirmDialogSummaryRow[];
       alwaysVisible?: ReactNode;
       summaryRows?: readonly ConfirmDialogSummaryRow[];
       disclosureLabel?: ReactNode;
@@ -427,6 +428,7 @@ function ConfirmDialogBody(
   } = props;
   const id = useId();
   const overflow = useOverflowProps();
+  const detailOverflow = useOverflowProps();
   const confirmButton = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState("");
   const [blurred, setBlurred] = useState(false);
@@ -548,6 +550,9 @@ function ConfirmDialogBody(
     summary?.disclosureLabel ?? t("ui.patterns.confirmDialog.seeWhatChanges");
   const backLabel =
     summary?.phoneBackLabel ?? t("ui.patterns.confirmDialog.back");
+  const shownSummaryRows = props.sheet
+    ? (summary?.phoneSummaryRows ?? summary?.summaryRows)
+    : summary?.summaryRows;
   const bodyDescription =
     props.sheet && summary?.phoneSummary !== undefined
       ? summary.phoneSummary
@@ -579,9 +584,9 @@ function ConfirmDialogBody(
           </Description>
         )}
         {summary?.alwaysVisible}
-        {summary && !props.sheet && (summary.summaryRows?.length ?? 0) > 0 && (
+        {summary && (shownSummaryRows?.length ?? 0) > 0 && (
           <dl className={styles.summaryList}>
-            {summary.summaryRows?.map((row, index) => (
+            {shownSummaryRows?.map((row, index) => (
               <div
                 key={
                   row.id ?? (typeof row.label === "string" ? row.label : index)
@@ -743,7 +748,7 @@ function ConfirmDialogBody(
                   <div
                     className={styles.details}
                     {...nativeFocusOriginProps}
-                    {...overflow}
+                    {...detailOverflow}
                   >
                     {renderSections(disclosureSections)}
                   </div>

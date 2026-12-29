@@ -179,7 +179,15 @@ export function removalImpactFromPreview(
         id: `${item.space_id}:${item.recipient?.id ?? "none"}`,
         name: item.space_name,
         count: item.count,
-        recipient: item.recipient?.name ?? null,
+        recipient: item.recipient
+          ? {
+              id: item.recipient.id,
+              name: item.recipient.name,
+              ...(item.recipient.username
+                ? { username: item.recipient.username }
+                : {}),
+            }
+          : null,
       });
     } else if (item.kind === "private_tasks") {
       if (
@@ -214,7 +222,13 @@ export function removalImpactFromPreview(
         id: `${item.space_id}:${item.goal_id}`,
         name: item.title,
         spaceName: item.space_name,
-        recipient: item.recipient.name,
+        recipient: {
+          id: item.recipient.id,
+          name: item.recipient.name,
+          ...(item.recipient.username
+            ? { username: item.recipient.username }
+            : {}),
+        },
       });
     } else if (item.kind === "private_goals") {
       if (item.spaces > 0 && item.goals > 0) {

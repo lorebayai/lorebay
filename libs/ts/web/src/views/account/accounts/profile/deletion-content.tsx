@@ -134,116 +134,166 @@ export function deletionAlwaysVisible(
   );
 }
 
-function gainingPrivateSpaces(deletion: DeleteAccount) {
-  return deletion.organizations.flatMap((org) =>
-    (org.spaceOwners ?? []).filter(
-      (space) => space.private && space.gainingOwnerIds.length > 0,
-    ),
-  );
+function orgSpaceOwners(deletion: DeleteAccount) {
+  return deletion.organizations.flatMap((org) => org.spaceOwners ?? []);
 }
 
-export function deletionPhoneSummary(
-  t: Translate,
-  deletion: DeleteAccount,
-): string {
-  const gaining = gainingPrivateSpaces(deletion);
-  const onlyGaining = gaining.length === 1 ? gaining[0] : undefined;
-  if (onlyGaining) {
-    if (onlyGaining.gainingOwnerIds.length === 1) {
-      const owner = onlyGaining.owners.find(
-        (person) => person.id === onlyGaining.gainingOwnerIds[0],
-      );
-      if (owner) {
-        return t("web.account.profile.delete.phoneSummaryPrivate", {
-          name: isolate(owner.name),
-          space: isolate(onlyGaining.spaceName),
-        });
-      }
-    }
-  }
-  if (gaining.length > 0) {
-    return t("web.account.profile.delete.phoneSummaryPrivateMany", {
-      count: gaining.length,
-    });
-  }
+export function deletionPhoneSummary(t: Translate): string {
   return t("web.account.profile.delete.phoneSummary");
 }
 
-export function deletionSummaryRows(
+function personalSummaryRow(
   t: Translate,
   deletion: DeleteAccount,
-): ConfirmDialogSummaryRow[] {
-  const rows: ConfirmDialogSummaryRow[] = [];
+  exportHref: string | undefined,
+  onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void,
+): ConfirmDialogSummaryRow | undefined {
   const personal = deletion.personal;
-  if (personal && hasPersonalData(personal)) {
-    rows.push({
-      id: "personal",
-      label: t("web.account.profile.delete.personalData"),
-      value: t("web.account.profile.delete.personalSpacesGoals", {
-        spaces: personal.spaces,
-        goals: personal.goals,
+  if (!personal || !hasPersonalData(personal)) return undefined;
+  const parts: string[] = [];
+  if (personal.spaces > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalSpacesCount", {
+        count: personal.spaces,
       }),
-    });
-  }
-  const gaining = gainingPrivateSpaces(deletion);
-  const firstGaining = gaining[0];
-  if (
-    gaining.length === 1 &&
-    firstGaining &&
-    firstGaining.gainingOwnerIds.length === 1
-  ) {
-    const owner = firstGaining.owners.find(
-      (person) => person.id === firstGaining.gainingOwnerIds[0],
     );
-    if (owner) {
-      rows.push({
-        id: "private-owners",
-        label: t("web.account.profile.delete.privateSpaceLabel", {
-          space: isolate(firstGaining.spaceName),
-        }),
-        value: t("web.account.profile.delete.ownerCanRead", {
-          name: isolate(owner.name),
-        }),
-      });
-    }
-  } else if (gaining.length > 0) {
-    rows.push({
-      id: "private-owners",
-      label: t("web.account.profile.delete.privateSpacesCount", {
-        count: gaining.length,
-      }),
-      value: t("web.account.profile.delete.ownersCanRead"),
-    });
   }
-  const passingGoals = deletion.organizations.flatMap(
-    (org) => org.passingGoals ?? [],
+  if (personal.goals > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalGoalsCount", {
+        count: personal.goals,
+      }),
+    );
+  }
+  if (personal.files > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalFilesCount", {
+        count: personal.files,
+      }),
+    );
+  }
+  if (personal.agents > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalAgentsCount", {
+        count: personal.agents,
+      }),
+    );
+  }
+  if (personal.tokens > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalTokensCount", {
+        count: personal.tokens,
+      }),
+    );
+  }
+  if ((personal.webhooks ?? 0) > 0) {
+    parts.push(
+      t("web.account.profile.delete.personalWebhooksCount", {
+        count: personal.webhooks ?? 0,
+      }),
+    );
+  }
+  const summaryText = parts.join(" · ");
+  const showExport = Boolean(exportHref && personal.spaces > 0);
+  return {
+    id: "personal",
+    label: t("web.account.profile.delete.personalData"),
+    value:
+      showExport && exportHref ? (
+        <>
+          <span>{summaryText}</span>{" "}
+          <Link
+            href={exportHref}
+            onClick={(event) => {
+              onFollow(event, exportHref);
+            }}
+          >
+            {t("web.account.profile.delete.exportSpaces")}
+          </Link>
+        </>
+      ) : (
+        summaryText
+      ),
+  };
+}
+
+function ownershipSummaryRow(
+  t: Translate,
+  deletion: DeleteAccount,
+): ConfirmDialogSummaryRow | undefined {
+  const allOwners = orgSpaceOwners(deletion);
+  if (allOwners.length === 0) return undefined;
+  const gaining = allOwners.filter(
+    (space) => space.private && space.gainingOwnerIds.length > 0,
   );
-  if (passingGoals.length === 1 && passingGoals[0]) {
-    rows.push({
-      id: "passing-goals",
-      label: t("web.account.profile.delete.passingGoalRow", {
-        title: isolate(passingGoals[0].title),
+  const target = gaining.length > 0 ? gaining : allOwners;
+  if (target.length === 1 && target[0]) {
+    const space = target[0];
+    const gainingSet = new Set(space.private ? space.gainingOwnerIds : []);
+    const gainingOwners = space.owners.filter((person) =>
+      gainingSet.has(person.id),
+    );
+    const label = space.private
+      ? t("web.account.profile.delete.privateSpaceLabel", {
+          space: isolate(space.spaceName),
+        })
+      : isolate(space.spaceName);
+    if (gainingOwners.length === 1 && gainingOwners[0]) {
+      return {
+        id: "private-owners",
+        label,
+        value: t("web.account.profile.delete.ownerCanRead", {
+          name: isolate(gainingOwners[0].name),
+        }),
+      };
+    }
+    if (gainingOwners.length > 1) {
+      return {
+        id: "private-owners",
+        label,
+        value: t("web.account.profile.delete.ownersBecomeWithRead", {
+          names: gainingOwners.map((person) => isolate(person.name)).join(", "),
+        }),
+      };
+    }
+    if (space.owners.length === 1 && space.owners[0]) {
+      return {
+        id: "space-owners",
+        label,
+        value: t("web.account.profile.delete.newOwner", {
+          name: isolate(space.owners[0].name),
+        }),
+      };
+    }
+    return {
+      id: "space-owners",
+      label,
+      value: t("web.account.profile.delete.ownersBecome", {
+        names: space.owners.map((person) => isolate(person.name)).join(", "),
       }),
-      value: t("web.account.profile.delete.passingTo", {
-        name: isolate(passingGoals[0].recipient.name),
-      }),
-    });
-  } else if (passingGoals.length > 1) {
-    const recipients = new Set(passingGoals.map((goal) => goal.recipient.id));
-    const firstRecipient = passingGoals[0]?.recipient.name;
-    rows.push({
-      id: "passing-goals",
-      label: t("web.account.profile.delete.passingGoalsCount", {
-        count: passingGoals.length,
-      }),
-      value:
-        recipients.size === 1 && firstRecipient
-          ? t("web.account.profile.delete.passingTo", {
-              name: isolate(firstRecipient),
-            })
-          : t("web.account.profile.delete.multipleRecipients"),
-    });
+    };
   }
+  return {
+    id: "space-owners",
+    label:
+      gaining.length > 0
+        ? t("web.account.profile.delete.privateSpacesCount", {
+            count: gaining.length,
+          })
+        : t("web.account.profile.delete.spacesNewOwners", {
+            count: allOwners.length,
+          }),
+    value:
+      gaining.length > 0
+        ? t("web.account.profile.delete.ownersCanRead")
+        : t("web.account.profile.delete.multipleRecipients"),
+  };
+}
+
+function workSummaryRow(
+  t: Translate,
+  deletion: DeleteAccount,
+): { row: ConfirmDialogSummaryRow; labelText: string } | undefined {
   const canceled = deletion.organizations.reduce(
     (sum, org) =>
       sum +
@@ -251,33 +301,132 @@ export function deletionSummaryRows(
       (org.privateWork?.tasksCanceled ?? 0),
     0,
   );
-  if (rows.length < 3 && canceled > 0) {
-    rows.push({
-      id: "canceled-tasks",
-      label: t("web.account.profile.delete.tasksCanceledRow", {
-        count: canceled,
-      }),
-      value: t("web.account.profile.delete.agentsDisconnect"),
-    });
-  }
   const passingRequests = deletion.organizations.reduce(
     (sum, org) =>
       sum +
       (org.passingRequests ?? []).reduce(
-        (inner, group) => inner + group.count,
+        (inner, group) => inner + (group.recipient !== null ? group.count : 0),
         0,
       ),
     0,
   );
-  if (rows.length < 3 && passingRequests > 0) {
-    rows.push({
-      id: "passing-requests",
-      label: t("web.account.profile.delete.passingRequestsRow", {
+  const unassignedRequests = deletion.organizations.reduce(
+    (sum, org) =>
+      sum +
+      (org.passingRequests ?? []).reduce(
+        (inner, group) => inner + (group.recipient === null ? group.count : 0),
+        0,
+      ),
+    0,
+  );
+  const parts: string[] = [];
+  if (canceled > 0) {
+    parts.push(
+      t("web.account.profile.delete.tasksCanceledRow", { count: canceled }),
+    );
+  }
+  if (passingRequests > 0) {
+    parts.push(
+      t("web.account.profile.delete.passingRequestsRow", {
         count: passingRequests,
       }),
-      value: t("web.account.profile.delete.multipleRecipients"),
-    });
+    );
   }
+  if (unassignedRequests > 0) {
+    parts.push(
+      t("web.account.profile.delete.unassignedRequestsRow", {
+        count: unassignedRequests,
+      }),
+    );
+  }
+  if (parts.length === 0) return undefined;
+  const labelText = parts.join(" · ");
+  return {
+    labelText,
+    row: {
+      id: "work-summary",
+      label: labelText,
+      value:
+        canceled > 0 && passingRequests === 0 && unassignedRequests === 0
+          ? t("web.account.profile.delete.agentsDisconnect")
+          : canceled === 0 && passingRequests === 0 && unassignedRequests > 0
+            ? t("web.account.profile.delete.passingNoRecipient")
+            : t("web.account.profile.delete.workStatusRow"),
+    },
+  };
+}
+
+export function deletionSummaryRows(
+  t: Translate,
+  deletion: DeleteAccount,
+  exportHref?: string,
+  onFollow: (
+    event: MouseEvent<HTMLAnchorElement>,
+    href: string,
+  ) => void = () => {},
+): ConfirmDialogSummaryRow[] {
+  const rows: ConfirmDialogSummaryRow[] = [];
+  const personalRow = personalSummaryRow(t, deletion, exportHref, onFollow);
+  if (personalRow) rows.push(personalRow);
+  const ownerRow = ownershipSummaryRow(t, deletion);
+  if (ownerRow) rows.push(ownerRow);
+  const passingGoals = deletion.organizations.flatMap(
+    (org) => org.passingGoals ?? [],
+  );
+  const workRow = workSummaryRow(t, deletion);
+  if (passingGoals.length === 1 && passingGoals[0]) {
+    const goal = passingGoals[0];
+    if (rows.length < 2 || !workRow) {
+      rows.push({
+        id: "passing-goals",
+        label: t("web.account.profile.delete.passingGoalRow", {
+          title: isolate(goal.title),
+          space: isolate(goal.spaceName),
+        }),
+        value: t("web.account.profile.delete.passingTo", {
+          name: isolate(goal.recipient.name),
+        }),
+      });
+    } else {
+      rows.push({
+        id: "passing-and-work",
+        label: `${t("web.account.profile.delete.passingGoalRow", {
+          title: isolate(goal.title),
+          space: isolate(goal.spaceName),
+        })} · ${workRow.labelText}`,
+        value: t("web.account.profile.delete.passingTo", {
+          name: isolate(goal.recipient.name),
+        }),
+      });
+      return rows;
+    }
+  } else if (passingGoals.length > 1) {
+    const recipients = new Set(passingGoals.map((goal) => goal.recipient.id));
+    const firstRecipient = passingGoals[0]?.recipient.name;
+    const goalLabel = t("web.account.profile.delete.passingGoalsCount", {
+      count: passingGoals.length,
+    });
+    if (rows.length < 2 || !workRow) {
+      rows.push({
+        id: "passing-goals",
+        label: goalLabel,
+        value:
+          recipients.size === 1 && firstRecipient
+            ? t("web.account.profile.delete.passingTo", {
+                name: isolate(firstRecipient),
+              })
+            : t("web.account.profile.delete.multipleRecipients"),
+      });
+    } else {
+      rows.push({
+        id: "passing-and-work",
+        label: `${goalLabel} · ${workRow.labelText}`,
+        value: t("web.account.profile.delete.multipleRecipients"),
+      });
+      return rows;
+    }
+  }
+  if (workRow) rows.push(workRow.row);
   return rows;
 }
 

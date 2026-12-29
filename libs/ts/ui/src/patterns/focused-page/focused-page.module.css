@@ -20,6 +20,10 @@
   --focused-page-width: 680px;
 }
 
+.page[data-width="reading"] {
+  --focused-page-width: var(--confirm-dialog-reading-width);
+}
+
 .page[data-appearance="record"] {
   --full-page-action-typography: var(--type-label-md);
   --focused-page-width: 620px;

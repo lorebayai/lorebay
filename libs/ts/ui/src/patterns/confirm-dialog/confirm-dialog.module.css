@@ -609,8 +609,8 @@
     var(--confirm-dialog-sheet-rounded) 0 0;
   padding-block: var(--space-xs)
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-bottom));
-  padding-inline: max(var(--space-gutter-phone), env(safe-area-inset-left))
-    max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-inline: max(var(--confirm-dialog-padding), env(safe-area-inset-left))
+    max(var(--confirm-dialog-padding), env(safe-area-inset-right));
 }
 
 .content[data-variant="summary"] .details {
@@ -622,13 +622,16 @@
   padding-block-start: var(--space-2xs);
 }
 
-.content[data-variant="summary"] .actions[data-equal] {
+.content[data-variant="summary"]
+  .actions[data-equal]:not([data-measuring], [data-stacked]) {
   display: flex;
   flex-direction: row;
   gap: var(--space-xs);
 }
 
-.content[data-variant="summary"] .actions[data-equal] > button {
+.content[data-variant="summary"]
+  .actions[data-equal]:not([data-measuring], [data-stacked])
+  > button {
   flex: 1 1 0;
   min-inline-size: 0;
 }
@@ -657,13 +660,13 @@
 
 .summaryList dt {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .summaryList dd {
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   text-align: end;
   overflow-wrap: anywhere;
 }
@@ -753,8 +756,17 @@
   );
   padding-block: var(--space-xs)
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-bottom));
-  padding-inline: max(var(--space-gutter-phone), env(safe-area-inset-left))
-    max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-inline: max(var(--confirm-dialog-padding), env(safe-area-inset-left))
+    max(var(--confirm-dialog-padding), env(safe-area-inset-right));
+}
+
+.detailSheet[data-presentation="sheet"] .rows > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+}
+
+.detailSheet[data-presentation="sheet"] .rows dd {
+  text-align: start;
 }
 
 .detailSheetHeader {

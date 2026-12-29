@@ -153,7 +153,7 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access. Work passes to others.", {
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
         normalizer: visibleText,
       }),
     ).toBeVisible();
@@ -237,7 +237,7 @@ export const RemoveMember: Story = {
       "1 task canceled",
       "1 planned task returned to Planned",
       "1 task request withdrawn",
-      "1 goal · Launch FAQ",
+      "1 goal · Launch FAQ · Crew launch",
       "1 goal in 1 private space",
       "1 request · Crew copy review",
       "You become the owner of Crew launch and Ops & support",
