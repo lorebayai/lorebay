@@ -46,11 +46,6 @@
   justify-content: end;
 }
 
-.iconTool {
-  min-inline-size: var(--space-control-lg);
-  min-block-size: var(--space-control-lg);
-}
-
 .search {
   inline-size: min(232px, 22vw);
 }
@@ -357,20 +352,6 @@
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.page[data-phone] .iconTool {
-  position: relative;
-  inline-size: var(--space-target-touch);
-  min-block-size: 34px;
-  block-size: 34px;
-  touch-action: manipulation;
-}
-
-.page[data-phone] .iconTool::after {
-  position: absolute;
-  inset: -5px 0;
-  content: "";
 }
 
 .page[data-phone] .status {

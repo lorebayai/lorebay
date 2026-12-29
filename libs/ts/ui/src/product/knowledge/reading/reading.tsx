@@ -190,11 +190,13 @@ export interface ReadingProps {
 function RelatedEntries({
   label,
   links,
+  showCount,
   entries,
   onEntry,
 }: {
   label: string;
   links: readonly ReadingLink[];
+  showCount: boolean;
   entries?: ReadingProps["entries"];
   onEntry: ReadingProps["onEntry"];
 }) {
@@ -211,7 +213,7 @@ function RelatedEntries({
             })
           : label
       }
-      count={links.length}
+      count={showCount ? links.length : undefined}
     >
       {links.map(({ name, entryId }, index) => {
         const title = entryId ? entries?.[entryId]?.title : undefined;
@@ -287,6 +289,8 @@ export function Reading({
   const hasLinks = backlinks.length > 0 || outgoing.length > 0;
   const brokenCount =
     brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
+  const showLinkGroupCounts =
+    brokenCount > 0 || (backlinks.length > 0 && outgoing.length > 0);
   const linksTitle = brokenCount
     ? t("ui.knowledge.reading.linksBroken", {
         count: formats.number(brokenCount),
@@ -443,6 +447,7 @@ export function Reading({
                     <RelatedEntries
                       label={t("ui.knowledge.reading.linkedFrom")}
                       links={backlinks}
+                      showCount={showLinkGroupCounts}
                       entries={entries}
                       onEntry={onEntry}
                     />
@@ -451,6 +456,7 @@ export function Reading({
                     <RelatedEntries
                       label={t("ui.knowledge.reading.linksTo")}
                       links={outgoing}
+                      showCount={showLinkGroupCounts}
                       entries={entries}
                       onEntry={onEntry}
                     />

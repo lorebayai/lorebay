@@ -58,8 +58,10 @@
   );
 }
 
-.spine:hover {
-  filter: brightness(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .spine:hover {
+    filter: brightness(1.08);
+  }
 }
 
 .levels {

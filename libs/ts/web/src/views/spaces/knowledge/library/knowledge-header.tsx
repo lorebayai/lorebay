@@ -137,7 +137,7 @@ export function KnowledgeHeader({
             {phone && searchable && !root && (
               <IconButton
                 ref={iconRef}
-                className={styles.iconTool}
+                size="touch"
                 data-section-search=""
                 label={t("web.library.header.searchLabel")}
                 icon={Search}
@@ -169,7 +169,7 @@ export function KnowledgeHeader({
                 render={
                   <IconButton
                     ref={contextLauncherRef}
-                    className={styles.iconTool}
+                    size={phone ? "touch" : "page-action"}
                     icon={Ellipsis}
                     label={t("web.library.header.moreForKnowledge")}
                   />
