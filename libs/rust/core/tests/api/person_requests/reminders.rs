@@ -137,7 +137,7 @@ async fn skips_prior_reminder_after_release(fixture: &Fixture) -> anyhow::Result
         .await?;
     clock.advance(3 * 3600);
     run_reminders_cursor(&state).await?;
-    let events = reminder_events(&fixture.database).await?;
+    let events = wait_for_reminder_events(&fixture.database, 1).await?;
     assert_eq!(events.len(), 1);
     assert_eq!(
         events[0].refs.record.as_ref().unwrap().id.to_string(),
