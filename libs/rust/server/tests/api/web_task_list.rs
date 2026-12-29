@@ -154,12 +154,9 @@ async fn ask(public: SocketAddr, space: &str, agent: &str, body: Value) -> Strin
 }
 
 async fn collect_group_order(
-    internal: SocketAddr,
-    token: &str,
+    world: &World,
     space: &str,
-    group: &str,
-    first: &Value,
-    first_cursor: Option<&str>,
+    (group, first, first_cursor): (&str, &Value, Option<&str>),
 ) -> Vec<String> {
     let mut keys: Vec<String> = first["items"]
         .as_array()
@@ -171,7 +168,14 @@ async fn collect_group_order(
     let mut cursor = first_cursor.map(str::to_owned);
     while let Some(current) = cursor.take() {
         let path = format!("{SPACES}/{space}/tasks?group={group}&limit=2&cursor={current}");
-        let page = json_call(internal, ("GET", &path), token, Value::Null, 200).await;
+        let page = json_call(
+            world.internal,
+            ("GET", &path),
+            &world.alice,
+            Value::Null,
+            200,
+        )
+        .await;
         for item in page["items"].as_array().unwrap() {
             keys.push(item["key"].as_str().unwrap().to_owned());
         }
@@ -337,15 +341,8 @@ async fn assert_group_pages(world: &World, space: &str, first: &Value, seeded: &
         } else {
             assert!(entry.get("has_failed").is_none(), "{entry}");
         }
-        let got = collect_group_order(
-            world.internal,
-            &world.alice,
-            space,
-            group,
-            first,
-            entry["next_cursor"].as_str(),
-        )
-        .await;
+        let got =
+            collect_group_order(world, space, (group, first, entry["next_cursor"].as_str())).await;
         let unique: BTreeSet<_> = got.iter().collect();
         assert_eq!(unique.len(), got.len(), "duplicate in {group}: {got:?}");
         assert_eq!(&got, want, "order mismatch in {group}");
