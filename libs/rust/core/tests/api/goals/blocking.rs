@@ -1,4 +1,7 @@
-use lorebay_core::{GoalAnswer, GoalBlock, GoalHealthValue, answer_goal, block_goal};
+use lorebay_core::{
+    GoalAnswer, GoalBlock, GoalHealthValue, PersonRequestTarget, answer_goal, block_goal,
+    not_me_request, read_person_request,
+};
 
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, pursue, read};
@@ -90,6 +93,68 @@ async fn blocked_period_preserves_named_wait_in_health_history() {
         assert_eq!(period.health, Some(GoalHealthValue::BlockedGoal));
         assert!(period.reason.contains("Vendor login"), "{}", period.reason);
         assert_eq!(period.reason, goal.health.reason);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_reopens_block_and_refreshes_goal_health() {
+    databases(async |f| {
+        let checks = vec![super::findings::pass_fail("The release is usable")];
+        let r = super::confirming::relay_setup(f, checks, (true, false)).await;
+        let blocked = r
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &r.quill,
+                    at("G-1"),
+                    GoalBlock {
+                        on: r.sam.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let key = &blocked.waiting[0].request.key;
+        let answered = r
+            .state
+            .run_write(async |w| {
+                answer_goal(
+                    w,
+                    &r.juno,
+                    at("G-1"),
+                    GoalAnswer {
+                        request: Some(key.clone()),
+                        answer: "Use the team vault".into(),
+                        quote: Some("Use the team vault.".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_ne!(answered.health.health, Some(GoalHealthValue::BlockedGoal));
+        let request = read_person_request(&r.state, &r.sam, SPACE, key)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(request).unwrap();
+        let decision = value["resolution"]["not_me"]["decision"].as_str().unwrap();
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: key,
+        };
+        r.state
+            .run_write(async |w| {
+                not_me_request(w, &r.sam, target, super::confirming::void_input(decision)).await
+            })
+            .await
+            .unwrap();
+        let reopened = read(&r.state, &r.sam, "G-1").await;
+        assert_eq!(reopened.health.health, Some(GoalHealthValue::BlockedGoal));
+        assert_eq!(reopened.waiting[0].request.key, *key);
     })
     .await;
 }
