@@ -572,9 +572,7 @@ function CodeList({
       leadingIcon={Download}
       successful={confirmDownload && download === "success"}
       successLabel={
-        confirmDownload
-          ? t("ui.account.secretOnceField.downloaded")
-          : undefined
+        confirmDownload ? t("ui.account.secretOnceField.downloaded") : undefined
       }
       onClick={downloadCodes}
     >
