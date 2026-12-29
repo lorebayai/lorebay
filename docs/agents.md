@@ -56,8 +56,9 @@ token. On the consent screen you see:
 
 - The tool's name, shown with a verified mark, an **unverified** label, or
   **Unverified tool** with the requesting tool's supplied name in Details. On
-  a second sign-in, when a reported name replaces the connected tool's display
-  name, it appears as a separate field (otherwise omitted).
+  a second sign-in, when **Unverified tool** replaces the connected tool's
+  supplied name, that supplied name appears separately in Details (otherwise
+  omitted).
 - Which account and namespace it will act for (each org connects separately).
 - Where the tool posts its replies: **Only to you** or **In a shared team
   channel** (shared-channel sign-ins receive generic text and links without
