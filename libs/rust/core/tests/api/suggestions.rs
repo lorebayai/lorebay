@@ -2,14 +2,17 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    Caller, CreatedTask, LibraryState, SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput,
-    Suggestion, SuggestionAnchorInput, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskSettings, add_person, add_space_member, deliver_ordinary_arrivals,
-    finish_task, list_arrivals, read_task_by_id, resolve_short_link, suggest_task,
+    ActorChannel, Caller, CreatedTask, LibraryState, RelaySignIn, RelayVendor, SUGGESTIONS_SURFACE,
+    SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TaskSettings, add_person, add_space_member,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, read_task_by_id, resolve_short_link,
+    suggest_task,
 };
 use uuid::Uuid;
 
-use super::helpers::{Fixture, Gates, SPACE, new_task, target, with_postgres, with_sqlite};
+use super::helpers::{
+    Fixture, Gates, SPACE, TestCallerResolver, new_task, target, with_postgres, with_sqlite,
+};
 use super::request_reads::RequestReadExt;
 use super::task_claims::StepClock;
 
@@ -23,6 +26,39 @@ fn released(f: &Fixture) -> LibraryState {
         surfaces: vec![SUGGESTIONS_SURFACE],
         ..Gates::default()
     })
+}
+
+fn relay_agent(
+    f: &Fixture,
+    mut gates: Gates,
+    posts: bool,
+    unattended: bool,
+) -> (LibraryState, Caller) {
+    let resolver = Arc::new(TestCallerResolver::default());
+    let id = Uuid::now_v7().to_string();
+    resolver.set_relay_sign_in(
+        &id,
+        RelaySignIn {
+            posts,
+            unattended,
+            tool_name: "Juno".into(),
+            tool_version: None,
+            vendor: RelayVendor {
+                code: None,
+                name: "Juno".into(),
+                strength: "self_described".into(),
+            },
+        },
+    );
+    gates.surfaces = vec![SUGGESTIONS_SURFACE];
+    gates.caller = Some(resolver);
+    let state = f.state_with(gates);
+    let agent = Caller {
+        agent_sign_in_id: Some(id),
+        channel: Some(ActorChannel::Mcp),
+        ..f.agent.clone()
+    };
+    (state, agent)
 }
 
 fn input(words: impl Into<String>) -> SuggestTaskInput {
@@ -50,11 +86,11 @@ async fn suggest_task_keeps_author_and_relay_and_refuses_long_words() {
     databases(async |f| {
         f.space().await;
         let task = f.task("Compare rollout options").await;
-        let state = released(f);
+        let (state, agent) = relay_agent(f, Gates::default(), false, false);
         let direct = send(&state, &f.person, &task, "Try the smaller rollout").await;
         let relayed = send(
             &state,
-            &f.agent,
+            &agent,
             &task,
             "My person suggests a staged rollout",
         )
@@ -233,14 +269,18 @@ async fn suggest_task_limits_author_per_hour() {
         let task = f.task("Review first rollout").await;
         let other = f.task("Review second rollout").await;
         let clock = Arc::new(StepClock::at(SystemTime::now()));
-        let state = f.state_with(Gates {
-            surfaces: vec![SUGGESTIONS_SURFACE],
-            clock: Some(clock.clone()),
-            task_timers: Some(TaskSettings::builder().suggestions_per_hour(2_u32).build()),
-            ..Gates::default()
-        });
+        let (state, agent) = relay_agent(
+            f,
+            Gates {
+                clock: Some(clock.clone()),
+                task_timers: Some(TaskSettings::builder().suggestions_per_hour(2_u32).build()),
+                ..Gates::default()
+            },
+            false,
+            false,
+        );
         send(&state, &f.person, &task, "Start small").await;
-        send(&state, &f.agent, &other, "Watch the error rate").await;
+        send(&state, &agent, &other, "Watch the error rate").await;
         let error = state
             .run_write(async |write| {
                 suggest_task(
@@ -379,6 +419,53 @@ async fn suggest_task_obeys_configured_length_without_truncating_history() {
             retained.suggestions[0].expect_full().words,
             "Keep the existing long suggestion"
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_refuses_shared_and_unattended_relays_without_charging_limit() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Compare rollout options").await;
+        for (posts, unattended, expected_phrase) in [
+            (true, false, "Suggest in Lorebay; this sign-in cannot relay."),
+            (false, true, "An unattended run can't relay alice's suggestions"),
+        ] {
+            let (state, caller) = relay_agent(
+                f,
+                Gates {
+                    task_timers: Some(TaskSettings::builder().suggestions_per_hour(1_u32).build()),
+                    ..Gates::default()
+                },
+                posts,
+                unattended,
+            );
+            let refused = state
+                .run_write(async |write| {
+                    suggest_task(write, &caller, target(&task), input("Try another way")).await
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), "request.relay_not_allowed");
+            assert!(
+                refused.message().english().contains(expected_phrase),
+                "{}",
+                refused.message().english()
+            );
+        }
+        let (state, _) = relay_agent(
+            f,
+            Gates {
+                task_timers: Some(TaskSettings::builder().suggestions_per_hour(1_u32).build()),
+                ..Gates::default()
+            },
+            false,
+            false,
+        );
+        send(&state, &f.person, &task, "Still within hourly allowance").await;
+        let read = f.read(&task).await;
+        assert_eq!(read.suggestions.len(), 1);
     })
     .await;
 }

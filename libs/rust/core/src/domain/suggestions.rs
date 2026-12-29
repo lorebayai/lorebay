@@ -152,6 +152,14 @@ pub async fn suggest_task(
         .begin_operation(caller, WriteOperation::SuggestTask, target.into())
         .await??;
     let task = check_task(write.access(), caller, target.check(TaskAction::Suggest)).await?;
+    super::request_relays::relay_gate(
+        write,
+        caller,
+        super::request_relays::RelayTarget::Task(&task),
+        (false, super::request_relays::RelayAct::SuggestTask),
+    )
+    .await
+    .map_err(super::task_verdicts::task_relay_error)?;
     let words = suggestion_words(input.words, write.state().settings().core.texts.suggestion)?;
     let records = anchor_records(write.transaction(), &task).await?;
     let anchors = selected_anchors(&records, input.on)?;

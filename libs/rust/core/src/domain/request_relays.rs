@@ -50,6 +50,7 @@ pub(super) enum RelayAct {
     DeclineTask,
     NotYetGoal,
     ReturnTask,
+    SuggestTask,
     TakeBack,
     UpToDate,
 }
@@ -80,6 +81,7 @@ impl RelayAct {
                 "declines it"
             }
             Self::ReturnTask => "returns it",
+            Self::SuggestTask => "sends it",
             Self::TakeBack => "takes it back",
             Self::UpToDate => "marks it up to date",
         }
@@ -98,6 +100,7 @@ impl RelayAct {
                 "declined"
             }
             Self::ReturnTask => "returned",
+            Self::SuggestTask => "sent",
             Self::TakeBack => "taken back",
             Self::UpToDate => "marked up to date",
         }
@@ -118,7 +121,7 @@ impl RelayAct {
             Self::NotYetGoal => Some("not_yet_goal"),
             Self::ReturnTask => Some("return_task"),
             Self::UpToDate => Some("up_to_date_knowledge"),
-            Self::Decide | Self::TakeBack => None,
+            Self::Decide | Self::SuggestTask | Self::TakeBack => None,
         }
     }
 }
@@ -138,6 +141,7 @@ pub(super) enum RelayTarget<'a> {
         version: i64,
         request: Option<&'a space_person_request::Model>,
     },
+    Task(&'a space_task::Model),
 }
 
 impl<'a> RelayTarget<'a> {
@@ -147,7 +151,7 @@ impl<'a> RelayTarget<'a> {
             Self::Goal { goal, .. } => Ok(goal.space_id),
             Self::Mark(entry) => Ok(entry.space_id),
             Self::Request(row) => row.space_id.ok_or(PersonRequestError::NotFound),
-            Self::Result { task, .. } => Ok(task.space_id),
+            Self::Result { task, .. } | Self::Task(task) => Ok(task.space_id),
         }
     }
 
@@ -156,7 +160,7 @@ impl<'a> RelayTarget<'a> {
             Self::Entry(parent, _) | Self::Request(parent) => parent.tenant_id,
             Self::Goal { goal, .. } => goal.tenant_id,
             Self::Mark(entry) => entry.tenant_id,
-            Self::Result { task, .. } => task.tenant_id,
+            Self::Result { task, .. } | Self::Task(task) => task.tenant_id,
         }
     }
 
@@ -164,7 +168,7 @@ impl<'a> RelayTarget<'a> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
             Self::Goal { request, .. } | Self::Result { request, .. } => request,
-            Self::Mark(_) => None,
+            Self::Mark(_) | Self::Task(_) => None,
         }
     }
 
@@ -178,7 +182,9 @@ fn target_key(target: RelayTarget<'_>) -> Result<String, PersonRequestError> {
     Ok(match target {
         RelayTarget::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
         RelayTarget::Mark(entry) => format_key(KeyKind::Knowledge, entry.number),
-        RelayTarget::Result { task, .. } => format_key(KeyKind::Task, task.number),
+        RelayTarget::Result { task, .. } | RelayTarget::Task(task) => {
+            format_key(KeyKind::Task, task.number)
+        }
         RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => format_key(
             KeyKind::Request,
             parent
@@ -270,17 +276,37 @@ pub(super) async fn relay_gate_at(
         return Ok(Some(sign_in));
     }
     if !sign_in.unattended {
+        if act == RelayAct::SuggestTask {
+            let link = refusal_destination((state, tx), caller, target).await?;
+            let mut detail = "Suggest in Lorebay; this sign-in cannot relay.".to_owned();
+            if let Some(link) = link {
+                detail.push_str(&format!(" Open in Lorebay: {link}"));
+            }
+            return Err(PersonRequestError::RelayNotAllowed(agent_only(detail)));
+        }
         return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
     }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
-    Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
-        "{} An unattended run can't relay {}'s decisions, so {} {}{}.",
-        words.prefix,
-        words.person,
-        words.person,
-        act.does(target),
-        words.at()
-    ))))
+    let detail = if act == RelayAct::SuggestTask {
+        format!(
+            "{} An unattended run can't relay {}'s suggestions, so {} {}{}.",
+            words.prefix,
+            words.person,
+            words.person,
+            act.does(target),
+            words.at()
+        )
+    } else {
+        format!(
+            "{} An unattended run can't relay {}'s decisions, so {} {}{}.",
+            words.prefix,
+            words.person,
+            words.person,
+            act.does(target),
+            words.at()
+        )
+    };
+    Err(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
 pub(super) async fn shared_relay_refusal(
@@ -391,6 +417,10 @@ async fn refusal_words_at(
             let task_key = format_key(KeyKind::Task, task.number);
             format!("{task_key}'s v{version} isn't {verb} yet.")
         }
+        RelayTarget::Task(task) => {
+            let task_key = format_key(KeyKind::Task, task.number);
+            format!("No suggestion was sent to {task_key}.")
+        }
     };
     let link = refusal_destination((state, tx), caller, target).await?;
     Ok(RelayWords {
@@ -423,7 +453,10 @@ async fn refusal_destination(
             task,
             request: None,
             ..
-        } => space_task_destination(tx, base, &caller.tenant_id, task.space_id, task.number).await,
+        }
+        | RelayTarget::Task(task) => {
+            space_task_destination(tx, base, &caller.tenant_id, task.space_id, task.number).await
+        }
         RelayTarget::Request(parent) if parent.space_id.is_none() => {
             let inbox = agent_join_destination(tx, base, &caller.tenant_id, &parent.id.to_string())
                 .await
@@ -464,7 +497,10 @@ async fn relay_names(
 ) -> Result<RelayNames, PersonRequestError> {
     let parent_asker = match target {
         RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => Some(parent),
-        RelayTarget::Goal { .. } | RelayTarget::Mark(_) | RelayTarget::Result { .. } => None,
+        RelayTarget::Goal { .. }
+        | RelayTarget::Mark(_)
+        | RelayTarget::Result { .. }
+        | RelayTarget::Task(_) => None,
     };
     let mut person_ids = vec![caller.person_id().to_owned()];
     if let Some(parent) = parent_asker {

@@ -4884,7 +4884,7 @@ pub(crate) async fn resolve_task_write<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions", operation_id = "suggest_task",
     params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)),
     request_body = lorebay_core::SuggestTaskInput,
-    responses((status = 201, body = WriteResult<lorebay_core::Suggestion>), (status = 403, description = "access.role_not_allowed"), (status = 409, description = "task.state_invalid"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
+    responses((status = 201, body = WriteResult<lorebay_core::Suggestion>), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 409, description = "task.state_invalid"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
 pub(crate) async fn suggest<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
