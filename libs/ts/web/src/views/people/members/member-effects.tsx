@@ -522,26 +522,6 @@ export function MemberEffects({
   const recipients = totals.recipientNames;
 
   const singleAgent = totals.agents.length === 1 ? totals.agents[0] : undefined;
-  const agentRow: ConfirmDialogRow | undefined = singleAgent
-    ? [
-        <span className={styles.effectAgent} key={singleAgent.agent.id}>
-          <AgentFace agent={singleAgent.agent} size="compact" />
-          <strong>
-            <bdi>{peopleText(t, singleAgent.agent.name)}</bdi>
-          </strong>
-        </span>,
-        t("web.people.memberEffects.disconnected"),
-        `agent:${singleAgent.agent.id}`,
-      ]
-    : totals.agents.length > 1
-      ? [
-          t("web.people.memberEffects.agentsDisconnected", {
-            count: totals.agents.length,
-          }),
-          t("web.people.memberEffects.disconnected"),
-          "agents-disconnected",
-        ]
-      : undefined;
 
   const canceledRow: ConfirmDialogRow | undefined =
     totals.tasksCanceled > 0
