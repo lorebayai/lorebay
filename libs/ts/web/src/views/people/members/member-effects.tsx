@@ -242,13 +242,13 @@ function phoneOutcomeSentence(
   }
   if (tasks > 0 && hasHandoff) {
     return t("web.people.memberEffects.phoneOutcomeTasksAndHandoff", {
-      tasks,
+      count: tasks,
       target,
     });
   }
   if (requestsWithdrawn > 0 && hasHandoff) {
     return t("web.people.memberEffects.phoneOutcomeRequestsAndHandoff", {
-      requests: requestsWithdrawn,
+      count: requestsWithdrawn,
       target,
     });
   }
@@ -617,20 +617,22 @@ export function MemberEffects({
   const shortName = isolate(t, firstName(name));
   const baseAccess = refusedWithoutPreview
     ? undefined
-    : phone
-      ? totals.agents.length === 1 && singleAgent
-        ? t("web.people.memberEffects.losesAccessWithAgentPhone", {
-            name: shortName,
-            agent: isolate(t, singleAgent.agent.name),
-          })
-        : totals.agents.length > 1
-          ? t("web.people.memberEffects.losesAccessWithAgentsPhone", {
+    : impact.access !== undefined
+      ? peopleText(t, impact.access)
+      : phone
+        ? totals.agents.length === 1 && singleAgent
+          ? t("web.people.memberEffects.losesAccessWithAgentPhone", {
               name: shortName,
-              count: totals.agents.length,
+              agent: isolate(t, singleAgent.agent.name),
             })
-          : t("web.people.memberEffects.losesAccessPhone", { name: shortName })
-      : impact.access !== undefined
-        ? peopleText(t, impact.access)
+          : totals.agents.length > 1
+            ? t("web.people.memberEffects.losesAccessWithAgentsPhone", {
+                name: shortName,
+                count: totals.agents.length,
+              })
+            : t("web.people.memberEffects.losesAccessPhone", {
+                name: shortName,
+              })
         : totals.agents.length === 1 && singleAgent
           ? t("web.people.memberEffects.losesAccessWithAgent", {
               ...names,
@@ -656,6 +658,17 @@ export function MemberEffects({
       totals.hasPrivateOwner,
     );
     if (phoneOutcome) summaryParts.push(phoneOutcome);
+  }
+  if (
+    !refusedWithoutPreview &&
+    totals.unassignedRequests > 0 &&
+    !(unassignedRow && facts.includes(unassignedRow))
+  ) {
+    summaryParts.push(
+      t("web.people.memberEffects.summaryUnassigned", {
+        count: totals.unassignedRequests,
+      }),
+    );
   }
 
   const description =

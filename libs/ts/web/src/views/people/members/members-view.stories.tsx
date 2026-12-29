@@ -499,6 +499,15 @@ export const RemovalLoading: Story = {
   name: "A removal being checked",
   args: { state: "removal-loading", addressedUsername: "priya" },
 };
+export const RemovalCanceledOnlyOnAPhone: Story = {
+  name: "A removal with only canceled tasks on a phone",
+  args: {
+    state: "removal-canceled-only",
+    addressedUsername: "priya",
+    phone: true,
+  },
+  globals: phone,
+};
 export const RemovalFailed: Story = {
   name: "A removal that couldn’t be checked",
   args: { state: "removal-failed", addressedUsername: "priya" },

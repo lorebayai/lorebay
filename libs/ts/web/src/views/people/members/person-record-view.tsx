@@ -905,7 +905,6 @@ function Record({
               requests: rolePassRequests,
             }),
             t("web.people.roleChange.passToOwners", {
-              total: rolePassGoals + rolePassRequests,
               spaces: Math.max(1, rolePassSpaces),
             }),
             "role-handoffs",
