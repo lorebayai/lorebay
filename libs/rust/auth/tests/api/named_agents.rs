@@ -26,7 +26,7 @@ use lorebay_core::{
     PersonRequestSource, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceAccessError,
     SpaceChanges, SpaceHoldInput, SpaceHoldScope, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
     TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
-    add_person, approve_request_in_namespace, change_space, create_knowledge_entry,
+    add_person, approve_request_in_namespace, change_person, change_space, create_knowledge_entry,
     create_space_as_owner, get_space_join_prompt, join_space_in, list_waiting_requests, read_space,
     rotate_space_join_code, rule_knowledge, submit_person_request,
 };
@@ -97,7 +97,7 @@ async fn first_join_requires_name_and_reuses_identity_across_case() -> Result<()
 #[tokio::test]
 async fn first_join_refuses_name_that_looks_like_org_person() -> Result<()> {
     with_database(async |db| {
-        let (_, auth, _) = agent_org(db, &["alice", "eve"]).await?;
+        let (_, auth, _) = agent_org(db, &["alice", "nina"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
@@ -105,7 +105,7 @@ async fn first_join_refuses_name_that_looks_like_org_person() -> Result<()> {
             &auth,
             token(&tool)?,
             (&prompt.space.id, &prompt.join_code),
-            "\u{0415} v e",
+            "\u{039d} i n a",
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
@@ -246,6 +246,49 @@ pub(super) async fn share_connection(
             .context("Beta ID")?
             .to_owned(),
     ))
+}
+
+#[tokio::test]
+async fn second_agent_approval_refuses_name_that_became_confusable() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let pending = join_new_agent(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "\u{0415}ve",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (_, request, details) = read_hand_off(&auth, token(&browser)?, &pending).await?;
+        let sponsor = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let renamed = PersonDetails::new("alice".into(), "Eve".into())?;
+        auth.library
+            .run_write(async |write| {
+                change_person(write, &sponsor.tenant_id, &sponsor.person_id, renamed).await
+            })
+            .await?;
+
+        let approval = json!({
+            "request": request, "decision": "connect", "name": details["name"], "posts": false,
+        });
+        let refusal = auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/sign-ins"),
+            approval,
+            Some(token(&browser)?),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "validation.failed");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

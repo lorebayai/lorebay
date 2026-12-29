@@ -1,4 +1,4 @@
-//! What a new agent name must pass. A stored name is never checked again.
+//! Validation for names an agent is about to take.
 
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
@@ -31,9 +31,9 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     if key.is_empty() {
         return Ok(None);
     }
-    let people = person_name_keys(connection, tenant).await?;
+    let people = person_names(connection, tenant).await?;
     if !is_reserved(&key, &people) {
-        return Ok(looks_like_person(&key, &people)
+        return Ok(looks_like_person(name, &key, &people)
             .then(|| message!(messages, "auth-validation-failed-agent-name-confusable")));
     }
     let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
@@ -54,7 +54,7 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     (tenant, vendor_name, fallback): (Uuid, &str, &str),
     other_vendor_keys: &HashSet<String>,
 ) -> Result<Result<String, Vec<String>>, DbErr> {
-    let people = person_name_keys(connection, tenant).await?;
+    let people = person_names(connection, tenant).await?;
     let mut seen = HashSet::new();
     let mut collided = Vec::new();
     for candidate in [vendor_name.trim(), fallback.trim()] {
@@ -71,15 +71,24 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     Ok(Err(collided))
 }
 
-async fn person_name_keys<C: ConnectionTrait>(
+struct PersonName {
+    spelling: String,
+    key: String,
+}
+
+async fn person_names<C: ConnectionTrait>(
     connection: &C,
     tenant: Uuid,
-) -> Result<HashSet<String>, DbErr> {
+) -> Result<Vec<PersonName>, DbErr> {
     Ok(active_person_names(connection, &tenant.to_string())
         .await?
         .into_iter()
-        .flat_map(|(name, username)| [compare_key(&name), compare_key(&username)])
-        .filter(|key| !key.is_empty())
+        .flat_map(|(name, username)| [name, username])
+        .map(|spelling| PersonName {
+            key: compare_key(&spelling),
+            spelling,
+        })
+        .filter(|name| !name.key.is_empty())
         .collect())
 }
 
@@ -98,27 +107,34 @@ async fn sponsor_name_keys<C: ConnectionTrait>(
         .collect())
 }
 
-fn usable_default_name(name: &str, people: &HashSet<String>) -> bool {
+fn usable_default_name(name: &str, people: &[PersonName]) -> bool {
     let key = compare_key(name);
     validate_agent_name(name).is_ok()
         && refused_name_text(name).is_none()
         && !name.contains('"')
         && !is_reserved(&key, people)
-        && !looks_like_person(&key, people)
+        && !looks_like_person(name, &key, people)
 }
 
-fn is_reserved(key: &str, people: &HashSet<String>) -> bool {
-    key == PRODUCT_KEY || people.contains(key)
+fn is_reserved(key: &str, people: &[PersonName]) -> bool {
+    key == PRODUCT_KEY || people.iter().any(|person| person.key == key)
 }
 
-fn looks_like_person(key: &str, people: &HashSet<String>) -> bool {
-    if key.is_single_script() {
+fn looks_like_person(name: &str, key: &str, people: &[PersonName]) -> bool {
+    if name.is_single_script() {
         return false;
     }
-    let candidate: Vec<_> = skeleton(key).collect();
-    people
-        .iter()
-        .any(|person| skeleton(person).eq(candidate.iter().copied()))
+    let folded_first: String = skeleton(key).collect();
+    let mapped_first = folded_skeleton(name);
+    people.iter().any(|person| {
+        skeleton(&person.key).eq(folded_first.chars())
+            || (!mapped_first.is_empty() && folded_skeleton(&person.spelling) == mapped_first)
+    })
+}
+
+fn folded_skeleton(name: &str) -> String {
+    // Some capitals have a different confusable mapping from their lowercase form.
+    compare_key(&skeleton(name).collect::<String>())
 }
 
 /// Why nobody's agent can take `name`, decided without reading anyone's name.
@@ -187,7 +203,7 @@ fn is_word_part(character: char) -> bool {
 // The tool's own name, if the sponsor's new agent can take it. A number is never added to it.
 fn free_tool_name<'a>(
     vendor_name: &'a str,
-    people: &HashSet<String>,
+    people: &[PersonName],
     taken: &HashSet<String>,
 ) -> Option<&'a str> {
     let tool = vendor_name.trim();
