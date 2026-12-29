@@ -464,6 +464,7 @@
     "writeWhatShouldChange": "Write what should change.",
     "chooseWhyToDecline": "Choose why to decline this result.",
     "alreadyDecidedConflict": "Nothing new was recorded. Another reviewer already decided this result.",
+    "nothingRecorded": "Nothing new was recorded.",
     "versionChangedConflict": "Nothing was recorded. A newer result version is available.",
     "saveVerdictFailed": "{brand} couldn’t save this verdict. Try again.",
     "returnTag": "{tag, select, has_errors {Has errors} incomplete {Incomplete} other {Needs evidence}}",

@@ -1534,7 +1534,11 @@ function TaskState({
               statusBy: "Miles Carter",
               verdictChannel: "on the web",
               verdictWords: true,
-              why: "Miles Carter returned v1 · Incomplete · just now",
+              verdictState: "changes_requested",
+              verdictVersion: 1,
+              verdictDate: "Nov 25",
+              verdictTag: "Incomplete",
+              why: "Miles Carter, Nov 25 · Incomplete",
               ask: undefined,
             });
             setDecidedNow(true);
