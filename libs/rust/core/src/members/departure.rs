@@ -792,7 +792,7 @@ pub(crate) async fn assign_owners(
             operation,
             tenant,
             vec![object_refs("person", person, Some(space))],
-            BTreeMap::from([("owner_succession".into(), serde_json::Value::Bool(true))]),
+            BTreeMap::from([("owner_succession".into(), serde_json::json!(true))]),
         );
     }
     Ok(())

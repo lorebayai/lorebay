@@ -1385,16 +1385,13 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED => {
-            if changed_person(event).and_then(|person| roles.get(&person))
-                == Some(&SpaceRole::Owner)
+        MEMBER_ADDED | MEMBER_REMOVED => {
+            if kind == MEMBER_ADDED
+                && changed_person(event).and_then(|person| roles.get(&person))
+                    == Some(&SpaceRole::Owner)
             {
                 event.metadata.insert(ROLE.into(), Value::from("owner"));
             }
-            member_moment(event, record.operation);
-            Ok(())
-        }
-        MEMBER_REMOVED => {
             member_moment(event, record.operation);
             Ok(())
         }

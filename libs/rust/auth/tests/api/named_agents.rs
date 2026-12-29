@@ -2,7 +2,8 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use futures_util::{FutureExt, future::BoxFuture, stream};
 use lorebay_auth::{
-    AgentCaller, AuthState, JoinSpaceInput, NamedAgentError, VerifiedCaller, delete_account,
+    AgentCaller, AuthState, JoinOrgInput, JoinSpaceInput, NamedAgentError, VerifiedCaller,
+    delete_account,
 };
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
@@ -4002,9 +4003,7 @@ async fn session_start_names_archived_space() -> Result<()> {
         let rejoin = lorebay_auth::join_org(
             &auth,
             &raw,
-            lorebay_auth::JoinOrgInput::builder()
-                .name(Some("Alpha".into()))
-                .build(),
+            JoinOrgInput::builder().name(Some("Alpha".into())).build(),
             None,
         )
         .await?;
