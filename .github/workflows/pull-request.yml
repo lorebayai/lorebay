@@ -301,7 +301,7 @@ jobs:
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.shard == 'server' && 30 || 20 }}
+    timeout-minutes: 20
     cache-mode: read
     strategy:
       fail-fast: false
