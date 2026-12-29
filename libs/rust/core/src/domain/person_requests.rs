@@ -1496,6 +1496,12 @@ pub(super) fn decided(
         return (None, None);
     }
     let withheld = row.cause.is_some() && details.cause.is_none();
+    // Only the asking agent withdraws its request without a cause; the row records its sponsor.
+    let agent = details
+        .requester_agent_name
+        .clone()
+        .filter(|_| row.cause.is_none() && details.status == PersonRequestStatus::Withdrawn);
+    let decider = decider.map(|person| agent.unwrap_or(person));
     (decider.filter(|_| !withheld), row.decided_at.map(wire_time))
 }
 

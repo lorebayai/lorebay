@@ -192,6 +192,40 @@ export function harnessFor(item: ListedAgent): string {
     : item.vendor.code?.trim() || item.vendor.name;
 }
 
+export function spaceAgentStatusLabel(
+  t: Translate,
+  status:
+    | "waiting_on_you"
+    | "waiting_on"
+    | "failed"
+    | "quiet"
+    | "blocked"
+    | "working"
+    | "idle",
+  who?: string,
+): string {
+  switch (status) {
+    case "waiting_on_you":
+      return t("web.agents.myAgents.waitingOnYou");
+    case "waiting_on":
+      return who
+        ? t("web.agents.myAgents.statusWaitingOnPerson", {
+            name: `\u2068${who}\u2069`,
+          })
+        : t("web.agents.myAgents.waiting");
+    case "failed":
+      return t("web.agents.myAgents.statusFailed");
+    case "quiet":
+      return t("web.agents.myAgents.statusQuiet");
+    case "blocked":
+      return t("web.agents.myAgents.statusBlockedByTask");
+    case "working":
+      return t("web.agents.myAgents.statusWorking");
+    case "idle":
+      return t("web.agents.myAgents.statusIdle");
+  }
+}
+
 function statusDisplay(
   item: ListedAgent,
   nowMs: number,

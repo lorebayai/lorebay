@@ -23,7 +23,7 @@ import {
   taskFile,
   type TaskClock,
 } from "./task-projection";
-import { standingVerdict } from "./task-review";
+import { resolveTaskVerdicts } from "./task-verdicts";
 import { isQuietTask, quietWords } from "./tasks-data";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
 import { ifNoAnswerBy } from "./inbox-projection";
@@ -808,7 +808,9 @@ export function projectLiveScene({
   download: FileSource["download"];
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
-  const task = liveTask(detail, index);
+  const { task, standing: verdict } = resolveTaskVerdicts(
+    liveTask(detail, index),
+  );
   const liveStatus = status(task);
   // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
   // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
@@ -849,11 +851,6 @@ export function projectLiveScene({
   const steps = loadedRows
     .filter((row) => row.kind === "checkpoint")
     .find((row) => row.chapter === latest)?.record.steps;
-  const verdict = standingVerdict(
-    task.verdicts,
-    task.result_version,
-    task.review,
-  );
   return {
     id: task.task_id,
     spaceId: task.space.id,

@@ -34,7 +34,7 @@ const tools: readonly Tool[] = [
   { id: "chatgpt", name: "ChatGPT", mark: "openai", aliases: [] },
   { id: "cursor", name: "Cursor", mark: "cursor", aliases: [] },
   { id: "gemini-cli", name: "Gemini CLI", mark: "gemini", aliases: ["gemini"] },
-  { id: "antigravity", name: "Antigravity", aliases: [] },
+  { id: "antigravity", name: "Antigravity", mark: "antigravity", aliases: [] },
   {
     id: "copilot-cli",
     name: "Copilot CLI",

@@ -99,6 +99,15 @@
     "loading": "Loading the entry",
     "moreActions": "More actions"
   },
+  "displayMenu": {
+    "trigger": "Display",
+    "view": "View",
+    "group": "Group",
+    "sort": "Sort",
+    "show": "Show",
+    "reset": "Reset",
+    "done": "Done"
+  },
   "filterBar": {
     "filters": "Filters",
     "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
