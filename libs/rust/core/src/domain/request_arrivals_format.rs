@@ -16,7 +16,7 @@ use crate::entity::{
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
-use super::agent_waiting::{generic_request_notice, worded_request};
+use super::agent_waiting::{generic_request_notice, generic_suggestion_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -74,14 +74,13 @@ pub(super) fn format_suggestion(
         let task = lookups.tasks.get(&row.task_id?)?;
         let key = format_key(KeyKind::Task, task.number);
         let address = task_web_address(lookups, task.space_id, &key);
+        let waiting = matches!(task.state.as_str(), "working" | "waiting");
         return Some(
             ArrivalItem::builder()
                 .id(row.id.to_string())
                 .kind("suggestion")
                 .task_id(Some(encode_task_id(task.random_id)))
-                .words(Some(format!(
-                    "A suggestion is waiting · open in Lorebay: {address}"
-                )))
+                .words(Some(generic_suggestion_notice(&address, waiting)))
                 .address(Some(address))
                 .at(ApiTime(row.created_at.to_utc()))
                 .build(),

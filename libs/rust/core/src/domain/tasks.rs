@@ -2854,10 +2854,16 @@ async fn complete_read(
             super::space_address(&words.host, &words.namespace, &read.space.slug),
             read.task.key
         );
-        let say = format!("A suggestion is waiting · open in Lorebay: {address}");
+        let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
         for suggestion in &mut read.suggestions {
+            let waiting = task_open
+                && matches!(
+                    suggestion,
+                    RequestRead::Full(item)
+                        if !item.receipts.iter().any(|receipt| receipt.kind == "picked_up")
+                );
             *suggestion = RequestRead::Waiting {
-                say: say.clone(),
+                say: super::agent_waiting::generic_suggestion_notice(&address, waiting),
                 address: address.clone(),
             };
         }
