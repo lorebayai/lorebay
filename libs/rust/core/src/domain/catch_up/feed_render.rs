@@ -1669,6 +1669,9 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
+        if request.kind == "ownership" {
+            return format!("Offered ownership of {}{suffix}", goal_title.or(prompt).unwrap_or("a goal"));
+        }
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
             return format!(
                 "Proposed {}{suffix}",
