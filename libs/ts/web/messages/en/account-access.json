@@ -54,7 +54,7 @@
       "sharedLinks": "This chat gets links.",
       "openToAnswer": "Open {brand} to answer.",
       "receives": "<tool></tool> gets what it reads there{personal, select, true { and your Personal context} other {, but no Personal context}}.",
-      "receivesTerms": "<terms><tool></tool> gets what it reads there{personal, select, true { and your Personal context} other {, but no Personal context}}, under {vendor}'s terms</terms>",
+      "receivesTerms": "<tool></tool> gets what it reads there{personal, select, true { and your Personal context} other {, but no Personal context}}, <terms>under {vendor}'s terms</terms>.",
       "unknownTerms": "{brand} doesn't know this tool's data terms.",
       "detail": "What exactly",
       "actsFor": "Acts for",

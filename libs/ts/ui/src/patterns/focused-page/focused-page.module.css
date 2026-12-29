@@ -44,9 +44,9 @@
 .layout {
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 40px;
+  gap: var(--space-lg);
   min-block-size: var(--focused-page-height);
-  padding-block-start: var(--space-xl);
+  padding-block-start: var(--space-md);
 }
 
 .layout:not(:has(> .brand)) {
@@ -61,8 +61,8 @@
 
 .page[data-full-screen] .layout {
   min-block-size: 0;
-  padding-block: max(0px, calc(var(--space-xl) - env(safe-area-inset-top)))
-    max(0px, calc(var(--space-lg) - env(safe-area-inset-bottom)));
+  padding-block: max(0px, calc(var(--space-md) - env(safe-area-inset-top)))
+    max(0px, calc(var(--space-md) - env(safe-area-inset-bottom)));
   padding-inline: max(var(--space-lg), env(safe-area-inset-left))
     max(var(--space-lg), env(safe-area-inset-right));
   overflow: auto;
@@ -104,7 +104,7 @@
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-lg);
+  gap: var(--space-md);
   inline-size: min(var(--focused-page-width), 100%);
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -679,6 +679,10 @@
   border-block: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.permissions[data-divided][data-no-top-border] {
+  border-block-start: 0;
+}
+
 .permissions[data-divided] > li {
   min-block-size: var(--space-target-touch);
   align-items: center;
@@ -697,7 +701,7 @@
 }
 
 .permissions > li > svg {
-  color: var(--color-on-surface-muted);
+  color: var(--color-primary);
 }
 
 @container (width <= 520px) {
@@ -734,7 +738,7 @@
   background: var(--color-surface-sunken);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: start;
   overflow-wrap: anywhere;
 }
@@ -769,7 +773,8 @@
 .facts a {
   --link-target-size: auto;
 
-  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+  outline-offset: 2px;
 }
 
 @container (width <= 340px) or (width < 16rem) {

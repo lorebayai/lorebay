@@ -163,6 +163,17 @@ function SingleNamespaceCli() {
   );
 }
 
+export const CliSingle: Story = {
+  name: "Single organization CLI sign-in",
+  render: () => <SingleNamespaceCli />,
+};
+
+export const CliSinglePhone: Story = {
+  ...CliSingle,
+  name: "Single organization CLI sign-in on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const ConfirmTheCliSignIn: Story = {
   name: "Confirm the CLI sign-in",
   render: () => <SingleNamespaceCli />,

@@ -107,7 +107,9 @@ export function ConsentClient({
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
-  const [confirmedNamespace, setConfirmedNamespace] = useState<string>();
+  const [confirmedNamespace, setConfirmedNamespace] = useState<
+    string | null | undefined
+  >(undefined);
   const hasChoices = namespaces.length > 1;
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
@@ -126,7 +128,9 @@ export function ConsentClient({
     ({ id: candidate }) => candidate === selectedNamespace,
   );
   const confirmed = hydrated
-    ? (confirmedNamespace ?? reviewedNamespace)
+    ? confirmedNamespace === undefined
+      ? reviewedNamespace
+      : (confirmedNamespace ?? undefined)
     : reviewedNamespace;
   const org = hasChoices
     ? namespaces.find(({ id: candidate }) => candidate === confirmed)
@@ -189,7 +193,7 @@ export function ConsentClient({
           hasChoices && hydrated && !reviewing
             ? () => {
                 if (org) setNamespace(org.id);
-                setConfirmedNamespace(undefined);
+                setConfirmedNamespace(null);
               }
             : undefined
         }

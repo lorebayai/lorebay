@@ -102,6 +102,7 @@ export function FocusedPageParties({
 export function FocusedPagePermissions({
   rows,
   divided = false,
+  borderTop = true,
 }: {
   rows: readonly {
     id: string;
@@ -110,11 +111,13 @@ export function FocusedPagePermissions({
     action?: ReactNode;
   }[];
   divided?: boolean;
+  borderTop?: boolean;
 }) {
   return (
     <ul
       className={styles.permissions}
       data-divided={divided || undefined}
+      data-no-top-border={divided && !borderTop ? "" : undefined}
       role="list"
     >
       {rows.map(({ id, icon, content, action }) => (

@@ -8,16 +8,6 @@
   --button-label-wrap: anywhere;
 }
 
-.consentPage > div {
-  gap: var(--space-lg);
-  padding-block-start: var(--space-md);
-  padding-block-end: var(--space-md);
-}
-
-.consentPage > div > div > div {
-  gap: var(--space-md);
-}
-
 .identity {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -88,6 +78,10 @@
 .rowLink:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
+}
+
+.disclosure {
+  margin-block-start: calc(-1 * var(--space-2xs));
 }
 
 .posting {

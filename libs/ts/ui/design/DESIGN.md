@@ -3163,7 +3163,7 @@ components:
   focused-page-phone: {height: 600px}
   focused-page-phone-action: {height: "{spacing.2xl}"}
   focused-page-facts: {rounded: "{spacing.xs}"}
-  focused-page-code: {typography: "600 1.375rem/1.2 var(--font-ibm-plex-mono)"}
+  focused-page-code: {typography: "600 2rem/1.2 var(--font-ibm-plex-mono)"}
   focused-page-code-tracking: {size: 0.08em}
   focused-page-party-tile: {size: 56px, rounded: 14px}
   focused-page-party-mark: {size: 28px}

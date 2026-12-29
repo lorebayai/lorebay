@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -16,6 +15,7 @@ import {
   FocusedPageParties,
   FocusedPagePermissions,
 } from "@lorebay/ui/focused-page";
+import { useFormats } from "@lorebay/ui/format";
 import {
   HarnessLogo,
   harnessNamedBy,
@@ -39,19 +39,21 @@ import {
   RadioOption,
 } from "@lorebay/ui/radio-group";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ArrowRight,
-  BookOpen,
+  Building2,
   ChevronRight,
   CircleCheck,
-  Layers,
+  Eye,
+  Pencil,
   Plug,
-  ShieldCheck,
   User,
 } from "lucide-react";
 import {
   useContext,
   useId,
+  useRef,
   useState,
   type ReactNode,
   type SubmitEventHandler,
@@ -79,7 +81,6 @@ export type ConsentTool = {
   strength?: "verified" | "declared" | "self_described";
   returnsTo?: { kind: "web"; domain: string } | { kind: "computer" };
   terms?: { vendor: string; href: string };
-  /** The host of the document the app describes itself in. */
   documentHost?: string;
 };
 
@@ -141,7 +142,6 @@ type ConsentPrompt = {
     value: string;
     onChange: (id: string) => void;
     onContinue?: () => void;
-    /** Posts the choice for its permissions, where the page can't show them itself. */
     review?: boolean;
   };
   request: ConsentRequest;
@@ -151,7 +151,6 @@ type ConsentPrompt = {
   offline?: boolean;
   refusal?: string;
   posting?: PostChoice;
-  /** Whether the server offers My agents, where a tool is disconnected. */
   myAgents: boolean;
   onConfirm: (destination: ConsentPostDestination) => void;
   onCancel: () => void;
@@ -160,7 +159,6 @@ type ConsentPrompt = {
     action: (formData: FormData) => void;
     onSubmit: SubmitEventHandler<HTMLFormElement>;
     fields: ReactNode;
-    /** Offers the choices as form controls until the page's script runs. */
     native?: boolean;
   };
 };
@@ -171,13 +169,11 @@ export type ConsentViewProps =
       state: "connected" | "canceled";
       tool: string;
       request: ConsentRequest;
-      /** The namespace's name, where the page still knows it. */
       org?: string;
       continueHref?: string;
     }
   | {
       state: "wrong_account";
-      /** The server's sentence, which names the signed-in account. */
       message: string;
       action: (form: FormData) => void | Promise<void>;
     }
@@ -211,17 +207,16 @@ function toolCaption(t: Translate, tool: ConsentTool) {
 }
 
 function toolStrengthLabel(t: Translate, tool: ConsentTool) {
-  if (tool.verified || tool.strength === "verified")
+  if (tool.verified)
     return t("web.accountAccess.consent.prompt.verified", {
       tool: isolate(tool.name),
     });
-  if (tool.strength === "declared")
-    return t("web.accountAccess.consent.prompt.strengthDeclared", {
-      tool: isolate(tool.name),
-    });
-  return t("web.accountAccess.consent.prompt.strengthSelfDescribed", {
-    tool: isolate(tool.name),
-  });
+  return t(
+    tool.strength === "declared"
+      ? "web.accountAccess.consent.prompt.strengthDeclared"
+      : "web.accountAccess.consent.prompt.strengthSelfDescribed",
+    { tool: isolate(tool.name) },
+  );
 }
 
 function signInSourceLines(
@@ -309,9 +304,9 @@ function ConsentParties({
   org?: ConsentParty;
 }) {
   const t = useTranslations();
-  const caption = toolCaption(t, tool);
+  const caption = org || !tool.verified ? toolCaption(t, tool) : undefined;
   const toolParty = {
-    name: caption,
+    name: toolCaption(t, tool),
     markLabel: tool.verified
       ? t("web.accountAccess.consent.prompt.verified", {
           tool: isolate(tool.name),
@@ -329,51 +324,40 @@ function ConsentParties({
         <Icon icon={Plug} size="md" />
       ),
   };
-  if (!org)
-    return (
-      <FocusedPageParties
-        from={toolParty}
-        showNames={false}
-        caption={caption}
-      />
-    );
-  if (request.kind === "connect")
-    return (
-      <FocusedPageParties
-        from={toolParty}
-        to={tileParty(org)}
-        showNames={false}
-        caption={caption}
-      />
-    );
-  const { harness } = request.agent;
-  const agent = {
-    ...tileParty(request.agent),
-    markLabel:
-      harness && !harnessNamedBy(request.agent.name, harness)
-        ? resolveHarness(harness).name
-        : undefined,
-    supplement: harness && (
-      <HarnessLogo
-        harness={harness}
-        namedBy={request.agent.name}
-        variant="brand"
-        presentation="nested"
-      />
-    ),
-  };
-  return request.kind === "add-agent" ? (
+  let from = toolParty;
+  let to: ReturnType<typeof tileParty> | typeof toolParty | undefined;
+  if (org) {
+    if (request.kind === "connect") {
+      to = tileParty(org);
+    } else {
+      const { harness } = request.agent;
+      const agent = {
+        ...tileParty(request.agent),
+        markLabel:
+          harness && !harnessNamedBy(request.agent.name, harness)
+            ? resolveHarness(harness).name
+            : undefined,
+        supplement: harness && (
+          <HarnessLogo
+            harness={harness}
+            namedBy={request.agent.name}
+            variant="brand"
+            presentation="nested"
+          />
+        ),
+      };
+      if (request.kind === "add-agent") {
+        from = agent;
+        to = toolParty;
+      } else {
+        to = agent;
+      }
+    }
+  }
+  return (
     <FocusedPageParties
-      from={agent}
-      to={toolParty}
-      direction="forward"
-      showNames={false}
-      caption={caption}
-    />
-  ) : (
-    <FocusedPageParties
-      from={toolParty}
-      to={agent}
+      from={from}
+      to={to}
       direction="forward"
       showNames={false}
       caption={caption}
@@ -383,8 +367,8 @@ function ConsentParties({
 
 function TermsLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Link variant="inline" href={href} target="_blank" rel="noreferrer">
-      {children}&nbsp;<span aria-hidden="true">›</span>
+    <Link variant="prose" href={href} target="_blank" rel="noreferrer">
+      {children}
     </Link>
   );
 }
@@ -499,7 +483,7 @@ function ChangeControl({
   if (href)
     return (
       <Link
-        variant="inline"
+        variant="prose"
         className={styles.rowLink}
         href={href}
         aria-label={ariaLabel}
@@ -552,11 +536,12 @@ function PostingNative({
             {t("web.accountAccess.consent.prompt.sharedSummary")}
           </span>
         </span>
-        <span
-          className={styles.change}
-          aria-label={t("web.accountAccess.consent.prompt.changePostingLabel")}
-        >
+        <span className={styles.change}>
           {t("web.accountAccess.consent.prompt.changePosting")}
+          <VisuallyHidden>
+            {" "}
+            {t("web.accountAccess.consent.prompt.changePostingLabel")}
+          </VisuallyHidden>
         </span>
       </summary>
       <div className={styles.postingPanel}>
@@ -580,7 +565,7 @@ function PostingNative({
   );
 }
 
-function buildDetailFacts({
+function buildConsentFacts({
   t,
   brand,
   tool,
@@ -606,41 +591,34 @@ function buildDetailFacts({
     </>
   );
   const detailCan = (shared: boolean) => {
-    if (readOnly)
-      return shared ? (
-        <>
-          {t.rich("web.accountAccess.consent.prompt.detailReadShared", {
-            org: () => <bdi>{org}</bdi>,
-          })}{" "}
-          {sharedRelay()}
-        </>
-      ) : (
-        t.rich("web.accountAccess.consent.prompt.detailReadPrivate", {
-          org: () => <bdi>{org}</bdi>,
-        })
-      );
+    const key = readOnly
+      ? shared
+        ? "web.accountAccess.consent.prompt.detailReadShared"
+        : "web.accountAccess.consent.prompt.detailReadPrivate"
+      : shared
+        ? "web.accountAccess.consent.prompt.detailWorkShared"
+        : "web.accountAccess.consent.prompt.detailWorkPrivate";
+    const text = readOnly
+      ? t.rich(key, { org: () => <bdi>{org}</bdi> })
+      : t(key);
     return shared ? (
       <>
-        {t("web.accountAccess.consent.prompt.detailWorkShared")} {sharedRelay()}
+        {text} {sharedRelay()}
       </>
     ) : (
-      t("web.accountAccess.consent.prompt.detailWorkPrivate")
+      text
     );
   };
   const detailReceives = (shared: boolean) => {
     const personal = String(!shared);
     const body = tool.terms
-      ? (() => {
-          const { href, vendor } = tool.terms;
-          return t.rich(
-            "web.accountAccess.consent.prompt.receivesDetailTerms",
-            {
-              personal,
-              vendor,
-              terms: (chunks) => <TermsLink href={href}>{chunks}</TermsLink>,
-            },
-          );
-        })()
+      ? t.rich("web.accountAccess.consent.prompt.receivesDetailTerms", {
+          personal,
+          vendor: tool.terms.vendor,
+          terms: (chunks) => (
+            <TermsLink href={tool.terms?.href ?? ""}>{chunks}</TermsLink>
+          ),
+        })
       : t("web.accountAccess.consent.prompt.receivesDetail", { personal });
     return (
       <>
@@ -701,11 +679,42 @@ function buildDetailFacts({
   ];
 }
 
+function PhoneDetailsFooter({
+  facts,
+  defaultOpen,
+}: {
+  facts: readonly (readonly [string, ReactNode])[];
+  defaultOpen?: boolean;
+}) {
+  const t = useTranslations();
+  const backRef = useRef<HTMLButtonElement>(null);
+  return (
+    <PhoneSheet defaultOpen={defaultOpen}>
+      <PhoneSheetTrigger
+        render={
+          <button type="button" className={styles.detailsRow}>
+            <span>{t("web.accountAccess.consent.prompt.detail")}</span>
+            <Icon icon={ChevronRight} size="sm" />
+          </button>
+        }
+      />
+      <PhoneSheetContent
+        variant="question"
+        initialFocus={() => backRef.current}
+        title={t("web.accountAccess.consent.prompt.detail")}
+        detail={<FocusedPageFacts rows={facts} />}
+      >
+        <PhoneSheetAction ref={backRef} variant="secondary">
+          {t("web.accountAccess.consent.prompt.back")}
+        </PhoneSheetAction>
+      </PhoneSheetContent>
+    </PhoneSheet>
+  );
+}
+
 function Permissions({
   tool,
-  connectedToolReportedName,
   org: { name: org },
-  person,
   request,
   readOnly,
   posting,
@@ -715,11 +724,11 @@ function Permissions({
   onChangeNamespace,
   phone,
   defaultDetailsOpen,
+  facts,
+  byAnswer,
 }: {
   tool: ConsentTool;
-  connectedToolReportedName?: string;
   org: ConsentOrg;
-  person: string;
   request: ConsentRequest;
   readOnly?: boolean;
   posting?: PostChoice;
@@ -729,6 +738,8 @@ function Permissions({
   onChangeNamespace?: () => void;
   phone: boolean;
   defaultDetailsOpen?: boolean;
+  facts: readonly (readonly [string, ReactNode])[];
+  byAnswer: (say: (shared: boolean) => ReactNode) => ReactNode;
 }) {
   const t = useTranslations();
   const brand = t("brand");
@@ -740,16 +751,6 @@ function Permissions({
   const { documentLine, returnLine } = signInSourceLines(t, tool, request);
   const showSourceRow =
     !warning && (documentLine != null || returnLine != null);
-
-  const byAnswer = (say: (shared: boolean) => ReactNode) =>
-    native ? (
-      <>
-        <span className={styles.ifPrivate}>{say(false)}</span>
-        <span className={styles.ifShared}>{say(true)}</span>
-      </>
-    ) : (
-      say(destination === "shared")
-    );
   const sharedRelay = () => (
     <>
       {t("web.accountAccess.consent.prompt.sharedLinks")}{" "}
@@ -797,7 +798,6 @@ function Permissions({
       </>
     );
   };
-
   const destinations = [
     {
       value: "private" as const,
@@ -815,7 +815,6 @@ function Permissions({
     )
       posting.onChange(value);
   };
-
   const hasChoosePosting = posting?.kind === "choose";
   const showDeclaredShared =
     posting?.kind === "declared" && posting.value === "shared";
@@ -830,6 +829,19 @@ function Permissions({
         label={t("web.accountAccess.consent.prompt.changeNamespace")}
       />
     ) : undefined;
+  const postingChoices = hasChoosePosting ? (
+    <RadioGroup
+      aria-label={t("web.accountAccess.consent.prompt.wherePosts")}
+      value={posting.value}
+      required
+      readOnly={busy}
+      onValueChange={pickPosting}
+    >
+      {destinations.map(({ value, label: text }) => (
+        <RadioOption key={value} value={value} label={text} />
+      ))}
+    </RadioGroup>
+  ) : undefined;
   const postingAction =
     hasChoosePosting && !native ? (
       phone ? (
@@ -850,18 +862,8 @@ function Permissions({
           <PhoneSheetContent
             variant="question"
             title={t("web.accountAccess.consent.prompt.wherePosts")}
+            detail={postingChoices}
           >
-            <RadioGroup
-              aria-label={t("web.accountAccess.consent.prompt.wherePosts")}
-              value={posting.value}
-              required
-              readOnly={busy}
-              onValueChange={pickPosting}
-            >
-              {destinations.map(({ value, label: text }) => (
-                <RadioOption key={value} value={value} label={text} />
-              ))}
-            </RadioGroup>
             <PhoneSheetAction variant="primary">
               {t("web.accountAccess.consent.prompt.done")}
             </PhoneSheetAction>
@@ -881,7 +883,6 @@ function Permissions({
         </button>
       )
     ) : undefined;
-
   const rows = [
     ...(showSourceRow
       ? [
@@ -899,14 +900,14 @@ function Permissions({
       : []),
     {
       id: "org",
-      icon: ShieldCheck,
+      icon: Building2,
       content: t.rich("web.accountAccess.consent.prompt.worksOnly", {
         org: () => <bdi>{org}</bdi>,
       }),
       action: orgAction,
     },
-    { id: "work", icon: Layers, content: byAnswer(work) },
-    { id: "terms", icon: BookOpen, content: byAnswer(receives) },
+    { id: "work", icon: Pencil, content: byAnswer(work) },
+    { id: "terms", icon: Eye, content: byAnswer(receives) },
     ...(hasChoosePosting && !native
       ? [
           {
@@ -922,21 +923,9 @@ function Permissions({
         ]
       : []),
   ];
-
-  const factRows = buildDetailFacts({
-    t,
-    brand,
-    tool,
-    connectedToolReportedName,
-    org,
-    person,
-    readOnly,
-    byAnswer,
-  });
-
   return (
     <div className={styles.answers}>
-      <FocusedPagePermissions divided rows={rows} />
+      <FocusedPagePermissions divided borderTop={!warning} rows={rows} />
       {hasChoosePosting && native && nativeForm && (
         <PostingNative
           posting={posting}
@@ -951,17 +940,7 @@ function Permissions({
           <p id={postingLabel} className={styles.postingLegend}>
             {t("web.accountAccess.consent.prompt.wherePosts")}
           </p>
-          <RadioGroup
-            aria-labelledby={postingLabel}
-            value={posting.value}
-            required
-            readOnly={busy}
-            onValueChange={pickPosting}
-          >
-            {destinations.map(({ value, label: text }) => (
-              <RadioOption key={value} value={value} label={text} />
-            ))}
-          </RadioGroup>
+          {postingChoices}
         </section>
       )}
       {showDeclaredShared && (
@@ -981,69 +960,19 @@ function Permissions({
         </section>
       )}
       {!phone && (
-        <Disclosure defaultOpen={defaultDetailsOpen}>
-          <DisclosureTrigger variant="inline">
+        <Disclosure
+          className={styles.disclosure}
+          defaultOpen={defaultDetailsOpen}
+        >
+          <DisclosureTrigger variant="detail">
             {t("web.accountAccess.consent.prompt.detail")}
           </DisclosureTrigger>
           <DisclosurePanel>
-            <FocusedPageFacts rows={factRows} />
+            <FocusedPageFacts rows={facts} />
           </DisclosurePanel>
         </Disclosure>
       )}
     </div>
-  );
-}
-
-function PhoneDetailsFooter({
-  tool,
-  connectedToolReportedName,
-  org,
-  person,
-  readOnly,
-  destination,
-  defaultOpen,
-}: {
-  tool: ConsentTool;
-  connectedToolReportedName?: string;
-  org: ConsentOrg;
-  person: string;
-  readOnly?: boolean;
-  destination: ConsentPostDestination;
-  defaultOpen?: boolean;
-}) {
-  const t = useTranslations();
-  const brand = t("brand");
-  const rows = buildDetailFacts({
-    t,
-    brand,
-    tool,
-    connectedToolReportedName,
-    org: org.name,
-    person,
-    readOnly,
-    byAnswer: (say) => say(destination === "shared"),
-  });
-  return (
-    <PhoneSheet defaultOpen={defaultOpen}>
-      <PhoneSheetTrigger
-        render={
-          <button type="button" className={styles.detailsRow}>
-            <span>{t("web.accountAccess.consent.prompt.detail")}</span>
-            <Icon icon={ChevronRight} size="sm" />
-          </button>
-        }
-      />
-      <PhoneSheetContent
-        variant="question"
-        size="tall"
-        title={t("web.accountAccess.consent.prompt.detail")}
-        detail={<FocusedPageFacts rows={rows} />}
-      >
-        <PhoneSheetAction variant="secondary">
-          {t("web.accountAccess.consent.prompt.back")}
-        </PhoneSheetAction>
-      </PhoneSheetContent>
-    </PhoneSheet>
   );
 }
 
@@ -1066,6 +995,7 @@ function Prompt({
   form,
 }: ConsentPrompt) {
   const t = useTranslations();
+  const brand = t("brand");
   const format = useFormats();
   const isPhone = usePhonePreference() === true;
   const connect = request.kind === "connect";
@@ -1100,6 +1030,30 @@ function Prompt({
   const destination = posting?.value ?? "private";
   const nativeForm =
     native && posting?.kind === "choose" ? form?.id : undefined;
+  const byAnswer = (say: (shared: boolean) => ReactNode) =>
+    nativeForm !== undefined ? (
+      <>
+        <span className={styles.ifPrivate}>{say(false)}</span>
+        <span className={styles.ifShared}>{say(true)}</span>
+      </>
+    ) : (
+      say(destination === "shared")
+    );
+  const facts = org
+    ? buildConsentFacts({
+        t,
+        brand,
+        tool,
+        connectedToolReportedName:
+          request.kind === "add-tool"
+            ? request.connectedToolReportedName
+            : undefined,
+        org: org.name,
+        person: request.person,
+        readOnly,
+        byAnswer,
+      })
+    : [];
   const disconnect = t(
     !myAgents
       ? "web.accountAccess.consent.prompt.disconnectByAgent"
@@ -1113,7 +1067,6 @@ function Prompt({
   return (
     <FocusedPage
       fullScreen
-      className={styles.consentPage}
       pinPhoneActions={stepOne}
       titleSize="section"
       brand={<Logo size="lg" />}
@@ -1198,19 +1151,7 @@ function Prompt({
       }
       footer={
         phoneSheet && org ? (
-          <PhoneDetailsFooter
-            tool={tool}
-            connectedToolReportedName={
-              request.kind === "add-tool"
-                ? request.connectedToolReportedName
-                : undefined
-            }
-            org={org}
-            person={request.person}
-            readOnly={readOnly}
-            destination={destination}
-            defaultOpen={defaultDetailsOpen}
-          />
+          <PhoneDetailsFooter facts={facts} defaultOpen={defaultDetailsOpen} />
         ) : undefined
       }
     >
@@ -1221,7 +1162,6 @@ function Prompt({
           onSubmit={form.onSubmit}
           className={styles.fields}
         >
-          {/* Enter on a native radio presses the form's first submit button, which would be Cancel. */}
           {stepOne && native && (
             <button
               type="submit"
@@ -1271,9 +1211,7 @@ function Prompt({
         </Notice>
       )}
       {alreadyFacts.length > 0 && (
-        <FocusedPageLead variant="aside">
-          {format.list(alreadyFacts, "dot")}
-        </FocusedPageLead>
+        <FocusedPageLead>{format.list(alreadyFacts, "dot")}</FocusedPageLead>
       )}
       {stepOne && namespacePick && (
         <OrgChoice
@@ -1286,13 +1224,7 @@ function Prompt({
       {org && (
         <Permissions
           tool={tool}
-          connectedToolReportedName={
-            request.kind === "add-tool"
-              ? request.connectedToolReportedName
-              : undefined
-          }
           org={org}
-          person={request.person}
           request={request}
           readOnly={readOnly}
           posting={posting}
@@ -1302,6 +1234,8 @@ function Prompt({
           onChangeNamespace={onChangeNamespace}
           phone={phoneSheet}
           defaultDetailsOpen={defaultDetailsOpen}
+          facts={facts}
+          byAnswer={byAnswer}
         />
       )}
       {!stepOne && <p className={styles.disconnect}>{disconnect}</p>}
@@ -1461,18 +1395,23 @@ export function ConsentView(props: ConsentViewProps) {
       );
     }
     case "connected":
+    case "canceled": {
+      const success = props.state === "connected";
+      const goBackWork = success && props.request.kind !== "add-agent";
       return (
         <FocusedPage
           fullScreen
           align="center"
-          titleSize="headline"
+          titleSize={success ? "headline" : "section"}
           brand={<Logo size="lg" />}
           trust={
-            <Icon
-              icon={CircleCheck}
-              className={styles.connectedMark}
-              aria-hidden="true"
-            />
+            success ? (
+              <Icon
+                icon={CircleCheck}
+                className={styles.connectedMark}
+                aria-hidden="true"
+              />
+            ) : undefined
           }
           title={<h1 tabIndex={-1}>{outcomeTitle(t, props)}</h1>}
           primaryAction={
@@ -1488,46 +1427,19 @@ export function ConsentView(props: ConsentViewProps) {
           }
         >
           <FocusedPageLead>
-            {props.request.kind === "add-agent" ? (
+            {goBackWork ? (
+              t("web.accountAccess.consent.goBackWork")
+            ) : (
               <>
                 {t.rich("web.accountAccess.consent.goBack", {
                   tool: () => <bdi>{props.tool}</bdi>,
                 })}{" "}
                 {t("web.accountAccess.consent.closeTab")}
               </>
-            ) : (
-              t("web.accountAccess.consent.goBackWork")
             )}
           </FocusedPageLead>
         </FocusedPage>
       );
-    case "canceled":
-      return (
-        <FocusedPage
-          fullScreen
-          align="center"
-          titleSize="section"
-          brand={<Logo size="lg" />}
-          title={<h1 tabIndex={-1}>{outcomeTitle(t, props)}</h1>}
-          primaryAction={
-            props.continueHref && (
-              <Button
-                variant="primary"
-                size="page-action"
-                render={<a href={props.continueHref} />}
-              >
-                {t("web.accountAccess.consent.continue")}
-              </Button>
-            )
-          }
-        >
-          <FocusedPageLead>
-            {t.rich("web.accountAccess.consent.goBack", {
-              tool: () => <bdi>{props.tool}</bdi>,
-            })}{" "}
-            {t("web.accountAccess.consent.closeTab")}
-          </FocusedPageLead>
-        </FocusedPage>
-      );
+    }
   }
 }

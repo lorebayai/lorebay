@@ -17,7 +17,6 @@
 .code strong {
   color: var(--color-on-surface);
   font: var(--focused-page-code-typography);
-  font-size: 2rem;
   letter-spacing: var(--focused-page-code-tracking-size);
   overflow-wrap: anywhere;
 }
