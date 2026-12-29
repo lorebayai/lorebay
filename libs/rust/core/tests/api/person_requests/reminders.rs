@@ -94,6 +94,71 @@ async fn add_request_reminders_skips_request_its_person_opened() {
     with_sqlite(async |fixture, _| skips_opened(fixture).await.unwrap()).await;
 }
 
+#[tokio::test]
+async fn restore_release_skips_prior_reminder_and_sends_later_one() {
+    with_postgres(async |fixture| skips_prior_reminder_after_release(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| skips_prior_reminder_after_release(fixture).await.unwrap())
+        .await;
+}
+
+async fn skips_prior_reminder_after_release(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let before = ask_q(
+        &state,
+        &fixture.person,
+        SPACE,
+        json!({"to": bob.person_id, "question": "Before release?"}),
+    )
+    .await?;
+    clock.advance(2 * 3600);
+    let after = ask_q(
+        &state,
+        &fixture.person,
+        SPACE,
+        json!({"to": bob.person_id, "question": "After release?"}),
+    )
+    .await?;
+    clock.advance(2 * 3600 + 60);
+    let released = DateTime::<Utc>::from(clock.now()).fixed_offset();
+    fixture
+        .runtime
+        .write(async |tx| {
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("restore_state"))
+                    .value(Alias::new("released_at"), released),
+            )
+            .await
+        })
+        .await?;
+    clock.advance(3 * 3600);
+    run_reminders_cursor(&state).await?;
+    let events = reminder_events(&fixture.database).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].refs.record.as_ref().unwrap().id.to_string(),
+        after.request.details.id
+    );
+    let before_id = Uuid::parse_str(&before.request.details.id)?;
+    let reminded: Option<DateTime<chrono::FixedOffset>> = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("reminded_at"))
+                .from(Alias::new("space_person_request"))
+                .and_where(Expr::col(Alias::new("id")).eq(before_id)),
+        )
+        .await?
+        .context("missing before request")?
+        .try_get_by_index(0)?;
+    assert!(reminded.is_some());
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "single scenario verifies threshold, floor override, payload, moment facts, and idempotency"
