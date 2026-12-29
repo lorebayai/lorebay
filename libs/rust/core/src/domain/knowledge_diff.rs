@@ -47,7 +47,7 @@ pub(super) fn proposal_difference(
     (rows, body_diff.is_some())
 }
 
-/// Nothing for a new entry, which has nothing in force.
+/// Nothing for a new entry or an unavailable baseline.
 pub(super) fn proposal_before(
     child: &proposal::Model,
     entry: &entry::Model,
@@ -56,7 +56,7 @@ pub(super) fn proposal_before(
     if child.action == "create" {
         return None;
     }
-    let old = change_baseline(child, entry, versions);
+    let old = change_baseline(child, entry, versions)?;
     let summary = if is_restoring_deleted(child, entry, versions) {
         String::new()
     } else {
@@ -112,7 +112,9 @@ fn delete_difference<'a>(
     entry: &'a entry::Model,
     versions: &'a [version::Model],
 ) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
-    let old = change_baseline(child, entry, versions);
+    let Some(old) = change_baseline(child, entry, versions) else {
+        return (Vec::new(), None);
+    };
     let mut rows = vec![format!("Removes {}", escape_marks(old.path))];
     if old.rule {
         rows.push("Takes off Rule".to_owned());
@@ -134,7 +136,7 @@ fn change_baseline<'a>(
     child: &'a proposal::Model,
     entry: &'a entry::Model,
     versions: &'a [version::Model],
-) -> ChangeBaseline<'a> {
+) -> Option<ChangeBaseline<'a>> {
     let pending = child.status == "pending";
     let baseline = find_content_version(
         versions,
@@ -144,8 +146,8 @@ fn change_baseline<'a>(
         } else {
             child.base_version
         },
-    );
-    ChangeBaseline {
+    )?;
+    Some(ChangeBaseline {
         path: if pending {
             &entry.path
         } else {
@@ -161,18 +163,10 @@ fn change_baseline<'a>(
         } else {
             None
         },
-        rule: if pending {
-            entry.rule
-        } else {
-            baseline.map_or(entry.rule, |version| version.rule)
-        },
-        summary: baseline
-            .and_then(|version| version.summary.as_deref())
-            .unwrap_or_default(),
-        body: baseline
-            .and_then(|version| version.content.as_deref())
-            .unwrap_or_default(),
-    }
+        rule: if pending { entry.rule } else { baseline.rule },
+        summary: baseline.summary.as_deref().unwrap_or_default(),
+        body: baseline.content.as_deref().unwrap_or_default(),
+    })
 }
 
 fn is_restoring_deleted(
@@ -241,7 +235,9 @@ fn change_difference<'a>(
     entry: &'a entry::Model,
     versions: &'a [version::Model],
 ) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
-    let old = change_baseline(child, entry, versions);
+    let Some(old) = change_baseline(child, entry, versions) else {
+        return (Vec::new(), None);
+    };
     let restoring = is_restoring_deleted(child, entry, versions);
     let new_path = child.new_path.as_deref().unwrap_or(old.path);
     let new_display_name = if child.clear_display_name {
@@ -279,6 +275,12 @@ pub(super) fn find_content_version(
     max_version: Option<i64>,
 ) -> Option<&version::Model> {
     let max_version = max_version?;
+    let requested = versions
+        .iter()
+        .find(|version| version.knowledge_id == knowledge_id && version.version == max_version)?;
+    if requested.erased_at.is_some() {
+        return None;
+    }
     versions
         .iter()
         .filter(|version| {

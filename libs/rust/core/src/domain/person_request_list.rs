@@ -27,7 +27,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
-use super::knowledge_diff::proposal_difference;
+use super::knowledge_diff::{find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
@@ -2747,16 +2747,8 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         row: &space_person_request::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let base_version = self
-            .versions
-            .iter()
-            .filter(|v| {
-                v.knowledge_id == child.knowledge_id
-                    && Some(v.version) <= child.base_version
-                    && v.kind == "content"
-                    && v.erased_at.is_none()
-            })
-            .max_by_key(|v| v.version);
+        let base_version =
+            find_content_version(self.versions, child.knowledge_id, child.base_version);
         let hash = if base_version.is_none()
             && child.base_version.is_some()
             && child.status != "pending"

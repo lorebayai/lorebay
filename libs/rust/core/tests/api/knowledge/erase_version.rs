@@ -1,10 +1,10 @@
 use lorebay_core::{
     Caller, DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges,
     KnowledgeError, KnowledgeInputError, KnowledgeTarget, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, VersionedKnowledgeTarget, approve_person_request,
-    delete_knowledge_entry, erase_knowledge, knowledge_version_kept, list_knowledge_rules,
-    list_knowledge_versions, read_knowledge_entry, read_knowledge_version, read_person_request,
-    roll_back_knowledge_entry, rule_knowledge, submit_person_request,
+    PersonRequestSource, PersonRequestStatus, RequestWords, VersionedKnowledgeTarget,
+    approve_person_request, delete_knowledge_entry, erase_knowledge, knowledge_version_kept,
+    list_knowledge_rules, list_knowledge_versions, read_knowledge_entry, read_knowledge_version,
+    read_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
 };
 
 use super::{change, create, target};
@@ -142,6 +142,22 @@ async fn approval_keeps_writer(f: &Fixture) {
         f.agent.agent_id().unwrap().to_string()
     );
     assert!(provenance.mark.is_some());
+    assert_erased_proposal_baseline(f, &pending.person_request.details.id).await;
+}
+
+async fn assert_erased_proposal_baseline(f: &Fixture, request: &str) {
+    erase(f, 2).await.unwrap();
+    let request = read_person_request(&f.state, &f.person, SPACE, request)
+        .await
+        .unwrap();
+    let Some(RequestWords::Proposal(words)) = request.details.words else {
+        panic!("expected proposal words");
+    };
+    assert!(
+        words.proposals[0].difference.is_empty(),
+        "{:?}",
+        words.proposals[0].difference
+    );
 }
 
 #[tokio::test]
