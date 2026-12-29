@@ -2,8 +2,8 @@ use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     AskQuestion, CancelTaskInput, GoalError, GoalHealthValue, GoalOutlineContent as Content,
     GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    RequestAnswer, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState,
-    answer_request, ask_question, cancel_task, change_task, get_goal_outline as outline,
+    RequestAnswer, TaskCancelCode, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason,
+    TaskState, answer_request, ask_question, cancel_task, change_task, get_goal_outline as outline,
 };
 use serde_json::json;
 
@@ -350,27 +350,19 @@ async fn outline_changes_return_a_task_that_was_canceled() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
-        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
-        let task = super::tasks::try_plan(
-            &t.state,
-            (&t.quill, SPACE),
-            parent.task_id.expose(),
-            "Planned work",
-            None,
-        )
-        .await
-        .unwrap();
+        let task = goal_parent(&t.state, &t.quill, "Launch parent").await;
         let before = outline(&t.state, &f.person, at("G-1"), Input::builder().build())
             .await
             .unwrap();
         let cancel = CancelTaskInput::builder()
-            .reason(TaskCancelReason::Person(
-                TaskReason::try_from("No longer needed".to_owned()).unwrap(),
-            ))
-            .confirm(true)
+            .reason(TaskCancelReason::Agent {
+                code: TaskCancelCode::NotNeeded,
+                words: TaskReason::try_from("No longer needed".to_owned()).unwrap(),
+                of: None,
+            })
             .build();
         t.state
-            .run_write(async |w| cancel_task(w, &f.person, target(&task), cancel).await)
+            .run_write(async |w| cancel_task(w, &t.quill, target(&task), cancel).await)
             .await
             .unwrap();
         let delta = outline(
