@@ -1,5 +1,6 @@
 use crate::domain::request_routing::{PlannedRoster, apply_planned_roster};
 use crate::domain::{goal_successor, pass_ineligible_goals};
+use crate::{lock_sponsor_work, open_outside_requests};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::{DateTime, Utc};
@@ -32,6 +33,87 @@ use crate::{
 };
 
 use super::PersonMemberRoles;
+
+/// Requires earlier account, exclusive tenant and link locks; departures also hold credentials.
+/// Locks the person and, with a departure's approval ID, its work and requests in order.
+pub async fn lock_person_control_change(
+    write: &Write<'_>,
+    tenant: &str,
+    person: Uuid,
+    departure: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let tx = write.transaction();
+    PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id(tenant, &person.to_string())
+        .await?;
+    let Some(approved) = departure else {
+        return Ok(());
+    };
+    let repository = MemberRepository::builder().connection(tx).build();
+    let memberships = repository.memberships(&person.to_string()).await?;
+    let spaces = departure_spaces(tx, tenant, &person.to_string(), &memberships).await?;
+    repository.lock_spaces(&spaces).await?;
+    let sponsored = repository
+        .current_agents(
+            DepartureSpaces::Tenant(require_stored_id(tenant)?, None),
+            None,
+            Some(person),
+        )
+        .await?;
+    let agents = sponsored
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let member_ids = memberships
+        .iter()
+        .chain(&sponsored)
+        .map(|row| row.id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let owned = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .owned_in_spaces_read(&spaces, &[person])
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    let extra = person_departure_requests(tx, tenant, person, approved).await?;
+    lock_sponsor_work(
+        write,
+        (&spaces, &agents),
+        &member_ids,
+        (person, &extra, &owned),
+        |_, _| true,
+    )
+    .await
+}
+
+async fn person_departure_requests(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    person: Uuid,
+    approved: Uuid,
+) -> anyhow::Result<Vec<Uuid>> {
+    let mut extra = open_outside_requests(tx, tenant, OutsideAsker::Person(person))
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .chain([approved])
+        .collect::<Vec<_>>();
+    extra.extend(
+        plan_host_join_withdrawals(tx, tenant, person, (&BTreeSet::new(), &BTreeSet::new()))
+            .await?
+            .into_iter()
+            .map(|row| row.id),
+    );
+    Ok(extra)
+}
 
 /// Checks goal succession before deferred person removal, holding tenant, person, member and goal locks until commit.
 pub async fn check_person_goal_departure(

@@ -21,14 +21,14 @@ async fn read(state: &LibraryState, caller: &Caller, key: &str) -> GoalRead {
     get_goal(state, caller, SPACE, key, None).await.unwrap()
 }
 
-fn round_input(headline: &str) -> NewRound {
+pub(super) fn round_input(headline: &str) -> NewRound {
     NewRound {
         headline: headline.to_owned(),
         ..NewRound::default()
     }
 }
 
-async fn send_round(
+pub(super) async fn send_round(
     state: &LibraryState,
     caller: &Caller,
     goal: &str,

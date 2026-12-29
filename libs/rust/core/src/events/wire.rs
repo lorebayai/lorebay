@@ -714,6 +714,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -886,6 +887,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -1278,6 +1280,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1809,6 +1812,7 @@ fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
             | TASK_RETURNED
             | KNOWLEDGE_APPROVED
             | KNOWLEDGE_DECLINED
+            | KNOWLEDGE_MARKED_UP_TO_DATE
     ) && let Some(person) = event.metadata.get("recorded_for").and_then(Value::as_str)
     {
         let person = Uuid::parse_str(person)?;

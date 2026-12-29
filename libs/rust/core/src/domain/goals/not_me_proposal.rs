@@ -115,6 +115,7 @@ pub(super) async fn lock_goal_for_not_me(
         .lock_in_space(space_id, &goal_id.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    super::periods::hold_after_close(write, &[goal.id]).await?;
     let tasks = if recorded.operation == "approve_goal" {
         lock_open_with_descendants(write, goal_id)
             .await

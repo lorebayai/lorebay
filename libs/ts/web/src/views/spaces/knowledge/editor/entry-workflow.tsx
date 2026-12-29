@@ -66,6 +66,7 @@ import {
 import { channelArguments, type ProvenanceChannel } from "../library/channel";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
 import {
+  draftChanges,
   hasDraftChanges,
   ruleImpact,
   type Draft,
@@ -1113,6 +1114,7 @@ export function EntryConfirmation({
 
   const restoring = dialog === "restore";
   const target = restoring ? (version?.draft ?? draft) : draft;
+  const moving = publishing && !creating && draftChanges(target, base).folder;
   const impact = ruleImpact(
     t,
     format,
@@ -1226,6 +1228,16 @@ export function EntryConfirmation({
           <b>
             <bdi>{target.folder}</bdi> › <bdi>{target.name}</bdi>
           </b>
+          {moving && (
+            <p>
+              {t.rich("web.library.confirm.movesFromTo", {
+                from: base.folder,
+                to: target.folder,
+                fromValue: (chunks) => <bdi>{chunks}</bdi>,
+                toValue: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </p>
+          )}
           <p dir="auto">{target.summary}</p>
         </div>
       )}

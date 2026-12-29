@@ -51,6 +51,7 @@ pub(crate) enum ToolName {
     GetGoalBearings,
     GetGoalDeadEnds,
     GetGoalDoneCondition,
+    GetGoalHistory,
     GetKnowledge,
     GetLink,
     GetPersonRequest,
@@ -87,6 +88,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
     WithdrawRequest,
@@ -107,6 +109,7 @@ impl ToolName {
             Self::AddSpendReport => "add_spend_report",
             Self::ApproveKnowledge => "approve_knowledge",
             Self::NotMeKnowledge => "not_me_knowledge",
+            Self::UpToDateKnowledge => "up_to_date_knowledge",
             Self::AnswerRequest => "answer_request",
             Self::DeclineRequest => "decline_request",
             Self::AskApproval => "ask_approval",
@@ -133,6 +136,7 @@ impl ToolName {
             Self::GetGoalBearings => "get_goal_bearings",
             Self::GetGoalDeadEnds => "get_goal_dead_ends",
             Self::GetGoalDoneCondition => "get_goal_done_condition",
+            Self::GetGoalHistory => "get_goal_history",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetLink => "get_link",
@@ -210,6 +214,7 @@ pub(crate) fn tool_target(
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
         | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalHistory
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
@@ -225,6 +230,7 @@ pub(crate) fn tool_target(
         }
         ToolName::ApproveKnowledge
         | ToolName::NotMeKnowledge
+        | ToolName::UpToDateKnowledge
         | ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
@@ -340,6 +346,7 @@ fn space_operation(name: ToolName) -> Option<CallOperation> {
         ToolName::ApproveKnowledge => CallOperation::Write(WriteOperation::ApprovePersonRequest),
         ToolName::DeclineKnowledge => CallOperation::Write(WriteOperation::RejectPersonRequest),
         ToolName::NotMeKnowledge => CallOperation::Write(WriteOperation::NotMeKnowledge),
+        ToolName::UpToDateKnowledge => CallOperation::Write(WriteOperation::UpToDateKnowledge),
         ToolName::GetKnowledge => CallOperation::Read("get_knowledge"),
         _ => return None,
     })
@@ -369,7 +376,9 @@ fn space_object(
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)
         }
-        ToolName::NotMeKnowledge => object("entry_id", TargetKind::KnowledgeEntry),
+        ToolName::NotMeKnowledge | ToolName::UpToDateKnowledge => {
+            object("entry_id", TargetKind::KnowledgeEntry)
+        }
         _ => None,
     })
 }
@@ -451,6 +460,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::withdraw_request(),
         knowledge::approve_knowledge(texts),
         knowledge::not_me_knowledge(texts),
+        knowledge::up_to_date_knowledge(texts),
         knowledge::decline_knowledge(texts),
         knowledge::not_me_request(texts),
         knowledge::answer_request(texts),

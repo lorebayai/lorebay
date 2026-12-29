@@ -182,12 +182,14 @@ export type KnowledgeDraftTarget =
       path: readonly string[];
       entry: Pick<Entry, "id" | "removed" | "proposed">;
       version?: number;
+      moved?: true;
     }
   | {
       mode: "history";
       path: readonly string[];
       entry: Pick<Entry, "id">;
       selected: number;
+      moved?: true;
     };
 
 export type RemoveTarget = { entryId: string; version: number };
@@ -203,7 +205,14 @@ export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
     held?.mode === "entry" &&
     resolved !== undefined &&
     (resolved.mode !== "entry" || resolved.entry.id !== held.entry.id);
-  const shown = replaced ? held : (resolved ?? held);
+  const sameEntryMoved =
+    editorOpen &&
+    held?.mode === "entry" &&
+    resolved?.mode === "entry" &&
+    resolved.entry.id === held.entry.id &&
+    Boolean(resolved.moved);
+  const kept = replaced || sameEntryMoved;
+  const shown = kept ? held : (resolved ?? held);
   const gone = !resolved || replaced;
   const routeKey = shown
     ? viewStateKey(
@@ -215,7 +224,7 @@ export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
         shown.mode === "history" ? shown.selected : null,
       )
     : undefined;
-  return { replaced, shown, gone, routeKey };
+  return { replaced, kept, shown, gone, routeKey };
 }
 
 /** True only while the open Remove dialog still points at the exact entry and version it opened with. */
