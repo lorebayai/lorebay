@@ -642,8 +642,10 @@ export function RequestDetail({
         )
       }
       flow={
-        Boolean(outcome || currentReceipt) ||
-        (!actionOverride && (request.options?.length ?? 0) >= 3)
+        !outcome &&
+        !currentReceipt &&
+        !actionOverride &&
+        (request.options?.length ?? 0) >= 3
       }
     >
       {back}

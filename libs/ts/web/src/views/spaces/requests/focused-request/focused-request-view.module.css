@@ -97,18 +97,33 @@
     min-block-size: 0;
   }
 
-  .pageCard > section:is([data-flow], :has(form)) {
+  .pageCard
+    > section:is(
+      [data-flow],
+      :has(form),
+      :has([data-outcome]):not(:has([data-request-held]))
+    ) {
     display: block;
     overflow: auto;
     overscroll-behavior: contain;
   }
 
-  .pageCard > section:is([data-flow], :has(form)) > div:first-child {
+  .pageCard
+    > section:is(
+      [data-flow],
+      :has(form),
+      :has([data-outcome]):not(:has([data-request-held]))
+    )
+    > div:first-child {
     overflow: visible;
   }
 
   .pageCard
-    > section:is([data-flow], :has(form))
+    > section:is(
+      [data-flow],
+      :has(form),
+      :has([data-outcome]):not(:has([data-request-held]))
+    )
     > div:last-child:not(:first-child) {
     border-block-start: 0;
     padding-block-start: 0;
@@ -188,7 +203,13 @@
   min-block-size: 0;
 }
 
-.page[data-phone] .pageCard > section:is([data-flow], :has(form)) {
+.page[data-phone]
+  .pageCard
+  > section:is(
+    [data-flow],
+    :has(form),
+    :has([data-outcome]):not(:has([data-request-held]))
+  ) {
   display: block;
   overflow: auto;
   overscroll-behavior: contain;
@@ -196,14 +217,22 @@
 
 .page[data-phone]
   .pageCard
-  > section:is([data-flow], :has(form))
+  > section:is(
+    [data-flow],
+    :has(form),
+    :has([data-outcome]):not(:has([data-request-held]))
+  )
   > div:first-child {
   overflow: visible;
 }
 
 .page[data-phone]
   .pageCard
-  > section:is([data-flow], :has(form))
+  > section:is(
+    [data-flow],
+    :has(form),
+    :has([data-outcome]):not(:has([data-request-held]))
+  )
   > div:last-child:not(:first-child) {
   border-block-start: 0;
   padding-block-start: 0;
