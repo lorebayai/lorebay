@@ -127,7 +127,7 @@ pub async fn get_goal_history(
                 .iter()
                 .map(|chapter| {
                     let heading = heading(chapter, &records)?;
-                    let events = records.events(chapter, &goal, &names);
+                    let events = records.events(chapter, &goal, &names, &state.settings().catalogs);
                     Ok(GoalHistoryChapter { heading, events })
                 })
                 .collect::<Result<_, GoalError>>()?;

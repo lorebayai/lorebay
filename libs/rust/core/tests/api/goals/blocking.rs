@@ -1,6 +1,6 @@
 use lorebay_core::{
     GoalAnswer, GoalBlock, GoalHealthValue, PersonRequestTarget, answer_goal, block_goal,
-    not_me_request, read_person_request,
+    not_me_request, read_person_request, withdraw_person_request,
 };
 
 use super::health::tick;
@@ -97,6 +97,55 @@ async fn ending_goal_words_block_withdrawal_reason() {
             .await
             .unwrap();
         assert_eq!(request.details.reason.as_deref(), Some("G-1 is dropped."));
+        let history = super::history::history(&f.state, &f.person, Some(1)).await;
+        let ended = history.items[0]
+            .events
+            .iter()
+            .find(|e| e.id == blocked.waiting[0].request.id && e.kind == "unblocked")
+            .unwrap();
+        assert_eq!(ended.words, "Block withdrawn: G-1 is dropped.");
+        assert!(ended.by.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn withdrawing_block_without_reason_keeps_history_complete() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        let blocked = f
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let id = blocked.waiting[0].request.id;
+        f.state
+            .run_write(async |w| {
+                withdraw_person_request(w, &f.agent, PersonRequestTarget::Id(&id.to_string()), None)
+                    .await
+            })
+            .await
+            .unwrap();
+        let history = super::history::history(&f.state, &f.person, Some(1)).await;
+        let ended = history.items[0]
+            .events
+            .iter()
+            .find(|e| e.id == id && e.kind == "unblocked")
+            .unwrap();
+        assert_eq!(ended.words, "Block withdrawn");
     })
     .await;
 }

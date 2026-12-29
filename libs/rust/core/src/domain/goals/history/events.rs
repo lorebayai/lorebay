@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Catalogs, Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,7 +15,7 @@ use crate::entity::{
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
     space_goal_update, space_person_request,
 };
-use crate::messages;
+use crate::{StoredReason, messages};
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository, GoalPlanRepository,
     GoalPursuitRepository, GoalRoundRepository, GoalSpendReportRepository, GoalUpdateRepository,
@@ -130,6 +130,7 @@ impl Records {
         chapter: &Chapter,
         goal: &space_goal::Model,
         names: &Names,
+        catalogs: &Catalogs,
     ) -> Vec<GoalChapterEvent> {
         let mut events = Vec::new();
         for row in self
@@ -155,7 +156,7 @@ impl Records {
         self.terms_events(chapter, names, &mut events);
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
-        self.block_events(chapter, names, &mut events);
+        self.block_events(chapter, names, catalogs, &mut events);
         if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
             finish_event(period, goal, names, &mut events);
         }
@@ -331,7 +332,13 @@ impl Records {
         }
     }
 
-    fn block_events(&self, chapter: &Chapter, names: &Names, events: &mut Vec<GoalChapterEvent>) {
+    fn block_events(
+        &self,
+        chapter: &Chapter,
+        names: &Names,
+        catalogs: &Catalogs,
+        events: &mut Vec<GoalChapterEvent>,
+    ) {
         for row in &self.blocks {
             if chapter.contains(row.created_at) {
                 let on = row
@@ -370,10 +377,12 @@ impl Records {
                 )
                 .english()
             } else {
+                let reason = StoredReason::request(row).map(|r| r.message(catalogs).english());
                 message!(
                     messages,
                     "goal-history-block-withdrawn",
-                    reason = text(row.reason.as_deref().unwrap_or_default())
+                    present = text(if reason.is_some() { "yes" } else { "no" }),
+                    reason = text(reason.as_deref().unwrap_or_default())
                 )
                 .english()
             };

@@ -394,7 +394,10 @@ goal-history-blocked = Blocked{ $named ->
    *[no] { "" }
 }: { $needs }
 goal-history-unblocked = Block answered by { $actor }: { $answer }
-goal-history-block-withdrawn = Block withdrawn: { $reason }
+goal-history-block-withdrawn = Block withdrawn{ $present ->
+    [yes] : { $reason }
+   *[no] { "" }
+}
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed
