@@ -2,14 +2,15 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    ActorChannel, Caller, CancelTaskInput, CreatedTask, DecisionInput, FileAt, FileVersionDeletion,
-    LibraryState, RelaySignIn, RelayVendor, ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole,
-    SuggestTaskInput, Suggestion, SuggestionAnchorInput, TaskCancelCode, TaskCancelReason,
-    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person,
-    add_space_member, cancel_task, claim_task, delete_file_version, deliver_ordinary_arrivals,
-    finish_task, list_arrivals, read_task_by_id, read_task_outline, resolve_short_link,
-    return_task, suggest_task,
+    ActorChannel, AskQuestion, Caller, CancelTaskInput, CreatedTask, DecisionInput, FileAt,
+    FileVersionDeletion, LibraryState, RelaySignIn, RelayVendor, ReturnTaskInput,
+    SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
+    TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
+    VerifiedAgentOutcome, VerifiedItemInput, add_person, add_space_member, ask_question,
+    cancel_task, claim_task, delete_file_version, deliver_ordinary_arrivals, finish_task,
+    list_arrivals, read_task_by_id, read_task_outline, resolve_short_link, return_task,
+    suggest_task,
 };
 use uuid::Uuid;
 
@@ -543,6 +544,25 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
     )
     .await;
     let checkpoint = append(&f.state, &f.agent, &task, "First step").await;
+    let asked = f
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &f.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(f.person.person_id.clone())
+                    .question("Which route?".to_owned())
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(false)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let request_key = asked.request.details.key.unwrap();
     let past = SuggestTaskInput::builder()
         .words("Too high revision")
         .on(vec![
@@ -567,6 +587,9 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
             SuggestionAnchorInput::builder()
                 .record(checkpoint.checkpoint.id.clone())
                 .build(),
+            SuggestionAnchorInput::builder()
+                .record(request_key.clone())
+                .build(),
         ])
         .build();
     let sent = state
@@ -575,6 +598,7 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
         .unwrap();
     assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
     assert_eq!(sent.on[1].words, "checkpoint 2 · selected at rev 1");
+    assert_eq!(sent.on[2].words, format!("{request_key} · selected at rev 1"));
     drop_file_v2(f, &file_v1.key).await;
     let after_erase = f.read(&task).await;
     assert_eq!(
@@ -675,12 +699,19 @@ async fn assert_canceled_v1_anchors(f: &Fixture, state: &LibraryState) {
                 .build(),
         ])
         .build();
-    state
+    let sent_v1 = state
         .run_write(async |write| {
             suggest_task(write, &f.person, target(&v1_task), v1_anchored).await
         })
         .await
         .unwrap();
+    assert_eq!(sent_v1.on[0].current_revision, None);
+    assert_eq!(sent_v1.on[0].words, "the 1st decision of v1 · outdated");
+    let working_read = f.read(&v1_task).await;
+    assert_eq!(
+        working_read.suggestions[0].expect_full().on[0].words,
+        "the 1st decision of v1 · outdated"
+    );
     state
         .run_write(async |write| {
             cancel_task(
