@@ -92,11 +92,15 @@ export function useTaskSponsorQuestion(
         ? t("web.tasks.taskPage.quietPrompt", { task: task.key, link })
         : undefined,
     receipt: sentTask && eligible(sentTask) ? undefined : sent,
-    action: (task: SponsorQuestionTask) => {
+    action: (
+      task: SponsorQuestionTask,
+      variant: "ghost" | "primary" = "ghost",
+    ) => {
       const agentId = task.agent_id;
       return eligible(task) && agentId ? (
         <SponsorQuestionAction
           size={phone ? "touch" : "md"}
+          variant={variant}
           label={label(task)}
           receipt={receipt?.id === task.task_id ? sent : undefined}
           onClick={(event) => {
