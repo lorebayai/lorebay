@@ -301,10 +301,48 @@
   background: transparent;
 }
 
+.root[data-variant="inline"] :is(.label, .hint) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .root[data-variant="inline"] .bar {
+  padding-block-start: 0;
   padding-inline: 0;
-  border-block: var(--space-border) solid var(--color-outline-subtle);
   background: transparent;
+}
+
+.root[data-variant="inline"] .bar .mode {
+  box-shadow: none;
+  background: transparent;
+}
+
+.root[data-variant="inline"] .bar .modeItem[data-checked] {
+  box-shadow: none;
+}
+
+.root[data-variant="inline"] .tools {
+  margin-inline-start: 0;
+}
+
+.root[data-variant="inline"] .tools .tool {
+  min-inline-size: var(--space-control-md);
+  min-block-size: var(--space-control-md);
+  padding: 0;
+  font-size: 0;
+}
+
+.root[data-variant="inline"] .text {
+  padding-inline: 0;
+  font: var(--type-body-lg);
+}
+
+.root[data-variant="inline"] .text:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 .root[data-variant="inline"][data-preview] .tools {

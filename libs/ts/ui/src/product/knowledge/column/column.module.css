@@ -1,6 +1,6 @@
 .column {
   container-type: inline-size;
-  flex: 0 0 280px;
+  flex: 0 0 276px;
   min-inline-size: 0;
   box-sizing: border-box;
   padding: var(--space-sm) var(--space-xs);
@@ -10,6 +10,12 @@
 
 .column[data-tight] {
   flex-basis: 224px;
+}
+
+@media (width >= 1600px) {
+  .column:not([data-tight]) {
+    flex-basis: 320px;
+  }
 }
 
 .columnTitle,
@@ -27,6 +33,13 @@
   font: inherit;
 }
 
+.groupTitle {
+  margin: 0;
+  padding: var(--space-xs) var(--space-xs) var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
 .rows {
   margin: 0;
   padding: 0;
@@ -40,14 +53,12 @@
 
 .row {
   display: grid;
-  grid-template-columns:
-    var(--space-md) minmax(0, 1fr) minmax(56px, max-content)
-    14px;
+  grid-template-columns: var(--space-md) minmax(0, 1fr) auto auto;
   gap: 0 var(--space-xs);
   align-content: center;
   align-items: start;
   inline-size: 100%;
-  min-block-size: var(--space-row-table);
+  min-block-size: var(--space-control-lg);
   padding: var(--radius-md) var(--space-xs);
   color: inherit;
   font: var(--type-body-md);
@@ -57,10 +68,6 @@
   border: 0;
   border-radius: var(--radius-md);
   cursor: pointer;
-}
-
-.row:not([data-marked]) {
-  grid-template-columns: var(--space-md) minmax(0, 1fr) 14px;
 }
 
 .row[aria-current] {
@@ -74,10 +81,11 @@
   overflow-wrap: anywhere;
 }
 
-.column .row[data-folder] .rowName {
+.row[data-folder] .rowName {
   display: grid;
   grid-template-columns: minmax(0, auto) auto;
   align-items: baseline;
+  column-gap: var(--space-2xs);
   justify-content: start;
 }
 
@@ -93,18 +101,10 @@
   text-align: match-parent;
 }
 
-.column .row:is([aria-current], [aria-expanded="true"]) .rowTitle {
-  white-space: normal;
-}
-
 .rowName small {
   display: block;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.total {
-  margin-inline-start: var(--space-2xs);
 }
 
 .rowIcon,
@@ -139,10 +139,14 @@
 }
 
 .book {
+  inline-size: var(--space-md);
+  block-size: 20px;
   background: var(--cover);
   border-radius: 2px 3px 3px 2px;
-  box-shadow: inset 3px 0 0
-    color-mix(in srgb, var(--illustration-eye) 16%, transparent);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--illustration-eye) 16%, transparent),
+    inset 0 0 0 var(--space-border)
+      light-dark(transparent, var(--color-outline-subtle));
 }
 
 .paper {
@@ -163,14 +167,8 @@
   font: var(--type-label-sm);
 }
 
-.paging {
-  margin-block-start: var(--space-xs);
-  padding-inline: var(--space-xs);
-}
-
-.column[data-tight] .paging {
-  column-gap: var(--space-2xs);
-  padding-inline-end: 0;
+.showMore {
+  margin: var(--space-xs);
 }
 
 .column[data-phone] {
@@ -180,7 +178,7 @@
 }
 
 .row[data-phone] {
-  min-block-size: var(--space-3xl);
+  min-block-size: 54px;
   padding-inline: var(--space-md);
   border-radius: 0;
   font: var(--type-body-lg);
@@ -188,66 +186,8 @@
   touch-action: manipulation;
 }
 
-@container (width < 12rem) {
-  .row {
-    gap: var(--space-3xs) var(--space-xs);
-    padding-inline: var(--space-xs);
-    grid-template-columns: var(--space-md) minmax(0, 1fr) auto;
-  }
-
-  .row .rowIcon,
-  .row .rowName {
-    grid-row: 1;
-  }
-
-  .row .rowName {
-    grid-column: 2 / -1;
-  }
-
-  .row .rowMark {
-    grid-row: 2;
-    grid-column: 2;
-  }
-
-  .row .rowEnd {
-    grid-row: 2;
-    grid-column: 3;
-  }
-
-  .row .rowEnd:empty {
-    display: none;
-  }
-}
-
-@container (width < 9rem) {
-  .column .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .row .rowIcon {
-    grid-area: 1 / 1;
-    justify-self: start;
-  }
-
-  .row .rowName {
-    grid-area: 2 / 1 / auto / -1;
-  }
-
-  .row .rowMark {
-    grid-area: 3 / 1;
-  }
-
-  .row .rowEnd {
-    grid-area: 3 / 2;
-  }
-}
-
 .column[data-phone] .rows {
   padding-block-end: var(--space-2xs);
-}
-
-.column[data-phone] .rows[data-has-path] {
-  padding-block-start: var(--space-2xs);
 }
 
 .column[data-phone] .rows > li + li {
@@ -263,13 +203,13 @@
   box-shadow: 0 var(--space-border) 0 var(--color-outline-subtle);
 }
 
-.column[data-phone] .paging {
-  margin-block-start: 0;
-  padding-inline: var(--space-md);
+.column[data-phone] .letter,
+.column[data-phone] .showMore {
+  margin-inline: var(--space-md);
 }
 
-.column[data-phone] .letter {
-  margin-inline: var(--space-md);
+.column[data-phone] .groupTitle {
+  padding-inline: var(--space-md);
 }
 
 @media (hover: hover) {
@@ -279,7 +219,7 @@
 }
 
 @media (pointer: coarse) {
-  .row {
+  .row:not([data-phone]) {
     min-block-size: var(--space-target-touch);
   }
 

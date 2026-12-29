@@ -54,7 +54,9 @@ function story(host: CommentHost, state: CommentScenario): Story {
       async function open() {
         await canvasElement.ownerDocument.fonts.ready;
         const comments = { name: /^Comments/u };
-        if (host !== "result") {
+        if (host === "entry" && state !== "phone") {
+          await userEvent.click(await scope.findByRole("button", comments));
+        } else if (host !== "result") {
           await userEvent.click(
             await scope.findByRole("button", {
               name:

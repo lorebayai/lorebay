@@ -71,15 +71,26 @@ export class KnowledgePage {
     await this.entryMoreButton(entryName).click();
     await this.page
       .getByRole("menuitem", { name: action, exact: true })
+      .or(
+        this.page
+          .getByRole("dialog", { name: /^More\b/ })
+          .getByRole("button", { name: action, exact: true }),
+      )
       .click();
+  }
+
+  async editEntry(entryName: string): Promise<void> {
+    const edit = this.page.getByRole("button", { name: "Edit", exact: true });
+    if (await edit.isVisible()) await edit.click();
+    else await this.openEntryAction(entryName, "Edit");
   }
 
   async editBody(
     entryName: string,
     body: string,
-    submitLabel: "Publish" | "Ask for approval",
+    submitLabel: "Publish" | "Send for approval",
   ): Promise<void> {
-    await this.openEntryAction(entryName, "Edit entry");
+    await this.editEntry(entryName);
     const field = await this.write();
     await field.fill(body);
     await this.submit(submitLabel);
@@ -93,18 +104,30 @@ export class KnowledgePage {
 
   /** Starts a new entry from the landing page and returns its body field. */
   async startEntry(title: string, body: string): Promise<Locator> {
-    await this.page
-      .getByRole("button", { name: "New entry", exact: true })
-      .click();
+    const create = this.page.getByRole("button", {
+      name: "New entry",
+      exact: true,
+    });
+    if (await create.isVisible()) await create.click();
+    else {
+      await this.page
+        .getByRole("button", { name: "More for Knowledge" })
+        .click();
+      await this.page
+        .getByRole("menuitem", { name: "New entry", exact: true })
+        .click();
+    }
     await this.page.getByRole("textbox", { name: "Title" }).fill(title);
-    await this.page.getByRole("textbox", { name: "Summary" }).fill(title);
+    await this.page
+      .getByRole("textbox", { name: "In one sentence" })
+      .fill(title);
     const field = await this.write();
     await field.fill(body);
     return field;
   }
 
   /** Submits the open editor and returns its confirmation, which stays open when the write fails. */
-  async submit(label: "Publish" | "Ask for approval"): Promise<Locator> {
+  async submit(label: "Publish" | "Send for approval"): Promise<Locator> {
     await this.page.getByRole("button", { name: label, exact: true }).click();
     const name =
       label === "Publish" ? "Publish this change?" : "Ask for approval?";
@@ -112,7 +135,12 @@ export class KnowledgePage {
       .getByRole("region", { name, exact: true })
       .or(this.page.getByRole("alertdialog", { name, exact: true }))
       .or(this.page.getByRole("dialog", { name, exact: true }));
-    await confirm.getByRole("button", { name: label, exact: true }).click();
+    await confirm
+      .getByRole("button", {
+        name: label === "Publish" ? label : "Ask for approval",
+        exact: true,
+      })
+      .click();
     return confirm;
   }
 
@@ -138,7 +166,12 @@ export class KnowledgePage {
   }
 
   async openHistory(entryName: string): Promise<void> {
-    await this.openEntryAction(entryName, "History");
+    const versions = this.page.getByRole("button", {
+      name: "Versions",
+      exact: true,
+    });
+    if (await versions.isVisible()) await versions.click();
+    else await this.openEntryAction(entryName, "History");
     await expect(this.page).toHaveURL(/\/history$/);
     await expect(
       this.page.getByRole("button", { name: /^v1\b/ }),
@@ -174,7 +207,7 @@ export class KnowledgePage {
     folderName: string,
     fromFolder?: string,
   ): Promise<void> {
-    await this.openEntryAction(entryName, "Edit entry");
+    await this.editEntry(entryName);
     await this.page.getByRole("combobox", { name: /^Folder\b/ }).click();
     await this.page
       .getByRole("option", { name: "New folder…", exact: true })
@@ -247,9 +280,12 @@ export class KnowledgePage {
     await expect(
       this.page.getByRole("button", { name: "New entry", exact: true }),
     ).toHaveCount(0);
+    await expect(
+      this.page.getByRole("button", { name: "Edit", exact: true }),
+    ).toHaveCount(0);
     await this.entryMoreButton(entryName).click();
     await expect(
-      this.page.getByRole("menuitem", { name: "Edit entry", exact: true }),
+      this.page.getByRole("menuitem", { name: "Edit", exact: true }),
     ).toHaveCount(0);
     await this.page.keyboard.press("Escape");
   }

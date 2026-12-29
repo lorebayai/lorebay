@@ -5,13 +5,13 @@ The Folder page screen's text wireframes, one state per heading. [Knowledge scre
 
 ## Folder page
 
-Pricing opens as a column. Its subfolders precede its entries. The
-pane gives its cover and counts and what agents read most where reads
-are included. Earlier columns fold to spines when space runs out. The
-same row form gives each name, a folder's total and at most one mark.
-A long name takes one line and an ellipsis, and the open row shows it
-whole. Past 60 entries, the column ends in the range and two steps, and
-a new page starts at its first entry.
+The raised sheet keeps a colored cover and a single active column.
+Folders and Entries have separate headings, with Rules first at the root.
+An ancestor opens from its strip. Knowledge and the parent have names on
+their strips, and middle strips show their names on hover and focus.
+Each row fits one line, and the opened cover shows the full name.
+Show more reveals the next group of entries. On a phone the folder
+has a colored back header and rows for only the current level.
 
 Stories in Storybook
 

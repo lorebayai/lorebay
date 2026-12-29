@@ -168,7 +168,9 @@ async function readKnowledgePage(params: Params, search: Search) {
     (((page.space.role === "owner" ||
       page.space.role === "admin" ||
       page.space.role === "contributor") &&
-      resolvedBase.mode === "landing") ||
+      (resolvedBase.mode === "landing" ||
+        resolvedBase.mode === "folder" ||
+        resolvedBase.mode === "entry")) ||
       ((reviewView || Boolean(requestKey)) &&
         !(resolvedBase.mode === "entry" && resolvedBase.olderVersion)));
 
@@ -182,6 +184,8 @@ async function readKnowledgePage(params: Params, search: Search) {
         viewerPersonId: page.namespace.person_id,
         focusRequestKey: requestKey,
         includeAllOpen: reviewView,
+        folderPath:
+          resolvedBase.mode === "folder" ? resolvedBase.path : undefined,
         stepUpReleased:
           isReleased("step_up", page.navigation.released) &&
           isReleased("short_links", page.navigation.released),

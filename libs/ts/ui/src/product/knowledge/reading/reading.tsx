@@ -2,7 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
@@ -26,6 +32,7 @@ import {
   type RecordPinControls,
 } from "../../shared/pin-button";
 import { Byline, type BylineProps } from "../byline";
+import { ProvenanceDetails, ReadCount } from "../byline/byline";
 import { Contents, ReadingFold } from "./contents";
 import styles from "./reading.module.css";
 
@@ -174,6 +181,8 @@ export interface ReadingProps {
   changeLink?: { label: string; href: string };
   fix?: { text: string; action: string; onFix?: () => void };
   menu?: ReactNode;
+  details?: ReactNode;
+  onVersions?: () => void;
   onEntry: (entryId: string) => void;
   onAddress: (href: string) => boolean;
 }
@@ -247,6 +256,8 @@ export function Reading({
   changeLink,
   fix,
   menu,
+  details,
+  onVersions,
   outgoing,
   backlinks,
   brokenLinkCount,
@@ -257,6 +268,21 @@ export function Reading({
 }: ReadingProps) {
   const t = useTranslations();
   const formats = useFormats();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const readingRef = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const element = readingRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      const pane = element.closest("[data-knowledge-pane]");
+      setWide(!phone && (pane?.clientWidth ?? 0) >= 1000);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [phone]);
   const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
   const hasLinks = backlinks.length > 0 || outgoing.length > 0;
   const brokenCount =
@@ -265,7 +291,9 @@ export function Reading({
     ? t("ui.knowledge.reading.linksBroken", {
         count: formats.number(brokenCount),
       })
-    : t("ui.knowledge.reading.links");
+    : t("ui.knowledge.reading.linkCount", {
+        count: formats.number(backlinks.length + outgoing.length),
+      });
   const menuInByline = Boolean(
     phone || byline.proposer || (byline.approver && !byline.activity),
   );
@@ -273,9 +301,14 @@ export function Reading({
   const previousId = previous?.entryId;
   const nextId = next?.entryId;
   const text = (
-    <Contents entryId={id} phone={phone}>
-      <MarkdownView markdown={body} headingLevel={2} entries={entries} />
-    </Contents>
+    <div ref={bodyRef} className={styles.body}>
+      <MarkdownView
+        className={styles.prose}
+        markdown={body}
+        headingLevel={2}
+        entries={entries}
+      />
+    </div>
   );
 
   function followAddress(event: MouseEvent) {
@@ -294,166 +327,216 @@ export function Reading({
 
   return (
     <div
+      ref={readingRef}
       className={styles.reading}
       data-phone={phone || undefined}
       data-reading=""
     >
-      {summary && (
-        <p className={styles.lede} dir="auto">
-          {summary}
-        </p>
-      )}
-      <Byline {...byline} phone={phone} actions={menuInByline && menu} />
-      {rule && (
-        <p className={styles.note}>
-          {spaceName
-            ? t.rich("ui.knowledge.reading.ruleInSpace", {
-                space: spaceName,
-                v: bdi,
-              })
-            : t("ui.knowledge.reading.ruleThisSpace")}
-        </p>
-      )}
-      {changeWaiting && (
-        <p className={styles.note}>
-          {t("ui.knowledge.reading.changeWaiting")}
-          {changeLink && (
-            <>
-              {" "}
-              <Link
-                variant="prose"
-                href={changeLink.href}
-                onClick={followAddress}
+      <div className={styles.intro}>
+        <Byline
+          {...byline}
+          compact
+          phone={phone}
+          actions={menuInByline && menu}
+        />
+        {rule && (
+          <p className={styles.note}>
+            {spaceName
+              ? t.rich("ui.knowledge.reading.ruleInSpace", {
+                  space: spaceName,
+                  v: bdi,
+                })
+              : t("ui.knowledge.reading.ruleThisSpace")}
+          </p>
+        )}
+        {changeWaiting && (
+          <p className={styles.note}>
+            {t("ui.knowledge.reading.changeWaiting")}
+            {changeLink && (
+              <>
+                {" "}
+                <Link
+                  variant="prose"
+                  href={changeLink.href}
+                  onClick={followAddress}
+                >
+                  {changeLink.label}
+                </Link>
+              </>
+            )}
+          </p>
+        )}
+        {fix && (
+          <div className={styles.fix}>
+            <p dir="auto">{fix.text}</p>
+            {fix.onFix && (
+              <Button
+                variant="secondary"
+                size={phone ? "touch" : "md"}
+                onClick={fix.onFix}
               >
-                {changeLink.label}
-              </Link>
-            </>
-          )}
-        </p>
-      )}
-      {fix && (
-        <div className={styles.fix}>
-          <p dir="auto">{fix.text}</p>
-          {fix.onFix && (
-            <Button
-              variant="secondary"
-              size={phone ? "touch" : "md"}
-              onClick={fix.onFix}
-            >
-              {fix.action}
-            </Button>
-          )}
-        </div>
-      )}
-      <div
-        className={
-          !hasLinks && trailingMenu ? styles.withEntryTools : undefined
-        }
-        onClick={followAddress}
-      >
+                {fix.action}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className={styles.article} onClick={followAddress}>
         {text}
         {!hasLinks && trailingMenu}
+        {!!attachments?.length && (
+          <Group title={t("ui.knowledge.reading.attachments")}>
+            {attachments.map(({ name, by, date, onOpen }, index) => (
+              <AttachmentRow
+                key={`${name}:${String(index)}`}
+                leading={<Icon icon={ImageIcon} />}
+                title={name}
+                reason={
+                  <span className={styles.attachmentByline}>
+                    {t.rich("ui.knowledge.reading.attachedByLine", {
+                      by,
+                      date,
+                      label: (chunks) => (
+                        <span className={styles.attachmentLabel}>{chunks}</span>
+                      ),
+                      author: (chunks) => (
+                        <span className={styles.attachmentAuthor}>
+                          {chunks}
+                        </span>
+                      ),
+                      face: () => (
+                        <span className={styles.attachmentFace}>
+                          <Face name={by} />
+                        </span>
+                      ),
+                      name: (chunks) => (
+                        <bdi className={styles.attachmentName}>{chunks}</bdi>
+                      ),
+                      when: (chunks) => (
+                        <span className={styles.attachmentDate}>{chunks}</span>
+                      ),
+                    })}
+                  </span>
+                }
+                onOpen={onOpen}
+              />
+            ))}
+          </Group>
+        )}
       </div>
-      {!!attachments?.length && (
-        <Group title={t("ui.knowledge.reading.attachments")}>
-          {attachments.map(({ name, by, date, onOpen }, index) => (
-            <AttachmentRow
-              key={`${name}:${String(index)}`}
-              leading={<Icon icon={ImageIcon} />}
-              title={name}
-              reason={
-                <span className={styles.attachmentByline}>
-                  {t.rich("ui.knowledge.reading.attachedByLine", {
-                    by,
-                    date,
-                    label: (chunks) => (
-                      <span className={styles.attachmentLabel}>{chunks}</span>
-                    ),
-                    author: (chunks) => (
-                      <span className={styles.attachmentAuthor}>{chunks}</span>
-                    ),
-                    face: () => (
-                      <span className={styles.attachmentFace}>
-                        <Face name={by} />
-                      </span>
-                    ),
-                    name: (chunks) => (
-                      <bdi className={styles.attachmentName}>{chunks}</bdi>
-                    ),
-                    when: (chunks) => (
-                      <span className={styles.attachmentDate}>{chunks}</span>
-                    ),
-                  })}
-                </span>
-              }
-              onOpen={onOpen}
-            />
-          ))}
-        </Group>
-      )}
-      {hasLinks && (
-        <div className={trailingMenu ? styles.withEntryTools : undefined}>
-          <ReadingFold title={linksTitle}>
-            <section aria-label={t("ui.knowledge.reading.connectedEntries")}>
-              {!!backlinks.length && (
-                <RelatedEntries
-                  label={t("ui.knowledge.reading.linkedFrom")}
-                  links={backlinks}
-                  entries={entries}
-                  onEntry={onEntry}
+      <aside className={styles.sideSections}>
+        <Contents
+          entryId={id}
+          body={bodyRef}
+          markdown={body}
+          phone={phone}
+          wide={wide}
+        />
+        <div className={styles.endSections}>
+          {hasLinks && (
+            <div className={trailingMenu ? styles.withEntryTools : undefined}>
+              <ReadingFold title={linksTitle} open={wide || undefined}>
+                <section
+                  aria-label={t("ui.knowledge.reading.connectedEntries")}
+                >
+                  {!!backlinks.length && (
+                    <RelatedEntries
+                      label={t("ui.knowledge.reading.linkedFrom")}
+                      links={backlinks}
+                      entries={entries}
+                      onEntry={onEntry}
+                    />
+                  )}
+                  {!!outgoing.length && (
+                    <RelatedEntries
+                      label={t("ui.knowledge.reading.linksTo")}
+                      links={outgoing}
+                      entries={entries}
+                      onEntry={onEntry}
+                    />
+                  )}
+                </section>
+              </ReadingFold>
+              {trailingMenu}
+            </div>
+          )}
+          {!hasLinks && brokenCount > 0 && (
+            <p className={styles.note}>{linksTitle}</p>
+          )}
+          {(previous || next) && (
+            <ReadingFold title={t("ui.knowledge.reading.entriesInFolder")}>
+              <nav
+                className={styles.neighbors}
+                aria-label={t("ui.knowledge.reading.entriesInFolder")}
+              >
+                {previous && previousId && (
+                  <Button
+                    variant="ghost"
+                    size={phone ? "touch" : "md"}
+                    onClick={() => {
+                      onEntry(previousId);
+                    }}
+                  >
+                    {t.rich("ui.knowledge.reading.previousEntry", {
+                      name: previous.name,
+                      v: bdi,
+                    })}
+                  </Button>
+                )}
+                {next && nextId && (
+                  <Button
+                    variant="ghost"
+                    size={phone ? "touch" : "md"}
+                    onClick={() => {
+                      onEntry(nextId);
+                    }}
+                  >
+                    {t.rich("ui.knowledge.reading.nextEntry", {
+                      name: next.name,
+                      v: bdi,
+                    })}
+                  </Button>
+                )}
+              </nav>
+            </ReadingFold>
+          )}
+          {onVersions && (
+            <Button
+              variant="ghost"
+              className={styles.versions}
+              onClick={onVersions}
+            >
+              {t("ui.knowledge.reading.versions")}
+            </Button>
+          )}
+          {(summary ||
+            byline.provenance.length > 0 ||
+            byline.activity ||
+            details) && (
+            <ReadingFold
+              title={t("ui.knowledge.reading.details")}
+              open={byline.defaultProvenanceOpen || undefined}
+            >
+              {summary && (
+                <p className={styles.lede} dir="auto">
+                  {summary}
+                </p>
+              )}
+              {byline.provenance.length > 0 && (
+                <ProvenanceDetails rows={byline.provenance} />
+              )}
+              {byline.activity && (
+                <ReadCount
+                  activity={byline.activity}
+                  phone={phone}
+                  chart={false}
                 />
               )}
-              {!!outgoing.length && (
-                <RelatedEntries
-                  label={t("ui.knowledge.reading.linksTo")}
-                  links={outgoing}
-                  entries={entries}
-                  onEntry={onEntry}
-                />
-              )}
-            </section>
-          </ReadingFold>
-          {trailingMenu}
+              {details}
+            </ReadingFold>
+          )}
         </div>
-      )}
-      {!hasLinks && brokenCount > 0 && (
-        <p className={styles.note}>{linksTitle}</p>
-      )}
-      {(previous || next) && (
-        <nav
-          className={styles.neighbors}
-          aria-label={t("ui.knowledge.reading.entriesInFolder")}
-        >
-          {previous && previousId && (
-            <Button
-              variant="ghost"
-              size={phone ? "touch" : "md"}
-              onClick={() => {
-                onEntry(previousId);
-              }}
-            >
-              {t.rich("ui.knowledge.reading.previousEntry", {
-                name: previous.name,
-                v: bdi,
-              })}
-            </Button>
-          )}
-          {next && nextId && (
-            <Button
-              variant="ghost"
-              size={phone ? "touch" : "md"}
-              onClick={() => {
-                onEntry(nextId);
-              }}
-            >
-              {t.rich("ui.knowledge.reading.nextEntry", {
-                name: next.name,
-                v: bdi,
-              })}
-            </Button>
-          )}
-        </nav>
-      )}
+      </aside>
     </div>
   );
 }

@@ -40,7 +40,7 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
     knowledge.address(org.slug, space.slug, "HR Policies", "Guide").href,
   );
   await knowledge.expectEntryText("Original text.");
-  await knowledge.openEntryAction("Guide", "Edit entry");
+  await knowledge.editEntry("Guide");
   const body = await knowledge.write();
   await body.fill("Unsaved paragraph.");
 
@@ -63,7 +63,7 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
   await expect(writer).toHaveURL(/\/knowledge\/HR%20Policies\/Guide$/u);
   await expect(body).toHaveValue("Unsaved paragraph.");
 
-  await writer.getByRole("button", { name: "Cancel", exact: true }).click();
+  await writer.getByRole("button", { name: "Close", exact: true }).click();
   await writer
     .getByRole("alertdialog", { name: "Discard unsaved changes?", exact: true })
     .getByRole("button", { name: "Discard changes", exact: true })

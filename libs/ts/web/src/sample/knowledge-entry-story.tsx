@@ -2812,7 +2812,6 @@ function KnowledgeRecordStory({
             pin={pin}
             spacePageLayout
             provenanceOpen={state === "provenance"}
-            entryEditDock={mode === "read" && !active.rule && !query}
             entryEditor={
               mode === "edit" ? (
                 inlineConfirmation ? (

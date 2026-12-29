@@ -1,6 +1,10 @@
 import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
+import {
+  markdownLinks,
+  resolveMarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import { Reading } from "@lorebay/ui/reading";
 import {
@@ -104,7 +108,17 @@ export function KnowledgeReading({
   const backlinks = knowledgeBacklinks(entry, entries, format.compare).map(
     ({ id, name }) => ({ entryId: id, name }),
   );
-  const outgoing = (entry.linksTo ?? []).map(({ name, entryId }) => ({
+  const inferred = [...markdownLinks(entry.body)].flatMap(
+    ({ name, target }) => {
+      if (!target.startsWith("entry:")) return [];
+      const link = resolveMarkdownEntryLink(
+        markdown,
+        target.slice("entry:".length),
+      );
+      return [{ name, entryId: link && byHref.get(link.href) }];
+    },
+  );
+  const outgoing = (entry.linksTo ?? inferred).map(({ name, entryId }) => ({
     name,
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
@@ -115,8 +129,9 @@ export function KnowledgeReading({
   const neighbor = (item?: Entry) =>
     item && { entryId: item.id, name: item.name };
   const approved = entry.approver;
-  const flag = activity && entryFlag({ ...entry, linksTo: outgoing }, asOf);
-  const broken = outgoing.filter(({ entryId }) => !entryId).length;
+  const flag = entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const broken =
+    entry.brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
   const fix = flag
     ? {
         text:
@@ -178,6 +193,13 @@ export function KnowledgeReading({
       }
       phone={phone}
       byline={{
+        author: entry.writtenBy && {
+          ...entry.writtenBy,
+          date: displayDate(
+            locale,
+            entry.writtenBy.isoDate ?? entry.writtenBy.date,
+          ),
+        },
         approver: approved && {
           ...approved,
           date: displayDate(locale, approved.isoDate ?? approved.date),
@@ -200,6 +222,38 @@ export function KnowledgeReading({
             ? { ...waiting, actor: waiting.actor }
             : undefined,
       }}
+      onVersions={
+        entry.proposed
+          ? undefined
+          : () => {
+              onAction("/history");
+            }
+      }
+      details={
+        <>
+          {entry.agentReads && (
+            <p>
+              {t("web.library.reading.readsDetails", {
+                reads: format.number(entry.agentReads.reads),
+                tasks: format.number(entry.agentReads.tasks),
+                days: format.number(entry.agentReads.days),
+              })}
+            </p>
+          )}
+          {entry.version !== undefined && (
+            <p>
+              {t("web.library.reading.viewedVersion", {
+                version: format.number(entry.version),
+              })}
+            </p>
+          )}
+          {entry.key && (
+            <p>
+              <bdi>{entry.key}</bdi>
+            </p>
+          )}
+        </>
+      }
       entries={markdown}
       rule={entry.rule && !entry.proposed}
       spaceName={spaceName}

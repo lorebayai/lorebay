@@ -11,7 +11,6 @@ import { Input } from "@lorebay/ui/input";
 import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
 import { DiffView, diffMarkdown } from "@lorebay/ui/diff-view";
-import { Field, FieldLabel } from "@lorebay/ui/field";
 import {
   Meter,
   MeterIndicator,
@@ -28,7 +27,13 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
   cleanPaste,
@@ -329,6 +334,7 @@ function RemovedSection({
 }
 
 export function EntryEditor({
+  header,
   draft,
   spaceName,
   update,
@@ -358,6 +364,7 @@ export function EntryEditor({
   namesFolder = false,
   skipDuplicateCheck = false,
 }: {
+  header?: (title: ReactNode) => ReactNode;
   draft: Draft;
   spaceName: string;
   update: (value: Draft) => void;
@@ -509,6 +516,27 @@ export function EntryEditor({
 
   const unfollowable = deadLinks(draft.body, markdownLinks);
 
+  const titleField = (
+    <label className={css.titleField}>
+      <VisuallyHidden>{t("web.library.editor.titleLabel")}</VisuallyHidden>
+      <Textarea
+        variant="document-title"
+        data-draft-title=""
+        rows={1}
+        maxRows={6}
+        required
+        value={draft.name}
+        placeholder={t("web.library.editor.titlePlaceholder")}
+        onChange={(event) => {
+          update({
+            ...draft,
+            name: normalizeTitle(event.target.value),
+          });
+        }}
+      />
+    </label>
+  );
+
   return (
     <form
       id={formId}
@@ -629,6 +657,8 @@ export function EntryEditor({
         onConfirm(draft);
       }}
     >
+      {header?.(titleField)}
+      {!header && titleField}
       <div className={css.editorIdentity}>
         <div className={css.editorOptions}>
           <div className={css.editorChoice}>
@@ -809,59 +839,22 @@ export function EntryEditor({
             </Button>
           </div>
         )}
-        <label className={css.titleField}>
-          <VisuallyHidden>{t("web.library.editor.titleLabel")}</VisuallyHidden>
+        <label className={css.summaryField}>
+          <span>{t("web.library.editor.summaryLabel")}</span>
           <Textarea
-            variant="document-title"
-            data-draft-title=""
+            variant="document-summary"
+            data-draft-summary=""
             rows={1}
-            maxRows={6}
+            maxRows={5}
             required
-            value={draft.name}
-            placeholder={t("web.library.editor.titlePlaceholder")}
+            maxLength={120}
+            value={draft.summary}
+            placeholder={t("web.library.editor.summaryPlaceholder")}
             onChange={(event) => {
-              update({
-                ...draft,
-                name: normalizeTitle(event.target.value),
-              });
+              update({ ...draft, summary: event.target.value });
             }}
           />
         </label>
-        {phone ? (
-          <Field className={css.summaryPhone}>
-            <FieldLabel>{t("web.library.editor.summaryLabel")}</FieldLabel>
-            <Textarea
-              data-draft-summary=""
-              rows={2}
-              maxRows={5}
-              required
-              maxLength={120}
-              value={draft.summary}
-              onChange={(event) => {
-                update({ ...draft, summary: event.target.value });
-              }}
-            />
-          </Field>
-        ) : (
-          <label className={css.summaryField}>
-            <VisuallyHidden>
-              {t("web.library.editor.summaryLabel")}
-            </VisuallyHidden>
-            <Textarea
-              variant="document-summary"
-              data-draft-summary=""
-              rows={1}
-              maxRows={5}
-              required
-              maxLength={120}
-              value={draft.summary}
-              placeholder={t("web.library.editor.summaryPlaceholder")}
-              onChange={(event) => {
-                update({ ...draft, summary: event.target.value });
-              }}
-            />
-          </label>
-        )}
         <small data-hidden={draft.summary.length < 100 || undefined}>
           {t("web.library.editor.summaryCount", {
             count: format.number(draft.summary.length),

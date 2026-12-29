@@ -9,9 +9,8 @@ the other action comes first and the submitting one last.
 
 ## The closed launcher
 
-On a computer, Personal context sits after New entry in the header of
-Knowledge's landing page, with or without entries. On a phone it is the
-first item of More for Knowledge. It reads the same whether text is saved or
+Personal context is the first item of More for Knowledge on the landing
+page, with or without entries. It reads the same whether text is saved or
 a suggestion waits.
 
 Stories in Storybook, under Landing page

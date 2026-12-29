@@ -224,6 +224,7 @@ spacing:
   breakpoint-sm: 640px
   breakpoint-md: 1024px
   breakpoint-lg: 1280px
+  breakpoint-xl: 1600px
 ---
 
 # Lorebay
@@ -317,7 +318,7 @@ page's question, never a row of numbers.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (task, goal), settings and Search (not a dialog);
   880px lists of people, agents, spaces or records; 1080px Home and Overview; full width Tasks,
-  Goals, Files and Knowledge (reading prose ≤680px); 400px side panel always over the page. List
+  Goals, Files and Knowledge; 400px side panel always over the page. List
   rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
@@ -347,7 +348,10 @@ page's question, never a row of numbers.
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
 - **Knowledge:** raised sheet (32px sides, 24px under, 10px radius, `shadow-sheet`), colored head,
   column (Folders first with count after name, then Entries) and strips (≤2 named; middle folders
-  24px edges, name on hover/focus). Text ≤680px wide. Home/folders show one waiting line, then
+  24px edges, name on hover/focus). An opened pane uses one column with 32px
+  side gutters on a computer and 16px on a phone. At a pane width of 1000px,
+  the side gutters grow to 48px and a 304px side column holds the reading
+  controls. The pane centers its content above 1240px. Home/folders show one waiting line, then
   "Agents read most" (5 bars) and 14-day reads in folder colors.
 - **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Bars:** one
   part per check (8 periods for repeating goals); timeline bars show time only. **Results:** full
@@ -538,7 +542,7 @@ button labels only.
 - Fraunces appears in `display-lg`, `headline-lg` and `headline-md`. Enable
   optical sizing and use the variation of each type token.
 - Interface text is `body-md` (at least 14px). Long-form reading uses `body-lg`
-  (16px) in a column no wider than 680px in Knowledge.
+  (16px) in a narrow Knowledge pane and 18px in a wide pane.
 - Instrument Sans uses weights 400, 500 and 600 only.
 - All interface text is in sentence case. Capitals appear only in
   `mono-label`.
@@ -580,7 +584,7 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | One thing (task, goal) and settings | 640px |
   | List of people, agents, spaces or records | 880px |
   | Home and Space Overview | 1080px |
-  | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
+  | Tasks, Goals, Files and Knowledge | Full width |
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
@@ -1227,7 +1231,9 @@ here.
   radius, `shadow-sheet`), colored head and folder strips (≤2 named; middle
   folders are 24px edges with name on hover/focus). Home and folders show one
   waiting line, then "Agents read most" (five bars) and 14-day reads in folder
-  colors. Text sits up to 680px wide.
+  colors. Nested folders inherit their parent's color. From a pane width of
+  1000px the two figures sit side by side at equal width and height, below
+  one waiting line. The cover and the rest of the pane share the same edges.
 - **Knowledge entry rows.** Two separate groups in the 276px column (320px
   from 1600px): Folders first (book mark, name, count right after name), then
   Entries (page mark, name). Never one mixed list. Rules first, then A–Z.
@@ -1240,8 +1246,10 @@ here.
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
-  then 16px reading text up to 680px wide. Closed sections sit at the end
-  ("Links N", "Used by N tasks", "Versions N", "Details").
+  then 16px reading text and closed sections ("Links N", "Used by N tasks",
+  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
+  18px with a 1.65 line height and a 740px measure. The sections move beside
+  it, with Contents first. The editor writes on the reading column.
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted
@@ -1671,7 +1679,7 @@ here.
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
 - **DetailPage.** One centered 640px column for tasks and goals, with no facts
-  column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
+  column beside it (Knowledge keeps its full-width workspace).
   Put title, state and what waits first, then closed sections with counts
   ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column. On phones, grouped rows open
@@ -1862,8 +1870,9 @@ here.
   the text. Backspace beside a pill selects it first and removes it on the
   next press. The Post comment button and Command or Control with Enter
   post.
-- **Reading view.** 16px (`body-lg`) prose in a column up to 680px wide in
-  Knowledge (full width on phones). Entry links use a book chip; unresolved
+- **Reading view.** Knowledge reads at 16px in a narrow pane, including on
+  phones. From a pane width of 1000px it reads at 18px up to 740px wide,
+  with reading controls in the 304px side column. Entry links use a book chip; unresolved
   links are struck through and labeled "link broken". External links are
   underlined and open in a new tab with a hidden notice.
 - **Result reader.** Fills its page; files are named tabs (phone: `1 of 3`).
@@ -1876,10 +1885,11 @@ here.
 - **LinePicker.** Chooses consecutive lines of a text to share. Each line is
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
-- **Markdown editor.** Opens in place of the entry in the same frame, head and
-  width: title in the head, "Draft saved", ⋯, × and "Publish" (or "Send for
-  approval"). One required sentence line ("In one sentence"), icon tools and
-  text on one start edge; raw Markdown lives behind ⋯.
+- **Markdown editor.** The editor shares the reading frame and cover, with
+  the editable title in the cover. Folder, the required "In one sentence"
+  field and the Markdown body align with the writing column. "Publish" or
+  "Send for approval" sits in the cover on a computer and at the foot on
+  a phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%
@@ -1952,6 +1962,9 @@ here.
 
 ```yaml
 components:
+  knowledge-pane: {width: 1240px}
+  knowledge-pane-reading: {width: 740px}
+  knowledge-pane-side: {width: 304px}
   home-page: {width: 81rem}
   add-file-drop: {height: 7rem}
   answer-options-row: {height: 40px}

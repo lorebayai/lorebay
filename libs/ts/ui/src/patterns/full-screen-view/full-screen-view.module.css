@@ -83,6 +83,10 @@
   padding-block-end: max(20px, env(safe-area-inset-bottom));
 }
 
+.view[data-custom-header] .content {
+  padding: 0;
+}
+
 .content:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: calc(-1 * var(--space-focus-ring));

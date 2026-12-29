@@ -281,12 +281,20 @@ function KnowledgeScenario({
   const levels = levelsAt(root, trail);
   const folder = levels.at(-1) ?? root;
   const entry = folder.entries.find(({ id }) => id === location.entryId);
+  const folderEntries = new Set(entriesIn(folder).map(({ id }) => id));
   const leftIn = (group: ReviewProposal["group"]) =>
     review.queue.flatMap((proposal) => {
       const count =
         fixture.canReview && proposal.group === group
           ? proposal.changes.filter(
-              (change) => !change.stale && !decisionFor(change, decisions),
+              (change) =>
+                !change.stale &&
+                !decisionFor(change, decisions) &&
+                (!trail.length ||
+                  (change.entryId && folderEntries.has(change.entryId)) ||
+                  trail.every(
+                    (segment, index) => segment === change.folderPath?.[index],
+                  )),
             ).length
           : 0;
       return count ? [{ proposal, count }] : [];

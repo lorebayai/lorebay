@@ -4,7 +4,11 @@ The Entry page screen's text wireframes, one state per heading. [Knowledge scree
 
 ## Entry page
 
-Under the summary, the Byline shows the approver, or the writer of a version written directly. Provenance names who wrote the version and for whom, and who approved it and how, and says when someone approved their own proposal or their own agent's work. A way of approving that isn't known is left out.
+The Byline names the approver, the writer of a version written directly,
+or who restored it. Details holds the summary, provenance and available read
+figures. Contents opens above the body on a narrow pane. Links, Versions
+and Details follow the body. At a pane width of 1000px or more, these
+controls move beside the text. The entry has its own screen on a phone.
 
 Stories in Storybook
 

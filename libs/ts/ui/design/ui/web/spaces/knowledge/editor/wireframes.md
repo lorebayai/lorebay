@@ -4,7 +4,11 @@ The Editor screen's text wireframes, one state per heading. [Knowledge screens](
 
 ## Editor
 
-Contributors can change the title, summary, folder, kind and Markdown body. Their submit opens the difference and Preview as approved before sending the proposal.
+Contributors can change the title, summary, folder, kind and Markdown body.
+The title is editable in the colored cover. Folder and In one sentence sit
+above the Markdown field, with the writing column aligned to the cover.
+Send for approval opens the difference and Preview as approved before
+sending the proposal.
 
 Stories in Storybook
 

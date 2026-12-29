@@ -289,7 +289,7 @@ export const EntryAliasAfterEditing: Story = {
     await userEvent.clear(title());
     await userEvent.type(title(), originalTitle);
     await userEvent.type(
-      canvas.getByRole("textbox", { name: "Summary" }),
+      canvas.getByRole("textbox", { name: "In one sentence" }),
       "The current contacts for launch review.",
     );
     await userEvent.click(canvas.getByRole("radio", { name: "Write" }));
@@ -302,7 +302,9 @@ export const EntryAliasAfterEditing: Story = {
     await publish();
     await copy(originalTitle, 1);
 
-    await menu(originalTitle, "Edit entry");
+    await userEvent.click(
+      canvas.getByRole("button", { name: /^Edit$/u }),
+    );
     await userEvent.clear(title());
     await userEvent.type(title(), movedTitle);
     await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));

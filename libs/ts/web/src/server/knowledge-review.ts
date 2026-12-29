@@ -22,7 +22,9 @@ import { initials } from "../views/people/members/model";
 import { channelWords } from "../views/spaces/requests/goal-outcome";
 import {
   deriveFolderName,
+  entriesIn,
   folderPathLabel,
+  syntheticRulesFolderId,
   type Folder,
   type Waiting,
 } from "../views/spaces/knowledge/library/model";
@@ -411,6 +413,7 @@ function waitingBar(
   const [last] = first.left;
   return {
     group,
+    request: req.key ?? req.id,
     count,
     age: ageAndHours(locale, oldest, nowMs).age,
     ...(count === 1 && last
@@ -432,6 +435,80 @@ function waitingBar(
     ...(group === "also" && onePerson && req.waits_on
       ? { waitsOn: req.waits_on.name }
       : {}),
+  };
+}
+
+function reviewIndex(
+  root: Folder,
+  rows: readonly SpaceRequest[],
+  standing: SpaceStanding,
+  viewerPersonId: string | undefined,
+) {
+  const entries = new Map(entriesIn(root).map((entry) => [entry.id, entry]));
+  const seen = new Set<string>();
+  const byFolder = new Map<string, Set<string>>();
+  const byEntry = new Map<string, number>();
+  const key = (path: readonly string[]) =>
+    JSON.stringify(path.map((part) => part.toLowerCase()));
+  const open = rows.flatMap((row) => {
+    const readable = readableRequest(row, standing, viewerPersonId);
+    if (!readable || readerGroup(row, viewerPersonId) === "agents") return [];
+    const proposals = readable.proposals.filter((proposal) => {
+      if (
+        seen.has(proposal.id) ||
+        proposal.status !== "pending" ||
+        proposal.outdated ||
+        !canApproveProposal(proposal)
+      )
+        return false;
+      seen.add(proposal.id);
+      const entry = entries.get(proposal.target.id);
+      if (entry) byEntry.set(entry.id, (byEntry.get(entry.id) ?? 0) + 1);
+      const paths = [];
+      if (proposal.action !== "create")
+        paths.push(
+          entry?.canonicalPath ??
+            parentSegments(proposal.base_path ?? proposal.target.path),
+        );
+      if (proposal.new_path || proposal.action === "create")
+        paths.push(parentSegments(proposal.new_path ?? proposal.target.path));
+      if (entry?.rule || proposal.new_rule === true)
+        paths.push([syntheticRulesFolderId]);
+      for (const path of paths) {
+        for (let length = 0; length <= path.length; length++) {
+          const id = key(path.slice(0, length));
+          const proposals = byFolder.get(id) ?? new Set<string>();
+          proposals.add(proposal.id);
+          byFolder.set(id, proposals);
+        }
+      }
+      return true;
+    });
+    return proposals.length ? [{ ...readable, proposals }] : [];
+  });
+  function project(folder: Folder, path: readonly string[]): Folder {
+    return {
+      ...folder,
+      reviewCount: byFolder.get(key(path))?.size ?? 0,
+      entries: folder.entries.map((entry) => ({
+        ...entry,
+        waitingChanges: byEntry.get(entry.id) ?? 0,
+      })),
+      folders: folder.folders.map((child) =>
+        project(child, [...path, child.id]),
+      ),
+    };
+  }
+  return {
+    project: (tree: Folder) => project(tree, []),
+    rows: (path: readonly string[]) => {
+      if (!path.length) return open;
+      const scoped = byFolder.get(key(path));
+      return open.flatMap((row) => {
+        const proposals = row.proposals.filter(({ id }) => scoped?.has(id));
+        return proposals.length ? [{ ...row, proposals }] : [];
+      });
+    },
   };
 }
 
@@ -570,6 +647,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId,
   focusRequestKey,
   includeAllOpen,
+  folderPath = [],
   stepUpReleased = false,
 }: {
   namespace: string;
@@ -580,12 +658,20 @@ export async function readKnowledgeReviewData({
   viewerPersonId?: string;
   focusRequestKey?: string;
   includeAllOpen: boolean;
+  folderPath?: readonly string[];
   stepUpReleased?: boolean;
 }): Promise<KnowledgeReviewData> {
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const waiting = waitingBar(t, locale, proposalRows, viewerPersonId, nowMs);
+  const index = reviewIndex(root, proposalRows, standing, viewerPersonId);
+  const waiting = waitingBar(
+    t,
+    locale,
+    index.rows(folderPath),
+    viewerPersonId,
+    nowMs,
+  );
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
   );
@@ -947,7 +1033,7 @@ export async function readKnowledgeReviewData({
   const own = ownOpen(proposalRows, viewerPersonId);
   return {
     ...(own ? { own } : {}),
-    root: nextRoot,
+    root: index.project(nextRoot),
     proposals,
     decisions,
     otherWaits,

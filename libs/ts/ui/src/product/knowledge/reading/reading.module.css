@@ -7,14 +7,19 @@
 }
 
 .reading {
-  padding: var(--space-lg);
-  max-inline-size: calc(var(--markdown-view-width) + 2 * var(--space-lg));
+  --reading-gutter: var(--knowledge-pane-gutter, var(--space-xl));
+
+  padding: var(--space-lg) var(--reading-gutter);
+  max-inline-size: var(--knowledge-pane-width);
+  margin-inline: auto;
   overflow-wrap: anywhere;
   box-sizing: border-box;
   container-type: inline-size;
 }
 
 .reading[data-phone] {
+  --reading-gutter: var(--space-md);
+
   padding: var(--space-md);
   padding-block-end: calc(var(--space-2xl) + env(safe-area-inset-bottom, 0px));
 }
@@ -24,8 +29,80 @@
   font: var(--type-body-lg);
 }
 
-.body {
-  margin-block-start: var(--space-lg);
+.intro,
+.endSections {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.sideSections {
+  display: contents;
+}
+
+.contentsSection {
+  order: 1;
+}
+
+.article {
+  order: 2;
+}
+
+.endSections {
+  order: 3;
+  gap: 0;
+}
+
+.body .prose {
+  --markdown-view-line-height: 1.65em;
+
+  max-inline-size: none;
+  font: var(--type-body-lg);
+  line-height: 1.65;
+}
+
+.reading .versions {
+  justify-content: start;
+  padding-inline: 0;
+  border-block-end: var(--space-border) solid var(--color-outline);
+  border-radius: 0;
+}
+
+@container knowledge-pane (width >= 1000px) {
+  .reading:not([data-phone]) {
+    --reading-gutter: var(--space-2xl);
+
+    grid-template-columns: minmax(0, var(--knowledge-pane-reading-width)) var(
+        --knowledge-pane-side-width
+      );
+    align-items: start;
+    column-gap: var(--space-3xl);
+  }
+
+  .reading .article {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .reading .sideSections {
+    position: sticky;
+    inset-block-start: var(--space-lg);
+    display: grid;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    gap: var(--space-lg);
+    padding-inline-start: var(--space-xl);
+    border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+
+  .reading .contentsSection,
+  .reading .endSections {
+    order: 0;
+  }
+
+  .reading .prose {
+    font-size: 1.125rem;
+  }
 }
 
 .fix {
@@ -150,6 +227,10 @@
 .contents {
   margin: 0;
   padding-inline-start: var(--space-lg);
+}
+
+.contents :is(button, a)[aria-current] {
+  font-weight: 600;
 }
 
 .readingFold {

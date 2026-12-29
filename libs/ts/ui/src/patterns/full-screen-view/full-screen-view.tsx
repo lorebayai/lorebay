@@ -15,6 +15,7 @@ export type FullScreenViewProps = Omit<
 > & {
   title: string;
   closeAction?: ReactNode;
+  customHeader?: boolean;
   children: ReactNode;
   actions?: ReactNode;
   actionLayout?: "paired" | "stack";
@@ -28,6 +29,7 @@ export type FullScreenViewProps = Omit<
 export function FullScreenView({
   title,
   closeAction,
+  customHeader,
   children,
   actions,
   actionLayout = "paired",
@@ -48,9 +50,10 @@ export function FullScreenView({
       {
         className: partClassName(styles.view, className),
         "data-inline-view": !expanded || undefined,
+        "data-custom-header": customHeader || undefined,
         children: (
           <>
-            {expanded && (
+            {expanded && !customHeader && (
               <header className={styles.header}>
                 {closeAction && (
                   <div className={styles.close}>{closeAction}</div>
