@@ -8,6 +8,11 @@
   "renamed": "{original} was added as {name}.",
   "refresh": "Refresh",
   "dismiss": "Dismiss",
+  "noConnection": "No connection",
+  "tooBig": "Too big",
+  "notAllowed": "Not allowed",
+  "sendAgain": "Send again",
+  "sendFailed": "Couldn’t send this file.",
   "connectionFailed": "Couldn’t send {name}. Check your connection.",
   "refusedFallback": "{brand} couldn’t add this file."
 }
