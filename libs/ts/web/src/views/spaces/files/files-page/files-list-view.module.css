@@ -221,13 +221,6 @@ button.phoneRow:focus-visible {
   text-align: start;
 }
 
-.phoneBody {
-  flex: 1 1 0;
-  display: grid;
-  gap: 0.15rem;
-  min-inline-size: 0;
-}
-
 .phoneFact {
   flex: 0 1 42%;
   min-inline-size: 0;
@@ -452,15 +445,6 @@ button.phoneRow:focus-visible {
     transform var(--duration-button-press) var(--easing-out);
 }
 
-.hitRowPhone {
-  padding: var(--space-xs) 0;
-  border: 0;
-  border-block-end: 1px solid var(--color-outline-subtle);
-  border-radius: 0;
-  background: transparent;
-  gap: var(--space-sm);
-}
-
 .hitThumb {
   flex: none;
   inline-size: 80px;
@@ -506,8 +490,7 @@ button.phoneRow:focus-visible {
   gap: var(--space-sm);
 }
 
-.pagerRange,
-.statusNote {
+.pagerRange {
   font-size: 0.875rem;
   color: var(--color-on-surface-muted);
 }
@@ -518,13 +501,14 @@ button.phoneRow:focus-visible {
   grid-template-columns: minmax(0, 1fr);
   place-content: center;
   justify-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-md);
   inline-size: 100%;
   padding-block: var(--space-lg);
   min-inline-size: 0;
 }
 
 .centerState > [data-variant="seal"] {
+  --empty-state-padding-block-end: 0px;
   inline-size: 100%;
   max-inline-size: 32rem;
 }

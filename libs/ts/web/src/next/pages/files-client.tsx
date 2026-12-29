@@ -194,6 +194,7 @@ export function FilesClient({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const selfNavKeysRef = useRef<Set<string>>(new Set());
   const pushedCursorsRef = useRef<{ key: string; cursors: Set<string> }>({
     key: filterKey,
     cursors: new Set(),
@@ -205,8 +206,10 @@ export function FilesClient({
     }
   }, [filterKey]);
 
-  // Cancel any pending debounced update when navigation changes search params.
+  // Cancel any pending debounced update on external navigation, preserving newer self-initiated writes.
   useEffect(() => {
+    if (selfNavKeysRef.current.delete(searchKey)) return;
+    selfNavKeysRef.current.clear();
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
       debounceRef.current = undefined;
@@ -336,7 +339,10 @@ export function FilesClient({
     if (!filesHref) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const target = new URL(filesHref);
-    target.search = filesSearchParams(next).toString();
+    const params = filesSearchParams(next);
+    const nextKey = params.toString();
+    target.search = nextKey;
+    if (nextKey !== searchKey) selfNavKeysRef.current.add(nextKey);
     const href = target.pathname + target.search;
     if (mode === "push") router.push(href, { scroll: false });
     else router.replace(href, { scroll: false });
@@ -389,6 +395,12 @@ export function FilesClient({
     for (const task of payload.tasks ?? []) {
       knownTasks.set(task.task_id, `${task.key} · ${task.title}`);
     }
+    if (payload.selectedTask) {
+      knownTasks.set(
+        payload.selectedTask.task_id,
+        `${payload.selectedTask.key} · ${payload.selectedTask.title}`,
+      );
+    }
     for (const item of payload.items) {
       knownTasks.set(
         item.task.task_id,
@@ -412,10 +424,17 @@ export function FilesClient({
     const taskMatch = payload.tasks?.find(
       (task) => task.key === urlTask || task.task_id === urlTask,
     );
+    const selectedMatch =
+      payload.selectedTask &&
+      (payload.selectedTask.key === urlTask ||
+        payload.selectedTask.task_id === urlTask)
+        ? payload.selectedTask
+        : undefined;
     const itemMatch = payload.items.find(
       (item) => item.task.key === urlTask || item.task.task_id === urlTask,
     );
     if (taskMatch) resolvedTaskId = taskMatch.task_id;
+    else if (selectedMatch) resolvedTaskId = selectedMatch.task_id;
     else if (itemMatch) resolvedTaskId = itemMatch.task.task_id;
   } else if (urlTask && payload?.mode === "search") {
     const match = payload.matches.find(
@@ -631,8 +650,7 @@ export function FilesClient({
     },
     searchValue: draft,
     hasQuery: Boolean(urlQ || explicitQ),
-    searchOpenByDefault:
-      (fileSearchReleased && spaceIsLarge) || explicitQ || searchActive,
+    searchOpenByDefault: fileSearchReleased && spaceIsLarge,
     showSearchControl: fileSearchReleased
       ? hasFiles || explicitQ || searchActive || Boolean(urlTask || urlName)
       : explicitQ,

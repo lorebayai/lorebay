@@ -261,6 +261,7 @@ function PhoneHitRow({
               {hit.snippet}
             </p>
           )}
+          {hit.warnings.length > 0 && <StatusMarks warnings={hit.warnings} />}
           {hit.searchedLabel && (
             <span className={css.hitMeta}>{hit.searchedLabel}</span>
           )}
@@ -525,7 +526,10 @@ export function FilesListView(props: FilesListViewProps) {
 
   const searchExpanded =
     props.showSearchControl &&
-    (props.searchOpenByDefault || searchOpened || props.searchValue.length > 0);
+    (props.searchOpenByDefault ||
+      searchOpened ||
+      Boolean(props.hasQuery) ||
+      props.searchValue.length > 0);
 
   useEffect(() => {
     if (searchOpened) inputRef.current?.focus();

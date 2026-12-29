@@ -278,6 +278,28 @@ export const listSpaceFiles = endpoint({
   caller: "web_session",
 });
 
+export const fileTaskIdentitySchema = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  short_link: z.string().nullable(),
+  title: z.string(),
+});
+
+export const listSpaceFileTasks = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+  input: scope.extend({
+    limit: z.number().int().min(1).max(100).optional(),
+    task: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(fileTaskIdentitySchema).readonly(),
+    selected: fileTaskIdentitySchema.optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const listSpaceFilesRanked = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files",

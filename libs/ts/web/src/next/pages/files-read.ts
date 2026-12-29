@@ -3,16 +3,17 @@ import "server-only";
 import { listAgents } from "../../api/agents";
 import {
   listSpaceFilesRanked,
+  listSpaceFileTasks,
   searchSpaceFiles,
   type FileHitGroup,
   type FileMatchCount,
   type RankedSpaceFile,
 } from "../../api/files";
-import { listTasks } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { MAX_LIST_PAGE } from "../../web-settings";
 import { busyResponse, emptyResponse, readFailure } from "../handlers/response";
 
 export type FilesTaskOption = {
@@ -31,6 +32,7 @@ export type FilesListPayload = {
   readonly spaceIsLarge: boolean;
   readonly hasFiles: boolean;
   readonly tasks?: readonly FilesTaskOption[];
+  readonly selectedTask?: FilesTaskOption;
   readonly readAt: number;
 };
 
@@ -59,7 +61,7 @@ function probeFileThreshold(
     namespace,
     space,
     group: "none",
-    limit: searchAfter + 1,
+    limit: Math.min(searchAfter + 1, MAX_LIST_PAGE),
   })
     .then((probe) => ({
       spaceIsLarge:
@@ -120,7 +122,7 @@ export async function readFiles(input: {
   }
 
   const isUnfilteredFirstPage = !input.task && !input.name && !input.cursor;
-  const [answer, threshold, taskList] = await Promise.all([
+  const [answer, threshold] = await Promise.all([
     call(listSpaceFilesRanked, {
       namespace: input.namespace,
       space: input.space,
@@ -133,23 +135,37 @@ export async function readFiles(input: {
     isUnfilteredFirstPage
       ? undefined
       : probeFileThreshold(input.namespace, input.space, searchAfter),
-    call(listTasks, {
-      namespace: input.namespace,
-      space: input.space,
-      without_prompt: true,
-      limit: 100,
-    }).catch(() => undefined),
   ]);
 
   const spaceIsLarge = threshold
     ? threshold.spaceIsLarge
     : answer.items.length > searchAfter || answer.next_cursor !== null;
   const hasFiles = threshold ? threshold.hasFiles : answer.items.length > 0;
-  const tasks = taskList?.items.map((task) => ({
-    task_id: task.task_id,
-    key: task.key,
-    title: task.title,
-  }));
+
+  let tasks: readonly FilesTaskOption[] | undefined;
+  let selectedTask: FilesTaskOption | undefined;
+  if (spaceIsLarge || input.task || input.name) {
+    const taskAnswer = await call(listSpaceFileTasks, {
+      namespace: input.namespace,
+      space: input.space,
+      limit: MAX_LIST_PAGE,
+      task: input.task,
+    }).catch(() => undefined);
+    if (taskAnswer) {
+      tasks = taskAnswer.items.map((task) => ({
+        task_id: task.task_id,
+        key: task.key,
+        title: task.title,
+      }));
+      if (taskAnswer.selected) {
+        selectedTask = {
+          task_id: taskAnswer.selected.task_id,
+          key: taskAnswer.selected.key,
+          title: taskAnswer.selected.title,
+        };
+      }
+    }
+  }
 
   let hasAgent: boolean | undefined;
   const trulyEmpty =
@@ -184,6 +200,7 @@ export async function readFiles(input: {
     spaceIsLarge,
     hasFiles,
     ...(tasks ? { tasks } : {}),
+    ...(selectedTask ? { selectedTask } : {}),
     readAt: Date.now(),
   };
 }
