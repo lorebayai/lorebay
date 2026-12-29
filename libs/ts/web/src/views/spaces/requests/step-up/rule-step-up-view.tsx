@@ -498,6 +498,7 @@ export function RuleStepUpView({
                     loading={card.pending}
                     disabled={disabled}
                     focusableWhenDisabled
+                    data-dialog-submit=""
                     data-continue-action=""
                     onClick={() => {
                       if (disabled || !isTextRead(readKey)) return;
