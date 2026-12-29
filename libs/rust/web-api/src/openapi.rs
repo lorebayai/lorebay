@@ -174,6 +174,7 @@ use crate::{
     files::compare,
     files::storage,
     files::delete::delete,
+    files::trim::trim,
     files::link,
     files::start,
     files::upload,

@@ -32,6 +32,7 @@ mod restore;
 mod search;
 mod slots;
 pub(crate) mod start;
+pub(crate) mod trim;
 mod upload;
 
 // The extractor's bound, at the largest `inline_upload`; the route's own limit follows the setting.
@@ -67,6 +68,10 @@ pub fn routes<S: WebApiState>(state: &S) -> Router<S> {
     );
     let changes = apply_limits(
         Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/versions",
+                delete(trim::trim::<S>),
+            )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
                 post(link::link::<S>),

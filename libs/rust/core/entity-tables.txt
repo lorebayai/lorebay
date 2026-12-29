@@ -95,3 +95,6 @@ space_view_choice
 space_goal_period
 space_goal_update
 space_goal_update_result
+trim_plan
+trim_plan_version
+trim_run

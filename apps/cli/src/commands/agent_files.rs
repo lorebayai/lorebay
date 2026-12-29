@@ -45,9 +45,15 @@ pub(super) async fn run(
             space,
             file,
             version,
+            superseded,
             reason,
             yes,
         } => {
+            if superseded {
+                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
+            }
+            let file = file.ok_or_else(invalid_response)?;
+            let version = version.ok_or_else(invalid_response)?;
             delete(
                 store,
                 (space.as_deref(), &file),
@@ -83,12 +89,14 @@ pub(super) async fn run(
             space,
             options,
         } => search(store, space.as_deref(), &words.join(" "), options).await,
-        AgentFileCommand::Show { space, file } => {
-            let (space, file, version) = locate(store, space.as_deref(), &file).await?;
-            read(&space, &file, version).await
-        }
+        AgentFileCommand::Show { space, file } => read_named(store, space.as_deref(), &file).await,
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
     }
+}
+
+async fn read_named(store: &Store, space: Option<&str>, file: &str) -> Result<Outcome> {
+    let (space, file, version) = locate(store, space, file).await?;
+    read(&space, &file, version).await
 }
 
 async fn restore_named(

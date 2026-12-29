@@ -854,3 +854,38 @@ async fn file_delete_refuses_success_without_preview() {
     assert_success(&shown);
     assert_eq!(body(&shown)["version"], 1);
 }
+
+#[tokio::test]
+async fn file_delete_superseded_prints_progress() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Trim files", "Report ready").await;
+    let id = task["task_id"].as_str().unwrap();
+    server.json(Method::POST, &format!("{}/tasks/{id}/upload", space_path(&space)),
+        json!({"name":"report.txt", "description":"New report", "content":"New report", "encoding":"utf-8"}), agent["access_token"].as_str()).await;
+    let args = [
+        "file",
+        "delete",
+        "--superseded",
+        "--space",
+        &space,
+        "--reason",
+        "Old drafts",
+        "--yes",
+    ];
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Trimming deletes 1 older versions in Team"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Deleted 1 older versions in Team"));
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Nothing to trim in Team"));
+}

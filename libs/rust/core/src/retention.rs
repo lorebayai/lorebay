@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
-use lorebay_database::RetentionRule;
+use lorebay_database::{RetentionChild, RetentionRule};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
@@ -17,6 +17,26 @@ const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 /// Seen-state and Home-open retention rules use precise timestamps for their cutoff.
 pub fn retention_rules(settings: &Settings) -> Vec<RetentionRule> {
     vec![
+        RetentionRule::builder()
+            .table("trim_plan")
+            .age_column("discard_at")
+            .window(Duration::ZERO)
+            .children(
+                [
+                    RetentionChild {
+                        table: "trim_run",
+                        foreign_key: "plan_id",
+                        parent_key: "id",
+                    },
+                    RetentionChild {
+                        table: "trim_plan_version",
+                        foreign_key: "plan_id",
+                        parent_key: "id",
+                    },
+                ]
+                .as_slice(),
+            )
+            .build(),
         RetentionRule::builder()
             .table("seen_change")
             .age_column("event_time")

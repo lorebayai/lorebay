@@ -112,14 +112,23 @@ pub(crate) enum AgentFileCommand {
         #[arg(value_parser = parse_file_version_selector, help = "Second version")]
         to: i64,
     },
-    /// Permanently delete one file version, with a reason.
+    /// Permanently delete a file version or trim older versions, with a reason.
     Delete {
-        #[arg(long, help = "Space containing the file")]
+        #[arg(long, help = "Space containing the file or versions to trim")]
         space: Option<String>,
-        #[arg(help = "File key, ID, name, address or short link")]
-        file: String,
-        #[arg(long, value_parser = parse_positive_version)]
-        version: i64,
+        #[arg(
+            required_unless_present = "superseded",
+            conflicts_with = "superseded",
+            help = "File key, ID, name, address or short link"
+        )]
+        file: Option<String>,
+        #[arg(long, value_parser = parse_positive_version, required_unless_present = "superseded", conflicts_with = "superseded")]
+        version: Option<i64>,
+        #[arg(
+            long,
+            help = "Trim counted older versions that no check, result or pin holds"
+        )]
+        superseded: bool,
         #[arg(long)]
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]

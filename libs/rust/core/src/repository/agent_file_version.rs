@@ -3,7 +3,10 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
 use lorebay_storage::{Scope, ScopeKind, non_removal_tombstones, scope_has_tombstone};
-use sea_orm::sea_query::{Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType};
+use sea_orm::sea_query::{
+    Alias, Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType, Query,
+    SelectStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, Iterable, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
@@ -764,6 +767,50 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         }
         Ok(matched)
     }
+    pub async fn trim_candidates(
+        &self,
+        space: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, i64)>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .column(Column::Size)
+            .filter(Column::SpaceId.eq(space))
+            .filter(trim_candidate_condition());
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn trim_live_ids(&self, space: Uuid, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(trim_live_condition())
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn trim_eligible(&self, space: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(trim_candidate_condition())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
 }
 
 pub(crate) fn live_versions() -> Select<Entity> {
@@ -795,4 +842,94 @@ pub(crate) fn live_file_versions(file: Uuid) -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
         .filter(Column::ErasedAt.is_null())
         .filter(scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not())
+}
+
+fn trim_candidate_condition() -> Condition {
+    use crate::entity::{space_pin as pin, space_task_result_deliverable as held};
+    let held = Query::select()
+        .expr(Expr::val(1))
+        .from(held::Entity)
+        .and_where(
+            Expr::col((held::Entity, held::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((held::Entity, held::Column::FileId)).eq(Expr::col((Entity, Column::FileId))),
+        )
+        .and_where(
+            Expr::col((held::Entity, held::Column::FileVersionNumber))
+                .eq(Expr::col((Entity, Column::VersionNumber))),
+        )
+        .to_owned();
+    let pins = Query::select()
+        .expr(Expr::val(1))
+        .from(pin::Entity)
+        .and_where(
+            Expr::col((pin::Entity, pin::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((pin::Entity, pin::Column::VersionId)).eq(Expr::col((Entity, Column::Id))),
+        )
+        .to_owned();
+    trim_live_condition()
+        .add(Expr::exists(newer_version_query()))
+        .add(Expr::not_exists(held))
+        .add(Expr::not_exists(pins))
+        .add(Expr::not_exists(version_findings_query()))
+}
+
+fn trim_live_condition() -> Condition {
+    let mut condition = live_version_condition();
+    for (kind, column) in [
+        (ScopeKind::Tenant, Column::TenantId),
+        (ScopeKind::Space, Column::SpaceId),
+        (ScopeKind::File, Column::FileId),
+    ] {
+        condition = condition.add(scope_has_tombstone(kind, Expr::col((Entity, column))).not());
+    }
+    let record = Func::coalesce([
+        Expr::col((Entity, Column::TaskId)),
+        Expr::col((Entity, Column::GoalId)),
+    ]);
+    condition.add(scope_has_tombstone(ScopeKind::Record, record.into()).not())
+}
+
+fn newer_version_query() -> SelectStatement {
+    let newer = Alias::new("newer");
+    Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, newer.clone())
+        .and_where(
+            Expr::col((newer.clone(), Column::FileId)).eq(Expr::col((Entity, Column::FileId))),
+        )
+        .and_where(
+            Expr::col((newer.clone(), Column::VersionNumber))
+                .gt(Expr::col((Entity, Column::VersionNumber))),
+        )
+        .and_where(Expr::col((newer.clone(), Column::CompletedAt)).is_not_null())
+        .and_where(Expr::col((newer.clone(), Column::ErasedAt)).is_null())
+        .and_where(scope_has_tombstone(ScopeKind::Version, Expr::col((newer, Column::Id))).not())
+        .to_owned()
+}
+
+fn version_findings_query() -> SelectStatement {
+    use crate::entity::{space_goal as goal, space_goal_finding as finding};
+    Query::select()
+        .expr(Expr::val(1))
+        .from(finding::Entity)
+        .inner_join(
+            goal::Entity,
+            Expr::col((goal::Entity, goal::Column::Id))
+                .eq(Expr::col((finding::Entity, finding::Column::GoalId))),
+        )
+        .and_where(
+            Expr::col((finding::Entity, finding::Column::TenantId))
+                .eq(Expr::col((Entity, Column::TenantId))),
+        )
+        .and_where(
+            Expr::col((finding::Entity, finding::Column::EvidenceVersionId))
+                .eq(Expr::col((Entity, Column::Id))),
+        )
+        .to_owned()
 }

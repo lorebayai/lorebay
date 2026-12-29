@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-use std::slice::from_ref;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
@@ -124,7 +123,7 @@ pub(super) async fn delete_file_version_locked(
     {
         lock_ids.push(next_id);
     }
-    let mut row = versions
+    let row = versions
         .lock_ids(lock_ids)
         .await?
         .into_iter()
@@ -136,25 +135,49 @@ pub(super) async fn delete_file_version_locked(
             deletion_preview(write, &row).await?,
         )));
     }
+    delete_versions_locked(write, caller, &[(file, row)], &input.reason).await
+}
+
+/// The caller owns all affected comment, file and version locks, including the versions kept current.
+pub(super) async fn delete_versions_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    rows: &[(file::Model, version::Model)],
+    reason: &str,
+) -> Result<(), AgentFileError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     let now = stored_time(write.now_millis()?)?;
-    record_version_erasure(write, &row).await?;
+    record_version_erasures(write, rows).await?;
+    let versions: Vec<_> = rows.iter().map(|(_, row)| row.clone()).collect();
     cleanup_file_versions(
         write.transaction(),
         write.entitlements(),
-        from_ref(&row),
+        &versions,
         PurgeClass::Hour,
         now.into(),
     )
     .await?;
-    row.deleted_by = Some(require_stored_id(caller.person_id())?);
-    row.delete_reason = Some(input.reason.clone());
-    AgentFileVersionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .scrub_erased(row.clone(), now, FILE_GONE_DELETED.into())
-        .await?;
-    refresh_current_version(write.transaction(), file.id).await?;
-    record_deletion_event(write, caller, &file, &row).await
+    for (file, row) in rows {
+        let mut row = row.clone();
+        row.deleted_by = Some(require_stored_id(caller.person_id())?);
+        row.delete_reason = Some(reason.to_owned());
+        AgentFileVersionRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .scrub_erased(row.clone(), now, FILE_GONE_DELETED.into())
+            .await?;
+        record_deletion_event(write, caller, file, &row).await?;
+    }
+    for file in rows
+        .iter()
+        .map(|(file, _)| file.id)
+        .collect::<BTreeSet<_>>()
+    {
+        refresh_current_version(write.transaction(), file).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn deletion_version(
@@ -217,28 +240,33 @@ pub(super) async fn deletion_preview(
     })
 }
 
-async fn record_version_erasure(
+async fn record_version_erasures(
     write: &mut Write<'_>,
-    row: &version::Model,
+    rows: &[(file::Model, version::Model)],
 ) -> Result<(), AgentFileError> {
     let journal = write
         .state()
         .personal_context_erasure()
         .ok_or_else(|| anyhow::anyhow!("Erasure registry unavailable"))?;
-    let erasure = Erasure::builder()
-        .scope(Scope {
-            kind: ScopeKind::Version,
-            id: row.id,
+    let erasures: Vec<_> = rows
+        .iter()
+        .map(|(_, row)| {
+            Erasure::builder()
+                .scope(Scope {
+                    kind: ScopeKind::Version,
+                    id: row.id,
+                })
+                .tenant_id(Some(row.tenant_id))
+                .space_id(Some(row.space_id))
+                .cause(ErasureCause::Deletion)
+                .class(PurgeClass::Hour)
+                .build()
         })
-        .tenant_id(Some(row.tenant_id))
-        .space_id(Some(row.space_id))
-        .cause(ErasureCause::Deletion)
-        .class(PurgeClass::Hour)
-        .build();
+        .collect();
     let record = erase(
         write.transaction(),
         journal.registry(),
-        from_ref(&erasure),
+        &erasures,
         &ErasureParts::default(),
     )
     .await?;

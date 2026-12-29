@@ -1,8 +1,8 @@
 use sea_orm_migration::prelude::Table as SchemaTable;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, integer_null, json_binary_null, small_integer, text, text_null,
-    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, big_integer_null, boolean, integer_null, json_binary_null, small_integer, text,
+    text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::Space;
@@ -76,6 +76,7 @@ impl MigrationTrait for Migration {
         ] {
             manager.create_index(entry).await?;
         }
+        create_trim_tables(manager).await?;
         Ok(())
     }
 }
@@ -310,3 +311,230 @@ const FILE_KINDS: &[&str] = &[
     "page",
     "archive",
 ];
+
+#[derive(DeriveIden)]
+enum TrimPlan {
+    Bytes,
+    Count,
+    CreatedAt,
+    DiscardAt,
+    ExpiresAt,
+    Id,
+    LeadAccountId,
+    LeadPersonId,
+    More,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum TrimPlanVersion {
+    PlanId,
+    Position,
+    Table,
+    TenantId,
+    VersionId,
+}
+
+#[derive(DeriveIden)]
+enum TrimRun {
+    AskedBy,
+    BytesDeleted,
+    ClaimId,
+    ClaimedUntil,
+    Cursor,
+    EndedAt,
+    Id,
+    LeadAccountId,
+    LeadPersonId,
+    PlanId,
+    Reason,
+    RequestId,
+    SpaceId,
+    StartedAt,
+    State,
+    StopCode,
+    Table,
+    TenantId,
+    VersionsDeleted,
+    VersionsKept,
+}
+
+async fn create_trim_tables(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(trim_plan()).await?;
+    manager.create_table(trim_plan_version()).await?;
+    manager.create_table(trim_run()).await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("trim_plan_unstarted_key")
+                .table(TrimPlan::Table)
+                .col(TrimPlan::SpaceId)
+                .col(TrimPlan::LeadPersonId)
+                .unique()
+                .and_where(Expr::col(TrimPlan::State).eq("unstarted"))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("trim_run_running_key")
+                .table(TrimRun::Table)
+                .col(TrimRun::SpaceId)
+                .unique()
+                .and_where(Expr::col(TrimRun::State).eq("running"))
+                .to_owned(),
+        )
+        .await?;
+    Ok(())
+}
+
+fn trim_plan() -> TableCreateStatement {
+    use TrimPlan::*;
+    SchemaTable::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(LeadPersonId))
+        .col(uuid(LeadAccountId))
+        .col(text(State))
+        .col(big_integer(Count))
+        .col(big_integer(Bytes))
+        .col(boolean(More))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(timestamp_with_time_zone(ExpiresAt))
+        .col(timestamp_with_time_zone_null(DiscardAt))
+        .check((
+            "trim_plan_state_check",
+            Expr::col(State).is_in(["unstarted", "started", "replaced"]),
+        ))
+        .check((
+            "trim_plan_count_check",
+            Expr::col(Count).between(0, 100_000),
+        ))
+        .check(("trim_plan_bytes_check", Expr::col(Bytes).gte(0)))
+        .foreign_key(&mut composite_fk(
+            "trim_plan_space_fkey",
+            Table,
+            (TenantId, SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .index(
+            Index::create()
+                .unique()
+                .name("trim_plan_tenant_id_id_key")
+                .col(TenantId)
+                .col(Id),
+        )
+        .to_owned()
+}
+
+fn trim_plan_version() -> TableCreateStatement {
+    use TrimPlanVersion::*;
+    SchemaTable::create()
+        .table(Table)
+        .col(uuid(TenantId))
+        .col(uuid(PlanId))
+        .col(big_integer(Position))
+        .col(uuid(VersionId))
+        .primary_key(
+            Index::create()
+                .name("trim_plan_version_pkey")
+                .col(PlanId)
+                .col(Position),
+        )
+        .check((
+            "trim_plan_version_position_check",
+            Expr::col(Position).gte(0),
+        ))
+        .foreign_key(&mut composite_fk(
+            "trim_plan_version_plan_fkey",
+            Table,
+            (TenantId, PlanId),
+            TrimPlan::Table,
+            (TrimPlan::TenantId, TrimPlan::Id),
+        ))
+        .to_owned()
+}
+
+fn trim_run() -> TableCreateStatement {
+    use TrimRun::*;
+    let mut table = SchemaTable::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(PlanId).unique_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(LeadPersonId))
+        .col(uuid(LeadAccountId))
+        .col(text(Reason))
+        .col(uuid_null(RequestId))
+        .col(uuid_null(AskedBy))
+        .col(text(State))
+        .col(text_null(StopCode))
+        .col(big_integer(Cursor).default(0))
+        .col(big_integer(VersionsDeleted).default(0))
+        .col(big_integer(BytesDeleted).default(0))
+        .col(big_integer(VersionsKept).default(0))
+        .col(uuid_null(ClaimId))
+        .col(timestamp_with_time_zone_null(ClaimedUntil))
+        .col(timestamp_with_time_zone(StartedAt))
+        .col(timestamp_with_time_zone_null(EndedAt))
+        .foreign_key(&mut composite_fk(
+            "trim_run_plan_fkey",
+            Table,
+            (TenantId, PlanId),
+            TrimPlan::Table,
+            (TrimPlan::TenantId, TrimPlan::Id),
+        ))
+        .to_owned();
+    trim_run_constraints(&mut table);
+    table
+}
+
+fn trim_run_constraints(table: &mut TableCreateStatement) {
+    use TrimRun::*;
+    table
+        .check(("trim_run_reason_check", length(Reason).between(1, 100_000)))
+        .check((
+            "trim_run_state_check",
+            Expr::col(State).is_in(["running", "done", "stopped"]),
+        ))
+        .check((
+            "trim_run_approval_check",
+            Expr::col(RequestId)
+                .is_null()
+                .eq(Expr::col(AskedBy).is_null()),
+        ))
+        .check((
+            "trim_run_claim_check",
+            Expr::col(ClaimId)
+                .is_null()
+                .eq(Expr::col(ClaimedUntil).is_null()),
+        ))
+        .check((
+            "trim_run_ended_check",
+            Expr::col(State)
+                .eq("running")
+                .eq(Expr::col(EndedAt).is_null()),
+        ))
+        .check((
+            "trim_run_stop_check",
+            Expr::col(State)
+                .eq("stopped")
+                .eq(Expr::col(StopCode).is_not_null()),
+        ))
+        .check((
+            "trim_run_counts_check",
+            Expr::col(Cursor)
+                .gte(0)
+                .and(Expr::col(VersionsDeleted).gte(0))
+                .and(Expr::col(VersionsKept).gte(0))
+                .and(Expr::col(BytesDeleted).gte(0)),
+        ));
+}
