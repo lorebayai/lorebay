@@ -317,7 +317,6 @@ function MembersAddButton({
   onAdd: () => void;
 }) {
   const t = useTranslations();
-  const questionPhone = usePhonePreference() === true;
   return (
     <Button
       size={phone ? "page-action" : "lg"}
@@ -342,7 +341,6 @@ export function MembersAddDock({ onAdd }: { onAdd: () => void }) {
 
 export function MembersView(props: MembersViewProps) {
   const t = useTranslations();
-  const questionPhone = usePhonePreference() === true;
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { navigation, namespace, spaceId, spaceSlug, state, phone } = props;

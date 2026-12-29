@@ -1147,7 +1147,7 @@ function Record({
           confirmDisabled
           finalFocus={() => remove.current ?? title.current}
           onOpenChange={(open, details) => {
-            if (!open && details.reason !== "action" && active) {
+            if (!open && details.reason !== "action") {
               replace(active, undefined);
             }
           }}
