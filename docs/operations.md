@@ -1,0 +1,97 @@
+# Monitoring and operations
+
+Monitor Lorebay using `/healthz`, `/readyz`, structured stdout logs, and
+optional OTLP/HTTP export.
+
+## Check health and status
+
+```bash
+# Readiness CLI probe (exits 0 on HTTP 200, 1 otherwise)
+lorebayd readiness --config /etc/lorebay/lorebayd.json
+
+# Public HTTPS readiness check
+curl https://lorebay.example.com/readyz
+
+# Native services and logs
+systemctl status lorebay lorebay-web nginx
+journalctl -u lorebay -u lorebay-web
+
+# Docker Compose services and logs
+docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml ps
+docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
+```
+
+- `GET /healthz` and `GET /readyz` return `{"status":"ok"}` (`200`) when
+  healthy/ready. `/readyz` returns `503` while shutting down or unready.
+- Health routes bypass ordinary connection and request admission layers and use
+  the reserved sixteenth of `capacity.connections_at_once` on Public and
+  Internal listeners.
+- `lorebayd readiness` probes `http://<internal_listen_address>/readyz` and
+  waits up to `capacity.advanced.readiness_timeout` (default `3s`, `500ms`–`30s`).
+  Above `4s`, raise the container health check timeout too.
+- On a held database after restore, health probes pass while application
+  requests return `503 server.restored`. See [Backup and restore](backup.md).
+
+## Logs
+
+Configure stdout logs in `telemetry.*` (see
+[libs/rust/telemetry/README.md](../libs/rust/telemetry/README.md#configuration)):
+
+- `telemetry.log_filter` (default `info`): tracing filter for logs and spans.
+- `telemetry.log_format` (default `json`): `json` or `text`.
+
+Logs omit secrets, passwords, tokens and raw configs. Startup logs the numbers
+configured. `rmcp` payload fields (`result`, `request`, `message`,
+`notification`, `evt`) are filtered out of logs and exported spans. Shipped
+nginx logs omit query strings, preview tokens and loopback `GET /readyz`.
+
+## OpenTelemetry
+
+Set `telemetry.otlp_endpoint` to a collector base URL (export is disabled when
+unset). `lorebay-telemetry` sends OTLP/HTTP binary spans to `/v1/traces` and
+metrics to `/v1/metrics` every `telemetry.export_every` (default `10s`,
+`1s`–`3650d`). Resource attributes are `service.name=lorebayd`,
+`service.version`, and `deployment.environment.name=production`.
+
+| Metric | Type | Scope / attributes | Meaning |
+| --- | --- | --- | --- |
+| `database.write_transactions.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
+| `lorebay.storage.purge.overdue` | Counter | `lorebay-storage`, `class` | Overdue purge target (also logs error `purge target overdue` with `class`, `purge_id`, `overdue_seconds`). |
+| `notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, priority and standard queues | Age of oldest due pending notification delivery. |
+| `notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
+
+## Background jobs
+
+Each job declares a role (`Serve` or `Work`) and a run mode (`ClaimsRows`, or
+`Leased` via `jobs.leases`: `in_process` or `postgres`). Multiple processes on
+one Postgres database must set `jobs.leases = "postgres"` and
+`live.bus = "postgres"`.
+
+| Role | Mode | Job keys |
+| --- | --- | --- |
+| `Serve` | `ClaimsRows` | `signing_keys`, `events.wake` |
+| `Work` | `ClaimsRows` | `storage.purge`, `live_outbox`, `notification_delivery`, `core.end_abandoned_stores`, `core.preview_dispatch`, `events.wake` |
+| `Work` | `Leased` | `account_changes`, `sign_in_cleanup`, `retention`, `event_retention`, `storage.orphan_scan`, `storage.restore_mark`, `notifications_digest`, `notifications_relay_copy`, `notifications_retention`, `server.retain_preview_grants`, `core.add_request_reminders`, `core.add_file_texts`, `core.settle_held_decisions`, `core.change_goal_health`, `core.change_lapsed_claims`, `core.change_quiet_flags`, `core.build_exports`, `core.revoke_exports`, `core.retain_exports`, `core.preview_backfill`, and `LogConsumerJob` consumers (audit, live hints, notifications, change index, previews) |
+
+`storage.restore_mark` publishes restore marks every
+`history.advanced.restore_mark_every` (default `10s`). `storage.orphan_scan`
+runs at startup and then every `capacity.advanced.orphans.scan_every` (default
+`24h`), deleting unnamed blobs older than `orphans.delete_after` (default `24h`).
+
+## Shutdown and operator commands
+
+- On `SIGINT` or `SIGTERM`, `/readyz` turns `503` for
+  `capacity.advanced.shutdown.drain` (default `1s`), then connections and jobs
+  drain within `capacity.advanced.shutdown.time` (default `10s`, `1s`–`5m`).
+  `lorebay-web` exits `143` on clean `SIGTERM`.
+- Manage the sign-up allowlist (when `identity.sign_up = "allowlist"`):
+
+  ```bash
+  lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
+  lorebayd allowlist remove you@example.com --config /etc/lorebay/lorebayd.json
+  ```
+
+- Rotate signing keys and TLS certificates as described in
+  [Security hardening](security.md).
+- Inspect a restore hold with `lorebayd restore status --config ...` (see
+  [Backup and restore](backup.md)).
