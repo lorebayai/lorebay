@@ -23,7 +23,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
-import { fileVersionParam, getSpaceFile } from "../../api/files";
+import { fileSelection, fileVersionParam, getSpaceFile } from "../../api/files";
 import {
   getFile,
   getGoal,
@@ -168,7 +168,12 @@ function numberParam(query: URLSearchParams, name: string): number | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-function noticeFileVersion(query: URLSearchParams) {
+function noticeFileVersion(query: URLSearchParams, comparable = false) {
+  if (comparable) {
+    const selection = fileSelection(query);
+    if (!selection) notFound();
+    return selection.v;
+  }
   const parsed = fileVersionParam(query);
   if (!parsed?.success) notFound();
   return parsed.data;
@@ -414,12 +419,19 @@ async function shortNotice(
     joinOfferLinks.has(id) &&
     (isReleased("namespace_page", released) ||
       isReleased("space_pages", released));
+  const selectors =
+    id === "file_link"
+      ? fileSelection(query)
+      : {
+          v: numberParam(query, "v"),
+          r: numberParam(query, "r"),
+          compare: query.get("compare") ?? undefined,
+        };
+  if (!selectors) notFound();
   const link = await call(getLink, {
     namespace: namespace.id,
     token,
-    v: id === "file_link" ? noticeFileVersion(query) : numberParam(query, "v"),
-    r: numberParam(query, "r"),
-    compare: query.get("compare") ?? undefined,
+    ...selectors,
     expect: shortLinkLetters[id],
     offer_join: canJoin ? true : undefined,
   });
@@ -534,7 +546,7 @@ async function readScopedNotice(
       if (!path) notFound();
       const result = await readFileVersion(
         (v) => call(getSpaceFile, { ...scope, file: path, v }),
-        noticeFileVersion(query),
+        noticeFileVersion(query, true),
       );
       return fileNotice(result, read.name);
     }
@@ -680,7 +692,7 @@ export default async function LinkNoticePage() {
   if (["file", "goal_check_file"].includes(match.id)) {
     const viewer = await requireViewer(address);
     await gate(match.id);
-    noticeFileVersion(parsed.searchParams);
+    noticeFileVersion(parsed.searchParams, match.id === "file");
     const { namespace, readAt } = await readFileNoticeFrame(frame);
     const pathname = parsed.pathname;
     const search = parsed.search;

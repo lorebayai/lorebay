@@ -342,7 +342,8 @@ async fn confirm_asked(
     (yes, quote, mode): (bool, Option<&str>, OutputMode),
     no_wait: bool,
 ) -> Result<Outcome> {
-    let (space, goal, id) = asked_goal(store, space, person_request).await?;
+    let (space, goal, id) =
+        asked_goal(store, space, person_request, ("achievement", "confirm")).await?;
     goals::confirm((&space, &goal), Some(&id), (yes, quote, mode, no_wait)).await
 }
 
@@ -351,7 +352,8 @@ async fn answer_not_yet(
     (space, person_request): (Option<&str>, &str),
     (reason, quote): (&str, Option<&str>),
 ) -> Result<Outcome> {
-    let (space, goal, id) = asked_goal(store, space, person_request).await?;
+    let (space, goal, id) =
+        asked_goal(store, space, person_request, ("achievement", "confirm")).await?;
     goals::not_yet((&space, &goal), Some(&id), (reason, quote)).await
 }
 
@@ -359,6 +361,7 @@ async fn asked_goal(
     store: &Store,
     supplied: Option<&str>,
     reference: &str,
+    (kind, verb): (&str, &str),
 ) -> Result<(Space, String, String)> {
     let named = records::named(store, supplied, reference, RecordKind::Request).await?;
     let store = &named.store;
@@ -369,12 +372,12 @@ async fn asked_goal(
     };
     let goal = current["target"]["id"]
         .as_str()
-        .filter(|_| current["target"]["kind"] == "goal");
+        .filter(|_| current["target"]["kind"] == "goal" && current["kind"] == kind);
     let (RequestPlace::Space(space), Some(goal), Some(id)) = (place, goal, current["id"].as_str())
     else {
         return Err(Failure::local(
             CLI_USAGE,
-            format!("{key} doesn't ask you to confirm a goal."),
+            format!("{key} doesn't ask you to {verb} a goal."),
         ));
     };
     Ok((space, goal.to_owned(), id.to_owned()))
@@ -434,7 +437,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
     values.extend(assignment_fields(body));
-    values.extend(answer_fields(body));
+    values.extend(answer_fields(body).chain(taken_back_fields(body)));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
         values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
@@ -457,7 +460,10 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
     let resolution = &request["resolution"];
-    let answered = resolution["decision"] == "answer_request";
+    let answered = matches!(
+        resolution["decision"].as_str(),
+        Some("answer_request" | "answer_goal")
+    );
     [
         ("Answer", &resolution["outcome"]),
         ("Channel", &resolution["channel"]),
@@ -467,6 +473,17 @@ fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
     .filter_map(move |(label, value)| {
         let text = value.as_str().filter(|_| answered)?;
         Some(Field::Multiline(label, multiline_indent(text)))
+    })
+}
+
+fn taken_back_fields(request: &Value) -> impl Iterator<Item = Field> {
+    let decisions = request["taken_back_decisions"].as_array();
+    decisions.into_iter().flatten().map(|decision| {
+        let outcome = display_value(&decision["outcome"]);
+        let by = &decision["voided_by"];
+        let name = person_name(&by["name"], by["former"] == true);
+        let line = one_line(format!("{outcome} · taken back by {name} (Not me)"));
+        Field::SingleLine("Taken back", line)
     })
 }
 
@@ -1018,16 +1035,10 @@ fn person_request_field(request: &Value, field: &str) -> String {
             display_value(&request["target"]["key"]),
             display_value(&request["target"]["path"])
         ),
-        "proposals" => request["proposals"]
-            .as_array()
-            .map(|proposals| {
-                proposals
-                    .iter()
-                    .map(proposal_summary)
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .unwrap_or_default(),
+        "proposals" => listed_proposals(request)
+            .map(proposal_summary)
+            .collect::<Vec<_>>()
+            .join(" · "),
         "rationale" => proposal_rationale(request),
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
@@ -1036,21 +1047,17 @@ fn person_request_field(request: &Value, field: &str) -> String {
 
 fn ask_text(request: &Value) -> String {
     let words = &request["words"];
-    if let Some(proposals) = request["proposals"]
-        .as_array()
-        .filter(|items| !items.is_empty())
-    {
-        return proposals
-            .iter()
-            .map(|proposal| {
-                format!(
-                    "{} {}",
-                    display_value(&proposal["action"]),
-                    display_value(&proposal["proposed_title"])
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+    let proposals = listed_proposals(request)
+        .map(|proposal| {
+            format!(
+                "{} {}",
+                display_value(&proposal["action"]),
+                display_value(&proposal["proposed_title"])
+            )
+        })
+        .collect::<Vec<_>>();
+    if !proposals.is_empty() {
+        return proposals.join(", ");
     }
     [
         &words["question"],
@@ -1062,6 +1069,14 @@ fn ask_text(request: &Value) -> String {
     .find_map(Value::as_str)
     .unwrap_or_default()
     .to_owned()
+}
+
+// A closed request has no change left, so its row keeps them all to say what it asked.
+fn listed_proposals(request: &Value) -> impl Iterator<Item = &Value> {
+    let proposals = request["proposals"].as_array().into_iter().flatten();
+    let left = |proposal: &&Value| proposal["status"] == "pending";
+    let any_left = proposals.clone().any(|proposal| left(&proposal));
+    proposals.filter(move |proposal| !any_left || left(proposal))
 }
 
 fn decision_line(record: &Value, unapprovable: bool) -> String {
@@ -1870,11 +1885,32 @@ async fn answer(
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
+    let current = match current {
+        Some(current) => current,
+        None => place.read(&key).await?,
+    };
+    if current["kind"] == "blocked_goal" && current["target"]["kind"] == "goal" {
+        let RequestPlace::Space(space) = &place else {
+            return Err(invalid_response());
+        };
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(invalid_response)?;
+        let answer = text
+            .as_deref()
+            .ok_or_else(|| Failure::local(CLI_USAGE, "Give the answer with --text."))?;
+        return goals::block_action(
+            (space, goal),
+            "answer",
+            json!({"request":current["id"],"answer":answer}),
+        )
+        .await;
+    }
     let input = match text {
         Some(text) => json!({"text":text}),
         None => json!({"option":option}),
     };
-    decide_request(store, (&place, &key), "answer", input, current).await
+    decide_request(store, (&place, &key), "answer", input, Some(current)).await
 }
 
 fn decision_call(
@@ -2016,7 +2052,7 @@ fn append_channel(line: &mut String, channel: &str) {
 fn utc_clock(timestamp: &str) -> Option<String> {
     DateTime::parse_from_rfc3339(timestamp)
         .ok()
-        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p").to_string())
+        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p UTC").to_string())
 }
 
 fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {

@@ -843,6 +843,12 @@ pub(crate) struct InboxItemResponse {
     #[serde(flatten)]
     request: PersonRequestListItemResponse,
     position: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    shown_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    decided_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1357,6 +1363,8 @@ impl TryFrom<InboxRequestsPage> for InboxResponse {
                     Ok(InboxItemResponse {
                         request: item.request.try_into()?,
                         position: item.position,
+                        shown_at: optional_time(item.shown_at)?,
+                        decided_at: optional_time(item.decided_at)?,
                     })
                 })
                 .collect::<Result<_, ApiProblem>>()?,
@@ -2303,7 +2311,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/requests",
     operation_id = "list_waiting_requests",
-    description = "People read their waiting, also_decide or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open or resolved in 90 days unless the server sets another time, newest or oldest by its open or resolved time as of as_of, paged by after or cursor. Agents read waiting and relayed. In waiting, admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items. The relayed view lists the person's relayed decisions in readable spaces, newest first, with optional space, agent and kind filters.",
+    description = "People read their waiting, also_decide, relayed or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open, resolved or withdrawn in 90 days unless the server sets another time, newest or oldest by its open, resolved or withdrawn time as of as_of (withdrawn items include shown_at and decided_at), paged by after or cursor. Agents read waiting and relayed. In waiting, admitted, policy-allowed spaces provide request summaries and canonical addresses. Other spaces provide one unfiltered aggregate count. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count. Cursors page items. The relayed view lists decisions recorded in the person's name in readable spaces, newest first, with optional space, agent and kind filters. Shared-channel sign-ins receive generic request text and addresses in both views. They cannot filter by kind or agent or order by kind.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,

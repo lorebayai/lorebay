@@ -9,6 +9,8 @@ import {
   DrawerDescription,
   DrawerTitle,
 } from "@lorebay/ui/drawer";
+import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { DetailsTab } from "./details-tab";
 import { Facts } from "./task-facts";
@@ -30,8 +32,20 @@ function TaskFiles({ view }: { view: TaskView }) {
 }
 
 function DetailsBody({ view }: { view: TaskView }) {
+  const { versionPage } = view;
   return (
     <div className={css.body} data-phone={view.phone || undefined}>
+      {view.notMeError && (
+        <Notice tone="danger" role="alert">
+          {view.notMeError}
+        </Notice>
+      )}
+      {versionPage?.error && versionPage.loading === undefined && (
+        <OutcomeLine
+          outcome={{ kind: "failed", message: versionPage.error }}
+          onRetry={versionPage.onRetry}
+        />
+      )}
       <Facts view={view} />
       <DetailsTab view={view} />
       <TaskFiles view={view} />

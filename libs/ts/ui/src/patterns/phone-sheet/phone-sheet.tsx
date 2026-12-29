@@ -107,6 +107,7 @@ export function PhoneSheet({
 
 type SurfaceProps = Omit<DrawerContentProps, "children" | "title"> & {
   title: ReactNode;
+  titleAction?: ReactNode;
   context?: ReactNode;
   children: ReactNode;
 };
@@ -133,6 +134,7 @@ export function PhoneSheetContent({
   variant = "anchored",
   size = "resting",
   title,
+  titleAction,
   context,
   reference,
   detail,
@@ -200,7 +202,14 @@ export function PhoneSheetContent({
         {question
           ? context && <p className={styles.context}>{context}</p>
           : reference && <span className={styles.reference}>{reference}</span>}
-        <DrawerTitle className={styles.title}>{title}</DrawerTitle>
+        {titleAction != null ? (
+          <div className={styles.titleRow}>
+            <DrawerTitle className={styles.title}>{title}</DrawerTitle>
+            {titleAction}
+          </div>
+        ) : (
+          <DrawerTitle className={styles.title}>{title}</DrawerTitle>
+        )}
         {!question && context ? (
           <DrawerDescription className={styles.context}>
             {context}

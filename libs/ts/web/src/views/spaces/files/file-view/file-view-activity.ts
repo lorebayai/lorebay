@@ -2,15 +2,24 @@
 
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { createContext, useCallback, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 export const FileViewActivity = createContext(true);
 
 export type FileActionResult =
   | undefined
   | {
-      kind: "refused" | "pending" | "unknown";
+      kind: "refused" | "pending" | "unknown" | "failed";
       message?: string;
+      blocked?: boolean;
+      check?: FileSubmission;
+      limit?: { figure: string; setBy: string; end?: ReactNode };
     };
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
