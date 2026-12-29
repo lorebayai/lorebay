@@ -54,12 +54,7 @@ impl EraseKnowledgePreview {
 
     pub fn words(&self) -> Vec<Message> {
         let count = |n| Value::Count(i64::try_from(n).unwrap_or(i64::MAX));
-        vec![
-            message!(
-                messages,
-                "knowledge-erase-versions",
-                count = count(self.versions)
-            ),
+        let mut words = vec![
             message!(
                 messages,
                 "knowledge-erase-proposals",
@@ -76,7 +71,18 @@ impl EraseKnowledgePreview {
             } else {
                 message!(messages, "knowledge-erase-copies")
             },
-        ]
+        ];
+        if self.target != TargetKind::KnowledgeProposal {
+            words.insert(
+                0,
+                message!(
+                    messages,
+                    "knowledge-erase-versions",
+                    count = count(self.versions)
+                ),
+            );
+        }
+        words
     }
 }
 

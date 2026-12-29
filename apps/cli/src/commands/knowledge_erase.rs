@@ -20,6 +20,12 @@ pub(super) async fn erase(
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     let (space, path, entry) = erase_path(store, supplied.as_deref(), entry, proposal).await?;
+    let is_proposal = entry.is_none();
+    let target = if is_proposal {
+        "proposal's target"
+    } else {
+        "entry"
+    };
     let http = Http::new()?;
     let name = if store.agent.is_some() {
         match name {
@@ -43,7 +49,7 @@ pub(super) async fn erase(
     } else {
         let preview = read_preview(&http, &space.session, &path).await?;
         super::space_members::print_preview(&preview, mode, yes && name.is_some())?;
-        confirmation_name(name, yes).map_err(|error| {
+        confirmation_name(name, yes, target).map_err(|error| {
             if matches!(mode, OutputMode::Json) {
                 error.local_with_preview(preview)
             } else {
@@ -54,7 +60,7 @@ pub(super) async fn erase(
     if name.is_empty() {
         return Err(Failure::local(
             KNOWLEDGE_CONFIRM_MISMATCH,
-            "The name doesn't match the entry's name exactly.",
+            format!("The name doesn't match the {target}'s name exactly."),
         ));
     }
     let body = http
@@ -65,7 +71,12 @@ pub(super) async fn erase(
             Some(&json!({"confirm":true,"name":name})),
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, "Knowledge erased."))
+    let completion = if is_proposal {
+        "Proposal text erased."
+    } else {
+        "Knowledge erased."
+    };
+    Ok(Outcome::completion_with_body(body, completion))
 }
 
 // Another person can reuse the path while the prompt is open, so preview and erase name IDs.
@@ -96,7 +107,7 @@ async fn read_preview(http: &Http, session: &Session, path: &str) -> Result<Valu
     }
 }
 
-fn confirmation_name(name: Option<String>, yes: bool) -> Result<String> {
+fn confirmation_name(name: Option<String>, yes: bool, target: &str) -> Result<String> {
     if let Some(name) = name
         && yes
     {
@@ -106,7 +117,7 @@ fn confirmation_name(name: Option<String>, yes: bool) -> Result<String> {
         return Err(needs_confirmation());
     }
     let mut stderr = io::stderr().lock();
-    write!(stderr, "Type the entry's name to erase it: ")?;
+    write!(stderr, "Type the {target}'s name to erase it: ")?;
     stderr.flush()?;
     drop(stderr);
     let mut name = String::new();
