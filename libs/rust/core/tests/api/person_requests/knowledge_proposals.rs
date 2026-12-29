@@ -1136,7 +1136,7 @@ async fn assert_approval_edit_refuses_long_body(
         })
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(error.code(), "request.invalid_body");
     let message = error.to_string();
     assert!(
         message.contains("21") && message.contains("20"),
