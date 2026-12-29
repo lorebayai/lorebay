@@ -61,7 +61,7 @@ pub(crate) struct FindingRequest {
     verdict: Option<GoalVerdict>,
     /// A measurement, on a target check, in place of a verdict.
     reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence: Option<String>,
     /// at most 2,000 characters by default; a server may set another, from a person only.
     note: Option<String>,

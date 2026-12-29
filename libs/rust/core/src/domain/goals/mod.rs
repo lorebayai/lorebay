@@ -356,7 +356,7 @@ pub struct NewFinding {
     /// A measurement, on a target check.
     #[builder(default = None)]
     pub reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     pub evidence: Option<String>,
     /// at most 2,000 characters by default; a server may set another, from a person only.
@@ -440,7 +440,7 @@ pub struct NewRound {
 pub struct NewRoundFound {
     /// What was found.
     pub words: String,
-    /// Optional `http` or `https` link of at most 2,048 bytes.
+    /// Optional `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     #[serde(default)]
     pub evidence_link: Option<String>,

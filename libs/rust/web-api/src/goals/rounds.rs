@@ -71,7 +71,7 @@ pub(crate) struct RoundDecisionRequest {
 pub(crate) struct RoundFoundRequest {
     /// A short summary of what was found.
     words: String,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence_link: Option<String>,
 }
 
@@ -85,7 +85,7 @@ pub(crate) struct RoundFindingRequest {
     verdict: Option<GoalVerdict>,
     /// A measurement, on a target check, in place of a verdict.
     reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence: Option<String>,
     /// at most 2,000 characters by default; a server may set another, from a person only.
     note: Option<String>,
