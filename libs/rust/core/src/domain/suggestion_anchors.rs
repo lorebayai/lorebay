@@ -288,13 +288,7 @@ pub(super) fn visible_anchors<'a>(
             let label =
                 record.map_or_else(|| anchor.key_kind.clone(), |record| record.label.clone());
             let words = match current {
-                None => message!(
-                    messages,
-                    "core-suggestion-anchor-outdated",
-                    label = Value::Text(label.clone())
-                )
-                .english(),
-                Some(revision) if revision != anchor.revision => message!(
+                Some(revision) if revision > anchor.revision => message!(
                     messages,
                     "core-suggestion-anchor-behind",
                     label = Value::Text(label.clone()),
@@ -302,11 +296,17 @@ pub(super) fn visible_anchors<'a>(
                     current = Value::Number(revision)
                 )
                 .english(),
-                Some(revision) => message!(
+                Some(revision) if revision == anchor.revision => message!(
                     messages,
                     "core-suggestion-anchor-current",
                     label = Value::Text(label.clone()),
                     revision = Value::Number(revision)
+                )
+                .english(),
+                None | Some(_) => message!(
+                    messages,
+                    "core-suggestion-anchor-outdated",
+                    label = Value::Text(label.clone())
                 )
                 .english(),
             };

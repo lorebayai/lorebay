@@ -585,6 +585,10 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
                 .revision(Some(1))
                 .build(),
             SuggestionAnchorInput::builder()
+                .record(file_v1.key.clone())
+                .revision(Some(2))
+                .build(),
+            SuggestionAnchorInput::builder()
                 .record(checkpoint.checkpoint.id.clone())
                 .build(),
             SuggestionAnchorInput::builder()
@@ -597,14 +601,14 @@ async fn assert_file_and_checkpoint_anchors(f: &Fixture, state: &LibraryState) {
         .await
         .unwrap();
     assert_eq!(sent.on[0].words, "F-1 · selected at rev 1, now rev 2");
-    assert_eq!(sent.on[1].words, "checkpoint 2 · selected at rev 1");
-    assert_eq!(sent.on[2].words, format!("{request_key} · selected at rev 1"));
+    assert_eq!(sent.on[1].words, "F-1 · selected at rev 2");
+    assert_eq!(sent.on[2].words, "checkpoint 2 · selected at rev 1");
+    assert_eq!(sent.on[3].words, format!("{request_key} · selected at rev 1"));
     drop_file_v2(f, &file_v1.key).await;
     let after_erase = f.read(&task).await;
-    assert_eq!(
-        after_erase.suggestions[0].expect_full().on[0].words,
-        "F-1 · selected at rev 1"
-    );
+    let erased_anchors = &after_erase.suggestions[0].expect_full().on;
+    assert_eq!(erased_anchors[0].words, "F-1 · selected at rev 1");
+    assert_eq!(erased_anchors[1].words, "F-1 · outdated");
 }
 
 async fn drop_file_v2(f: &Fixture, key: &str) {
