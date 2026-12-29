@@ -399,10 +399,7 @@ fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 }
 
 pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
-    if query_value(query, VERSION_QUERY).is_some() {
-        return Err(Failure::not_found());
-    }
-    if query_value(query, COMPARE).is_some() {
+    if query_value(query, VERSION_QUERY).is_some() || query_value(query, COMPARE).is_some() {
         return Err(Failure::not_found());
     }
     Ok(())
