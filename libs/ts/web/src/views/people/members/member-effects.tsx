@@ -356,7 +356,7 @@ function buildDetailSections(
     const { goals, spaces } = impact.privateGoals;
     privateHandoffs.push([
       t("web.people.memberEffects.privateGoals", { count: goals, spaces }),
-      t("web.people.memberEffects.goToPrivateOwners", { spaces }),
+      t("web.people.memberEffects.goToDeciders", { total: goals }),
       "private-goals",
     ]);
   }
@@ -367,7 +367,7 @@ function buildDetailSections(
         count: requests,
         spaces,
       }),
-      t("web.people.memberEffects.goToPrivateOwners", { spaces }),
+      t("web.people.memberEffects.goToDeciders", { total: requests }),
       "private-requests",
     ]);
   }
