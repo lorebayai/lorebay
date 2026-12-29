@@ -760,12 +760,12 @@
     max(var(--confirm-dialog-padding), env(safe-area-inset-right));
 }
 
-.detailSheet[data-presentation="sheet"] .rows > div {
+.detailSheet[data-presentation="sheet"] .counts > div {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
 }
 
-.detailSheet[data-presentation="sheet"] .rows dd {
+.detailSheet[data-presentation="sheet"] .counts dd {
   text-align: start;
 }
 

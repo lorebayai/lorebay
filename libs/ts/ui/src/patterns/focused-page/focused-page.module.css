@@ -141,7 +141,8 @@
   letter-spacing: var(--focused-page-title-tracking-size);
 }
 
-.page[data-variant="leading"] .title {
+.page[data-variant="leading"] .title,
+.page[data-variant="leading"] .description {
   text-align: start;
 }
 

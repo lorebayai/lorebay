@@ -108,7 +108,7 @@
   scale: var(--inline-direction-sign) 1;
 }
 
-.detailSheet {
+.detailSheet[data-side="bottom"] {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -131,21 +131,26 @@
   padding-block-end: var(--space-xs);
 }
 
-.detailSheetTitle {
+.detailSheetTitle[data-slot] {
   margin: 0;
+  padding-inline-end: 0;
   font: var(--type-label-lg);
 }
 
-.backButton {
+.backButton[data-slot] {
   display: inline-flex;
+  position: static;
   align-items: center;
   gap: var(--space-3xs);
+  inline-size: auto;
+  block-size: auto;
   min-block-size: var(--space-target-min);
   border: 0;
   padding: 0 var(--space-xs) 0 0;
   background: transparent;
   color: var(--color-on-surface-muted);
   font: var(--type-label-button);
+  white-space: nowrap;
   cursor: pointer;
 }
 
