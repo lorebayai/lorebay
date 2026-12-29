@@ -178,6 +178,7 @@ use crate::{
     files::withdraw_report,
     files::compare,
     files::storage,
+    files::tasks,
     files::delete::delete,
     files::link,
     files::start,

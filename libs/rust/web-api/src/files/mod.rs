@@ -16,7 +16,9 @@ pub use slots::UploadSlots;
 pub(crate) use start::__path_start;
 pub(crate) use upload::__path_upload;
 
-pub(crate) use records::{__path_list, __path_read, __path_storage, SpaceFileResponse};
+pub(crate) use records::{
+    __path_list, __path_read, __path_storage, __path_tasks, SpaceFileResponse,
+};
 pub(crate) use remove::__path_remove;
 pub(crate) use report::{__path_report, __path_withdraw_report};
 pub(crate) use restore::__path_restore;
@@ -127,6 +129,10 @@ fn download_routes<S: WebApiState>() -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/storage",
                 get(records::storage::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/files/tasks",
+                get(records::tasks::<S>),
             )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/files/{file}",

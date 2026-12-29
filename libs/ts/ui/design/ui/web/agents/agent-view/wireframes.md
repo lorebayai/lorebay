@@ -20,6 +20,11 @@ For the sponsor, a space’s leads and the people the server names to remove any
 agent, that space’s ⋯ holds “Remove from this space…”, which opens
 [its confirmation](../disconnect/wireframes.md#disconnect-an-agent).
 
+For the sponsor, both live and recently disconnected agents include a
+Decisions row in About `<Agent>` linking to Recorded by `<Agent>` in the
+Inbox's Recorded by agents view for that agent's ID. Non-sponsors do not see
+the link.
+
 For the sponsor, a live Claude Code or Codex sign-in that hasn't run the
 plugin says "Suggested: add the plugin", which opens the
 [same block as My agents](../my-agents/wireframes.md#my-agents-1).

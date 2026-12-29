@@ -1343,7 +1343,13 @@ here.
 - **Feed entry.** Space mark, subject and time; unread dot; actor, sentence
   and optional state per change.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
-  row on desktop, five from 1500px), waiting or unopenable files first.
+  row on desktop, five from 1500px), files waiting on the reader (`To review`)
+  first, then newest, then stable ID. Unscanned and declined/canceled warnings
+  stay visible on both desktop and phone even when Display facts are off.
+  Up to 20 files without `?q=`, a named search icon opens the field in place;
+  above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
+  rows with a 36 px thumbnail, one-line title, combined status marks, and a
+  Display button opening a bottom sheet.
 - **Goal history list.** One chapter per row, dates and author beside headline,
   older chapters folded into named months.
 - **StatFigure.** A teal rule leads into a proportional `number-xl` with
@@ -1855,11 +1861,13 @@ here.
   sits below the line. If nothing has loaded, center the full offline
   moment with its worried seal and primary Load again button. Actions in
   centered page states and offline notices span the content width on a phone.
-- **Sample rows.** Tasks, Files and Spend use labeled, noninteractive
-  dashed geometry. Task samples move the title and agent line below the
-  state and age at narrow container widths. Tasks offer Connect your AI
-  when there is no agent, or a copy prompt action when there is an agent,
-  with no action for viewers.
+- **Sample rows.** Tasks and Spend use labeled, noninteractive dashed
+  geometry. Task samples move the title and agent line below the state and
+  age at narrow container widths. Tasks offer Connect your AI when there is
+  no agent, or a copy prompt action when there is an agent, with no action
+  for viewers. Empty Files omits the page title and centers a 112 px seal
+  with `No files yet`, one line, and one action (`Connect your AI` for a
+  writer without an agent, otherwise `See the tasks`).
 - **Comment threads.** List comments in chronological order and indent
   replies one level. Only roots take replies, and only an author edits or
   deletes a comment. Before deleting a comment on the web, ask “Delete this
