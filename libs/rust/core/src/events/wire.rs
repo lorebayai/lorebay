@@ -6,7 +6,7 @@ use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -1624,22 +1624,7 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
 /// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
     if operation == WriteOperation::RemovePerson {
-        let mut recipients = Vec::new();
-        for key in ["passed_requests", "passed_goals"] {
-            if let Some(items) = event.metadata.get(key).and_then(Value::as_array) {
-                for item in items {
-                    if let Some(id) = item
-                        .get("to")
-                        .and_then(Value::as_str)
-                        .and_then(|text| Uuid::parse_str(text).ok())
-                        && !recipients.contains(&id)
-                    {
-                        recipients.push(id);
-                    }
-                }
-            }
-        }
-        event.recipients = recipients;
+        event.recipients = departure_recipients(&event.metadata);
         return;
     }
     event.recipients = event
@@ -1649,6 +1634,27 @@ fn member_moment(event: &mut Event, operation: WriteOperation) {
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
+}
+
+fn departure_recipients(metadata: &Map<String, Value>) -> Vec<Uuid> {
+    let mut recipients = Vec::new();
+    let items = ["passed_requests", "passed_goals"]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_array))
+        .flatten();
+    for item in items {
+        let Some(id) = item
+            .get("to")
+            .and_then(Value::as_str)
+            .and_then(|text| Uuid::parse_str(text).ok())
+        else {
+            continue;
+        };
+        if !recipients.contains(&id) {
+            recipients.push(id);
+        }
+    }
+    recipients
 }
 
 /// Makes the person the moment's recipient. Answers whether the person left.

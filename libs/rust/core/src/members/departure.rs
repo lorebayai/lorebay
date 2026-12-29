@@ -305,12 +305,15 @@ pub(crate) async fn depart_memberships(
     Ok(effects)
 }
 
+type PassedGoal = (Uuid, Uuid, String, Uuid);
+type PassedRequests = BTreeMap<(Uuid, Uuid), u64>;
+
 fn record_departure_events(
     write: &mut Write<'_>,
     tenant: &str,
     cause: &str,
     memberships: &[member::Model],
-    (passed_goals, passed_requests): (&[(Uuid, Uuid, String, Uuid)], &BTreeMap<(Uuid, Uuid), u64>),
+    (passed_goals, passed_requests): (&[PassedGoal], &PassedRequests),
 ) {
     let kind = if cause == "person_left" {
         MEMBER_LEFT

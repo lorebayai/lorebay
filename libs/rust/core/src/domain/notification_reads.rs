@@ -381,6 +381,7 @@ struct BatchState {
 #[derive(Default)]
 struct EventIds {
     all: BTreeSet<Uuid>,
+    org_removed_transfer: bool,
     proposal: Option<ProposalSource>,
     spaces: BTreeSet<Uuid>,
 }
@@ -498,7 +499,8 @@ impl BatchState {
         if matches!(
             c.type_key.as_str(),
             "spaces.removed" | "requests.answer_not_sent"
-        ) {
+        ) && !self.is_removed_transfer(c)
+        {
             let live_s =
                 |id| self.live_spaces.contains(&id) && !erased(&self.tombstones, Space, id);
             let ref_s = |(k, id): &(String, Uuid)| {
@@ -508,6 +510,13 @@ impl BatchState {
         }
         c.space_id.is_none_or(|id| self.space_ok(id))
             && c.refs.iter().all(|(k, id)| self.ref_ok(tenant, k, *id))
+    }
+
+    fn is_removed_transfer(&self, c: &NotificationReadCandidate) -> bool {
+        c.type_key == "spaces.removed"
+            && c.event_id
+                .and_then(|id| self.events.get(&id))
+                .is_some_and(|ev| ev.org_removed_transfer)
     }
 
     fn space_ok(&self, id: Uuid) -> bool {
@@ -1217,9 +1226,12 @@ async fn load_event_ids(
                 .into_iter()
                 .flat_map(|o| o.values());
             all.extend(strs.filter_map(|v| Uuid::parse_str(v.as_str()?).ok()));
+            let org_removed_transfer = row.kind == "member.removed"
+                && row.metadata.get("cause").and_then(Value::as_str) == Some("person_removed");
             let proposal = proposal_source(&row);
             let ids = EventIds {
                 all,
+                org_removed_transfer,
                 proposal,
                 spaces,
             };
