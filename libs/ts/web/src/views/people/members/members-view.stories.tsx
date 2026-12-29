@@ -782,9 +782,7 @@ export const MembersFilteredByHostRole: Story = {
     await expect(
       canvas.queryByRole("button", { name: /^Role.*Reader/u }),
     ).toBeNull();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Role", exact: true }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: /^Role$/u }));
     await userEvent.click(
       await page.findByRole("menuitemcheckbox", { name: "Reader" }),
     );
