@@ -47,7 +47,7 @@ import {
   type Decisions,
   type ReviewProposal,
 } from "../views/spaces/knowledge/review/review-model";
-import { useCommentsStory } from "./comments";
+import { commentExamples, useCommentsStory } from "./comments";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import { sharedFrame } from "./frame";
 import { searchSample } from "./knowledge-search";
@@ -331,6 +331,7 @@ function KnowledgeScenario({
     1,
     commentRecord,
   );
+  const { record: entryDiscussion } = useCommentsStory("entry", "closed", 2, 2);
   const reader = proposalComments.viewer;
   const readsOnly = !proposalComments.canWriteInSpace;
   const routed = { ...baseFrame, ...routedFrame };
@@ -719,6 +720,12 @@ function KnowledgeScenario({
 
             edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
+            entryComments={
+              state === "reference" &&
+              location.entryId === commentExamples.entry.id
+                ? { entryId: commentExamples.entry.id, record: entryDiscussion }
+                : undefined
+            }
             own={
               state === "own"
                 ? { waiting: 1, redo: 0 }

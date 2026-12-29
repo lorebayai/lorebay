@@ -132,7 +132,7 @@ export const BrokenLinks: Story = {
       { name: "Old press kit" },
       { name: "Fall event page" },
     ],
-    fix: { text: "2 links broken", action: "Fix links" },
+    fix: { text: "2 links broken", action: "Edit the links" },
   },
 };
 
@@ -158,7 +158,7 @@ export const ReviewDatePassed: Story = {
   ...Reference,
   args: {
     ...args,
-    fix: { text: "Review date passed · Nov 1", action: "Mark up to date" },
+    fix: { text: "Review date passed · Nov 1", action: "Still right" },
   },
 };
 

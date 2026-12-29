@@ -64,7 +64,6 @@
 .reading .versions {
   --button-ghost-text-color: var(--color-on-surface);
 
-  justify-content: space-between;
   min-block-size: var(--space-2xl);
   padding-inline: 0;
   border-block-end: var(--space-border) solid var(--color-outline);
@@ -73,7 +72,15 @@
   text-align: start;
 }
 
-.versions svg {
+.versionsContent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.versionsContent svg {
+  flex: none;
   transform: scaleX(var(--inline-direction-sign));
 }
 

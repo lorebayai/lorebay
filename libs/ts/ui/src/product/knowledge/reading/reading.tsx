@@ -482,10 +482,12 @@ export function Reading({
             <Button
               variant="ghost"
               className={styles.versions}
-              trailingIcon={ChevronRight}
               onClick={onVersions}
             >
-              {t("ui.knowledge.reading.versions")}
+              <span className={styles.versionsContent}>
+                {t("ui.knowledge.reading.versions")}
+                <Icon icon={ChevronRight} size="sm" />
+              </span>
             </Button>
           )}
           {(summary ||

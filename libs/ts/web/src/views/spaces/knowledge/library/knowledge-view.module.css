@@ -75,6 +75,16 @@
   overflow: clip;
 }
 
+@container knowledge-page (width < 720px) {
+  .page:not([data-phone]) .trail [data-column] {
+    flex-basis: 224px;
+  }
+
+  .trail [data-spine][data-edge] {
+    display: none;
+  }
+}
+
 .pane {
   flex: 1;
   min-inline-size: 0;
@@ -305,12 +315,12 @@
   flex: none;
   margin-inline: calc(-1 * var(--space-md));
   border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
 
 .page[data-phone] .trail:has([data-folders-only]) {
   margin-inline: 0;
-  background: transparent;
 }
 
 .page[data-space-page][data-phone-header] {
