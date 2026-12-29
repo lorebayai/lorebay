@@ -1241,6 +1241,64 @@ async fn assert_bounded_stop_reason(fixture: &helpers::Fixture) {
     assert!(reason.contains('…'), "{reason}");
 }
 
+#[tokio::test]
+async fn former_member_task_list_marks_sponsor_and_person_former() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let resolver = Arc::new(helpers::TestCallerResolver::default());
+        let state = fixture.state_with(helpers::Gates {
+            caller: Some(resolver.clone()),
+            ..helpers::Gates::default()
+        });
+        let (sam, _) =
+            helpers::org_member(&state, &resolver, &fixture.person, "sam", &[SPACE]).await;
+        let harbor = fixture.agent_named(&sam, "Harbor").await;
+        let harbor_id = helpers::uid(harbor.agent().unwrap());
+        let tenant_id = helpers::uid(&fixture.person.tenant_id);
+        let sam_id = helpers::uid(sam.person_id());
+        resolver.set_vendor_mark(
+            tenant_id,
+            harbor_id,
+            lorebay_core::AgentVendorMark::builder()
+                .vendor_name("Claude")
+                .vendor_code(Some("claude".to_owned()))
+                .strength(None)
+                .sponsor_id(sam_id)
+                .build(),
+        );
+        let task = new_task(&state, &harbor, "Former sponsor task").await;
+        state
+            .run_write(async |write| {
+                lorebay_core::remove_person_as(write, &fixture.person, sam.person_id()).await
+            })
+            .await
+            .unwrap();
+        let listed = list_task_groups(
+            &state,
+            &fixture.person,
+            SPACE,
+            page(),
+            TaskGroupQuery {
+                filters: filters(None),
+                group: None,
+                without_prompt: false,
+            },
+        )
+        .await
+        .unwrap();
+        let row = listed
+            .items
+            .iter()
+            .find(|item| item.key == task.key)
+            .unwrap();
+        assert!(row.person_former);
+        let sponsor = &row.agent_mark.as_ref().unwrap().sponsor;
+        assert_eq!(sponsor.id, sam_id);
+        assert!(sponsor.former);
+    })
+    .await;
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "suggestion scenario setup and outcome assertions must fail the test"

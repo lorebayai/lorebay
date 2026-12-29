@@ -29,6 +29,8 @@ pub(crate) enum StoredCliSignInEndReason {
     Removed,
     #[sea_orm(string_value = "reset")]
     Reset,
+    #[sea_orm(string_value = "restored")]
+    Restored,
     #[sea_orm(string_value = "signed_out")]
     SignedOut,
     #[sea_orm(string_value = "signed_out_elsewhere")]
@@ -51,6 +53,7 @@ impl From<CliSignInEndReason> for StoredCliSignInEndReason {
             CliSignInEndReason::RefreshReused => Self::RefreshReused,
             CliSignInEndReason::Removed => Self::Removed,
             CliSignInEndReason::Reset => Self::Reset,
+            CliSignInEndReason::Restored => Self::Restored,
             CliSignInEndReason::SignedOut => Self::SignedOut,
             CliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
             CliSignInEndReason::Unused => Self::Unused,
@@ -66,6 +69,7 @@ impl From<StoredCliSignInEndReason> for CliSignInEndReason {
             StoredCliSignInEndReason::RefreshReused => Self::RefreshReused,
             StoredCliSignInEndReason::Removed => Self::Removed,
             StoredCliSignInEndReason::Reset => Self::Reset,
+            StoredCliSignInEndReason::Restored => Self::Restored,
             StoredCliSignInEndReason::SignedOut => Self::SignedOut,
             StoredCliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
             StoredCliSignInEndReason::Unused => Self::Unused,
@@ -78,6 +82,14 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .count(self.connection)
+            .await
+    }
+
+    pub async fn all_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
             .await
     }
 

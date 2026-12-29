@@ -13,3 +13,17 @@ knowledge-erase-comments = [qaa] Comments and replies: { $count }
 knowledge-erase-pins = [qaa] Pins: { $count }
 knowledge-erase-copies = [qaa] The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 knowledge-name-taken-proposal = [qaa] A proposal for this name is waiting for review ({ $request }).
+
+knowledge-proposal-open = [qaa] Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
+knowledge-erase-proposal-copies = [qaa] The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
+knowledge-proposal-erased = [qaa] Change erased by { $person } · { $date }
+knowledge-proposal-erased-unknown = [qaa] Change erased · { $date }
+knowledge-erase-proposal-confirm = [qaa] Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
+core-feed-knowledge-moved = [qaa] Moved { $title }
+core-feed-knowledge-moved-removed = [qaa] Moved a removed Knowledge entry
+
+knowledge-move-effect =
+    { $count ->
+        [one] [qaa] 1 entry links here; its links redirect to the new path.
+       *[other] [qaa] { $count } entries link here; their links redirect to the new path.
+    }

@@ -301,7 +301,10 @@ export function RequestDetail({
   const approval = request.kind === "Approval" && !stepUp;
   const recovered = recovery && <div className={css.recovery}>{recovery}</div>;
   const keptDecline = Boolean(
-    writesClosed && approval && declineDraft.text && !recovery,
+    approval &&
+    declineDraft.text.trim() &&
+    !recovery &&
+    (writesClosed || !isDecisionAllowed("Declined")),
   );
   const hasDraft =
     draft !== "" &&
@@ -821,17 +824,9 @@ export function RequestDetail({
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
-            <FactList
-              variant="sheet"
-              facts={request.approval.values.map(({ name, value }, index) => ({
-                id: String(index),
-                label: name,
-                value: (
-                  <span className={css.asWritten} dir="auto">
-                    {isolateValues(value, "", true)}
-                  </span>
-                ),
-              }))}
+            <ApprovalFacts
+              values={request.approval.values}
+              compactCounts={request.target.section === "knowledge"}
             />
           )}
           {request.approval.gate && (
@@ -1021,6 +1016,64 @@ function RemovedKnowledgeEvidence({
   );
 }
 
+function ApprovalFacts({
+  values,
+  compactCounts,
+}: {
+  values: readonly { name: string; value: string }[];
+  compactCounts: boolean;
+}) {
+  const sharedLabel =
+    compactCounts &&
+    values.length > 1 &&
+    values.every((row) => row.name === values[0]?.name);
+  if (sharedLabel) {
+    const counts = values.slice(0, -1);
+    const consequence = values.at(-1);
+    return (
+      <FactList
+        variant="sheet"
+        facts={[
+          {
+            id: "erase",
+            label: consequence?.name ?? counts[0]?.name ?? "",
+            value: (
+              <div className={css.eraseSummary}>
+                <span className={css.asWritten} dir="auto">
+                  <DotValues
+                    values={counts.map(({ value }) =>
+                      isolateValues(value, "", true),
+                    )}
+                  />
+                </span>
+                {consequence && (
+                  <span className={css.asWritten} dir="auto">
+                    {isolateValues(consequence.value, "", true)}
+                  </span>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+    );
+  }
+  return (
+    <FactList
+      variant="sheet"
+      facts={values.map(({ name, value }, index) => ({
+        id: String(index),
+        label: name,
+        value: (
+          <span className={css.asWritten} dir="auto">
+            {isolateValues(value, "", true)}
+          </span>
+        ),
+      }))}
+    />
+  );
+}
+
 export function RequestReference({
   request,
   space,
@@ -1039,6 +1092,7 @@ export function RequestReference({
   const href =
     targetHref &&
     !target.history &&
+    !(request.approval && target.section === "knowledge") &&
     request.targetRequestId &&
     isReleased("focused_view", navigation.released)
       ? requestHref({ ...request, target: { ...target, href: targetHref } })
@@ -1090,12 +1144,7 @@ export function RequestReference({
         space?.label
       )}
       {hasTarget && (
-        <span>
-          {objectKey && (
-            <>
-              <LtrValue>{objectKey}</LtrValue>{" "}
-            </>
-          )}
+        <span className={css.referenceTarget}>
           {href ? (
             <Link
               href={href}
@@ -1103,10 +1152,26 @@ export function RequestReference({
                 followRouteLink(event, href, navigation.onNavigate);
               }}
             >
+              {objectKey && (
+                <>
+                  <LtrValue className={css.referenceKey}>
+                    {objectKey}
+                  </LtrValue>{" "}
+                </>
+              )}
               <bdi>{target.title}</bdi>
             </Link>
           ) : (
-            <bdi>{target.title}</bdi>
+            <>
+              {objectKey && (
+                <>
+                  <LtrValue className={css.referenceKey}>
+                    {objectKey}
+                  </LtrValue>{" "}
+                </>
+              )}
+              <bdi>{target.title}</bdi>
+            </>
           )}
         </span>
       )}

@@ -227,6 +227,7 @@ pub enum CliSignInEndReason {
     RefreshReused,
     Removed,
     Reset,
+    Restored,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -411,6 +412,12 @@ pub fn cli_sign_in_ended(
             device = device,
             host = host
         ),
+        CliSignInEndReason::Restored => message!(
+            messages,
+            "core-cli-sign-in-ended-restored",
+            device = device,
+            host = host
+        ),
         CliSignInEndReason::SignedOut => message!(
             messages,
             "core-cli-sign-in-ended-signed-out",
@@ -490,9 +497,11 @@ mod knowledge_list;
 mod knowledge_marks;
 mod knowledge_not_me;
 mod knowledge_part5;
+mod knowledge_proposal_erase;
 mod knowledge_proposals;
 mod knowledge_provenance;
 mod knowledge_reads;
+mod knowledge_search;
 mod knowledge_snippet;
 pub use knowledge_not_me::*;
 mod knowledge_rebase;

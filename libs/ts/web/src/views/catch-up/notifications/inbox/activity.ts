@@ -74,7 +74,7 @@ export type Activity = {
     verb: string;
     text: string;
     channel: string;
-    channelCode?: "web";
+    channelCode?: string;
     closingDecision?: string;
     reply?: string;
     replyBy?: string;

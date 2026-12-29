@@ -178,7 +178,7 @@ export function Frame({
     <FocusedPage
       fullScreen
       appearance="sheet"
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       back={back}
       trust={who}
       title={

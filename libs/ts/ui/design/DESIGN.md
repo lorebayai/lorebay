@@ -999,10 +999,12 @@ here.
   motion reveal it immediately.
 - **QR code.** Keep the scannable symbol dark on light in both themes with
   a clear quiet zone. In two-step sign-in, show the selectable key in groups
-  of four and copy it as one string. Put the key beside the QR in the
-  numbered desktop setup. On a phone, lead with the authenticator link and
-  manual key, and let the user reveal the QR for another device. Where the
-  setup is a page of its own, center the QR, link and key under its title.
+  of four and copy it as one string. In the desktop setup dialog, center the
+  QR and fold the manual key behind a closed “Can’t scan it?” disclosure; keep
+  the key open in the key-only fallback. On a phone, lead with the
+  authenticator link and manual key, and let the user reveal the QR for
+  another device. Where the setup is a page of its own, center the QR, link
+  and key under its title.
 - **Verification codes.** Give a six-digit app code six cells in two groups
   of three, with one native field for typing, pasting and autofill. Check the
   complete code and keep the digits available for correction on a wrong
@@ -1089,7 +1091,7 @@ here.
   In narrow containers stack the cards and place the icon beside the text.
   The 16px radio uses an `outline-strong` edge when unchecked, and a
   `primary` ring around an `on-primary` center when checked.
-- **Switches.** Use a 28 × 16 pill with a 12px thumb, `primary` when on
+- **Switches.** Use a 28 × 16 pill with a 12px thumb (40 × 24 with a 20px thumb on phones up to 640 px), `primary` when on
   and `outline-strong` when off. Settings rows put the label and optional
   description before the switch. On a phone or with a coarse pointer, tap
   anywhere in the row to change it. A managed setting shows its current
@@ -1341,7 +1343,13 @@ here.
 - **Feed entry.** Space mark, subject and time; unread dot; actor, sentence
   and optional state per change.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
-  row on desktop, five from 1500px), waiting or unopenable files first.
+  row on desktop, five from 1500px), files waiting on the reader (`To review`)
+  first, then newest, then stable ID. Unscanned and declined/canceled warnings
+  stay visible on both desktop and phone even when Display facts are off.
+  Up to 20 files without `?q=`, a named search icon opens the field in place;
+  above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
+  rows with a 36 px thumbnail, one-line title, combined status marks, and a
+  Display button opening a bottom sheet.
 - **Goal history list.** One chapter per row, dates and author beside headline,
   older chapters folded into named months.
 - **StatFigure.** A teal rule leads into a proportional `number-xl` with
@@ -1682,13 +1690,16 @@ here.
   column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
   Put title, state and what waits first, then closed sections with counts
   ("Activity 24") and "Details" for keys, exact times and provenance.
-- **Settings layout.** One centered 640px column. On phones, grouped rows open
-  pages above the bottom tabs.
+- **Settings layout.** One centered 640px column (widening to 880px from
+  1000px of page width via container query; 1280px viewports keep 640px). On
+  phones, a single `← <Title>` head line opens pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
   their labels need, at least 44px high on touch.
-- **Phone settings index.** One grouped sheet opening personal sections from
-  Me, each row navigating to its page with a back arrow.
+- **Phone settings index.** One inline tab page opened from Me, sitting
+  directly above the bottom tabs with Me selected (no dialog, no handle, no
+  back arrow, no org/search header). Each row opens its page with a single
+  `← <Title>` header.
 - **Settings rows.** 52px high on desktop: 160px label, value beside it,
   "Edit" at the end. "Edit" opens the 460px question sheet with that one
   field; switches and menus change in the row at once. On phones (56px high),
@@ -1706,9 +1717,14 @@ here.
   260px wide. The identity leads, Profile and Settings precede the three-way
   Theme control, and Sign out is separated at the foot. Up and Down visit
   Theme once and Left and Right apply a choice while the menu stays open.
-  The phone's Me tab uses grouped 56px rows with summaries. Appearance
-  opens a bottom sheet with Light, Dark and Match my device. Choosing one
-  applies it and closes the sheet.
+  The phone's Me tab renders as an inline page above the bottom tabs with Me
+  selected: face, name and `⋯` (Appearance, available Tokens, Help and Sign
+  out), followed by grouped 56px iconless unmarked rows (My agents with its
+  waiting count when non-zero, Profile, Sign-in & security, Notifications,
+  All settings where additional rows exist, and permitted org rows such as
+  Members). Tapping another tab navigates directly while Back returns to the
+  previous page. Appearance opens a bottom sheet with Light, Dark and Match my
+  device. Choosing one applies it and closes the sheet.
 - **Tooltips.** A short label on `inverse-surface` with `shadow-float`.
   First hover waits `duration-tooltip-delay`, then the tip fades and grows
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
@@ -1735,13 +1751,21 @@ here.
   recent visits before typing. On phones, search fills the screen with Cancel
   beside the field.
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
-  one sentence (≤20 words), at most three rows (access loss, lost work and
-  costs always visible, never only behind the disclosure), and one closed line
-  "See what changes" (above buttons on computer, under buttons on phone).
+  one sentence (≤20 words), at most three rows (access loss, lost work,
+  costs, and server lines for removals or role changes always visible, never
+  only behind the disclosure), and one closed line "See what changes" (above
+  buttons on computer, under buttons on phone). Notices about a changed
+  preview or refusal stay pinned above the buttons while details scroll.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
-  opening details on a second bottom sheet with `Back`. When confirmation
-  requires typed text or a reason, the disabled label names what is missing.
+  opening details on a second bottom sheet with `Back`. Outside press cancels
+  unless the sheet is working or holds typed text (in a caller field, a reason
+  field, or type-to-confirm). Escape from the phone "What changes" view
+  returns to the question and restores focus to "See what changes"; normal
+  Escape cancels unless the sheet is working or non-dismissible. While
+  working, Cancel, Back, Escape, outside click and swipe do nothing. Leaving
+  an organization uses a sheet header with Close. When confirmation requires
+  typed text or a reason, the disabled label names what is missing.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -1837,11 +1861,13 @@ here.
   sits below the line. If nothing has loaded, center the full offline
   moment with its worried seal and primary Load again button. Actions in
   centered page states and offline notices span the content width on a phone.
-- **Sample rows.** Tasks, Files and Spend use labeled, noninteractive
-  dashed geometry. Task samples move the title and agent line below the
-  state and age at narrow container widths. Tasks offer Connect your AI
-  when there is no agent, or a copy prompt action when there is an agent,
-  with no action for viewers.
+- **Sample rows.** Tasks and Spend use labeled, noninteractive dashed
+  geometry. Task samples move the title and agent line below the state and
+  age at narrow container widths. Tasks offer Connect your AI when there is
+  no agent, or a copy prompt action when there is an agent, with no action
+  for viewers. Empty Files omits the page title and centers a 112 px seal
+  with `No files yet`, one line, and one action (`Connect your AI` for a
+  writer without an agent, otherwise `See the tasks`).
 - **Comment threads.** List comments in chronological order and indent
   replies one level. Only roots take replies, and only an author edits or
   deletes a comment. Before deleting a comment on the web, ask “Delete this
@@ -2782,7 +2808,7 @@ components:
   scroll-area-narrow-tile: {width: 150px}
   scroll-area-wide-tile: {width: 192px}
   scroll-area-paddle-press: {size: 0.94}
-  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 400px}
+  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 412px}
   table-header: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface-muted}", typography: "{typography.label-sm}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-row: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.body-md}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-caption: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.headline-sm}", padding: "{spacing.sm}"}
@@ -3059,7 +3085,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 560px}
+  sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3128,11 +3154,12 @@ components:
   step-up-gate-story-header: {height: 56px}
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
-  focused-page: {width: 460px, height: "{spacing.dialog-max}"}
+  focused-page: {width: 412px, height: "{spacing.dialog-max}"}
+  focused-page-seal: {width: 184px}
   focused-page-bare: {width: 412px}
   focused-page-bare-seal: {height: 184px}
   focused-page-bare-title: {size: 30px}
-  focused-page-sheet: {width: 560px, padding: "{spacing.xl}"}
+  focused-page-sheet: {padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
@@ -3266,7 +3293,8 @@ components:
   settings-nav-icon: {size: 18px}
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
-  settings-layout-page: {width: 800px}
+  settings-layout-page: {width: 640px}
+  settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
@@ -3274,9 +3302,10 @@ components:
   page-column-editor: {width: 48rem}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
-  settings-phone-row: {height: 50px}
-  settings-row-label-min: {width: 150px}
-  settings-row-label-max: {width: 220px}
+  settings-phone-row: {height: 56px}
+  settings-row: {height: 52px}
+  settings-row-label-min: {width: 160px}
+  settings-row-label-max: {width: 160px}
   settings-row-leading: {size: 18px}
   settings-row-icon: {size: 14px}
   danger-zone-count: {width: 56px, typography: "500 0.9375rem/1.1 var(--font-ibm-plex-mono)"}
@@ -3290,8 +3319,19 @@ components:
   provider-mark-sign-in: {width: 440px}
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
-  confirm-dialog: {width: 460px, padding: 20px}
-  confirm-dialog-counted-effects: {width: 600px}
+  confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
+  confirm-dialog-summary-sheet: {size: 1rem}
+  confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
+  confirm-dialog-detail: {typography: "400 0.875rem/1.45 var(--font-instrument-sans)"}
+  confirm-dialog-detail-heading: {typography: "600 0.875rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-disclosure: {typography: "500 0.9375rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-action-gap: {size: 10px}
+  confirm-dialog-section-gap: {size: 14px}
+  confirm-dialog-sheet-top: {size: 10px}
+  confirm-dialog-actions-gap: {size: 20px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
@@ -3302,7 +3342,7 @@ components:
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 22px}
+  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
   confirm-dialog-sheet-action: {height: 48px}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}

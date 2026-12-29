@@ -72,6 +72,10 @@ impl Server {
         } else {
             self.directory.path().join(username)
         };
+        self.seed_cli_sign_in_at(username, &home).await;
+    }
+
+    pub async fn seed_cli_sign_in_at(&self, username: &str, home: &Path) {
         let credentials = home.join(CREDENTIALS_FILE);
         if credentials.try_exists().unwrap() {
             return;

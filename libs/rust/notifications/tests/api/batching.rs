@@ -103,6 +103,63 @@ fn assert_summary(rows: &[DeliveryIntent], start: DateTime<Utc>) -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn restore_release_starts_fresh_batch_window_and_skips_replays() -> Result<()> {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    with_database(async |db| {
+        let start = past_window_start()?;
+        let released = start + TimeDelta::minutes(10);
+        let (template, directory) = fan_out(1)?;
+        seed_directory(db, template.tenant_id, &directory).await?;
+        let clock = Arc::new(TestClock::new(released + TimeDelta::minutes(1)));
+        let account = Uuid::from_u128(1);
+        let producer = email_consumer(
+            vec![batch_declaration()],
+            directory,
+            Arc::new(InProcessLiveBus::new(100)),
+            clock,
+            vec![EmailClass::Activity],
+        )?;
+        let agent = Uuid::now_v7();
+        let before: Vec<_> = (0..5)
+            .map(|mins| asked(&template, agent, start + TimeDelta::minutes(mins)))
+            .collect::<Result<_>>()?;
+        project(&db.database, &producer, &before).await?;
+        db.database
+            .write(async |tx| {
+                tx.execute(
+                    Query::update()
+                        .table(Alias::new("restore_state"))
+                        .value(Alias::new("released_at"), released.fixed_offset()),
+                )
+                .await
+            })
+            .await?;
+        let replayed = asked(&template, agent, start + TimeDelta::minutes(6))?;
+        project(&db.database, &producer, from_ref(&replayed)).await?;
+        assert_eq!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .len(),
+            5
+        );
+
+        let after = asked(&template, agent, released + TimeDelta::seconds(30))?;
+        project(&db.database, &producer, from_ref(&after)).await?;
+        let rows = list_deliveries(db.database.connection(), account).await?;
+        assert_eq!(rows.len(), 6);
+        assert!(rows.iter().all(|row| row.purpose != "batched"));
+        assert!(
+            rows.iter()
+                .any(|row| row.source_key == format!("event:{}", after.id)
+                    && row.purpose == "request")
+        );
+        Ok(())
+    })
+    .await
+}
+
 pub(super) fn batch_declaration() -> NotificationType {
     declaration(
         ASKED,
