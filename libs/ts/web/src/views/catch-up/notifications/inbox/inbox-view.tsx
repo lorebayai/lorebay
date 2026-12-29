@@ -118,6 +118,8 @@ export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
       });
 }
 
+const onePage = 25;
+
 function InboxTabs({
   allTab,
   tab,
@@ -316,6 +318,7 @@ function inboxActivities(view: InboxViewProps) {
   return [
     ...view.updates,
     ...view.resolved,
+    ...(view.relayed ?? []),
     ...(view.newWork ?? []),
     ...(view.addressedActivity ? [view.addressedActivity] : []),
     ...(view.focusedActivity ? [view.focusedActivity] : []),
@@ -426,9 +429,19 @@ function InboxContent(projection: InboxViewProps) {
   const [discardOpen, setDiscardOpen] = useState(false);
   const effectsPresentation = phone ? "sheet" : "dialog";
   const [zones, setZones] = useState(() => [
-    ...(projection.initiallyResolved ? ["resolved"] : []),
+    ...(projection.initiallyResolved || projection.resolvedFilter === "relayed"
+      ? ["resolved"]
+      : []),
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
+  const [lastResolvedFilter, setLastResolvedFilter] = useState(
+    projection.resolvedFilter,
+  );
+  if (lastResolvedFilter !== projection.resolvedFilter) {
+    setLastResolvedFilter(projection.resolvedFilter);
+    if (projection.resolvedFilter === "relayed" && !zones.includes("resolved"))
+      setZones([...zones, "resolved"]);
+  }
   const [allNew, setAllNew] = useState(false);
   const displayKey = projection.viewerId
     ? `lorebay.display.inbox.${projection.namespaceId}.${projection.viewerId}`
@@ -770,6 +783,8 @@ function InboxContent(projection: InboxViewProps) {
       !heldPicks[item.id] &&
       !recentOutcomes.has(item.id),
   );
+  const resolvedRows =
+    view.resolvedFilter === "relayed" ? (view.relayed ?? []) : resolvedToday;
   const activities = view.updates;
   const allRows = activities.map((item) => {
     const outcome = item.request && outcomes[item.request.id];
@@ -801,7 +816,7 @@ function InboxContent(projection: InboxViewProps) {
       section: "queue" as const,
     })),
     ...also.map(({ id }) => ({ id, section: "queue" as const })),
-    ...resolvedToday.map(({ id }) => ({ id, section: "resolved" as const })),
+    ...resolvedRows.map(({ id }) => ({ id, section: "resolved" as const })),
   ];
   const rowNavigation: InboxSelection[] =
     tab === "all"
@@ -823,8 +838,14 @@ function InboxContent(projection: InboxViewProps) {
     also.find(({ id }) => id === selectedId);
   const picked = selectedRow
     ? undefined
-    : ((open ? resolved : resolvedToday).find(({ id }) => id === selectedId) ??
-      (tab === "waiting" && focused?.request && !isOpenRequest(focused)
+    : ((open && view.resolvedFilter !== "relayed"
+        ? resolved
+        : resolvedRows
+      ).find(({ id }) => id === selectedId) ??
+      (tab === "waiting" &&
+      focused &&
+      (focused.request || view.resolvedFilter === "relayed") &&
+      !isOpenRequest(focused)
         ? focused
         : undefined));
   const keptRequest =
@@ -832,12 +853,9 @@ function InboxContent(projection: InboxViewProps) {
       ? (requests.find(({ id }) => id === selectedId) ??
         also.find(({ id }) => id === selectedId))
       : undefined;
-  const queueRecord =
-    selectedRow ??
-    picked?.request ??
-    keptRequest ??
-    focused?.request ??
-    rows[0];
+  const queueRecord = picked
+    ? picked.request
+    : (selectedRow ?? keptRequest ?? focused?.request ?? rows[0]);
   const pickedAlso = Boolean(
     !phone && queueRecord && also.some(({ id }) => id === queueRecord.id),
   );
@@ -868,7 +886,12 @@ function InboxContent(projection: InboxViewProps) {
     selectedId &&
     !(tab === "all"
       ? keptActivity
-      : (selectedRow ?? picked ?? keptRequest ?? focused?.request))
+      : (selectedRow ??
+        picked ??
+        keptRequest ??
+        (view.resolvedFilter === "relayed" && focused && !isOpenRequest(focused)
+          ? focused
+          : focused?.request)))
       ? selectedId
       : undefined;
   const current = tab === "all" ? activeAll?.request : queueRecord;
@@ -1711,6 +1734,7 @@ function InboxContent(projection: InboxViewProps) {
     !hasFilters &&
     !view.count &&
     !currentId &&
+    view.resolvedFilter !== "relayed" &&
     (tab === "all"
       ? !allRows.length
       : !rows.length &&
@@ -1781,7 +1805,12 @@ function InboxContent(projection: InboxViewProps) {
     !problem &&
     (tab === "all"
       ? activities.length > 0 || hasFilters || loading
-      : rows.length > 0 || view.count > 0 || hasFilters);
+      : rows.length > 0 ||
+        view.count > 0 ||
+        hasFilters ||
+        (view.resolvedFilter === "relayed" &&
+          ((view.relayedTotal ?? 0) > onePage ||
+            Boolean(view.relayedOlder && view.relayedOlder !== "done"))));
   return (
     <InboxFrame
       view={view}
@@ -1919,6 +1948,7 @@ function InboxContent(projection: InboxViewProps) {
                       );
                       const showEmptyState =
                         !rows.length &&
+                        view.resolvedFilter !== "relayed" &&
                         !hasFilters &&
                         !view.count &&
                         !newForYou &&
@@ -1931,6 +1961,7 @@ function InboxContent(projection: InboxViewProps) {
                         !(view.hasBanner ?? Boolean(view.inboxBanner));
                       const onlyResolved =
                         !rows.length &&
+                        view.resolvedFilter !== "relayed" &&
                         !also.length &&
                         !view.count &&
                         !newForYou &&
@@ -1966,7 +1997,8 @@ function InboxContent(projection: InboxViewProps) {
                               newForYou &&
                               !rows.length &&
                               !view.count &&
-                              !hasFilters ? (
+                              !hasFilters &&
+                              view.resolvedFilter !== "relayed" ? (
                                 <>
                                   {newForYouNode}
                                   <p className={css.quietEmpty}>
@@ -1978,7 +2010,7 @@ function InboxContent(projection: InboxViewProps) {
                               )
                             }
                             rows={rows}
-                            resolved={resolvedToday}
+                            resolved={resolvedRows}
                             view={listView}
                             display={displayChoice}
                             list={queueList}
@@ -1986,6 +2018,25 @@ function InboxContent(projection: InboxViewProps) {
                             cues={cues}
                             selected={queueRecord?.id}
                             also={also}
+                            orgName={orgActor?.name}
+                            hasFilters={hasFilters}
+                            relayedEnd={
+                              view.relayedOlder && (
+                                <LoadMore
+                                  state={pagingStates[view.relayedOlder]}
+                                  label={t("web.catchUp.inbox.loadMoreRelayed")}
+                                  loadingLabel={t(
+                                    "web.catchUp.inbox.loadingMoreRelayed",
+                                  )}
+                                  failedLabel={t(
+                                    "web.catchUp.inbox.moreRelayedFailed",
+                                  )}
+                                  onLoad={() => {
+                                    view.onLoadRelayed?.();
+                                  }}
+                                />
+                              )
+                            }
                             alsoEnd={
                               view.alsoDecideOlder && (
                                 <LoadMore
@@ -2041,6 +2092,7 @@ function InboxContent(projection: InboxViewProps) {
                       return (
                         <>
                           {!rows.length &&
+                            view.resolvedFilter !== "relayed" &&
                             (hasFilters ? (
                               <NoListMatches
                                 message={t("web.catchUp.inbox.noRequestsMatch")}

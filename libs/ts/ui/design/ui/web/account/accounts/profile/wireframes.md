@@ -24,9 +24,10 @@ spaces and Delete account show at the bottom of Profile on every device. If the
 server's own rule holds the deletion back, Profile shows its refusal in the
 server's own words, and nothing is deleted. A refused export download opens
 Profile with a notice above the tray saying the export doesn't exist or isn't
-the reader's, the same for both. The reader's own expired or voided export says
-which it is there, and to start a new one in the settings of the organization or
-space it was for.
+the reader's, the same for both. The reader's own expired or voided export says which it is there, and to start a
+new one in the settings of the organization or space it was for; when its space
+was deleted, it says only that the export was voided because its space was
+deleted.
 
 Stories in Storybook
 
@@ -44,6 +45,8 @@ Stories in Storybook
 - An expired export's link on a phone
 - A voided export's link
 - A voided export's link on a phone
+- A deleted space's voided export link
+- A deleted space's voided export link on a phone
 - Me on a phone
 
 ```text

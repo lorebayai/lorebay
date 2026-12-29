@@ -94,6 +94,7 @@ export interface AgentActions {
   addSpace?: () => void;
   reconnect?: () => void;
   disconnect?: () => void;
+  relayedHref?: string;
   spaceRemovals?: Readonly<Record<string, (() => void) | undefined>>;
   toolDisconnects?: Readonly<Record<string, (() => void) | undefined>>;
 }
