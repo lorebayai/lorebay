@@ -282,6 +282,8 @@
 }
 .page[data-phone] .catchUp {
   display: grid;
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-right));
 }
 .chapterNav {
   display: flex;

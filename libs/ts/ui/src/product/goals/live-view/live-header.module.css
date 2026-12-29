@@ -471,6 +471,11 @@
     calc(-1 * var(--shell-inset-right, 0px));
 }
 
+.compactHeader[data-phone] > :not(.compactPhoneBar, .compactPhoneStatus) {
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-right));
+}
+
 .compactInner {
   display: grid;
   gap: var(--space-xs);

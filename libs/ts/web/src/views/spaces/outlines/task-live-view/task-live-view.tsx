@@ -1430,8 +1430,15 @@ function ScopedTaskLive(
                 changeMode(false);
               },
           mapLabel: phone ? undefined : t("web.outlines.live.mapLabel"),
-          extraSheet:
-            displayed.files.length > 0 || chapters.length > 2 ? (
+          extraSheet: (() => {
+            const doneChapterCount =
+              displayed.terminal || isStopped(displayed)
+                ? chapters.length
+                : Math.max(0, chapters.length - 1);
+            if (displayed.files.length === 0 && doneChapterCount <= 1) {
+              return undefined;
+            }
+            return (
               <>
                 {displayed.files.length > 0 && (
                   <PhoneSheetAction
@@ -1442,7 +1449,7 @@ function ScopedTaskLive(
                     {t("web.outlines.live.filesLabel")}
                   </PhoneSheetAction>
                 )}
-                {chapters.length > 2 && (
+                {doneChapterCount > 1 && (
                   <PhoneSheetAction
                     onClick={() => {
                       const current = props.outlineOrder ?? outlineOrder;
@@ -1459,7 +1466,8 @@ function ScopedTaskLive(
                   </PhoneSheetAction>
                 )}
               </>
-            ) : undefined,
+            );
+          })(),
         }}
         phone={phone}
         loading={loading}

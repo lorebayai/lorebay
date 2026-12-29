@@ -353,7 +353,7 @@ export function TaskLiveClient({
     canAct && sponsorQuestion.canAsk(task)
       ? {
           label: sponsorQuestion.askLabel(task),
-          receipt: sponsorQuestion.receipt,
+          receipt: sponsorQuestion.receiptFor(task.task_id),
           onClick: (trigger: HTMLElement) => {
             sponsorQuestion.openAsk(task, trigger);
           },
@@ -776,6 +776,9 @@ export function TaskLiveClient({
         onSuggest={noop}
         onWithdraw={noop}
       />
+      {sponsorQuestion.receipt && (
+        <p role="status">{sponsorQuestion.receipt}</p>
+      )}
       {sponsorQuestion.dialog}
       {recordPin.toaster}
     </>

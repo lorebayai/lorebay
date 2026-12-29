@@ -7,7 +7,12 @@ import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Link } from "../../../primitives/link";
 import { CapabilityLine } from "../../../patterns/capability-line";
-import { PhoneSheetAction } from "../../../patterns/phone-sheet";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../../../patterns/phone-sheet";
 import {
   Menu,
   MenuContent,
@@ -349,44 +354,48 @@ function LiveHeaderTools({
   const pauseLabel = t(
     paused ? "ui.goalLive.liveHeader.resume" : "ui.goalLive.liveHeader.pause",
   );
+  const sheetActions = (
+    <>
+      {extraSheet}
+      <PhoneSheetAction
+        icon={Copy}
+        onClick={copyLink}
+        data-testid="live-copy-link"
+      >
+        {t("ui.goalLive.liveHeader.copyLink")}
+      </PhoneSheetAction>
+      <PhoneSheetAction onClick={onHistory}>
+        {t("ui.goalLive.liveHeader.history")}
+      </PhoneSheetAction>
+      {togglePaused && (
+        <PhoneSheetAction onClick={togglePaused}>{pauseLabel}</PhoneSheetAction>
+      )}
+      {extraAction && (
+        <PhoneSheetAction
+          icon={extraAction.icon}
+          onClick={extraAction.run}
+          data-testid="live-extra-action"
+        >
+          <span>{extraAction.label}</span>
+        </PhoneSheetAction>
+      )}
+    </>
+  );
   return (
     <div className={local.viewTools} data-pin={desktopPin ? "" : undefined}>
       {viewSwitch}
       {desktopPin && <PinIconButton {...desktopPin} />}
-      {phone && pin ? (
-        <PinMoreSheet
-          {...pin}
-          trigger={trigger}
-          actions={
-            <>
-              {extraSheet}
-              <PhoneSheetAction
-                icon={Copy}
-                onClick={copyLink}
-                data-testid="live-copy-link"
-              >
-                {t("ui.goalLive.liveHeader.copyLink")}
-              </PhoneSheetAction>
-              <PhoneSheetAction onClick={onHistory}>
-                {t("ui.goalLive.liveHeader.history")}
-              </PhoneSheetAction>
-              {togglePaused && (
-                <PhoneSheetAction onClick={togglePaused}>
-                  {pauseLabel}
-                </PhoneSheetAction>
-              )}
-              {extraAction && (
-                <PhoneSheetAction
-                  icon={extraAction.icon}
-                  onClick={extraAction.run}
-                  data-testid="live-extra-action"
-                >
-                  <span>{extraAction.label}</span>
-                </PhoneSheetAction>
-              )}
-            </>
-          }
-        />
+      {phone ? (
+        pin ? (
+          <PinMoreSheet {...pin} trigger={trigger} actions={sheetActions} />
+        ) : (
+          <PhoneSheet>
+            <PhoneSheetTrigger render={trigger} />
+            <PhoneSheetContent title={menuLabel}>
+              {sheetActions}
+            </PhoneSheetContent>
+          </PhoneSheet>
+        )
       ) : (
         <Menu>
           <MenuTrigger render={trigger} />

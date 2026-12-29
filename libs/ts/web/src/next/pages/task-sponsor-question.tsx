@@ -92,6 +92,7 @@ export function useTaskSponsorQuestion(
         ? t("web.tasks.taskPage.quietPrompt", { task: task.key, link })
         : undefined,
     receipt: sentTask && eligible(sentTask) ? undefined : sent,
+    receiptFor: (id: string) => (receipt?.id === id ? sent : undefined),
     action: (
       task: SponsorQuestionTask,
       options?: {

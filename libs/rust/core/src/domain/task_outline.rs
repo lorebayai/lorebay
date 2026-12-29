@@ -318,7 +318,7 @@ impl OutlineRead<'_> {
         let counts = counts(&records);
         let failed = failed_chapters(&records, &extras);
         if let Some(delta) = delta {
-            changed_chapters.extend(accepted_clears_chapters(&records, &extras, delta));
+            changed_chapters.extend(dependent_failure_chapters(&records, &extras, delta));
             delta.filter_records(&mut records, first_new)?;
             changed_chapters.extend(records.keys().map(|key| key.0));
         }
@@ -530,25 +530,19 @@ fn failed_chapters(records: &Records, extras: &records::OutlineExtras) -> BTreeS
         .collect()
 }
 
-fn accepted_clears_chapters(
+fn dependent_failure_chapters(
     records: &Records,
     extras: &records::OutlineExtras,
     delta: &changes::Changes,
 ) -> BTreeSet<i64> {
-    let Some(accepted) = delta
-        .results
-        .iter()
-        .copied()
-        .filter(|version| extras.standing_review.get(version) == Some(&TaskReviewState::Accepted))
-        .max()
-    else {
+    let Some(changed_version) = delta.results.iter().copied().max() else {
         return BTreeSet::new();
     };
     records
         .iter()
         .filter(|(_, content)| match content {
             TaskOutlineContent::Result(result) => {
-                result.version < accepted
+                result.version < changed_version
                     && extras
                         .standing_review
                         .get(&result.version)
@@ -557,7 +551,7 @@ fn accepted_clears_chapters(
             }
             TaskOutlineContent::Verdict(verdict) => {
                 verdict.voided_by.is_none()
-                    && verdict.version < accepted
+                    && verdict.version < changed_version
                     && is_returned_or_declined(verdict.verdict)
             }
             _ => false,
