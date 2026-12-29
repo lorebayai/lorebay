@@ -62,8 +62,8 @@ export function ProfileDeleteDialog({
       tone="danger"
       title={t("web.account.profile.delete.title")}
       description={t("web.account.profile.delete.description")}
-      phoneSummary={deletionPhoneSummary(t)}
-      phoneSummaryRows={summaryRows}
+      phoneSummary={deletionPhoneSummary(t, deletion)}
+      phoneSummaryRows={[]}
       alwaysVisible={deletionAlwaysVisible(
         t,
         deletion,

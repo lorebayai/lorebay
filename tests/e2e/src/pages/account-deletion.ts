@@ -21,7 +21,7 @@ export class AccountDeletionPage {
   }
 
   async confirm(value: string): Promise<void> {
-    await this.page.getByLabel(/^Type your (email|username)/u).fill(value);
+    await this.page.getByLabel(/^Your (email|username)/u).fill(value);
     await this.page
       .getByRole("button", { name: "Delete account", exact: true })
       .click();

@@ -825,8 +825,11 @@
     var(--confirm-dialog-sheet-rounded) 0 0;
   padding-block: var(--space-xs)
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-bottom));
-  padding-inline: max(var(--confirm-dialog-padding), env(safe-area-inset-left))
-    max(var(--confirm-dialog-padding), env(safe-area-inset-right));
+  padding-inline: max(
+      var(--confirm-dialog-sheet-padding),
+      env(safe-area-inset-left)
+    )
+    max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-right));
 }
 
 .content[data-variant="summary"] .details {
@@ -972,8 +975,11 @@
   );
   padding-block: var(--space-xs)
     max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-bottom));
-  padding-inline: max(var(--confirm-dialog-padding), env(safe-area-inset-left))
-    max(var(--confirm-dialog-padding), env(safe-area-inset-right));
+  padding-inline: max(
+      var(--confirm-dialog-sheet-padding),
+      env(safe-area-inset-left)
+    )
+    max(var(--confirm-dialog-sheet-padding), env(safe-area-inset-right));
 }
 
 .detailSheet[data-presentation="sheet"] .counts > div {

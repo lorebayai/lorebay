@@ -2320,10 +2320,19 @@ export function OrgMembersStory({
             .map(({ id, name }) => ({
               id,
               name,
+              ...(id === "research" && {
+                private: true,
+                gainsAccess: true,
+                gainingOwnerIds: [elena.id],
+              }),
               owners: [
                 id === "research"
-                  ? { id: elena.id, name: elena.name }
-                  : { id: viewer.id, name: viewer.name },
+                  ? { id: elena.id, name: elena.name, username: elena.username }
+                  : {
+                      id: viewer.id,
+                      name: viewer.name,
+                      username: viewer.username,
+                    },
               ],
             }))
         : undefined;
@@ -2341,11 +2350,14 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
+              spaceName: "Crew launch",
               recipient: recipient.name,
               recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,
+      privateGoals: transfersPriyaWork ? { goals: 1, spaces: 1 } : undefined,
       requests: transfersPriyaWork
         ? [
             {
@@ -2353,6 +2365,7 @@ export function OrgMembersStory({
               name: "Crew copy review",
               recipient: recipient.name,
               recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,

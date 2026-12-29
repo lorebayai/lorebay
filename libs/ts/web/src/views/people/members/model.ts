@@ -93,7 +93,7 @@ export interface RemovalImpact {
   spaceOwners?: readonly {
     id: string;
     name: string;
-    owners: readonly { id: string; name: string }[];
+    owners: readonly { id: string; name: string; username?: string }[];
     private?: boolean;
     gainsAccess?: boolean;
     gainingOwnerIds?: readonly string[];

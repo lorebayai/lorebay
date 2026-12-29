@@ -121,7 +121,7 @@ export function DeletionStepUpView({
       title={t("web.account.profile.delete.stepUpTitle")}
       description={
         phone && deletion
-          ? deletionPhoneSummary(t)
+          ? deletionPhoneSummary(t, deletion)
           : t("web.account.profile.delete.stepUpLead")
       }
       width="reading"
@@ -206,7 +206,7 @@ export function DeletionStepUpView({
             deletionRefusal,
             deletionRefusalOrgs,
           )}
-        {summaryRows.length > 0 && (
+        {!phone && summaryRows.length > 0 && (
           <dl className={styles.summaryList}>
             {summaryRows.map((row, index) => (
               <div

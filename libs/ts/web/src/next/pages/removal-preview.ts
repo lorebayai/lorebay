@@ -6,9 +6,15 @@ import type {
 
 type RemovalItem = PersonRemovalPreview["items"][number];
 
-function visibleOwners(owners: { id: string; name: string }[]) {
+function visibleOwners(
+  owners: { id: string; name: string; username?: string }[],
+) {
   return owners
-    .map(({ id, name }) => ({ id, name }))
+    .map(({ id, name, username }) => ({
+      id,
+      name,
+      ...(username ? { username } : {}),
+    }))
     .sort((a, b) => compareStrings(a.id, b.id));
 }
 
