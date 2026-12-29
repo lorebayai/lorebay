@@ -699,6 +699,27 @@ export function RemoveSomeoneView({
         {serverLines.map((line, index) => (
           <p key={`${String(index)}:${line}`}>{line}</p>
         ))}
+        {!agent && listed.length > 0 && !demoting && (
+          <p>
+            {singleAffected
+              ? t.rich("web.spaceManage.removeSomeone.agentLosesAccessToo", {
+                  agent: singleAffected.agent.name,
+                  bdi,
+                })
+              : t("web.spaceManage.removeSomeone.agentsLoseAccessToo", {
+                  count: listed.length,
+                })}
+          </p>
+        )}
+        {!agent && listed.length > 0 && demoting && questionPhone && (
+          <p>
+            {t.rich("web.spaceManage.removeSomeone.phoneAgentReadsOnly", {
+              count: listed.length,
+              agent: singleAffected?.agent.name ?? "",
+              bdi,
+            })}
+          </p>
+        )}
       </div>
     ) : undefined;
 
