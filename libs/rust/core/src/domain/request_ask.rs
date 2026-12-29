@@ -1573,21 +1573,13 @@ async fn eligible_people_detail(
     if entries.is_empty() {
         return Ok(unlisted);
     }
-    entries.sort_unstable();
-    let total = entries.len();
-    let listed: Vec<String> = entries
-        .into_iter()
-        .take(MAX_LISTED_PEOPLE)
-        .map(|(name, id)| format!("{name} ({id})"))
-        .collect();
-    let people = MessageValue::Text(listed.join(", "));
-    Ok(if total > MAX_LISTED_PEOPLE {
+    let (people, remaining) = format_listed_people(entries);
+    Ok(if let Some(count) = remaining {
         message!(
             messages,
             "core-validation-failed-recipient-more",
             people = people,
-            count =
-                MessageValue::Count(i64::try_from(total - MAX_LISTED_PEOPLE).unwrap_or(i64::MAX))
+            count = MessageValue::Count(count)
         )
     } else {
         message!(
@@ -1596,6 +1588,22 @@ async fn eligible_people_detail(
             people = people
         )
     })
+}
+
+/// Formats up to `MAX_LISTED_PEOPLE` `(name, id)` pairs and returns any overflow count.
+pub(super) fn format_listed_people(
+    mut entries: Vec<(String, String)>,
+) -> (MessageValue, Option<i64>) {
+    entries.sort_unstable();
+    let total = entries.len();
+    let listed: Vec<String> = entries
+        .into_iter()
+        .take(MAX_LISTED_PEOPLE)
+        .map(|(name, id)| format!("{name} ({id})"))
+        .collect();
+    let remaining = (total > MAX_LISTED_PEOPLE)
+        .then(|| i64::try_from(total - MAX_LISTED_PEOPLE).unwrap_or(i64::MAX));
+    (MessageValue::Text(listed.join(", ")), remaining)
 }
 
 /// Takes the space's next request number and a new request's link token.

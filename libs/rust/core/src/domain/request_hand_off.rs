@@ -16,7 +16,7 @@ use crate::{Caller, REQUEST_HANDED_OFF, TenantKind, TextSanitizer, Write, WriteO
 use super::DecidedRequest;
 use super::PersonRequestError;
 use super::person_request_withdraw::PersonRequestTarget;
-use super::request_ask::{clean_text, invalid};
+use super::request_ask::{clean_text, format_listed_people, invalid};
 use super::request_decide::{
     HoldAction, check_closed_request, decided_response, decision_target, lock_move_target,
     open_request_spaces, settle_or_take_back, settle_or_take_back_hold, validate_decider,
@@ -28,8 +28,6 @@ use super::request_routing::{
 use super::space_access::WRITE_ROLES;
 use super::space_state::SpaceEntry;
 use super::stored::{require_stored_id, stored_time};
-
-const MAX_LISTED_DECIDERS: usize = 10;
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -227,20 +225,17 @@ fn decider_list_message(candidates: &[space_person::Model]) -> Message {
     if candidates.is_empty() {
         return message!(messages, "core-validation-failed-hand-off-no-deciders");
     }
-    let total = candidates.len();
-    let listed: Vec<String> = candidates
+    let entries = candidates
         .iter()
-        .take(MAX_LISTED_DECIDERS)
-        .map(|person| format!("{} ({})", person.name, person.id))
+        .map(|person| (person.name.clone(), person.id.to_string()))
         .collect();
-    let people = MessageValue::Text(listed.join(", "));
-    if total > MAX_LISTED_DECIDERS {
-        let rest = i64::try_from(total - MAX_LISTED_DECIDERS).unwrap_or(i64::MAX);
+    let (people, remaining) = format_listed_people(entries);
+    if let Some(count) = remaining {
         message!(
             messages,
             "core-validation-failed-hand-off-deciders-more",
             people = people,
-            count = MessageValue::Count(rest)
+            count = MessageValue::Count(count)
         )
     } else {
         message!(
