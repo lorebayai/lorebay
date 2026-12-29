@@ -9,7 +9,7 @@ use crate::addressing::Space;
 use crate::args::{
     CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskChangeOptions,
     TaskClaimOptions, TaskCommand, TaskCreateOptions, TaskFilters, TaskFinishOptions,
-    TaskShowOptions, TaskStartOptions,
+    TaskShowOptions, TaskStartOptions, TaskSuggestOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
@@ -29,12 +29,7 @@ use super::{
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
-        TaskCommand::Suggest {
-            space,
-            task,
-            on,
-            words,
-        } => suggest(store, space.as_deref(), &task, (on, words)).await,
+        TaskCommand::Suggest(options) => suggest(store, options).await,
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
         }
@@ -1493,12 +1488,13 @@ async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
     ))
 }
 
-async fn suggest(
-    store: &Store,
-    space: Option<&str>,
-    task: &str,
-    (on, words): (Vec<String>, Option<String>),
-) -> Result<Outcome> {
+async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> {
+    let TaskSuggestOptions {
+        space,
+        task,
+        on,
+        words,
+    } = options;
     let words = match words {
         Some(words) => words,
         None if stdin().is_terminal() => {
@@ -1526,7 +1522,7 @@ async fn suggest(
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    let (space, task) = task_named(store, space, task).await?;
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
     let body = Http::new()?
         .authorized(
             &space.session,
