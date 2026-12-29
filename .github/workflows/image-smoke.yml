@@ -42,14 +42,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false

@@ -653,6 +653,16 @@ export function AppFrame({
     },
     [],
   );
+  const pendingSearch = useRef<(() => void) | undefined>(undefined);
+  const cancelPendingSearch = useCallback(() => {
+    pendingSearch.current?.();
+    pendingSearch.current = undefined;
+  }, []);
+  useEffect(() => {
+    return () => {
+      cancelPendingSearch();
+    };
+  }, [cancelPendingSearch, pageKey, namespace.id, spaceId]);
   const captureLocalSearch = useCallback(() => {
     const control = findPageSearch(frameRoot.current);
     const label = control?.getAttribute("aria-label");
@@ -660,9 +670,13 @@ export function AppFrame({
       control && label
         ? {
             label,
-            onSelect: () => {
+            onSelect: (words) => {
               // Resolve live at activation in case layout resized while Search was open.
-              if (!focusPageSearch(frameRoot.current)) {
+              if (
+                !focusPageSearch(frameRoot.current, words, (cancel) => {
+                  pendingSearch.current = cancel;
+                })
+              ) {
                 if (control instanceof HTMLButtonElement) control.click();
                 else control.focus();
               }
@@ -1690,11 +1704,16 @@ export function AppFrame({
                   sectionSearch={
                     fallbackSearch && {
                       label: fallbackSearch.label,
-                      onSelect: () => {
+                      onSelect: (words) => {
+                        cancelPendingSearch();
                         // Move focus after the palette has restored its origin.
-                        requestAnimationFrame(() => {
-                          fallbackSearch.onSelect();
+                        const raf = requestAnimationFrame(() => {
+                          pendingSearch.current = undefined;
+                          fallbackSearch.onSelect(words);
                         });
+                        pendingSearch.current = () => {
+                          cancelAnimationFrame(raf);
+                        };
                       },
                     }
                   }

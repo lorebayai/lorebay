@@ -387,6 +387,7 @@ pub async fn rotate_signing_key(
 // Every server loads a key before any server signs with it.
 const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
 const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
+// Fixed with `key_rotation_tries` so retries do not use up the minute a new signing key needs to reach every server.
 const ROTATION_RETRY_WAIT: Duration = Duration::from_millis(200);
 const SUCCESSOR_KEY_LEN: usize = 32;
 const SUCCESSOR_NONCE_LEN: usize = 12;

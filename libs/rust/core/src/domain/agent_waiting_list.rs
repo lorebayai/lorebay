@@ -324,7 +324,7 @@ async fn agent_answer(
     })
 }
 
-fn validate_audience_filters(
+pub(super) fn validate_audience_filters(
     audience: RequestAudience,
     filters: &WaitingRequestFilters,
 ) -> Result<(), PersonRequestError> {
