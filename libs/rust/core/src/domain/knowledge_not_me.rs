@@ -1022,6 +1022,7 @@ fn fill_reversal_content(
         && proposal.new_path.is_none()
         && proposal.new_display_name.is_none()
         && !proposal.clear_display_name
+        && proposal.removed_file_ids.is_none()
     {
         proposal.new_summary = previous.summary.clone();
     }

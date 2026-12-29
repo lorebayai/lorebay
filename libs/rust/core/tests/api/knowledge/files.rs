@@ -4,11 +4,12 @@ use std::time::SystemTime;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileError, AgentFileName, ApprovePersonRequestOutcome, AttachKnowledgeInput,
-    AttachmentKind, CallTarget, Caller, CompletedUpload, DisplayNameChange, FileAt, FileDetailBody,
-    FileStreams, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
-    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestSource,
-    RequestWords, SpaceRole, StorePart, StoreReport, VersionedKnowledgeTarget, WriteCall,
-    WriteOperation, Written, approve_person_request, change_knowledge_entry, complete_upload,
+    AttachmentKind, CallTarget, Caller, CompletedUpload, CreatedTask, DisplayNameChange, FileAt,
+    FileDetailBody, FileStreams, KNOWLEDGE_FILE_ATTACHED, KNOWLEDGE_PROPOSED, KnowledgeChanges,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, PersonRequestContent,
+    PersonRequestError, PersonRequestRejection, PersonRequestSource, RequestWords, SpaceRole,
+    StorePart, StoreReport, TaskError, VersionedKnowledgeTarget, WriteCall, WriteOperation,
+    Written, approve_person_request, change_knowledge_entry, complete_upload,
     prepare_agent_file_report, put_agent_file_part, read_knowledge_entry, read_person_request,
     read_space_file_detail, reject_person_request, start_knowledge_file, submit_person_request,
     write_once,
@@ -23,8 +24,11 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use super::{Fixture, SPACE, create, member, person, with_postgres, with_sqlite};
-use crate::helpers::{JournalingBlobStore, wait_for_database_lock_waiters, wait_for_events};
+use crate::helpers::{
+    JournalingBlobStore, target as task_target, wait_for_database_lock_waiters, wait_for_events,
+};
 use crate::person_requests::approve;
+use crate::saved_outline;
 
 #[tokio::test]
 async fn lead_attachment_is_on_the_new_knowledge_version() {
@@ -43,13 +47,57 @@ async fn lead_attachment(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let attached = attach(fixture, fixture.person.clone(), (&entry.id, 1)).await;
     let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
+    let (task, since) = outline_with_pending_delete(fixture, target.clone()).await;
+    let attached = attach(fixture, fixture.person.clone(), (&entry.id, 1)).await;
     let current = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target)
         .await
         .unwrap();
     assert_eq!(current.version, Some(2));
     assert_eq!(current.files[0].id.to_string(), attached.file.id);
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == KNOWLEDGE_FILE_ATTACHED.name
+    })
+    .await
+    .unwrap();
+    let delta = saved_outline(fixture, &fixture.state, &task, Some(&since)).await;
+    assert!(
+        matches!(delta, Err(TaskError::Validation { field: "since", .. })),
+        "{delta:?}"
+    );
+}
+
+async fn outline_with_pending_delete(
+    fixture: &Fixture,
+    target: KnowledgeTarget,
+) -> (CreatedTask, String) {
+    let task = fixture.task("Review guide").await;
+    let delete = PersonRequestContent::Delete {
+        target: VersionedKnowledgeTarget::new(target, 1).unwrap(),
+        rationale: Some("The guide describes a retired procedure.".into()),
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(task_target(&task)),
+                delete,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    wait_for_events(&fixture.database, 1, |event| {
+        event.kind == KNOWLEDGE_PROPOSED.name
+    })
+    .await
+    .unwrap();
+    let outline = saved_outline(fixture, &fixture.state, &task, None)
+        .await
+        .unwrap();
+    (task, outline.revision)
 }
 
 #[tokio::test]

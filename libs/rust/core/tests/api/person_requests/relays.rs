@@ -4,16 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
-    KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NotMeKnowledgeInput, NotMeRead,
-    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
-    PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole,
-    VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member, answer_request,
-    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
-    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeProposalEntryFile,
+    KnowledgeTarget, KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState,
+    NotMeKnowledgeInput, NotMeRead, NotMeRequestInput, PageOptions, PersonRequest,
+    PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RelaySignIn,
+    RelayVendor, RequestAnswer, SpaceRole, SubmittedPersonRequest, VersionedKnowledgeTarget,
+    WaitingRequestFilters, add_pin, add_space_member, answer_request, answer_request_in_namespace,
+    approve_person_request, delete_knowledge_entry, list_agent_waiting_requests,
+    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
+    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -963,16 +964,9 @@ async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
     let entry = create_knowledge(&state, owner, "Guide", "Summary", "Details")
         .await
         .unwrap();
-    let editor = writes::person(fixture, "editor").await.unwrap();
-    writes::member(fixture, "editor", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    let attachment = attach_using_streams(fixture, &fixture.streams, editor, (&entry.id, 1)).await;
-    let KnowledgeWriteOutcome::Proposed(pending) = attachment.outcome else {
-        panic!("expected a proposal");
-    };
+    let (file, pending) = propose_attachment(fixture, &entry.id).await;
     relay_approval(&state, &agent, &pending.person_request, 0).await;
-    for key in [&attachment.file.key, &entry.key] {
+    for key in [&file.key, &entry.key] {
         state
             .run_write(async |write| add_pin(write, owner, SPACE, (key, None), None).await)
             .await
@@ -981,10 +975,27 @@ async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
     let entry_id = entry.id.parse().unwrap();
     assert_eq!(
         pin_targets(fixture).await,
-        vec![(1, attachment.file.id.parse().unwrap()), (2, entry_id)]
+        vec![(1, file.id.parse().unwrap()), (2, entry_id)]
     );
     take_back_approval(&state, owner, &entry.id, 2).await;
     assert_eq!(pin_targets(fixture).await, vec![(1, entry_id)]);
+}
+
+async fn propose_attachment(
+    fixture: &Fixture,
+    entry: &str,
+) -> (KnowledgeProposalEntryFile, Box<SubmittedPersonRequest>) {
+    let editor = writes::person(fixture, "editor").await.unwrap();
+    writes::member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let attachment = attach_using_streams(fixture, &fixture.streams, editor, (entry, 1)).await;
+    let pending = match attachment.outcome {
+        KnowledgeWriteOutcome::Proposed(pending) => Some(pending),
+        KnowledgeWriteOutcome::Direct(_) => None,
+    }
+    .unwrap();
+    (attachment.file, pending)
 }
 
 #[tokio::test]
@@ -1049,6 +1060,7 @@ async fn approval_events(fixture: &Fixture) {
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
     let reversal_request = reversal.request.as_ref().unwrap().expect_full();
+    assert_eq!(reversal_request.details.proposals[0].new_summary, None);
     let request_id = &reversal_request.details.id;
     let outsider = writes::person(fixture, "outsider").await.unwrap();
     let error = state
@@ -1148,17 +1160,23 @@ async fn reversing_approval(
     state: &LibraryState,
     agent: &Caller,
 ) -> lorebay_core::KnowledgeTakenBack {
-    let pending = super::submit(state, &fixture.person, "Reversing create")
-        .await
-        .unwrap()
-        .person_request;
-    relay_approval(state, agent, &pending, 0).await;
-    let entry = &pending.details.proposals[0].target.id;
-    edit_approved_entry(state, &fixture.person, entry).await;
-    take_back_approval(state, &fixture.person, entry, 1).await
+    fixture.join_agent(agent, SPACE).await;
+    let entry = create_knowledge(
+        state,
+        &fixture.person,
+        "Reversing attachment",
+        "Summary",
+        "Body",
+    )
+    .await
+    .unwrap();
+    let (_, pending) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(state, agent, &pending.person_request, 0).await;
+    edit_approved_entry(state, &fixture.person, &entry.id, 2).await;
+    take_back_approval(state, &fixture.person, &entry.id, 2).await
 }
 
-async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str) {
+async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str, version: i64) {
     let changes = lorebay_core::KnowledgeChanges::new(
         None,
         lorebay_core::DisplayNameChange::Keep,
@@ -1175,7 +1193,7 @@ async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str)
                 SPACE,
                 lorebay_core::VersionedKnowledgeTarget::new(
                     lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
-                    1,
+                    version,
                 )
                 .unwrap(),
                 changes,
@@ -1197,7 +1215,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     let (request, proposer) = approval_batch(fixture, &state).await;
     relay_approval(&state, &relayer, &request, 0).await;
     let entry = &request.details.proposals[0].target.id;
-    edit_approved_entry(&state, &fixture.person, entry).await;
+    edit_approved_entry(&state, &fixture.person, entry, 1).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
     assert_take_back_readback(fixture, entry, &request.details.id).await;
 

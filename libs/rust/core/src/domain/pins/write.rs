@@ -13,7 +13,8 @@ use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::space_pin;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
-    GoalRepository, MemberRepository, PinLockRepository, PinRepository, TaskRepository,
+    GoalRepository, KnowledgeRepository, MemberRepository, PinLockRepository, PinRepository,
+    TaskRepository,
 };
 use crate::{
     CallTarget, Caller, SpaceAccessError, SpaceEntry, Write, WriteOperation, lock_tenant_for_write,
@@ -240,7 +241,18 @@ async fn current_pin(
                     || name.clone(),
                     |goal| format!("{}/{name}", format_key(KeyKind::Goal, goal.number)),
                 ),
-            Some("knowledge") => format!("{}/{name}", target.outer),
+            Some("knowledge") => KnowledgeRepository::builder()
+                .connection(tx)
+                .build()
+                .in_space_by_id(
+                    (resolver.space.space.tenant_id, resolver.space.space.id),
+                    target.outer,
+                )
+                .await?
+                .map_or_else(
+                    || name.clone(),
+                    |entry| format!("{}/{name}", format_key(KeyKind::Knowledge, entry.number)),
+                ),
             _ => {
                 let task = TaskRepository::builder()
                     .connection(tx)
