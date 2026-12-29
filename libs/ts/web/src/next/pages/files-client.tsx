@@ -183,12 +183,13 @@ export function FilesClient({
   const urlTask = searchParams.get("task") || undefined;
   const urlName = searchParams.get("name") || undefined;
   const urlCursor = searchParams.get("cursor") || undefined;
+  const searchKey = searchParams.toString();
   const filterKey = `${urlQ ?? ""}\0${urlSort}\0${urlTask ?? ""}\0${urlName ?? ""}`;
 
   const [draft, setDraft] = useState(urlQ ?? query.q ?? "");
   const [attempt, setAttempt] = useState(0);
   const [promptCopied, setPromptCopied] = useState(false);
-  const searchFocusedRef = useRef(false);
+  const lastSelfNavKeyRef = useRef<string | undefined>(undefined);
   const refusedUrl = useRef<string | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -204,28 +205,59 @@ export function FilesClient({
     }
   }, [filterKey]);
 
-  // Cancel any pending debounced search on browser Back/Forward navigation.
+  // Cancel any pending debounced search on browser Back/Forward or same-tab link clicks
+  // (including browsers where blur relatedTarget is null on link clicks).
   useEffect(() => {
-    const onPopState = () => {
+    const cancel = () => {
       if (debounceRef.current) {
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
       }
     };
-    window.addEventListener("popstate", onPopState);
+    const onLinkClick = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+      const link = event.target.closest("a[href]");
+      if (
+        link &&
+        !link.hasAttribute("download") &&
+        (!(link instanceof HTMLAnchorElement) ||
+          !link.target ||
+          link.target === "_self")
+      ) {
+        cancel();
+      }
+    };
+    window.addEventListener("popstate", cancel);
+    document.addEventListener("click", onLinkClick, true);
     return () => {
-      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("popstate", cancel);
+      document.removeEventListener("click", onLinkClick, true);
     };
   }, []);
 
-  // Sync the field from back/forward or link navigation only when it isn't focused.
+  // Sync the field and cancel stale debounces on external URL changes,
+  // while keeping newer drafts across acknowledgments of self-initiated writes.
   useEffect(() => {
-    if (!searchFocusedRef.current) {
-      queueMicrotask(() => {
-        setDraft(urlQ ?? "");
-      });
+    const lastSelf = lastSelfNavKeyRef.current;
+    lastSelfNavKeyRef.current = undefined;
+    if (lastSelf === searchKey) return;
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = undefined;
     }
-  }, [urlQ]);
+    queueMicrotask(() => {
+      setDraft(urlQ ?? "");
+    });
+  }, [searchKey, urlQ]);
 
   useEffect(
     () => () => {
@@ -342,6 +374,8 @@ export function FilesClient({
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const target = new URL(filesHref);
     target.search = filesSearchParams(next).toString();
+    const nextKey = target.searchParams.toString();
+    if (nextKey !== searchKey) lastSelfNavKeyRef.current = nextKey;
     const href = target.pathname + target.search;
     if (mode === "push") router.push(href, { scroll: false });
     else router.replace(href, { scroll: false });
@@ -656,8 +690,15 @@ export function FilesClient({
     showFilterControl: spaceIsLarge || Boolean(urlTask || urlName),
     onSearchChange: handleSearchChange,
     onSearchSubmit: handleSearchSubmit,
-    onSearchFocusChange: (focused: boolean) => {
-      searchFocusedRef.current = focused;
+    onSearchFocusChange: (focused: boolean, relatedTarget?: Element | null) => {
+      if (
+        !focused &&
+        relatedTarget?.closest("a[href]") &&
+        debounceRef.current
+      ) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
     },
     pinned: pinnedProp,
   };

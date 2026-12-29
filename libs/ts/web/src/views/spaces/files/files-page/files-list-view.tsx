@@ -99,7 +99,10 @@ export type FilesListViewProps = {
   showFilterControl: boolean;
   onSearchChange: (value: string) => void;
   onSearchSubmit?: () => void;
-  onSearchFocusChange?: (focused: boolean) => void;
+  onSearchFocusChange?: (
+    focused: boolean,
+    relatedTarget?: Element | null,
+  ) => void;
   onToggleTask?: (taskId: string) => void;
   display?: Omit<DisplayMenuProps, "presentation">;
   pinned?: {
@@ -299,7 +302,10 @@ function SearchForm({
   searchOpenByDefault: boolean;
   onSearchChange: (value: string) => void;
   onSearchSubmit?: () => void;
-  onSearchFocusChange?: (focused: boolean) => void;
+  onSearchFocusChange?: (
+    focused: boolean,
+    relatedTarget?: Element | null,
+  ) => void;
   onClose: (clear: boolean) => void;
 }) {
   const t = useTranslations();
@@ -322,7 +328,10 @@ function SearchForm({
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
-          onSearchFocusChange?.(false);
+          onSearchFocusChange?.(
+            false,
+            event.relatedTarget instanceof Element ? event.relatedTarget : null,
+          );
         }
       }}
       onKeyDown={(event) => {
