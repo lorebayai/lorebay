@@ -268,8 +268,10 @@ pub(super) async fn repeats_edits(
     let (Some(original), Some(approved)) = (original.draft, approved.draft) else {
         return Ok(false);
     };
-    let original: Draft = serde_json::from_value(original).map_err(anyhow::Error::from)?;
-    let approved: Draft = serde_json::from_value(approved).map_err(anyhow::Error::from)?;
+    let mut original: Draft = serde_json::from_value(original).map_err(anyhow::Error::from)?;
+    let mut approved: Draft = serde_json::from_value(approved).map_err(anyhow::Error::from)?;
+    change::merge_identities(tx, goal.id, &mut original).await?;
+    change::merge_identities(tx, goal.id, &mut approved).await?;
     match apply_edits(context, (space, goal), original.clone(), &input.edit).await {
         Ok(edited) => {
             Ok(canonical_draft(&original, &edited) == canonical_draft(&original, &approved))

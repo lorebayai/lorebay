@@ -1225,7 +1225,7 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
             edit: input.edit,
         };
         let ConfirmGoalOutcome::Done(saved) =
-            approve_edit(&f.state, &f.person, approval).await.unwrap()
+            assert_repeated_goal_edit(&f.state, &f.person, approval).await
         else {
             panic!("unexpected wait")
         };
@@ -1269,9 +1269,10 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         approval.from_step_up_page = true;
         let mut other = approval.clone(); other.edit.title = Some("Other edits".into());
         assert!(matches!(approve_edit(&state, &browser, other).await.unwrap(), ConfirmGoalOutcome::Waiting(_)));
-        let ConfirmGoalOutcome::Done(saved) = approve_edit(&state, &browser, approval).await.unwrap() else { panic!("unexpected wait") };
+        let ConfirmGoalOutcome::Done(saved) = approve_edit(&state, &browser, approval.clone()).await.unwrap() else { panic!("unexpected wait") };
         assert_eq!(saved.terms.checks.len(), 2);
         assert!(saved.terms.made.edited.is_some());
+        assert!(matches!(approve_edit(&state, &browser, approval).await.unwrap(), ConfirmGoalOutcome::Done(_)));
     }).await;
 }
 
@@ -1340,6 +1341,31 @@ async fn approve_edit(
     state
         .run_write(async |w| approve_goal(w, caller, at("G-1"), input).await)
         .await
+}
+
+async fn assert_repeated_goal_edit(
+    state: &LibraryState,
+    caller: &Caller,
+    approval: GoalApproval,
+) -> ConfirmGoalOutcome {
+    let outcome = approve_edit(state, caller, approval.clone()).await.unwrap();
+    assert!(matches!(
+        approve_edit(state, caller, approval.clone()).await.unwrap(),
+        ConfirmGoalOutcome::Done(_)
+    ));
+    let mut changed = approval;
+    changed.edit.due = Some("2099-12-29".into());
+    assert_eq!(
+        approve_edit(state, caller, changed)
+            .await
+            .unwrap_err()
+            .problem()
+            .unwrap()
+            .code
+            .code,
+        "request.already_decided"
+    );
+    outcome
 }
 
 async fn assert_unapplied(state: &LibraryState, caller: &Caller, goal: &Goal, key: &str) {
