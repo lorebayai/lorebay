@@ -388,7 +388,7 @@ const movedRuleModel = {
     ...change,
     proposal: {
       ...change.proposal,
-      placement: "Moves to Pricing (1), after Annual billing",
+      placement: "Moves to Support (1), after Response times",
       before: {
         name: change.proposal.change.entry.name,
         path: "policies/crew-plan-claims",
@@ -401,7 +401,7 @@ const movedRuleModel = {
         difference: [],
         entry: {
           ...change.proposal.change.entry,
-          path: "pricing/crew-plan-claims",
+          path: "support/crew-plan-claims",
         },
       },
     },
@@ -413,11 +413,11 @@ export const MovedRule: Story = {
   async play({ canvasElement, userEvent }) {
     const canvas = within(canvasElement);
     await expect(canvas.getByText("policies/crew-plan-claims")).toBeVisible();
-    await expect(canvas.getByText("pricing/crew-plan-claims")).toBeVisible();
+    await expect(canvas.getByText("support/crew-plan-claims")).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "See details" }));
     await waitFor(() =>
       expect(
-        canvas.getByText("Moves to Pricing (1), after Annual billing"),
+        canvas.getByText("Moves to Support (1), after Response times"),
       ).toBeVisible(),
     );
   },
