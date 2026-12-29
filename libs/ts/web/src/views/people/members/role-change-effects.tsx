@@ -2,7 +2,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import type { RoleChange, RoleChangeEffect } from "../../../host";
 import { spaceRoleName } from "../../spaces/spaces/members/members-model";
-import { peopleText } from "./model";
+import { peopleText, spaceRoleDirection } from "./model";
 import styles from "./members.module.css";
 
 function effectLines(t: Translate, lines: readonly string[]) {
@@ -71,14 +71,29 @@ function SpaceEffect({
   );
 }
 
-export function RoleChangeEffects({ change }: { change: RoleChange }) {
+export function RoleChangeEffects({
+  change,
+  direction,
+  includeHostLines = true,
+}: {
+  change: RoleChange;
+  direction?: "lowered" | "raised";
+  includeHostLines?: boolean;
+}) {
   const t = useTranslations();
   const groups = change.preview.flatMap((effect) => {
-    if (effect.kind === "space")
+    if (effect.kind === "space") {
+      const kind = spaceRoleDirection(effect.from, effect.to);
+      if (direction === "raised" && kind !== "raised") return [];
+      if (direction === "lowered" && kind === "raised") return [];
       return <SpaceEffect key={effect.space.id} effect={effect} />;
+    }
 
     const { goals, requests, spaces, lines } = effect;
     if (goals === 0 && requests === 0 && lines.length === 0) return [];
+    const hasLoss = goals > 0 || requests > 0;
+    if (direction === "raised" && hasLoss) return [];
+    if (direction === "lowered" && !hasLoss) return [];
     return (
       <li key="private_spaces">
         {goals > 0 && requests > 0 ? (
@@ -102,14 +117,13 @@ export function RoleChangeEffects({ change }: { change: RoleChange }) {
       </li>
     );
   });
-  if (!groups.length && !change.hostLines.length)
+  const hostLines = includeHostLines ? change.hostLines : [];
+  if (!groups.length && !hostLines.length)
     return t("web.people.roleChange.nothing");
   return (
     <ul className={styles.roleEffects} role="list">
       {groups}
-      {change.hostLines.length > 0 && (
-        <li>{effectLines(t, change.hostLines)}</li>
-      )}
+      {hostLines.length > 0 && <li>{effectLines(t, hostLines)}</li>}
     </ul>
   );
 }
