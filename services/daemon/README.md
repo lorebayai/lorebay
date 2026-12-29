@@ -14,6 +14,8 @@ lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd allowlist add you@example.com --config /path/to/lorebayd.json
 lorebayd rotate-signing-key --config /path/to/lorebayd.json
+lorebayd restore hold --config /path/to/lorebayd.json
+lorebayd restore status --config /path/to/lorebayd.json
 ```
 
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
@@ -23,6 +25,15 @@ the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (no API
 edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
+
+A database older than the newest restore mark in its blob store starts held.
+Health probes pass and other requests answer `503 server.restored`. Run
+`restore hold` before starting a restored database to cover restores within one
+mark interval. Run `restore status` to see the hold, estimated restore point,
+newest mark observed at the hold, journal availability, and counts of newer
+objects, live sign-ins, and waiting sends. Times are unknown before the first mark.
+If the blob store listing fails, the server stays unready. Restart once the
+store is reachable.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 

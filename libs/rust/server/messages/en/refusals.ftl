@@ -6,4 +6,5 @@ server-not-found-generic = It doesn't exist or you don't have access.
 server-not-found-path = The path doesn't exist or you don't have access.
 server-not-ready = This Lorebay server isn't ready. Try again in a moment.
     .title = Service Unavailable
+server-restored = This Lorebay server is paused after a database restore.
 server-validation-method-not-allowed-preview = This preview doesn't take { $method }.
