@@ -157,6 +157,13 @@
   cursor: pointer;
 }
 
+.detailSheetBody {
+  display: grid;
+  gap: var(--space-lg);
+  overflow-y: auto;
+  min-block-size: 0;
+}
+
 .detailSheetBody .counts > div {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
