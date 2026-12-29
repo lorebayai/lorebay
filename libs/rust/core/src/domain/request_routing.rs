@@ -233,9 +233,8 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
+    let (mut handoffs, mut arrivals, mut goals) = (Vec::new(), Vec::new(), HashSet::new());
     let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
-    let mut goals = HashSet::new();
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write, tenant, spaces, person).await?;
@@ -287,7 +286,7 @@ pub(crate) async fn pass_ineligible_requests(
         push_handoff_arrivals(&mut arrivals, &row, &assignment);
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
-        goals.extend(row.goal_id);
+        goals.extend(row.goal_id.filter(|_| row.kind == "blocked_goal"));
         handoffs.push(handoff_record(&row, waiter, cause));
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
