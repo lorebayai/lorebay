@@ -25,6 +25,7 @@ request-withdrawn-task-deleted = [qaa] the task was deleted
 request-withdrawn-not-me = [qaa] taken back by { $name } (Not me)
 request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
+request-withdrawn-member-removed = [qaa] { $name } was removed from the space
 
 request-stale-goal-dropped = [qaa] { $goal } was dropped
 request-stale-entry-removed = [qaa] { $entry } was removed

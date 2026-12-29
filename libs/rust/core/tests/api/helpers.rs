@@ -926,7 +926,7 @@ impl<'a> Pc<'a> {
     }
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
         let (s, sp) = (self.0, self.1);
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, c)).map(|_| ())
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, None))).map(|_| ())
     }
 }
 

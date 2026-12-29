@@ -1,7 +1,11 @@
+use std::collections::{HashMap, HashSet};
+
 use lorebay_types::Surface;
 use sea_orm::{IntoActiveModel, Set};
 use uuid::Uuid;
 
+use super::knowledge_held_edit as held_edit;
+use super::knowledge_proposals::proposal_viewable;
 use super::person_request_list::PersonRequestListItem;
 use super::request_decide::{ReaderWrite, event_parts, lock_for_reader, open_request_spaces};
 use super::space_state::open_spaces_for;
@@ -10,7 +14,10 @@ use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskAccessError,
     TaskError, TaskRead, TaskState, TenantError,
 };
-use crate::repository::{PersonRequestRepository, TaskRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, PersonRequestRepository,
+    TaskRepository,
+};
 use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, Write, WriteOperation};
 
 /// The web's opened signal: a read may carry `opening` only where this is released.
@@ -37,6 +44,114 @@ pub async fn record_request_opening_if_needed(
         Err(PersonRequestError::Access(error)) if ends_quietly(&error) => Ok(()),
         result => result,
     }
+}
+
+/// Records views for each viewable proposal in an open Knowledge request read by a person.
+pub async fn record_proposal_views_if_needed(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &mut PersonRequest,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent()
+        || request.details.kind != "proposal"
+        || request.details.status != PersonRequestStatus::Pending
+        || request.details.proposals.is_empty()
+    {
+        return Ok(());
+    }
+    let candidates: HashMap<Uuid, String> = request
+        .details
+        .proposals
+        .iter()
+        .filter(|proposal| {
+            proposal.viewed != Some(true)
+                && proposal
+                    .decisions
+                    .iter()
+                    .any(|decision| decision.operation == "approve_knowledge")
+        })
+        .filter_map(|proposal| {
+            Uuid::parse_str(&proposal.id)
+                .ok()
+                .map(|id| (id, proposal.hash.clone()))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let id = request.details.id.as_str();
+    let upserted = match state
+        .run_retrying_write(async move |write| {
+            record_proposal_views(write, caller, id, &candidates).await
+        })
+        .await
+    {
+        Err(PersonRequestError::NotFound) => return Ok(()),
+        Err(PersonRequestError::Access(error)) if ends_quietly(&error) => return Ok(()),
+        result => result?,
+    };
+    for proposal in &mut request.details.proposals {
+        if Uuid::parse_str(&proposal.id).is_ok_and(|id| upserted.contains(&id)) {
+            proposal.viewed = Some(true);
+        }
+    }
+    Ok(())
+}
+
+async fn record_proposal_views(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    candidates: &HashMap<Uuid, String>,
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    write.begin_side_write(caller, WriteOperation::ViewKnowledge)?;
+    let discovered = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, request)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let (row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Opening).await?;
+    let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
+    open_request_spaces(write, &row, entry, None).await?;
+    let Some(role) = role else {
+        write.finish_without_record();
+        return Ok(HashSet::new());
+    };
+    if row.status != "pending" || row.kind != "knowledge" {
+        write.finish_without_record();
+        return Ok(HashSet::new());
+    }
+    let person_id = require_stored_id(caller.person_id())?;
+    let children = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .children(&[row.id])
+        .await?;
+    let now = stored_time(write.now_millis()?)?;
+    let view_repo = KnowledgeProposalViewRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let mut upserted = HashSet::new();
+    for (child, entry) in children {
+        let Some(entry) = entry else {
+            continue;
+        };
+        let Some(hash) = candidates.get(&child.id) else {
+            continue;
+        };
+        let seen = held_edit::seen(&child, Some(caller), Some(&entry));
+        if !proposal_viewable(role, person_id, &seen, &entry, row.reverses_decision) {
+            continue;
+        }
+        view_repo
+            .upsert((row.tenant_id, child.id, person_id), hash, now)
+            .await?;
+        upserted.insert(child.id);
+    }
+    write.finish_without_record();
+    Ok(upserted)
 }
 
 /// Records that a failed task's sponsor opened it. Only the first opening is stored.

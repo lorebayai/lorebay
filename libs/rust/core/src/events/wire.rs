@@ -418,6 +418,11 @@ pub const REQUEST_HANDED_OFF: EventKind = EventKind {
     name: "request.handed_off",
     version: 1,
 };
+/// A space lead reassigned an open request to another eligible decider.
+pub const REQUEST_REASSIGNED: EventKind = EventKind {
+    name: "request.reassigned",
+    version: 1,
+};
 /// A relayed verdict that resolved no Result request was taken back.
 pub const TASK_VERDICT_VOIDED: EventKind = EventKind {
     name: "task.verdict_voided",
@@ -596,6 +601,10 @@ pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
     name: "knowledge.taken_back",
     version: 1,
 };
+pub const KNOWLEDGE_VIEWED: EventKind = EventKind {
+    name: "knowledge.viewed",
+    version: 1,
+};
 
 const CORE_KINDS: &[EventKind] = &[
     GOAL_TERMS_CHANGED,
@@ -626,6 +635,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_MARKED_UP_TO_DATE,
     KNOWLEDGE_REVIEW_DATE_SET,
     KNOWLEDGE_TAKEN_BACK,
+    KNOWLEDGE_VIEWED,
     AGENT_DECLINED,
     AGENT_JOINED,
     AGENT_OK_GIVEN,
@@ -679,6 +689,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_OPENED,
     REQUEST_PASSED_ON,
     REQUEST_HANDED_OFF,
+    REQUEST_REASSIGNED,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
@@ -850,6 +861,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::HandOffRequest => "HandOffRequest",
+        WriteOperation::ReassignRequest => "ReassignRequest",
+        WriteOperation::ViewKnowledge => "ViewKnowledge",
         WriteOperation::JoinOrg => "JoinOrg",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
@@ -1045,6 +1058,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         }
         WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
         WriteOperation::HandOffRequest => Some(REQUEST_HANDED_OFF),
+        WriteOperation::ReassignRequest => Some(REQUEST_REASSIGNED),
+        WriteOperation::ViewKnowledge => Some(KNOWLEDGE_VIEWED),
         WriteOperation::ProposePersonalContext => None,
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
@@ -1231,6 +1246,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ApproveRequest
         | WriteOperation::HandOffRequest
+        | WriteOperation::ReassignRequest
+        | WriteOperation::ViewKnowledge
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
@@ -1428,13 +1445,7 @@ async fn complete(
             agent_removal_moment(members, record.operation, kind, event)
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
-            if kind == MEMBER_ADDED
-                && changed_person(event).and_then(|person| roles.get(&person))
-                    == Some(&SpaceRole::Owner)
-            {
-                event.metadata.insert(ROLE.into(), Value::from("owner"));
-            }
-            member_moment(event, record.operation);
+            complete_member_event(roles, record.operation, kind, event);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1446,7 +1457,9 @@ async fn complete(
             role_moment(roles, event, record.operation);
             Ok(())
         }
-        REQUEST_PASSED_ON | REQUEST_HANDED_OFF => take_passed_on_request(event),
+        REQUEST_PASSED_ON | REQUEST_HANDED_OFF | REQUEST_REASSIGNED => {
+            take_passed_on_request(event)
+        }
         // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED
             if matches!(
@@ -1468,6 +1481,20 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+fn complete_member_event(
+    roles: &Roles,
+    operation: WriteOperation,
+    kind: EventKind,
+    event: &mut Event,
+) {
+    if kind == MEMBER_ADDED
+        && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
+    {
+        event.metadata.insert(ROLE.into(), Value::from("owner"));
+    }
+    member_moment(event, operation);
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {

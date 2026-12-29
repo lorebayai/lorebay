@@ -269,6 +269,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
             | WriteOperation::HandOffRequest
+            | WriteOperation::ReassignRequest
+            | WriteOperation::ViewKnowledge
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery

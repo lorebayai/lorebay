@@ -12,7 +12,8 @@ use crate::helpers::{
     connect_personal_agent, create_password_session_for, create_space, list_page, login,
     namespace_path, namespace_space_path, request, two_people_with_personal_spaces,
 };
-use crate::tasks::helpers::space_member;
+use crate::knowledge::helpers::seed;
+use crate::tasks::helpers::{create as create_task, space_member};
 
 async fn setup_team_with_people(
     extra: &[(&str, &str)],
@@ -27,20 +28,22 @@ async fn setup_team_with_people(
     space_member(&server, &sam, Method::POST, "contributor").await;
     let mut extras = Vec::new();
     for (name, role) in extra {
-        let tokens = login(&server, name).await;
-        body(
-            request(
-                &server,
-                &sam,
-                Method::POST,
-                &format!("{}/members", namespace_space_path("team")),
-                json!({"person": name, "role": role}),
+        if !role.is_empty() {
+            let tokens = login(&server, name).await;
+            body(
+                request(
+                    &server,
+                    &sam,
+                    Method::POST,
+                    &format!("{}/members", namespace_space_path("team")),
+                    json!({"person": name, "role": role}),
+                )
+                .await,
+                StatusCode::CREATED,
             )
-            .await,
-            StatusCode::CREATED,
-        )
-        .await;
-        extras.push(((*name).to_owned(), tokens));
+            .await;
+            extras.push(((*name).to_owned(), tokens));
+        }
     }
     let dana = login(&server, "bob").await;
     (server, sam, dana, extras)
@@ -58,6 +61,10 @@ async fn ask_question(server: &Server, agent: &Value, to: &str, question: &str) 
 
 fn hand_off_space_path(request_id: &str) -> String {
     format!("{}/{request_id}/hand-off", requests_path())
+}
+
+fn reassign_space_path(request_id: &str) -> String {
+    format!("{}/{request_id}/reassign", requests_path())
 }
 
 fn hand_off_namespace_path(request_id: &str) -> String {
@@ -516,6 +523,585 @@ async fn assert_personal_namespace_refuses_hand_off() {
     assert_eq!(after.status(), StatusCode::OK);
     assert_eq!(after.json::<Value>().await.unwrap(), before);
     server.stop().await;
+}
+
+async fn wait_for_audit_event(server: &Server, caller: &Value, kind: &str) -> Value {
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let page = list_page(
+                server,
+                caller,
+                "/v1/namespaces/team/audit-events",
+                &[("kind", kind)],
+            )
+            .await;
+            if !page["items"].as_array().unwrap().is_empty() {
+                break page;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected {kind} audit event within 60s"))
+}
+
+#[tokio::test]
+async fn reassign_request_moves_request_as_lead() {
+    let server = Server::configured_with_users(
+        &[
+            (TEST_USERNAME, TEST_PASSWORD),
+            ("bob", TEST_PASSWORD),
+            ("carol", TEST_PASSWORD),
+        ],
+        |config| config["audit"] = json!(true),
+    )
+    .await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    add_space_members(
+        &server,
+        &alice,
+        &[("bob", "contributor"), ("carol", "contributor")],
+    )
+    .await;
+    let bob = login(&server, "bob").await;
+    let carol = login(&server, "carol").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let (alice_id, bob_id, carol_id) = (
+        person_id(&server, &alice, "alice").await,
+        person_id(&server, &alice, "bob").await,
+        person_id(&server, &alice, "carol").await,
+    );
+    let space_id = server.space_id().to_owned();
+    let asked =
+        ask_session_question(&server, &agent, &space_id, &carol_id, "Who owns billing?").await;
+    let req_id = asked["id"].as_str().unwrap().to_owned();
+    let req_key = asked["key"].as_str().unwrap().to_owned();
+
+    let moved = body(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &reassign_space_path(&req_id),
+            json!({"to": bob_id, "reason": "Bob owns billing"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_reassigned_counts_and_notices(
+        &server,
+        (&alice, &carol, &bob, &agent),
+        (&alice_id, &bob_id, &carol_id),
+        (&space_id, &req_id, &req_key, &moved),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn add_space_members(server: &Server, owner: &Value, members: &[(&str, &str)]) {
+    for (name, role) in members {
+        body(
+            request(
+                server,
+                owner,
+                Method::POST,
+                &format!("{}/members", namespace_space_path("team")),
+                json!({"person": name, "role": role}),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+}
+
+async fn assert_reassigned_counts_and_notices(
+    server: &Server,
+    (alice, carol, bob, agent): (&Value, &Value, &Value, &Value),
+    (alice_id, bob_id, carol_id): (&str, &str, &str),
+    (space_id, req_id, req_key, moved): (&str, &str, &str, &Value),
+) {
+    assert_eq!(moved["waits_on"]["id"], bob_id);
+    assert_eq!(
+        moved["hand_offs"][0],
+        json!({
+            "kind": "reassigned",
+            "from": {"id": carol_id, "name": "carol"},
+            "to": {"id": bob_id, "name": "bob"},
+            "by": {"id": alice_id, "name": "alice"},
+            "reason": "Bob owns billing",
+            "at": moved["hand_offs"][0]["at"],
+            "not_me": null,
+        })
+    );
+    let carol_waiting = list_page(server, carol, &namespace_path("/requests"), &[]).await;
+    assert!(waiting_ids(&carol_waiting).is_empty(), "{carol_waiting}");
+    assert!(
+        carol_waiting["counts"].get(space_id).is_none(),
+        "{carol_waiting}"
+    );
+    let bob_waiting = list_page(server, bob, &namespace_path("/requests"), &[]).await;
+    assert_eq!(waiting_ids(&bob_waiting), vec![req_id.to_owned()]);
+    assert_eq!(bob_waiting["counts"][space_id], 1);
+    let bob_also = list_page(
+        server,
+        bob,
+        &namespace_path("/requests"),
+        &[("view", "also_decide")],
+    )
+    .await;
+    assert!(waiting_ids(&bob_also).is_empty(), "{bob_also}");
+
+    let audit = wait_for_audit_event(server, alice, "request.reassigned").await;
+    assert_eq!(audit["items"][0]["kind"], "request.reassigned");
+
+    let arrived = call(server, agent, "list_spaces", json!({"session_id": "ask"})).await;
+    let words = arrived["arrived"]["items"][0]["words"].as_str().unwrap();
+    assert_eq!(
+        words,
+        format!("{req_key} was reassigned to bob by alice: 'Bob owns billing'.")
+    );
+}
+
+#[tokio::test]
+async fn get_request_lists_deciders_for_lead() {
+    let (server, alice, bob, extras) =
+        setup_team_with_people(&[("carol", "contributor"), ("dave", "viewer")]).await;
+    let carol = &extras[0].1;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let alice_id = person_id(&server, &alice, "alice").await;
+    let bob_id = person_id(&server, &alice, "bob").await;
+    let carol_id = person_id(&server, &alice, "carol").await;
+
+    let for_carol = ask_question(&server, &agent, &carol_id, "Waiting on Carol?").await;
+    let carol_req = format!("{}/{}", requests_path(), for_carol["key"].as_str().unwrap());
+    let alice_read = list_page(&server, &alice, &carol_req, &[]).await;
+    assert_eq!(
+        alice_read["deciders"],
+        json!([{"id": alice_id, "name": "alice"}, {"id": bob_id, "name": "bob"}])
+    );
+    let alice_ops: Vec<&str> = alice_read["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["operation"].as_str())
+        .collect();
+    assert!(alice_ops.contains(&"reassign_request"), "{alice_read}");
+    assert!(!alice_ops.contains(&"hand_off_request"), "{alice_read}");
+
+    let bob_read = list_page(&server, &bob, &carol_req, &[]).await;
+    assert!(bob_read.get("deciders").is_none(), "{bob_read}");
+    let bob_ops: Vec<&str> = bob_read["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["operation"].as_str())
+        .collect();
+    assert!(!bob_ops.contains(&"reassign_request"), "{bob_read}");
+
+    let for_alice = ask_question(&server, &agent, &alice_id, "Waiting on Owner?").await;
+    let alice_own = list_page(
+        &server,
+        &alice,
+        &format!("{}/{}", requests_path(), for_alice["key"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    let own_ops: Vec<&str> = alice_own["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["operation"].as_str())
+        .collect();
+    assert!(own_ops.contains(&"hand_off_request"), "{alice_own}");
+    assert!(own_ops.contains(&"reassign_request"), "{alice_own}");
+    assert!(!carol["access_token"].as_str().unwrap().is_empty());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn reassign_request_refuses_and_changes_nothing() {
+    let (server, alice, bob, extras) =
+        setup_team_with_people(&[("carol", "contributor"), ("dave", "viewer"), ("eve", "")]).await;
+    let carol = &extras[0].1;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let bob_id = person_id(&server, &alice, "bob").await;
+    let carol_id = person_id(&server, &alice, "carol").await;
+    let dave_id = person_id(&server, &alice, "dave").await;
+    let (open, resolved, withdrawn) = seed_hand_off_cases(&server, &bob, &agent, &bob_id).await;
+    for (caller, req, payload, status, code, field) in reassign_refusal_cases(
+        (&alice, carol, &agent),
+        (&open, &resolved, &withdrawn),
+        (&carol_id, &dave_id),
+    ) {
+        assert_action_refused_unchanged(
+            (&server, &alice),
+            caller,
+            (
+                req,
+                &carol_id,
+                &reassign_space_path(req["id"].as_str().unwrap()),
+            ),
+            (payload, status, code, field),
+        )
+        .await;
+    }
+    let eve = create_password_session_for(&server, "eve", DEVICE_A).await;
+    assert_problem(
+        browser_request(
+            &server,
+            &eve,
+            Method::POST,
+            &format!("/v1{}", reassign_space_path(open["id"].as_str().unwrap())),
+        )
+        .json(&json!({"to": carol_id, "reason": "Other tenant"}))
+        .send()
+        .await
+        .unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+fn reassign_refusal_cases<'a>(
+    (alice, carol, agent): (&'a Value, &'a Value, &'a Value),
+    (open, resolved, withdrawn): (&'a Value, &'a Value, &'a Value),
+    (carol_id, dave_id): (&str, &str),
+) -> Vec<RefusalCase<'a>> {
+    vec![
+        (
+            carol,
+            open,
+            json!({"to": carol_id, "reason": "Not a lead"}),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+            None,
+        ),
+        (
+            agent,
+            open,
+            json!({"to": carol_id, "reason": "Agent"}),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+            None,
+        ),
+        (
+            alice,
+            open,
+            json!({"to": carol_id}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+            Some("reason"),
+        ),
+        (
+            alice,
+            open,
+            json!({"to": carol_id, "reason": "  "}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+            Some("reason"),
+        ),
+        (
+            alice,
+            open,
+            json!({"to": dave_id, "reason": "Viewer"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+            Some("to"),
+        ),
+        (
+            alice,
+            resolved,
+            json!({"to": carol_id, "reason": "Late"}),
+            StatusCode::CONFLICT,
+            "request.already_decided",
+            None,
+        ),
+        (
+            alice,
+            withdrawn,
+            json!({"to": carol_id, "reason": "Gone"}),
+            StatusCode::CONFLICT,
+            "request.already_withdrawn",
+            None,
+        ),
+    ]
+}
+
+async fn assert_action_refused_unchanged(
+    (server, reader): (&Server, &Value),
+    caller: &Value,
+    (req, listed_id, path): (&Value, &str, &str),
+    (payload, status, code, field): (Value, StatusCode, &str, Option<&str>),
+) {
+    let id = req["id"].as_str().unwrap();
+    let before = list_page(server, reader, &format!("{}/{id}", requests_path()), &[]).await;
+    let problem = assert_problem(
+        request(server, caller, Method::POST, path, payload).await,
+        status,
+        code,
+    )
+    .await;
+    if let Some(field) = field {
+        assert_eq!(problem["errors"][0]["field"], field, "{problem}");
+        if field == "to" {
+            assert!(
+                problem["errors"][0]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(listed_id),
+                "{problem}"
+            );
+        }
+    }
+    assert_eq!(
+        list_page(server, reader, &format!("{}/{id}", requests_path()), &[]).await,
+        before
+    );
+}
+
+#[tokio::test]
+async fn remove_member_passes_requests_to_named_person() {
+    let (server, alice, _bob, _) = setup_team_with_people(&[("carol", "contributor")]).await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let alice_id = person_id(&server, &alice, "alice").await;
+    let bob_id = person_id(&server, &alice, "bob").await;
+    let carol_id = person_id(&server, &alice, "carol").await;
+    let space_id = server.space_id().to_owned();
+    let asked =
+        ask_session_question(&server, &agent, &space_id, &bob_id, "Cover while away?").await;
+    let req_id = asked["id"].as_str().unwrap().to_owned();
+    let req_key = asked["key"].as_str().unwrap().to_owned();
+    let offer_id = offer_task_to(&server, &agent, &space_id, &bob_id).await;
+
+    body(
+        request(
+            &server,
+            &alice,
+            Method::DELETE,
+            &format!("{}/members/bob", namespace_space_path("team")),
+            json!({"confirm": true, "requests": carol_id}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+
+    assert_named_removal_effect(
+        &server,
+        (&alice, &agent),
+        (&alice_id, &carol_id),
+        (&req_id, &req_key, &offer_id),
+    )
+    .await;
+    let second = ask_question(&server, &agent, &carol_id, "Unnamed removal?").await;
+    body(
+        request(
+            &server,
+            &alice,
+            Method::DELETE,
+            &format!("{}/members/carol", namespace_space_path("team")),
+            json!({"confirm": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let passed = list_page(
+        &server,
+        &alice,
+        &format!("{}/{}", requests_path(), second["id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(passed["waits_on"]["id"], alice_id);
+    server.stop().await;
+}
+
+async fn offer_task_to(server: &Server, agent: &Value, _space_id: &str, to: &str) -> String {
+    let task = create_task(server, agent, "team", "Takeable task").await;
+    let offer_res = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/tasks/{}/offer",
+            namespace_space_path("team"),
+            task["task_id"].as_str().unwrap()
+        ),
+        json!({"to": to, "note": "Take this?"}),
+    )
+    .await;
+    assert_eq!(offer_res.status(), StatusCode::CREATED);
+    let offer: Value = offer_res.json().await.unwrap();
+    offer["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_named_removal_effect(
+    server: &Server,
+    (alice, agent): (&Value, &Value),
+    (alice_id, carol_id): (&str, &str),
+    (req_id, req_key, offer_id): (&str, &str, &str),
+) {
+    let after = list_page(server, alice, &format!("{}/{req_id}", requests_path()), &[]).await;
+    assert_eq!(after["waits_on"]["id"], carol_id);
+    assert_eq!(after["hand_offs"][0]["kind"], "reassigned");
+    assert_eq!(after["hand_offs"][0]["by"]["id"], alice_id);
+    let arrived = call(server, agent, "list_spaces", json!({"session_id": "ask"})).await;
+    let expected_words =
+        format!("{req_key} was reassigned to carol by alice: bob was removed from the space.");
+    assert!(
+        arrived["arrived"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["words"] == expected_words),
+        "{arrived}"
+    );
+    let withdrawn_offer = list_page(
+        server,
+        alice,
+        &format!("{}/{offer_id}", requests_path()),
+        &[],
+    )
+    .await;
+    assert_eq!(withdrawn_offer["status"], "withdrawn");
+    assert_eq!(withdrawn_offer["cause"], "member_removed");
+    assert_eq!(
+        withdrawn_offer["reason_code"],
+        "request_withdrawn.member_removed"
+    );
+}
+
+#[tokio::test]
+async fn remove_member_refuses_viewer_or_non_member_recipient() {
+    let (server, alice, _bob, extras) = setup_team_with_people(&[
+        ("carol", "contributor"),
+        ("dave", "viewer"),
+        ("erin", "admin"),
+    ])
+    .await;
+    let carol_id = person_id(&server, &alice, "carol").await;
+    let dave_id = person_id(&server, &alice, "dave").await;
+    let erin_id = person_id(&server, &alice, "erin").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let bob_id = person_id(&server, &alice, "bob").await;
+    let asked = ask_question(&server, &agent, &bob_id, "Stay put?").await;
+    let req_id = asked["id"].as_str().unwrap().to_owned();
+    let rule_req_id = propose_rule_request(&server, &alice, &agent, &erin_id).await;
+
+    for (caller, target, payload) in [
+        (&alice, "bob", json!({"confirm": true, "requests": dave_id})),
+        (
+            &alice,
+            "bob",
+            json!({"confirm": true, "requests": "outsider"}),
+        ),
+        (
+            &alice,
+            "erin",
+            json!({"confirm": true, "requests": carol_id}),
+        ),
+        (&agent, "bob", json!({"requests": carol_id})),
+    ] {
+        let problem = assert_problem(
+            request(
+                &server,
+                caller,
+                Method::DELETE,
+                &format!("{}/members/{target}", namespace_space_path("team")),
+                payload,
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "requests", "{problem}");
+    }
+    assert_unchanged_after_removal_refusal(
+        &server,
+        &alice,
+        (&req_id, &bob_id),
+        (&rule_req_id, &erin_id),
+    )
+    .await;
+    assert!(!extras.is_empty());
+    server.stop().await;
+}
+
+async fn propose_rule_request(
+    server: &Server,
+    alice: &Value,
+    agent: &Value,
+    erin_id: &str,
+) -> String {
+    let entry = seed(server, alice, "Policy").await;
+    let rule_batch = body(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{}/knowledge/propose", namespace_space_path("team")),
+            json!({"proposals":[{"action":"change","target_key":entry["key"],"version":1,"rule":true,"rationale":"Add rule"}]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = rule_batch["id"].as_str().unwrap().to_owned();
+    if rule_batch["waits_on"]["id"] != erin_id {
+        body(
+            request(
+                server,
+                alice,
+                Method::POST,
+                &hand_off_space_path(&id),
+                json!({"to": erin_id, "reason": "Erin decides rules"}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+    }
+    id
+}
+
+async fn assert_unchanged_after_removal_refusal(
+    server: &Server,
+    alice: &Value,
+    (req_id, bob_id): (&str, &str),
+    (rule_req_id, erin_id): (&str, &str),
+) {
+    let bob_req = list_page(server, alice, &format!("{}/{req_id}", requests_path()), &[]).await;
+    assert_eq!(bob_req["waits_on"]["id"], bob_id);
+    let rule_req = list_page(
+        server,
+        alice,
+        &format!("{}/{rule_req_id}", requests_path()),
+        &[],
+    )
+    .await;
+    assert_eq!(rule_req["waits_on"]["id"], erin_id);
+    let members = list_page(
+        server,
+        alice,
+        &format!("{}/members", namespace_space_path("team")),
+        &[],
+    )
+    .await;
+    let member_names: Vec<&str> = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["person"]["username"].as_str())
+        .collect();
+    assert!(member_names.contains(&"bob"), "{members}");
+    assert!(member_names.contains(&"erin"), "{members}");
 }
 
 #[tokio::test]

@@ -11,7 +11,10 @@ use uuid::Uuid;
 use crate::entity::{member, space_agent_approval, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{AgentApprovalRepository, MemberRepository, PersonRepository};
-use crate::{Caller, REQUEST_HANDED_OFF, TenantKind, TextSanitizer, Write, WriteOperation};
+use crate::{
+    Caller, EventKind, REQUEST_HANDED_OFF, REQUEST_REASSIGNED, TenantKind, TextSanitizer, Write,
+    WriteOperation,
+};
 
 use super::DecidedRequest;
 use super::PersonRequestError;
@@ -25,7 +28,7 @@ use super::request_routing::{
     assignment_model, commit_handoffs, eligible, handoff_record, pending_rule_requests,
     push_handoff_arrivals,
 };
-use super::space_access::WRITE_ROLES;
+use super::space_access::{SpaceRole, WRITE_ROLES};
 use super::space_state::SpaceEntry;
 use super::stored::{require_stored_id, stored_time};
 
@@ -37,27 +40,88 @@ pub struct HandOff {
     pub reason: String,
 }
 
+#[derive(Clone, Copy)]
+enum Move {
+    HandOff,
+    Reassign,
+}
+
+impl Move {
+    const fn operation(self) -> WriteOperation {
+        match self {
+            Self::HandOff => WriteOperation::HandOffRequest,
+            Self::Reassign => WriteOperation::ReassignRequest,
+        }
+    }
+
+    const fn event_kind(self) -> EventKind {
+        match self {
+            Self::HandOff => REQUEST_HANDED_OFF,
+            Self::Reassign => REQUEST_REASSIGNED,
+        }
+    }
+
+    const fn cause(self) -> &'static str {
+        match self {
+            Self::HandOff => "handed_off",
+            Self::Reassign => "reassigned",
+        }
+    }
+
+    const fn roles(self) -> &'static [SpaceRole] {
+        match self {
+            Self::HandOff => WRITE_ROLES,
+            Self::Reassign => &[SpaceRole::Owner, SpaceRole::Admin],
+        }
+    }
+}
+
 /// Hands off an open request from the person it waits on to another eligible decider.
 pub async fn hand_off_request(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
-    mut input: HandOff,
+    input: HandOff,
 ) -> Result<DecidedRequest, PersonRequestError> {
+    move_request(write, caller, target, input, Move::HandOff).await
+}
+
+/// Reassigns any open request in a space as a space Owner or Admin to another eligible decider.
+pub async fn reassign_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    request: &str,
+    input: HandOff,
+) -> Result<DecidedRequest, PersonRequestError> {
+    move_request(
+        write,
+        caller,
+        PersonRequestTarget::Space { space, request },
+        input,
+        Move::Reassign,
+    )
+    .await
+}
+
+async fn move_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+    mut input: HandOff,
+    kind: Move,
+) -> Result<DecidedRequest, PersonRequestError> {
+    let operation = kind.operation();
     write
-        .begin_operation(
-            caller,
-            WriteOperation::HandOffRequest,
-            decision_target(target),
-        )
+        .begin_operation(caller, operation, decision_target(target))
         .await??;
     caller.person()?;
     let (mut row, role) = Box::pin(lock_move_target(
         write,
         caller,
         target,
-        WRITE_ROLES,
-        WriteOperation::HandOffRequest,
+        kind.roles(),
+        operation,
     ))
     .await?;
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
@@ -66,7 +130,9 @@ pub async fn hand_off_request(
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, HoldAction::Keep)).await?;
     Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     check_closed_request(write, caller, &row).await?;
-    validate_decider(write, caller, &row, WriteOperation::HandOffRequest).await?;
+    if matches!(kind, Move::HandOff) {
+        validate_decider(write, caller, &row, operation).await?;
+    }
     let reason = clean_hand_off_reason(write, &mut input)?;
     let to = resolve_hand_off_recipient(write.transaction(), caller, &row, &input.to).await?;
     if let Some(hold) = hold.filter(|hold| hold.state == "held" && hold.kind == "pick") {
@@ -74,7 +140,7 @@ pub async fn hand_off_request(
         settle_or_take_back_hold(write, &mut row, now, cancel, hold).await?;
     }
     let actor = require_stored_id(caller.person_id())?;
-    commit_move(write, caller, &mut row, (to, actor), reason).await?;
+    commit_move(write, caller, &mut row, (to, actor), (kind, reason)).await?;
     decided_response(write, caller, &row, Vec::new()).await
 }
 
@@ -208,20 +274,30 @@ async fn load_decider_people(
         false
     };
     let ids = request_deciders(row, caller.tenant_kind, &roster, &approvals, rule_change);
+    load_people_sorted(tx, &caller.tenant_id, &ids)
+        .await
+        .map_err(Into::into)
+}
+
+pub(crate) async fn load_people_sorted(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    ids: &[Uuid],
+) -> Result<Vec<space_person::Model>, sea_orm::DbErr> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let id_strings: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    let id_strings: Vec<String> = ids.iter().map(ToString::to_string).collect();
     let mut people = PersonRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&caller.tenant_id, &id_strings)
+        .by_ids(tenant, &id_strings)
         .await?;
     people.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     Ok(people)
 }
 
-fn decider_list_message(candidates: &[space_person::Model]) -> Message {
+pub(crate) fn decider_list_message(candidates: &[space_person::Model]) -> Message {
     if candidates.is_empty() {
         return message!(messages, "core-validation-failed-hand-off-no-deciders");
     }
@@ -251,28 +327,29 @@ async fn commit_move(
     caller: &Caller,
     row: &mut space_person_request::Model,
     (to, actor): (Uuid, Uuid),
-    reason: String,
+    (kind, reason): (Move, String),
 ) -> Result<(), PersonRequestError> {
     if row.kind == "agent_join"
         && let Some(from_waiter) = row.waits_on
     {
         move_join_lead(write, row.id, from_waiter, to).await?;
     }
+    let cause = kind.cause();
     let assignment = assignment_model(
         row.tenant_id,
         row.id,
         (row.waits_on, Some(to), Some(actor)),
-        ("handed_off", Some(reason)),
+        (cause, Some(reason)),
     )?;
     let mut arrivals = Vec::new();
     push_handoff_arrivals(&mut arrivals, row, &assignment);
     let assignments = vec![assignment.into_active_model()];
     let changes = [(row.id, Some(to))];
-    let handoffs = vec![handoff_record(row, Some(to), "handed_off")];
+    let handoffs = vec![(kind.event_kind(), handoff_record(row, Some(to), cause))];
     commit_handoffs(
         write,
         &caller.tenant_id,
-        (WriteOperation::HandOffRequest, REQUEST_HANDED_OFF),
+        kind.operation(),
         &changes,
         (assignments, handoffs, arrivals),
     )

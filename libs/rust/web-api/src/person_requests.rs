@@ -10,12 +10,13 @@ use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage, AppliedKnowledgeVersion,
-    ApprovalEdit, ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    OnceOutcome, ProposalEditState, RequestDecision, RequestHold, RequestRead, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, approve_person_request_with_edit,
-    list_agent_waiting_requests, present_person_request, read_request_step_up,
-    record_step_up_opener, write_once, write_once_or_release,
+    ApprovalEdit, ApprovePersonRequestOutcome, BatchViewedCount, CallTarget, Caller,
+    LibrarySettings, LibraryState, OnceOutcome, ProposalEditState, RequestDecision, RequestHold,
+    RequestRead, RequestReceipts, RequestResolution, RequestStepUp, RequestWords, SpaceError,
+    StepUpWait, ViewKnowledgeResult, WriteCall, WriteOperation, Written, approval_words,
+    approve_person_request_with_edit, list_agent_waiting_requests, present_person_request,
+    read_request_step_up, read_viewed_knowledge, record_step_up_opener, view_knowledge, write_once,
+    write_once_or_release,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -32,8 +33,8 @@ use lorebay_core::{
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
     read_submitted_person_requests, read_task, record_pickup_if_needed,
-    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
-    submit_person_requests, withdraw_person_request,
+    record_proposal_views_if_needed, record_request_opening_if_needed, reject_person_request,
+    revise_person_request, rule_words, submit_person_requests, withdraw_person_request,
 };
 use lorebay_core::{RelayedDecisionsPage, list_relayed_decisions};
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
@@ -427,6 +428,9 @@ pub(crate) struct KnowledgeProposalResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     new_content: Option<String>,
     rule_change: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    viewed: Option<bool>,
     #[schema(required = true)]
     new_rule: Option<bool>,
     #[schema(required = true)]
@@ -1033,6 +1037,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             new_summary: proposal.new_summary,
             new_content: proposal.new_content,
             rule_change: proposal.rule_change,
+            viewed: proposal.viewed,
             new_rule: proposal.new_rule,
             base_version: proposal.base_version,
             rationale: proposal.rationale,
@@ -1568,6 +1573,7 @@ async fn read_answer(
     };
     record_pickup_if_needed(state, caller, &mut request).await?;
     record_request_opening_if_needed(state, caller, &request, opening).await?;
+    record_proposal_views_if_needed(state, caller, &mut request).await?;
     let say = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
@@ -2235,6 +2241,128 @@ pub(crate) async fn decline<S: WebApiState>(
     .await
 }
 
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ViewProposalRequest {
+    hash: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct BatchViewedCountResponse {
+    viewed: u64,
+    of: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ViewKnowledgeResponse {
+    outcome: WriteOutcome,
+    proposal: Box<KnowledgeProposalResponse>,
+    batch: BatchViewedCountResponse,
+}
+
+impl TryFrom<ViewKnowledgeResult> for ViewKnowledgeResponse {
+    type Error = ApiProblem;
+
+    fn try_from(result: ViewKnowledgeResult) -> Result<Self, Self::Error> {
+        let BatchViewedCount { viewed, of } = result.batch;
+        Ok(Self {
+            outcome: WriteOutcome::Done,
+            proposal: Box::new((*result.proposal).try_into()?),
+            batch: BatchViewedCountResponse { viewed, of },
+        })
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view",
+    operation_id = "view_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("proposal" = String, Path, description = "The proposal UUID"),
+    ),
+    request_body = ViewProposalRequest,
+    responses(
+        (status = 200, body = ViewKnowledgeResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn view<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ProposalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<ViewProposalRequest>,
+) -> Result<Json<ViewKnowledgeResponse>, ApiProblem> {
+    caller.person()?;
+    if request.hash.trim().is_empty() || request.hash.contains('\0') {
+        return Err(PersonRequestError::InvalidHash.into());
+    }
+    let space = if key.is_some() {
+        let space = read_space(state.library(), &caller, &path.space).await?;
+        space.id
+    } else {
+        path.space.clone()
+    };
+    let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                proposal_uuid,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ViewKnowledge,
+        target: CallTarget::Space(&space),
+    };
+    let hash = request.hash;
+    let written = write_once(state.library(), call, async |write| {
+        let result = view_knowledge(write, &caller, &space, &path.proposal, hash).await?;
+        Ok::<_, ApiProblem>((
+            result,
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![proposal_uuid],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await?;
+    let result = match written {
+        Written::First(result) => result,
+        Written::Repeated(_) => {
+            read_viewed_knowledge(state.library(), &caller, &space, &path.proposal).await?
+        }
+    };
+    Ok(Json(result.try_into()?))
+}
+
 #[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
@@ -2692,6 +2820,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
             post(dismiss::<S>).fallback(static_method_refusal),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view",
+            post(view::<S>).fallback(static_method_refusal),
         )
 }
 

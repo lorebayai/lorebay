@@ -165,6 +165,7 @@ const HELD_PERSON_OPS: &[&str] = &[
     "NotMeKnowledge",
     "UpToDateKnowledge",
     "DismissKnowledge",
+    "ViewKnowledge",
     "ApproveGoal",
     "DeclineGoal",
     "SetGoal",
@@ -204,6 +205,11 @@ async fn refused_person_writes(
         (
             "HandOffRequest",
             "hand-off",
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+        (
+            "ReassignRequest",
+            "reassign",
             json!({"to": target.person_id, "reason": "Someone else"}),
         ),
     ] {

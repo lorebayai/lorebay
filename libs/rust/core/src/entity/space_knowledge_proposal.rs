@@ -94,6 +94,8 @@ pub enum Relation {
     SpaceKnowledge1,
     #[sea_orm(has_many = "super::space_knowledge_proposal_revision::Entity")]
     SpaceKnowledgeProposalRevision,
+    #[sea_orm(has_many = "super::space_knowledge_proposal_view::Entity")]
+    SpaceKnowledgeProposalView,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::DecidedBy)",
@@ -149,6 +151,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_knowledge_proposal_revision::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeProposalRevision.def()
+    }
+}
+
+impl Related<super::space_knowledge_proposal_view::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposalView.def()
     }
 }
 

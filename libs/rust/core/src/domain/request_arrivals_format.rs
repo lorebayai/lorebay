@@ -984,14 +984,33 @@ pub(super) fn passing_words(
     by: Option<&PersonRequestPerson>,
     (cause, stored_reason): (&str, Option<&str>),
 ) -> String {
-    if cause == "handed_off"
-        && let Some(person) = to
-    {
-        let actor = by
-            .or(from)
-            .map_or("the previous waiter", |person| person.name.as_str());
-        let why = stored_reason.unwrap_or(cause);
-        return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+    if let Some(person) = to {
+        if cause == "handed_off" {
+            let actor = by
+                .or(from)
+                .map_or("the previous waiter", |person| person.name.as_str());
+            let why = stored_reason.unwrap_or(cause);
+            return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+        }
+        if cause == "reassigned" {
+            let actor = by
+                .or(from)
+                .map_or("a space lead", |person| person.name.as_str());
+            let why = stored_reason.unwrap_or(cause);
+            return format!(
+                "{key} was reassigned to {} by {actor}: '{why}'.",
+                person.name
+            );
+        }
+        if cause == "member_removed"
+            && let Some(actor) = by
+        {
+            let removed = from.map_or("they", |person| person.name.as_str());
+            return format!(
+                "{key} was reassigned to {} by {}: {removed} was removed from the space.",
+                person.name, actor.name
+            );
+        }
     }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
     let reason = cause_sentence(cause);

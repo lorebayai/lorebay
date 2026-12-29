@@ -56,6 +56,11 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "POST",
         "/knowledge/proposals/{proposal}/dismiss",
     ),
+    (
+        "ViewKnowledge",
+        "POST",
+        "/knowledge/proposals/{proposal}/view",
+    ),
     ("SubmitPersonRequest", "POST", "/knowledge/propose"),
     ("AddPin", "POST", "/pins"),
     ("ChangeGoal", "PATCH", "/goals/{goal}"),
@@ -398,6 +403,12 @@ async fn refused_decisions(
             json!({"to": target.person_id, "reason": "Someone else"}),
         ),
         (
+            "ReassignRequest",
+            "reassign",
+            question,
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+        (
             "NotMeRequest",
             "not-me",
             person_request,
@@ -560,6 +571,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
         }
+        "ViewKnowledge" => json!({"hash":target.request["proposals"][0]["hash"]}),
         _ => json!({}),
     }
 }
@@ -906,6 +918,7 @@ macro_rules! __archived_write_cases {
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
             HandOffRequest => Refused(Case("archived_HandOffRequest")); held,
+            ReassignRequest => Refused(Case("archived_ReassignRequest")); held,
             JoinOrg => Unscoped("org joins name no space"),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
@@ -937,6 +950,7 @@ macro_rules! __archived_write_cases {
             NotMeKnowledge => Refused(Case("archived_NotMeKnowledge")); held,
             UpToDateKnowledge => Refused(Case("archived_UpToDateKnowledge")); held,
             DismissKnowledge => Refused(Case("archived_DismissKnowledge")); held,
+            ViewKnowledge => Refused(Case("archived_ViewKnowledge")); held,
             NotMeRequest => Refused(Case("archived_NotMeRequest")); held,
             NotMeTask => Refused(Case("archived_not_me_task")); held,
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")); held,

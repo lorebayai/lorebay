@@ -272,12 +272,12 @@ pub(crate) async fn resolve_leave_recipients(
     Ok(ResolvedRecipients { goals, requests })
 }
 
-struct EligibleRecipient {
-    id: Uuid,
-    username: String,
+pub(super) struct EligibleRecipient {
+    pub(super) id: Uuid,
+    pub(super) username: String,
 }
 
-async fn eligible_recipients(
+pub(super) async fn eligible_recipients(
     transaction: &DatabaseTransaction,
     tenant: &str,
     roster: &[member::Model],
@@ -355,7 +355,7 @@ pub(crate) async fn validate_leave_recipients(
     Ok(())
 }
 
-fn find_recipient(
+pub(super) fn find_recipient(
     eligible: &[EligibleRecipient],
     reference: &str,
     field: &'static str,
@@ -425,7 +425,7 @@ fn find_goal<'a>(
     .ok_or_else(invalid)
 }
 
-fn invalid_recipient(field: &'static str) -> SpaceMemberError {
+pub(super) fn invalid_recipient(field: &'static str) -> SpaceMemberError {
     SpaceMemberError::InvalidInput {
         field,
         code: "invalid",

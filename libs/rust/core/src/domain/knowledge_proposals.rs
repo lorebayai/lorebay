@@ -39,8 +39,8 @@ use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::active_space_holds;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
-    PersonRequestRepository, PublishedFolderEntryRow,
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, OpenProposalMeta, PersonRequestRepository, PublishedFolderEntryRow,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
@@ -416,6 +416,7 @@ struct HydrateLookups {
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
     marks: HashMap<Uuid, AgentVendorMark>,
+    viewed: HashMap<Uuid, String>,
     current_rule_chars: u64,
     held: bool,
 }
@@ -592,6 +593,37 @@ enum RowVisibility {
         section: KnowledgeProposalSection,
         can_approve: bool,
     },
+}
+
+/// Whether `role` acting as `reader_id` meets the role and own-party rules for `child`.
+pub(super) fn proposal_allowed(
+    role: SpaceRole,
+    reader_id: Uuid,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    reverses_decision: Option<Uuid>,
+) -> bool {
+    match role {
+        SpaceRole::Owner | SpaceRole::Admin => true,
+        SpaceRole::Contributor => {
+            !super::knowledge_rules::is_rule_change(entry, child)
+                && (reverses_decision.is_some() || child.requested_by != reader_id)
+        }
+        SpaceRole::Viewer => false,
+    }
+}
+
+/// Whether `child` counts toward `reader_id`'s viewed gate and batch viewed counts.
+pub(super) fn proposal_viewable(
+    role: SpaceRole,
+    reader_id: Uuid,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    reverses_decision: Option<Uuid>,
+) -> bool {
+    child.status == "pending"
+        && proposal_allowed(role, reader_id, child, entry, reverses_decision)
+        && !proposal_outdated(child, entry)
 }
 
 pub(super) fn proposal_visible(role: SpaceRole, rule_change: bool) -> bool {
@@ -938,6 +970,7 @@ async fn load_lookups(
     let held = !active_space_holds(transaction, [(require_stored_id(tenant_id)?, space_id)])
         .await?
         .is_empty();
+    let viewed = load_viewed_hashes(transaction, caller, &ids.proposals).await?;
     Ok(HydrateLookups {
         held,
         proposals,
@@ -948,8 +981,28 @@ async fn load_lookups(
         people,
         agents,
         marks,
+        viewed,
         current_rule_chars,
     })
+}
+
+async fn load_viewed_hashes(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    proposal_ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(HashMap::new());
+    }
+    Ok(KnowledgeProposalViewRepository::builder()
+        .connection(transaction)
+        .build()
+        .viewed_for(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(caller.person_id())?,
+            proposal_ids,
+        )
+        .await?)
 }
 
 async fn load_effective_proposals(
@@ -1262,12 +1315,8 @@ fn build_review(
         hash.clone(),
         folder,
     );
-    let change = build_change(
-        (child, entry, resolved.dest_path, resolved.after_name),
-        change_extra,
-        (&lookups.versions, settings.core.spaces),
-    );
     let rights = approval_rights(row, child, entry, rule_change);
+    let viewed = review_viewed(lookups, &rights, child.id, &hash);
     let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
@@ -1275,12 +1324,29 @@ fn build_review(
         before: proposal_before(child, entry, &lookups.versions),
         placement,
         effects,
-        change,
-        viewed: matches!(rights, ApprovalRights::Approvable { .. }),
+        change: build_change(
+            (child, entry, resolved.dest_path, resolved.after_name),
+            change_extra,
+            (&lookups.versions, settings.core.spaces),
+        ),
+        viewed,
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, parts, (settings, lookups))
+}
+
+fn review_viewed(
+    lookups: &HydrateLookups,
+    rights: &ApprovalRights,
+    proposal_id: Uuid,
+    hash: &str,
+) -> bool {
+    matches!(rights, ApprovalRights::Approvable { .. })
+        && lookups
+            .viewed
+            .get(&proposal_id)
+            .is_some_and(|stored| stored == hash)
 }
 
 // Approving a reversal that no longer fits or an outdated proposal is refused.

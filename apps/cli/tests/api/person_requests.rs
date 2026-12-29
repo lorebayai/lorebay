@@ -56,9 +56,12 @@ async fn person_request_create_submits_pending_person_request() {
             .ends_with('Z')
     );
     assert_eq!(person_request["proposals"][0]["outdated"], false);
+    assert_eq!(person_request["proposals"][0]["viewed"], false);
+    let mut expected = person_request.clone();
+    expected["proposals"][0]["viewed"] = json!(true);
     assert_eq!(
         show_person_request(&server, &space, person_request["id"].as_str().unwrap()).await,
-        person_request
+        expected
     );
     let shown = server
         .run(&["request", "show", &request_key(1), "--space", &space])
@@ -146,7 +149,10 @@ async fn assert_delete_request_case(
         while_waiting(expected)
     );
     if mode == "json" {
-        assert_eq!(parent_submission(done_body(&output)), person_request);
+        let mut submitted = parent_submission(done_body(&output));
+        assert_eq!(submitted["proposals"][0]["viewed"], false);
+        submitted["proposals"][0]["viewed"] = json!(true);
+        assert_eq!(submitted, person_request);
     } else {
         let target = format!("{expected_key} {expected_path}");
         assert_person_request_fields(&output, &person_request, &target);
@@ -413,9 +419,11 @@ async fn assert_pending_entry_link(server: &Server, space: &str, person_request:
     let shown = show_person_request(server, space, &request_key(1)).await;
     let entry_link = shown["target"]["short_link"].clone();
     assert!(entry_link.is_string());
+    assert!(person_request["proposals"][0].get("viewed").is_none());
     person_request["target"]["short_link"] = entry_link.clone();
     person_request["proposals"][0]["target"]["short_link"] = entry_link.clone();
-    person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link.clone();
+    person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link;
+    person_request["proposals"][0]["viewed"] = json!(true);
     assert_eq!(shown, *person_request);
 }
 

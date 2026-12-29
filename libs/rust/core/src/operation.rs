@@ -3815,6 +3815,7 @@ pub enum WriteOperation {
     ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
+    ReassignRequest,
     RecordKnowledgeReads,
     RecordRequestPickup,
     RecordSpaceContextDelivery,
@@ -3849,6 +3850,7 @@ pub enum WriteOperation {
     SubmitPersonRequest,
     UpToDateKnowledge,
     VerifyTask,
+    ViewKnowledge,
     WithdrawPersonRequest,
     WithdrawRequest,
 }

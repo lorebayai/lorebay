@@ -15,13 +15,14 @@ use crate::entity::{
 };
 use crate::events::{
     KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED, KNOWLEDGE_REMOVED,
-    REQUEST_RESOLVED,
+    KNOWLEDGE_VIEWED, REQUEST_RESOLVED,
 };
 use crate::messages;
-use crate::operation::object_refs;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository,
-    PersonRequestRepository, PinLockRepository, RequestHoldRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, PersonRequestRepository, PinLockRepository, RequestHoldRepository,
+    TaskRepository,
 };
 use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write, WriteOperation};
 
@@ -54,8 +55,8 @@ use super::space_access::{
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
-    ApprovalEdit, DisplayNameChange, KnowledgeChanges, PersonRequest, PersonRequestError,
-    PersonRequestPerson, PersonRequestRejection, SpaceAccessError, agent_only,
+    ApprovalEdit, DisplayNameChange, KnowledgeChanges, KnowledgeProposal, PersonRequest,
+    PersonRequestError, PersonRequestPerson, PersonRequestRejection, SpaceAccessError, agent_only,
 };
 use crate::repository::KnowledgeProposalRevisionRepository;
 use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -1006,13 +1007,16 @@ async fn check_parent_child_state(
         WriteOperation::ApprovePersonRequest
             | WriteOperation::RejectPersonRequest
             | WriteOperation::DismissKnowledge
+            | WriteOperation::ViewKnowledge
     ) && super::knowledge_rules::is_rule_change(entry, child)
         && decider_role == SpaceRole::Contributor
     {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    if operation == WriteOperation::ApprovePersonRequest
-        && parent.reverses_decision.is_none()
+    if matches!(
+        operation,
+        WriteOperation::ApprovePersonRequest | WriteOperation::ViewKnowledge
+    ) && parent.reverses_decision.is_none()
         && decider_role == SpaceRole::Contributor
         && Some(child.requested_by) == stored_id(&caller.person_id)
     {
@@ -2309,4 +2313,198 @@ async fn decision_relay(
         ))));
     }
     super::request_relays::relay_words(write, caller, target, (sign_in, quote, act)).await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BatchViewedCount {
+    pub viewed: u64,
+    pub of: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ViewKnowledgeResult {
+    pub proposal: Box<KnowledgeProposal>,
+    pub batch: BatchViewedCount,
+}
+
+/// Counts `viewable` proposals in a projected batch and how many have been viewed.
+pub(super) fn batch_view_counts(proposals: &[KnowledgeProposal]) -> BatchViewedCount {
+    let mut viewed = 0_u64;
+    let mut of = 0_u64;
+    for proposal in proposals {
+        if proposal
+            .decisions
+            .iter()
+            .any(|decision| decision.operation == "approve_knowledge")
+        {
+            of += 1;
+            if proposal.viewed == Some(true) {
+                viewed += 1;
+            }
+        }
+    }
+    BatchViewedCount { viewed, of }
+}
+
+/// Marks a Knowledge proposal viewed by the calling person at `hash`.
+pub async fn view_knowledge(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    proposal_id: &str,
+    hash: String,
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::ViewKnowledge,
+            CallTarget::Space(space),
+        )
+        .await??;
+    caller.person()?;
+    validate_proposal_hash(&hash)?;
+    let authorized =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
+    let observed = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(proposal_id)
+        .await?
+        .filter(|proposal| proposal.space_id == authorized.space.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let locked = lock_parent_child(
+        write,
+        caller,
+        &authorized.space.id.to_string(),
+        ItemRef::Id(&observed.request_id.to_string()),
+        (
+            &observed.id.to_string(),
+            WriteOperation::ViewKnowledge,
+            None,
+        ),
+    )
+    .await?;
+    check_hash(write, caller, &locked.parent, &locked.proposal, &hash).await?;
+    let person_id = require_stored_id(caller.person_id())?;
+    let now = stored_time(write.now_millis()?)?;
+    KnowledgeProposalViewRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .upsert(
+            (locked.proposal.tenant_id, locked.proposal.id, person_id),
+            &hash,
+            now,
+        )
+        .await?;
+    record_view(write, caller, &locked, &hash);
+    read_viewed_in_request(
+        write.handle(),
+        write.state(),
+        caller,
+        (
+            &authorized.space.id.to_string(),
+            locked.parent.id,
+            locked.proposal.id,
+        ),
+    )
+    .await
+}
+
+/// Reads the viewed proposal and its batch counts for an idempotent replay.
+pub async fn read_viewed_knowledge(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    proposal_id: &str,
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::ViewKnowledge,
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized = check_space_membership(
+                    OperationAccess::Read(handle),
+                    caller,
+                    space,
+                    READ_ROLES,
+                    false,
+                )
+                .await?;
+                let observed = KnowledgeProposalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(proposal_id)
+                    .await?
+                    .filter(|proposal| proposal.space_id == authorized.space.id)
+                    .ok_or(PersonRequestError::NotFound)?;
+                read_viewed_in_request(
+                    handle,
+                    state,
+                    caller,
+                    (
+                        &authorized.space.id.to_string(),
+                        observed.request_id,
+                        observed.id,
+                    ),
+                )
+                .await
+            },
+        )
+        .await
+}
+
+async fn read_viewed_in_request(
+    handle: crate::OperationHandle<'_>,
+    state: &crate::LibraryState,
+    caller: &Caller,
+    (space_id, request_id, proposal_id): (&str, Uuid, Uuid),
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    let request = person_request_result_mode(
+        &caller.tenant_id,
+        Some(caller),
+        (handle, state),
+        (Some(space_id), ItemRef::Id(&request_id.to_string())),
+        held_edit::HeldEdits::Shown,
+    )
+    .await?;
+    let batch = batch_view_counts(&request.details.proposals);
+    let proposal = request
+        .details
+        .proposals
+        .into_iter()
+        .find(|child| child.id == proposal_id.to_string())
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(ViewKnowledgeResult {
+        proposal: Box::new(proposal),
+        batch,
+    })
+}
+
+fn record_view(write: &mut Write<'_>, caller: &Caller, locked: &LockedProposalChild, hash: &str) {
+    let mut entry_ref = object_refs("knowledge", locked.entry.id, Some(locked.entry.space_id));
+    entry_ref.version = locked.entry.latest_version;
+    if let Some(record) = &mut entry_ref.record {
+        record.key = Some(format_key(KeyKind::Knowledge, locked.entry.number));
+    }
+    let mut req_ref = object_refs("request", locked.parent.id, locked.parent.space_id);
+    if let Some(record) = &mut req_ref.record {
+        record.key = locked
+            .parent
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
+    write.record_kind_metadata(
+        WriteOperation::ViewKnowledge,
+        KNOWLEDGE_VIEWED,
+        &caller.tenant_id,
+        (
+            vec![entry_ref, req_ref],
+            BTreeMap::from([
+                ("proposal".into(), json!(locked.proposal.id)),
+                ("request".into(), json!(locked.parent.id)),
+                ("hash".into(), json!(hash)),
+            ]),
+        ),
+    );
 }
