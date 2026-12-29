@@ -333,9 +333,14 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         if let Some(space) = q.space_id {
             s = s.filter(Column::SpaceId.eq(space));
         } else if let Some(vis) = q.visible_spaces {
-            let cond = Condition::any()
-                .add(Column::SpaceId.is_null())
-                .add(Column::TypeKey.is_in([SPACES_REMOVED, "tokens.stopped", ANSWER_NOT_SENT_KEY]));
+            let cond =
+                Condition::any()
+                    .add(Column::SpaceId.is_null())
+                    .add(Column::TypeKey.is_in([
+                        SPACES_REMOVED,
+                        "tokens.stopped",
+                        ANSWER_NOT_SENT_KEY,
+                    ]));
             s = s.filter(if vis.is_empty() {
                 cond
             } else {
