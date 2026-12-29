@@ -332,8 +332,12 @@ async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
                     Input::builder().since(Some(Text(revision))).build(),
                 )
                 .await;
-                assert!(delta.is_ok() || matches!(&delta,
-                    Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+                assert!(
+                    delta.is_ok()
+                        || matches!(&delta,
+                    Err(GoalError::Validation { field, .. }) if field == "since"),
+                    "{delta:?}"
+                );
                 assert_eq!(delta.is_err(), affected.contains(&goal), "{delta:?}");
             }
         }

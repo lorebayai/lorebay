@@ -170,6 +170,34 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(header.requests.is_empty());
         assert!(header.goal.goal.waiting.is_empty());
         assert_eq!(header.request_links, vec![waiting]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_hides_task_summary_requests_when_reads_are_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        record(&t, &t.dana, "C-1", pass()).await;
+        let task = super::rounds::goal_parent(&t.state, &t.quill, "Waiting work").await;
+        super::tasks::ask(
+            &t.state,
+            (&t.quill, &f.person),
+            &task,
+            ("Which region?", None, true),
+        )
+        .await;
+        let direct = get_goal_outline(
+            &t.state,
+            &f.agent,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(direct.objects.iter().any(|o| matches!(&o.content,
+            lorebay_core::GoalOutlineContent::Task(t) if t.waiting_request.is_some())));
         let denied = f.state_with(Gates {
             caller_policy: Some(Arc::new(RefuseRead {
                 operation: "get_request",
@@ -178,11 +206,25 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
             clock: Some(t.clock.clone()),
             ..Gates::default()
         });
-        let text = get_goal_bearings(&denied, &owners_agent, at("G-1"))
+        let text = get_goal_bearings(&denied, &f.agent, at("G-1"))
             .await
             .unwrap()
             .text;
         assert!(!text.contains("requests on G-1"));
+        let hidden = get_goal_outline(
+            &denied,
+            &f.agent,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(hidden.objects.iter().all(|o| match &o.content {
+            lorebay_core::GoalOutlineContent::Task(t) =>
+                t.waiting_request.is_none() && t.review_request.is_none(),
+            lorebay_core::GoalOutlineContent::Request(_) => false,
+            _ => true,
+        }));
     })
     .await;
 }

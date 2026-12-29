@@ -96,7 +96,7 @@ pub(super) async fn tasks(
         .map(|t| (t.random_id, wire_time(t.created_at)))
         .collect::<HashMap<_, _>>();
     let db_now = live_database_now(c.handle.transaction()).await?;
-    let summaries = summaries(
+    let mut summaries = summaries(
         c.handle,
         (c.state, c.caller),
         rows,
@@ -108,6 +108,13 @@ pub(super) async fn tasks(
     )
     .await
     .map_err(from_task)?;
+    let audience = c
+        .state
+        .request_audience(c.handle.transaction(), c.caller)
+        .await?;
+    c.filter_summary_requests(&mut summaries, Some(audience))
+        .await
+        .map_err(from_task)?;
     for task in summaries {
         let id = crate::decode_task_id(task.task_id.expose())
             .ok_or_else(|| anyhow::anyhow!("Invalid stored task ID"))?;

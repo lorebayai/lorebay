@@ -198,23 +198,23 @@ impl OutlineRead<'_> {
             (now, db_now, timers),
         )
         .await?;
-        let visible = self.visible_summary_requests(&summaries, audience).await?;
-        let can_show_request = |request: &RequestRead<TaskWaitingRequest>| {
-            request.full().is_some_and(|request| {
-                require_stored_id(&request.id)
-                    .is_ok_and(|id| visible.contains(&Target::Request(id)))
-            })
-        };
+        let mut summaries = summaries;
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
+        }
+        .filter_summary_requests(&mut summaries, audience)
+        .await?;
         let mut summary = None;
         let mut children = Vec::new();
         for ((id, created), mut task) in keys.into_iter().zip(summaries) {
-            task.review_request = task.review_request.filter(can_show_request);
             if id == self.task.id {
                 task.waiting_request = None;
                 summary = Some(task);
                 continue;
             }
-            task.waiting_request = task.waiting_request.filter(can_show_request);
             if matches!(task.state, TaskState::Waiting | TaskState::Failed) {
                 children.push(task.clone());
             }
@@ -264,23 +264,6 @@ impl OutlineRead<'_> {
             }
         }
         Ok(visible.into_iter().collect())
-    }
-
-    async fn visible_summary_requests(
-        &self,
-        tasks: &[TaskSummary],
-        audience: Option<RequestAudience>,
-    ) -> Result<BTreeSet<Target>, TaskError> {
-        if audience != Some(RequestAudience::Direct) {
-            return Ok(BTreeSet::new());
-        }
-        let targets = tasks
-            .iter()
-            .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
-            .filter_map(RequestRead::full)
-            .map(|request| require_stored_id(&request.id).map(Target::Request))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.visible(targets).await
     }
 
     async fn visible(
@@ -510,6 +493,35 @@ fn add_request(
 }
 
 impl CursorRead<'_> {
+    pub(in crate::domain) async fn filter_summary_requests(
+        &self,
+        tasks: &mut [TaskSummary],
+        audience: Option<RequestAudience>,
+    ) -> Result<(), TaskError> {
+        let visible = if audience == Some(RequestAudience::Direct) {
+            let targets = tasks
+                .iter()
+                .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
+                .filter_map(RequestRead::full)
+                .map(|request| require_stored_id(&request.id).map(Target::Request))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.policy_allowed(self.unerased(targets).await?).await?
+        } else {
+            BTreeSet::new()
+        };
+        let can_show_request = |request: &RequestRead<TaskWaitingRequest>| {
+            request.full().is_some_and(|request| {
+                require_stored_id(&request.id)
+                    .is_ok_and(|id| visible.contains(&Target::Request(id)))
+            })
+        };
+        for task in tasks {
+            task.review_request = task.review_request.take().filter(can_show_request);
+            task.waiting_request = task.waiting_request.take().filter(can_show_request);
+        }
+        Ok(())
+    }
+
     pub(in crate::domain) async fn unerased(
         &self,
         targets: impl IntoIterator<Item = Target>,
