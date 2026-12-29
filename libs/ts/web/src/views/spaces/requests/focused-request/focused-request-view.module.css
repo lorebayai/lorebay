@@ -96,6 +96,23 @@
     max-block-size: 100%;
     min-block-size: 0;
   }
+
+  .pageCard > section:is([data-flow], :has(form)) {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .pageCard > section:is([data-flow], :has(form)) > div:first-child {
+    overflow: visible;
+  }
+
+  .pageCard
+    > section:is([data-flow], :has(form))
+    > div:last-child:not(:first-child) {
+    border-block-start: 0;
+    padding-block-start: 0;
+  }
 }
 
 @media (width <= 1024px) and (height <= 480px) {
@@ -169,6 +186,27 @@
   flex: 1;
   max-block-size: 100%;
   min-block-size: 0;
+}
+
+.page[data-phone] .pageCard > section:is([data-flow], :has(form)) {
+  display: block;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.page[data-phone]
+  .pageCard
+  > section:is([data-flow], :has(form))
+  > div:first-child {
+  overflow: visible;
+}
+
+.page[data-phone]
+  .pageCard
+  > section:is([data-flow], :has(form))
+  > div:last-child:not(:first-child) {
+  border-block-start: 0;
+  padding-block-start: 0;
 }
 
 .recovery {
