@@ -61,6 +61,7 @@ export interface FocusedRequestViewProps {
   back?: { href: string; label: string };
   readOnlyHint?: string;
   closedState?: ClosedRequestState;
+  shortcutsEnabled?: boolean;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
   /** A selector for where the drawer returns focus, if not to what had it. */
@@ -269,6 +270,7 @@ export function FocusedRequestView({
   back,
   readOnlyHint,
   closedState,
+  shortcutsEnabled = false,
   knowledgeReview,
   settled = emptySettled,
   finalFocus,
@@ -290,7 +292,7 @@ export function FocusedRequestView({
     <RequestDetail
       key={detailRequest.id}
       request={detailRequest}
-      shortcuts
+      shortcuts={shortcutsEnabled}
       answerScope={answerScope}
       actor={actor}
       space={detailSpace}

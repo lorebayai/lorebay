@@ -850,16 +850,25 @@ export function InboxClient({
     setGoalConsent((prev) =>
       prev?.intent.request.id === id ? undefined : prev,
     );
+    setPreview((prev) => (prev?.row === id ? undefined : prev));
     select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
   }
 
-  function retireRetries(id: string) {
+  function retireRetries(id: string, keepReversals = false) {
     for (const entry of acceptedWrites.current) {
-      if (entry.row === id) acceptedWrites.current.delete(entry);
+      if (
+        entry.row === id &&
+        (!keepReversals || entry.intent.kind !== "not-me")
+      )
+        acceptedWrites.current.delete(entry);
     }
     setFailedWrites((previous) =>
-      previous.filter((item) => item.accepted.row !== id),
+      previous.filter(
+        (item) =>
+          item.accepted.row !== id ||
+          (keepReversals && item.accepted.intent.kind === "not-me"),
+      ),
     );
     setGoalConsent((prev) =>
       prev?.intent.request.id === id ? undefined : prev,
@@ -889,7 +898,7 @@ export function InboxClient({
           if (result.value.kind === "request") {
             const { id, hold, state } = result.value.row;
             if (state !== "open") {
-              retireRetries(id);
+              retireRetries(id, true);
             }
             if (hold?.kind === "pick" && hold.state === "taken_back")
               setHolds((b) => ({
@@ -1501,7 +1510,11 @@ export function InboxClient({
         // A child proposal conflict may leave sibling proposals pending on the parent review.
         if (
           closedReason &&
-          !(isProposalWrite && response.code === "request.already_decided")
+          !(
+            isProposalWrite &&
+            (response.code === "request.already_decided" ||
+              response.code === "request.already_withdrawn")
+          )
         ) {
           const isDeclineWrite =
             intent.kind === "decision" &&
@@ -1745,6 +1758,27 @@ export function InboxClient({
         operation.bound.goal === intent.goal,
     );
     if (!fresh.ok) {
+      const missing =
+        fresh.code === "access.denied" || fresh.code.startsWith("not_found.");
+      if (missing) {
+        removeRecord(intent.request.id);
+        return;
+      }
+      const closedReason = closedReasonFromCode(fresh.code);
+      if (closedReason) {
+        setClosedCards((previous) => ({
+          ...previous,
+          [intent.request.id]: {
+            id: intent.request.id,
+            reason: closedReason,
+            unsent: fresh.code !== "request.already_decided",
+            kind: previous[intent.request.id]?.kind,
+          },
+        }));
+        retireRetries(intent.request.id);
+        setFocusError(undefined);
+        return;
+      }
       setFocusError({
         source,
         detail: {
@@ -2627,7 +2661,9 @@ export function InboxClient({
       ? focusedRequest.review
       : undefined;
   const retryFocus =
-    selectedId && (failedFocus || reviewError?.retry)
+    selectedId &&
+    !closedCards[selectedId] &&
+    (failedFocus || reviewError?.retry)
       ? {
           id: selectedId,
           run: rerunFocus,

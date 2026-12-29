@@ -891,8 +891,8 @@ async function prepareDecision(
         }).catch((error: unknown) => {
           if (error instanceof WebApiError && error.status === 404)
             invalidTaskDecline(
-              "Enter an entry key in this space.",
-              "web.catchUp.inbox.saveFailed",
+              "Enter an entry’s key in this space.",
+              "web.catchUp.inbox.duplicateEntryKeyRequired",
             );
           throw error;
         });

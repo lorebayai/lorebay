@@ -270,6 +270,7 @@
     "requestClosed": "This request is no longer open.",
     "writeUnavailable": "{brand} couldn’t get the result of this change.",
     "saveFailed": "{brand} couldn’t save this change.",
+    "duplicateEntryKeyRequired": "Enter an entry’s key in this space.",
     "yourDecision": "Your decision",
     "takeBackAction": "Take back your decision",
     "confirmationChanged": "This confirmation changed. Review the current request.",

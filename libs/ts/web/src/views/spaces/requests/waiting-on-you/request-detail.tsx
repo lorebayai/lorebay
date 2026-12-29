@@ -963,7 +963,7 @@ export function RequestDetail({
       {!receipt && !outcome && !currentReceipt && readOnlyHint && (
         <p className={css.subdued}>{readOnlyHint}</p>
       )}
-      {!receipt && request.ifNoAnswer && (
+      {!receipt && !closedState && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
             ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
@@ -975,7 +975,7 @@ export function RequestDetail({
               })}
         </p>
       )}
-      {!receipt && request.meanwhile && (
+      {!receipt && !closedState && request.meanwhile && (
         <p className={css.subdued} dir="auto">
           {t.rich("web.requests.requestDetail.meanwhile", {
             quote: (chunks) => <bdi>{chunks}</bdi>,

@@ -336,20 +336,24 @@ export function FocusedRequestClient({
     });
   }, [onClose, pathname, router]);
 
-  if (!model || evictedId === model.id) {
-    if (!failure && evictedId !== model?.id) return null;
+  const isEvicted = model !== undefined && evictedId === model.id;
+  if (!model || isEvicted) {
+    if (!failure && !isEvicted) return null;
+    const evictedDetail =
+      (isEvicted && showClientError(t, error)) ||
+      failure?.detail ||
+      t("web.requests.read.unavailable", { brand: t("brand") });
+    if (isEvicted && variant === "page") {
+      return <FocusedRequestRecovery detail={evictedDetail} phone={phone} />;
+    }
     return (
       <FailedRequestDrawer
         phone={phone}
         open={!leaving}
-        detail={
-          (evictedId === model?.id && showClientError(t, error)) ||
-          failure?.detail ||
-          t("web.requests.read.unavailable", { brand: t("brand") })
-        }
+        detail={evictedDetail}
         back={back?.label}
         onClose={closeDrawer}
-        onRetry={evictedId === model?.id ? undefined : refresh}
+        onRetry={isEvicted ? undefined : refresh}
         finalFocus={finalFocus}
       />
     );
@@ -437,7 +441,11 @@ export function FocusedRequestClient({
         if (
           closedReason &&
           currentModel.status === "pending" &&
-          !(isProposalWrite && result.code === "request.already_decided")
+          !(
+            isProposalWrite &&
+            (result.code === "request.already_decided" ||
+              result.code === "request.already_withdrawn")
+          )
         ) {
           setClosedCard({
             id: currentModel.id,
