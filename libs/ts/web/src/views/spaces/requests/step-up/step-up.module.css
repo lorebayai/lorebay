@@ -238,7 +238,7 @@
 .loading {
   display: grid;
   align-content: start;
-  inline-size: min(100%, var(--focused-page-sheet-width));
+  inline-size: min(100%, var(--sheet-read-width));
   min-inline-size: 0;
   min-block-size: min(76dvh, 660px);
   gap: var(--space-md);

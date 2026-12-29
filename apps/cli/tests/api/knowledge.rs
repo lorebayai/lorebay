@@ -273,6 +273,30 @@ async fn assert_rule_listing(server: &Server, space: &str, key: &str, marked: bo
 }
 
 #[tokio::test]
+async fn knowledge_move_prints_redirect_effect() {
+    let (server, space) = knowledge_context().await;
+    create_entry(&server, &space, "guide", "Guide", "Guide body").await;
+    create_entry(&server, &space, "index", "Index", "[Guide](entry:guide)").await;
+    let moved = server
+        .run(&[
+            "knowledge",
+            "move",
+            &knowledge_key(1),
+            "--space",
+            &space,
+            "--to",
+            "docs/guide",
+        ])
+        .await;
+    assert_success(&moved);
+    assert!(
+        String::from_utf8(moved.stdout)
+            .unwrap()
+            .contains("1 entry links here; its links redirect to the new path.\n")
+    );
+}
+
+#[tokio::test]
 async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(

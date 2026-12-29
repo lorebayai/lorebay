@@ -84,6 +84,7 @@ export type FocusedRequestModel = {
   staleDecisionText?: string;
   readOnlyHint?: string;
   waitsOnReader: boolean;
+  erasedKnowledge?: true;
   knowledge: Readonly<Record<string, { approve?: string; decline?: string }>>;
   writeTarget: RequestWriteTarget;
 };
@@ -191,12 +192,12 @@ function buildTarget(
         });
       } else if (
         (req.target.kind === "entry" || req.target.kind === "knowledge") &&
-        req.target.path
+        (req.target.path || req.kind === "approval")
       ) {
         href = basedRouteHref(ctx.webBase, "knowledge", {
           namespace: ctx.namespace,
           space: spaceSlug,
-          path: req.target.path,
+          path: req.kind === "approval" ? req.target.id : req.target.path,
         });
       }
     }
@@ -204,7 +205,12 @@ function buildTarget(
       spaceId,
       section,
       objectKey: req.target.key ?? undefined,
-      title: req.target.title,
+      title:
+        req.kind === "approval" &&
+        (req.target.kind === "entry" || req.target.kind === "knowledge") &&
+        req.target.path
+          ? req.target.path
+          : req.target.title,
       href,
     };
   }
@@ -836,6 +842,13 @@ export function projectFocusedRequest(
     notice,
     staleDecisionText,
     readOnlyHint,
+    ...(knowledgeProposal &&
+    req.proposals.length === 0 &&
+    words &&
+    "erased_at" in words &&
+    typeof words.erased_at === "string"
+      ? { erasedKnowledge: true as const }
+      : {}),
     knowledge,
     writeTarget: {
       namespace: ctx.namespaceId,

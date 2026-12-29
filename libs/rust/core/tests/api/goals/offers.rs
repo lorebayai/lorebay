@@ -416,7 +416,8 @@ async fn accepting_offer_passes_pending_change_to_new_owner() {
             .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
             .await
             .unwrap();
-        let error = f.state
+        let error = f
+            .state
             .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
             .await
             .unwrap_err();

@@ -324,6 +324,9 @@ goal-change-field-kind = kind
 goal-change-field-decider = decider
 goal-change-field-target = target
 goal-change-field-gate = gate
+goal-change-part-inferred = [inferred: { $text }]
+goal-change-part-quoted = { $text } [quoted]
+goal-change-part-quoted-by = { $text } [quoted by { $by }]
 
 goal-changes-waiting = { $count } { $count ->
     [one] change waiting
