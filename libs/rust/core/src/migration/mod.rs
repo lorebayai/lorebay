@@ -21,7 +21,6 @@ mod m20261201_25_create_setup_card;
 mod m20261201_26_create_view_choices;
 
 mod m20261201_27_create_org_joins;
-mod m20261201_28_index_person_relays;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -44,7 +43,6 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_25_create_setup_card::Migration),
         Box::new(m20261201_26_create_view_choices::Migration),
         Box::new(m20261201_27_create_org_joins::Migration),
-        Box::new(m20261201_28_index_person_relays::Migration),
     ]
 }
 
