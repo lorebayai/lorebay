@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe, requestDetailResolution } from "./requests";
+import {
+  asker,
+  knowledgeErasure,
+  notMe,
+  requestDetailResolution,
+} from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -314,6 +319,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),

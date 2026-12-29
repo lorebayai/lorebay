@@ -3433,6 +3433,7 @@ pub(super) async fn end_scan_refusal(
     }
     if (ended_now || row.refused_at.is_some())
         && let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
@@ -3552,11 +3553,29 @@ async fn end_oversized(
         return Err(AgentFileError::StoreEnded);
     }
     if let Some(storage_key) = row.storage_key.as_deref()
+        && may_delete_upload(state, &row).await?
         && let Err(error) = streams.blobs.delete(storage_key).await
     {
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(AgentFileError::LargerThanDeclared)
+}
+
+async fn may_delete_upload(
+    state: &LibraryState,
+    row: &version::Model,
+) -> Result<bool, AgentFileError> {
+    let window = state.restore_window().await?;
+    let Some(keep_until) = window.keep_until else {
+        return Ok(true);
+    };
+    if state.read_time() >= keep_until.to_utc() {
+        return Ok(true);
+    }
+    // Keep objects for uploads begun before release until the retention window passes.
+    Ok(window
+        .released_at
+        .is_some_and(|released| row.created_at.is_some_and(|at| at > released)))
 }
 
 async fn finish_object(streams: &FileStreams, row: &version::Model) -> Result<(), AgentFileError> {

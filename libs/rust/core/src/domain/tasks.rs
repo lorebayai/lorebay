@@ -949,6 +949,10 @@ pub struct TaskSummary {
     pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     pub person: String,
     pub person_id: String,
+    /// True when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -991,6 +995,7 @@ impl From<Task> for TaskSummary {
             waiting_request: task.waiting_request,
             person: task.person,
             person_id: task.person_id,
+            person_former: task.person_former,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
             holder: task.holder,
@@ -1034,6 +1039,9 @@ impl Serialize for NamespaceTaskSummary {
         }
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("person_id", &task.person_id)?;
+        if task.person_former {
+            row.serialize_entry("person_former", &true)?;
+        }
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
@@ -2433,7 +2441,7 @@ pub(super) async fn names_for(
         .0)
 }
 
-async fn names_for_with_former(
+pub(super) async fn names_for_with_former(
     caller: &Caller,
     handle: OperationHandle<'_>,
     tasks: &[task::Model],

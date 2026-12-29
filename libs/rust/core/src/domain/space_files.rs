@@ -583,7 +583,7 @@ pub(super) async fn file_history(
             .map(|id| id.to_string())
             .collect();
         let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
-        return Ok((Vec::new(), marked_agent(found, &people, &former)?, former));
+        return Ok((Vec::new(), agent_mark(found, &people, &former)?, former));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -613,7 +613,7 @@ pub(super) async fn file_history(
         .map(|id| id.to_string())
         .collect();
     let (people, former) = names_and_former(tx, &tenant, &people).await?;
-    let mark = marked_agent(shown_mark, &people, &former)?;
+    let mark = agent_mark(shown_mark, &people, &former)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| {
@@ -623,18 +623,6 @@ pub(super) async fn file_history(
         })
         .collect::<Result<_, AgentFileError>>()?;
     Ok((versions, mark, former))
-}
-
-fn marked_agent(
-    found: Option<&AgentVendorMark>,
-    people: &HashMap<String, String>,
-    former: &HashSet<String>,
-) -> Result<Option<Box<AgentMark>>, DbErr> {
-    let mut mark = agent_mark(found, people)?;
-    if let Some(mark) = &mut mark {
-        mark.sponsor.former = former.contains(&mark.sponsor.id.to_string());
-    }
-    Ok(mark)
 }
 
 async fn history_tombstones<'a>(

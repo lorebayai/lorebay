@@ -13,8 +13,9 @@ use uuid::Uuid;
 
 use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::file_scopes;
-use super::agent_files::{file_display_name, file_person_names};
+use super::agent_files::{export_file_person_names, file_display_name, file_person_names};
 use super::agent_names::agent_names_for_reader;
+use super::export_build::load_export_people;
 use super::file_gone::{FILE_GONE_DELETED, FILE_GONE_ERASED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key, parse_key};
@@ -666,7 +667,7 @@ pub(super) async fn load_deliverables_for_results<C: ConnectionTrait>(
     map.extend(
         load_done_deliverables(
             connection,
-            tenant_id,
+            (tenant_id, reader.is_none()),
             (task_numbers, agents, settings),
             &done,
             &mut note_file,
@@ -892,7 +893,14 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
         .completed_for_tasks(space_id, draft_ids.keys().copied().collect())
         .await?;
     let versions = FileVisibility::load(connection, &files).await?;
-    let people = file_person_names(connection, tenant_id, &files, versions.rows()).await?;
+    let people = deliverable_people_for_files(
+        connection,
+        tenant_id,
+        &files,
+        versions.rows(),
+        reader.is_none(),
+    )
+    .await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
     let reports = LinkReports::load(connection, &files).await?;
     let owned_agents;
@@ -928,7 +936,7 @@ async fn load_draft_deliverables<C: ConnectionTrait>(
 
 async fn load_done_deliverables<C: ConnectionTrait>(
     connection: &C,
-    tenant_id: &str,
+    (tenant_id, export): (&str, bool),
     (task_numbers, agents, settings): (
         &HashMap<Uuid, i64>,
         &HashMap<Uuid, String>,
@@ -950,11 +958,13 @@ async fn load_done_deliverables<C: ConnectionTrait>(
         .by_ids(&file_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let versions = load_snapshot_versions(connection, &rows).await?;
-    let people = file_person_names(connection, tenant_id, &files, versions.values()).await?;
+    let people =
+        deliverable_people_for_files(connection, tenant_id, &files, versions.values(), export)
+            .await?;
     let covered = snapshot_tombstones(connection, &files, versions.values()).await?;
     let turned_down = TurnedDown::load(connection, &files).await?;
     let reports = LinkReports::load(connection, &files).await?;
-    let by_people = load_deliverable_people(connection, tenant_id, &rows).await?;
+    let by_people = load_deliverable_people(connection, tenant_id, &rows, export).await?;
     let file_map: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
     let mut map = HashMap::<_, Vec<_>>::new();
     for row in rows {
@@ -990,10 +1000,25 @@ async fn load_done_deliverables<C: ConnectionTrait>(
     Ok(map)
 }
 
+async fn deliverable_people_for_files<'a, C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: &str,
+    files: &[space_agent_file::Model],
+    versions: impl IntoIterator<Item = &'a space_agent_file_version::Model>,
+    export: bool,
+) -> Result<HashMap<String, String>, DbErr> {
+    if export {
+        export_file_person_names(connection, tenant_id, files, versions).await
+    } else {
+        file_person_names(connection, tenant_id, files, versions).await
+    }
+}
+
 async fn load_deliverable_people<C: ConnectionTrait>(
     connection: &C,
     tenant_id: &str,
     rows: &[space_task_result_deliverable::Model],
+    export: bool,
 ) -> Result<HashMap<String, String>, DbErr> {
     let by_ids: Vec<String> = rows
         .iter()
@@ -1007,6 +1032,13 @@ async fn load_deliverable_people<C: ConnectionTrait>(
         .collect();
     if by_ids.is_empty() {
         return Ok(HashMap::new());
+    }
+    if export {
+        let uuids: Vec<Uuid> = by_ids
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        return load_export_people(connection, tenant_id, uuids).await;
     }
     people_names(connection, tenant_id, &by_ids).await
 }
@@ -1194,7 +1226,8 @@ async fn row_tombstone<C: ConnectionTrait>(
         let people = file_person_names(connection, tenant_id, &files, versions.values()).await?;
         covered_deliverable(&row, tombstone, (file, version, &people))?
     } else {
-        let by_people = load_deliverable_people(connection, tenant_id, from_ref(&row)).await?;
+        let by_people =
+            load_deliverable_people(connection, tenant_id, from_ref(&row), false).await?;
         tombstone_deliverable(row, &by_people)?
     };
     Ok(match deliverable {

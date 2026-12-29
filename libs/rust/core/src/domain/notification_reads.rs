@@ -82,9 +82,10 @@ pub struct InboxScope {
 }
 
 /// One space openable by the reader in the Inbox's namespace.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, utoipa::ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct InboxSpace {
+    #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     pub name: String,
     pub slug: String,

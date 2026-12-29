@@ -119,7 +119,7 @@ export function SignedOutDraft({ href }: { href: string }) {
   return (
     <FocusedPage
       fullScreen
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
       status={title}
       description={
@@ -149,7 +149,9 @@ export function NoListMatches({
   const t = useTranslations();
   return (
     <div className={css.noMatches}>
-      <span role="status">{message ?? t("web.shell.stateView.noMatches")}</span>
+      <span role="status" dir="auto">
+        {message ?? t("web.shell.stateView.noMatches")}
+      </span>
       {onClear && (
         <Button
           variant="ghost"

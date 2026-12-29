@@ -70,17 +70,88 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-xs);
+  align-items: start;
   margin: 0;
-  padding: var(--space-xs) var(--space-sm);
+  padding: 2px 0 2px var(--space-xs);
+  color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  background: var(--color-surface-raised);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-control);
+  border-inline-start: 2px solid var(--color-outline-subtle);
 }
 
-.notes > .note ~ .note {
+.noteBody {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.noteLine {
+  display: flex;
+  gap: var(--space-2xs);
+  align-items: start;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.noteText {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2xs);
+  align-items: baseline;
+  min-inline-size: 0;
+}
+
+.noteToggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-target-min);
+  block-size: var(--space-target-min);
+  padding: 0;
+  color: var(--color-on-surface-muted);
   background: none;
-  box-shadow: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.noteToggle:hover {
+  color: var(--color-on-surface);
+  background: var(--color-surface-hover);
+}
+
+.noteToggle:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.noteToggle svg {
+  transition: transform var(--disclosure-chevron-motion-size) var(--easing-out);
+}
+
+.noteToggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.viewer[data-phone] .noteToggle {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+:global(:root[data-motion="reduce"]) .noteToggle svg {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noteToggle svg {
+    transition: none;
+  }
+}
+
+.noteDetails {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
 }
 
 .tool {
