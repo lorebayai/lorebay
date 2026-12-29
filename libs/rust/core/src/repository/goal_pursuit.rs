@@ -203,3 +203,19 @@ pub(super) fn current_goals(agents: &[Uuid]) -> SelectStatement {
         .and_where(Column::AgentId.is_in(agents.iter().copied()))
         .to_owned()
 }
+
+impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        (tenant, goal): (Uuid, Uuid),
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal));
+        if let Some(through) = through {
+            query = query.filter(Column::StartedAt.lte(through));
+        }
+        query.all(self.connection).await
+    }
+}

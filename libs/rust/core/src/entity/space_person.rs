@@ -46,6 +46,8 @@ pub enum Relation {
     SpaceConnectTool,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
     SpaceGoalFinding,
+    #[sea_orm(has_many = "super::space_goal_period::Entity")]
+    SpaceGoalPeriod,
     #[sea_orm(has_many = "super::space_goal_plan::Entity")]
     SpaceGoalPlan,
     #[sea_orm(has_many = "super::space_goal_plan_item::Entity")]
@@ -127,6 +129,12 @@ impl Related<super::space_connect_tool::Entity> for Entity {
 impl Related<super::space_goal_finding::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalFinding.def()
+    }
+}
+
+impl Related<super::space_goal_period::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPeriod.def()
     }
 }
 

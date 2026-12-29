@@ -66,6 +66,12 @@ pub(super) async fn run(
             )
             .await
         }
+        GoalCommand::History {
+            target,
+            chapter,
+            limit,
+            cursor,
+        } => history(store, &target, (chapter, limit, cursor)).await,
         GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
         GoalCommand::DoneCondition(target) => {
             context_read(store, &target, "done-condition", None).await
@@ -88,6 +94,7 @@ async fn run_existing(
         GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
+        | GoalCommand::History { .. }
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
@@ -2101,4 +2108,59 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+async fn history(
+    store: &Store,
+    target: &GoalReference,
+    (chapter, limit, cursor): (Option<i64>, Option<u64>, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut query = chapter
+        .map(|n| vec![("chapter", n.to_string())])
+        .unwrap_or_default();
+    if let Some(limit) = limit {
+        query.push(("limit", limit.to_string()));
+    }
+    let listing = Listing::builder()
+        .path(space.path(&[GOALS, &goal, "history"])?)
+        .command(format!(
+            "goal history {} --space {}",
+            output::shell_word(&goal),
+            space.argument()
+        ))
+        .query(query)
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&space.session, &Page { after: cursor }, &listing).await?;
+    let items = body["items"].as_array().ok_or_else(invalid_response)?;
+    let mut lines = Vec::new();
+    for item in items {
+        lines.push(format!(
+            "Chapter {} · {} · {}",
+            display_value(&item["number"]),
+            display_value(&item["dates"]),
+            display_value(&item["name"])
+        ));
+        for event in item["events"].as_array().ok_or_else(invalid_response)? {
+            lines.push(format!(
+                "  {} · {}",
+                display_time(&event["at"]),
+                display_value(&event["words"])
+            ));
+        }
+    }
+    let next = body["next_cursor"].as_str().map(|cursor| {
+        let cap = limit.map(|n| format!(" --limit {n}")).unwrap_or_default();
+        format!(
+            "lorebay {}{} --cursor {}",
+            listing.command,
+            cap,
+            output::shell_word(cursor)
+        )
+    });
+    let mut outcome = Outcome::text(body, lines.join("\n"));
+    outcome.next = next;
+    Ok(outcome)
 }
