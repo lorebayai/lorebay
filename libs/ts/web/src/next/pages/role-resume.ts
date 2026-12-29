@@ -40,6 +40,7 @@ export function previewSignature(change: RoleChange): string {
           }
         : {
             kind: "private_spaces" as const,
+            direction: effect.direction,
             spaces: effect.spaces,
             goals: effect.goals,
             requests: effect.requests,

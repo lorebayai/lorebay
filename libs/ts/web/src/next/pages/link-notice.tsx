@@ -257,6 +257,11 @@ async function knowledgeNotice(
   const current = newest ?? entry;
   const opened = entry.version ?? r;
   const t = await getTranslations();
+  const moved = entry.moved_notice ?? current.moved_notice;
+  const newer =
+    opened !== undefined && current.version != null && current.version > opened
+      ? newerChange(t, current.version, opened)
+      : undefined;
   const change =
     current.kind === "deletion" && current.provenance
       ? removedChange(
@@ -266,11 +271,17 @@ async function knowledgeNotice(
           current.provenance.at,
           await readFrameTimeZone(),
         )
-      : opened !== undefined &&
-          current.version != null &&
-          current.version > opened
-        ? newerChange(t, current.version, opened)
-        : undefined;
+      : moved
+        ? newer
+          ? {
+              kind: "version" as const,
+              title: moved,
+              detail: newer.detail
+                ? `${newer.title} ${newer.detail}`
+                : newer.title,
+            }
+          : serverChange(moved)
+        : newer;
   return {
     object: {
       kind: "knowledge",

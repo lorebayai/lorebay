@@ -16,7 +16,9 @@ use lorebay_notifications::{
 };
 use uuid::Uuid;
 
-use super::helpers::{TestClock, TestDatabase, append_positioned, released, until, with_database};
+use super::helpers::{
+    TestClock, TestDatabase, append_positioned, released, until, verbatim, with_database,
+};
 use super::inbox::inbox_query;
 use super::pipeline::{Directory, account_event, commit_part};
 
@@ -125,8 +127,10 @@ pub(super) fn declaration(
 
 pub(super) fn always() -> EmailRule {
     EmailRule::Always {
-        footer: "Lorebay always sends emails about your exports. You can't turn them off.".into(),
-        listed: Some("your exports".into()),
+        footer: verbatim(
+            "Lorebay always sends emails about your exports. You can't turn them off.",
+        ),
+        listed: Some(verbatim("your exports")),
         pace: EmailPace::AtOnce,
     }
 }
@@ -143,8 +147,8 @@ impl TypeHandler for HostNotice {
     fn render(&self, _fields: &Fields, _context: &RenderContext) -> Option<RenderedText> {
         Some(
             RenderedText::builder()
-                .subject("Your update")
-                .preheader(self.preheader.clone().map(Into::into))
+                .subject(verbatim("Your update"))
+                .preheader(self.preheader.clone().map(verbatim))
                 .lines(Vec::new())
                 .build(),
         )

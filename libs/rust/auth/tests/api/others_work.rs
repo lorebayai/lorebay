@@ -18,7 +18,9 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use uuid::Uuid;
 
-use super::helpers::{TestDatabase, cli_sign_in, past_org_id, resolve_agent, token, with_database};
+use super::helpers::{
+    TestDatabase, cli_sign_in, past_org_id, resolve_agent, token, verbatim, with_database,
+};
 use super::named_agents::{add_task_checkpoint, connection, create_named_task, seed_joined_agent};
 use super::other_agent_tasks::{Chat, Team};
 use super::tokens::token_caller;
@@ -104,7 +106,7 @@ fn refused() -> Allowance {
         Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("test.hidden")
-            .sentence("This Host hides it.")
+            .sentence(verbatim("This Host hides it."))
             .build(),
     )
 }
