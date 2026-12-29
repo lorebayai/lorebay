@@ -43,10 +43,11 @@ impl RuleInputs {
         let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
         let (tasks, reports) = spend_inputs((tx, state), goals).await?;
         let (questions, waits, hold_due) = load_questions((tx, state), goals).await?;
+        let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
         let serving = GoalPlanRepository::builder()
             .connection(tx)
             .build()
-            .serving_checks(first.tenant_id, &ids)
+            .serving_checks(first.tenant_id, &terms)
             .await?;
         let records = GoalRepository::builder()
             .connection(tx)

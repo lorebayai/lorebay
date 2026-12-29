@@ -658,6 +658,43 @@ async fn goal_health_counts_failed_tasks_across_revisions_and_refreshes_once() {
 }
 
 #[tokio::test]
+async fn goal_health_clears_failure_streak_when_check_is_removed() {
+    databases(async |f| {
+        let (state, _) = failure_setup(f).await;
+        fail_health_task(f, &state, "T-3", None).await;
+        assert_rule(
+            &state,
+            &f.person,
+            ("G-1", "3 tasks in a row failed on C-1"),
+            true,
+        )
+        .await;
+        let changes = lorebay_core::GoalChanges {
+            version: 1,
+            remove: vec!["C-1".into()],
+            checks: vec![lorebay_core::GoalCheckChange {
+                wording: Some("The replacement release is usable".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| {
+                lorebay_core::change_goal(w, &f.person, SPACE, "G-1", changes).await
+            })
+            .await
+            .unwrap();
+        let goal = current(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.health,
+            Some(lorebay_core::GoalHealthValue::OnTrack)
+        );
+        assert!(!has_reason(&goal, "tasks in a row failed"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn goal_health_keeps_serving_checks_on_original_goal_after_task_moves() {
     databases(async |f| {
         let (state, clock) = rules_goal(f, "2026-12-31", "daily").await;

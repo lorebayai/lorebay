@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -49,9 +49,17 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
     pub async fn serving_checks(
         &self,
         tenant: Uuid,
-        goals: &[Uuid],
+        goals: &[(Uuid, i64)],
     ) -> Result<Vec<(Uuid, Uuid, i64)>, DbErr> {
-        use crate::entity::space_goal_check as check;
+        use crate::entity::{space_goal_check as check, space_goal_term_check as term_check};
+        let mut terms = Condition::any();
+        for &(goal, version) in goals {
+            terms = terms.add(
+                term_check::Column::GoalId
+                    .eq(goal)
+                    .and(term_check::Column::Version.eq(version)),
+            );
+        }
         space_goal_plan_item_check::Entity::find()
             .select_only()
             .column(space_goal_plan_item_check::Column::TaskId)
@@ -62,8 +70,12 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
                 JoinType::InnerJoin,
                 space_goal_plan_item_check::Relation::SpaceGoalCheck.def(),
             )
+            .join(
+                JoinType::InnerJoin,
+                check::Relation::SpaceGoalTermCheck.def(),
+            )
+            .filter(terms)
             .filter(check::Column::TenantId.eq(tenant))
-            .filter(check::Column::GoalId.is_in(unique_uuids(goals)))
             .filter(space_goal_plan_item_check::Column::Verifies.eq(false))
             .into_tuple()
             .all(self.connection)
