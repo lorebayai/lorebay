@@ -155,7 +155,7 @@ pub(in crate::domain) async fn not_me_ack(
     )
     .await?;
     let before = prep.row.clone();
-    if prep.row.status == "pending" && prep.row.acknowledged_decision_id == Some(prep.relay.id) {
+    if prep.row.acknowledged_decision_id == Some(prep.relay.id) {
         prep.row.acknowledged_for = None;
         prep.row.acknowledged_decision_id = None;
         prep.row = PersonRequestRepository::builder()

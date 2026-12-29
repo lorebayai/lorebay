@@ -9,6 +9,7 @@ use lorebay_http::ApiTime;
 use crate::catch_up::shared_channel_state;
 use crate::request_reads::RequestReadExt;
 
+use super::confirming::{RelayTeam, confirm_not_me};
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
 use super::*;
@@ -440,11 +441,8 @@ async fn relayed_acknowledgment_not_me_clears_only_its_current_promise() {
         acknowledge(&r.state, &r.juno, "2099-12-31T13:00:00Z", quote)
             .await
             .unwrap();
-        assert!(
-            super::confirming::confirm_not_me(&r, &key, old)
-                .await
-                .is_empty()
-        );
+        let answer = relay_answer(&r, &key).await;
+        assert!(confirm_not_me(&r, &key, old).await.is_empty());
         let request = read_person_request(&r.state, &r.sam, SPACE, &key)
             .await
             .unwrap();
@@ -453,17 +451,58 @@ async fn relayed_acknowledgment_not_me_clears_only_its_current_promise() {
         let decision = uid(value["acknowledged"]["not_me"]["decision"]
             .as_str()
             .unwrap());
-        assert!(
-            super::confirming::confirm_not_me(&r, &key, decision)
-                .await
-                .is_empty()
-        );
+        assert!(confirm_not_me(&r, &key, decision).await.is_empty());
         let request = read_person_request(&r.state, &r.sam, SPACE, &key)
             .await
             .unwrap();
         assert!(serde_json::to_value(request).unwrap()["acknowledged"].is_null());
+        r.state
+            .run_write(async |w| {
+                not_me_request(
+                    w,
+                    &r.sam,
+                    PersonRequestTarget::Space {
+                        space: SPACE,
+                        request: &key,
+                    },
+                    super::confirming::void_input(&answer),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let reopened = read(&r.state, &r.sam, "G-1").await;
+        assert_eq!(reopened.health.health, Some(GoalHealthValue::BlockedGoal));
+        assert!(reopened.waiting[0].expect_full().seen.is_none());
     })
     .await;
+}
+
+async fn relay_answer(r: &RelayTeam, key: &str) -> String {
+    r.state
+        .run_write(async |w| {
+            answer_goal(
+                w,
+                &r.juno,
+                at("G-1"),
+                GoalAnswer {
+                    request: Some(key.to_owned()),
+                    answer: "Use the team vault".into(),
+                    quote: Some("Use the team vault.".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let answered = read_person_request(&r.state, &r.sam, SPACE, key)
+        .await
+        .unwrap();
+    let answered = serde_json::to_value(answered).unwrap();
+    answered["resolution"]["not_me"]["decision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn block_for(state: &LibraryState, agent: &Caller, person: &Caller) -> String {
