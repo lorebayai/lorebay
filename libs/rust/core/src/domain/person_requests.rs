@@ -248,7 +248,8 @@ async fn read_by_id(
                     request_id,
                     (HeldEdits::Shown, archive_receipt),
                 )
-                .await?;
+                .await
+                .map_err(unknown_request)?;
                 add_kind_details((handle, state), caller, &mut request).await?;
                 Ok((request, space))
             },
@@ -1761,13 +1762,16 @@ async fn request_in_space_mode(
         .ok_or(PersonRequestError::NotFound)?;
     let assigned = !caller.is_agent()
         && row.kind == "agent_join"
+        && row.status == "pending"
         && AgentApprovalRepository::builder()
             .connection(handle.transaction())
             .build()
             .in_request(row.id)
             .await?
             .iter()
-            .any(|approval| approval.person_id.to_string() == caller.person_id());
+            .any(|approval| {
+                approval.person_id.to_string() == caller.person_id() && approval.state == "pending"
+            });
     if assigned {
         super::space_access::check_active_person(handle, caller).await?;
         let request = person_request_result_mode(

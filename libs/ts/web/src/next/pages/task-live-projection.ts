@@ -26,6 +26,7 @@ import {
 import { standingVerdict } from "./task-review";
 import { isQuietTask, quietWords } from "./tasks-data";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
+import { ifNoAnswerBy } from "./inbox-projection";
 
 type OutlineObject = Outline["objects"][number];
 type OutlineFile = NonNullable<NonNullable<Outline["header"]>["files"]>[number];
@@ -616,6 +617,12 @@ function questions(
       meanwhile: words?.meanwhile ?? "",
       fallback:
         words && "if_no_answer" in words ? words.if_no_answer?.text : undefined,
+      fallbackBy: ifNoAnswerBy(
+        words && "if_no_answer" in words ? words.if_no_answer?.by : undefined,
+        clock.locale,
+        clock.now,
+        clock.timeZone,
+      ),
       chat: false,
       reviewHref: isReview(request) ? taskHref : undefined,
       kind: liveRequestKind(request),

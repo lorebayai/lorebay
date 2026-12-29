@@ -419,13 +419,18 @@ async fn resolved_items(
                 request,
             });
         }
-        let decided_by = row
-            .decided_by
-            .and_then(|id| names.get(&id.to_string()).cloned())
-            .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
+        let decided_by = if row.status == "withdrawn" {
+            None
+        } else {
+            Some(
+                row.decided_by
+                    .and_then(|id| names.get(&id.to_string()).cloned())
+                    .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?,
+            )
+        };
         Ok(ResolvedWaitingRequest {
             request,
-            decided_by: Some(decided_by),
+            decided_by,
             decided_at: wire_time(
                 row.decided_at.ok_or_else(|| {
                     DbErr::Type("Resolved request has no decision time".to_owned())

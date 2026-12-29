@@ -405,6 +405,10 @@ async fn finish_person_request_withdrawal(
         let mut metadata = request_event_metadata(parent, kind, false);
         metadata.extend(decision.map(|id| ("decision".into(), json!(id))));
         metadata
+    } else if kind == REQUEST_WITHDRAWN {
+        let mut metadata = BTreeMap::new();
+        metadata.insert("waits_on_before".into(), json!(parent.waits_on));
+        metadata
     } else {
         BTreeMap::new()
     };
