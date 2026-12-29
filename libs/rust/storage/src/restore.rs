@@ -353,28 +353,6 @@ pub async fn begin_release(
     outcome.map_err(ReleaseError::HoldChanged)
 }
 
-/// Durably marks `hold_id` released using the lock-time clock and advances `seq` past observed marks.
-pub async fn finish_release(
-    database: &Database,
-    hold_id: Uuid,
-    (clock, keep_after): (&dyn Clock, Duration),
-    (observed_seq, store_keep): (i64, Option<DateTimeWithTimeZone>),
-) -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
-    let durable = database
-        .durable()
-        .await
-        .map_err(|error| ReleaseError::Database(DbErr::Custom(error.to_string())))?;
-    map_release_err(
-        durable
-            .write(async |tx| {
-                let now = clock.now();
-                commit_release_in_tx(tx, hold_id, (now, keep_after), (observed_seq, store_keep))
-                    .await
-            })
-            .await,
-    )
-}
-
 /// Commits the release of `hold_id` inside an existing durable write transaction.
 pub async fn commit_release_in_tx(
     tx: &DatabaseTransaction,

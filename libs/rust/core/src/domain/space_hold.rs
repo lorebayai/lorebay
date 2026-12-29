@@ -343,7 +343,11 @@ impl HoldEpisodes {
         now - since - paused
     }
 
-    fn add_active(&self, since: DateTime<Utc>, duration: Duration) -> Option<DateTime<Utc>> {
+    pub(crate) fn add_active(
+        &self,
+        since: DateTime<Utc>,
+        duration: Duration,
+    ) -> Option<DateTime<Utc>> {
         let mut finish = since + duration;
         for row in &self.0 {
             let (start, end) = row.span;

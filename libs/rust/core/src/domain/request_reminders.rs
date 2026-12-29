@@ -11,7 +11,7 @@ use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::person_request_list::request_wire_kind;
+use super::person_request_list::{effective_requests, request_wire_kind};
 use super::request_decide::{event_parts, open_request_spaces};
 use super::stored::{stored_time, wire_time};
 use super::tenants::lock_live_job_tenant;
@@ -154,92 +154,124 @@ async fn run_reminders_tick(tick: &JobContext, after: &mut Option<Uuid>) -> anyh
     Ok(())
 }
 
-/// Marks every request reminder already due at `now` as made, emitting no event.
+/// Marks reminders due at `now` in bounded writes using effective hold outcomes and returns near-due IDs.
 pub async fn mark_due_request_reminders(
     database: &Database,
     hold_id: Uuid,
     settings: &RequestSettings,
-    now: SystemTime,
-) -> anyhow::Result<u64> {
-    let now_dt = DateTime::<Utc>::from(now);
-    let now_ms = now_dt.timestamp_millis();
+    (now, near_until): (SystemTime, SystemTime),
+) -> anyhow::Result<Vec<(Uuid, SystemTime)>> {
+    let now_ms = DateTime::<Utc>::from(now).timestamp_millis();
     let now = stored_time(now_ms)?.with_timezone(&Utc);
-    let cutoff = now - chrono::Duration::from_std(settings.remind_after)?;
+    let near_until = stored_time(DateTime::<Utc>::from(near_until).timestamp_millis())?
+        .with_timezone(&Utc)
+        .max(now);
+    let cutoff = near_until - chrono::Duration::from_std(settings.remind_after)?;
     let mut after = None;
-    let mut marked = 0_u64;
+    let mut near_due = Vec::new();
     loop {
         let step = database
             .write(async |tx| -> Result<_, ReleaseError> {
                 require_open_hold(tx, hold_id).await?;
-                Ok(mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await?)
+                Ok(
+                    mark_next_due_reminder(tx, settings, after, (now_ms, now, near_until, cutoff))
+                        .await?,
+                )
             })
             .await?;
-        let Some((next, did_mark)) = step else {
+        let Some((next, pending_due)) = step else {
             break;
         };
-        marked = marked.saturating_add(u64::from(did_mark));
+        if let Some(item) = pending_due {
+            near_due.push(item);
+        }
         after = next;
         if after.is_none() {
             break;
         }
     }
-    Ok(marked)
+    Ok(near_due)
 }
 
-/// Marks every request reminder already due at `now` inside an existing write transaction.
-pub async fn mark_due_request_reminders_in_tx(
+/// Sets `reminded_at` for already-computed reminder IDs inside the release commit transaction.
+pub async fn mark_reminder_ids_in_tx(
     tx: &DatabaseTransaction,
-    settings: &RequestSettings,
+    ids: &[Uuid],
     now: SystemTime,
-) -> anyhow::Result<u64> {
-    let now_dt = DateTime::<Utc>::from(now);
-    let now_ms = now_dt.timestamp_millis();
-    let now = stored_time(now_ms)?.with_timezone(&Utc);
-    let cutoff = now - chrono::Duration::from_std(settings.remind_after)?;
-    let mut after = None;
-    let mut marked = 0_u64;
-    loop {
-        let Some((next, did_mark)) =
-            mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await?
-        else {
-            break;
-        };
-        marked = marked.saturating_add(u64::from(did_mark));
-        after = next;
-        if after.is_none() {
-            break;
-        }
+) -> Result<u64, DbErr> {
+    if ids.is_empty() {
+        return Ok(0);
     }
-    Ok(marked)
+    let now = stored_time(DateTime::<Utc>::from(now).timestamp_millis())?.with_timezone(&Utc);
+    PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .mark_reminded_ids(ids, now)
+        .await
 }
 
 async fn mark_next_due_reminder(
     tx: &DatabaseTransaction,
     settings: &RequestSettings,
     after: Option<Uuid>,
-    (now_ms, now, cutoff): (i64, DateTime<Utc>, DateTime<Utc>),
-) -> Result<Option<(Option<Uuid>, bool)>, DbErr> {
+    (now_ms, now, near_until, cutoff): (i64, DateTime<Utc>, DateTime<Utc>, DateTime<Utc>),
+) -> Result<Option<(Option<Uuid>, Option<(Uuid, SystemTime)>)>, DbErr> {
     let repo = PersonRequestRepository::builder().connection(tx).build();
-    let mut candidates = repo.reminder_candidates(after, cutoff).await?.into_iter();
+    let mut candidates = repo
+        .release_reminder_candidates(after, cutoff, now)
+        .await?
+        .into_iter();
     let Some(candidate) = candidates.next() else {
         return Ok(None);
     };
     let id = candidate.id;
     let next = candidates.next().map(|_| id);
-    let eligible = candidate.status == "pending"
-        && candidate.reminded_at.is_none()
-        && candidate.waits_on.is_some()
-        && candidate.opened_by != candidate.waits_on;
-    let pending = repo.pending_ids_at(&[id], now).await?;
-    let due = eligible
-        && !pending.is_empty()
-        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now)).await?;
-    if due {
-        let mut active = candidate.into_active_model();
-        active.reminded_at = Set(Some(now.fixed_offset()));
-        repo.update(active).await?;
+    let Some(row) = effective_requests(tx, &[candidate], now)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(Some((next, None)));
+    };
+    let eligible = row.status == "pending"
+        && row.reminded_at.is_none()
+        && row.waits_on.is_some()
+        && row.opened_by != row.waits_on;
+    if !eligible {
+        return Ok(Some((next, None)));
     }
-    Ok(Some((next, due)))
+    let outcome = release_reminder_deadline(tx, &repo, &row, settings, (now_ms, now)).await?;
+    match outcome {
+        Some(due_at) if due_at <= now => {
+            repo.mark_reminded_ids(&[id], now).await?;
+            Ok(Some((next, None)))
+        }
+        Some(due_at) if due_at <= near_until => Ok(Some((next, Some((id, due_at.into()))))),
+        _ => Ok(Some((next, None))),
+    }
+}
+
+async fn release_reminder_deadline(
+    tx: &DatabaseTransaction,
+    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    row: &space_person_request::Model,
+    settings: &RequestSettings,
+    (now_ms, now): (i64, DateTime<Utc>),
+) -> Result<Option<DateTime<Utc>>, DbErr> {
+    let since = now - settings.typical_wait_history;
+    let typical_wait_ms = repo
+        .typical_wait_ms_at(row, (since, now), i64::from(settings.typical_wait_samples))
+        .await?
+        .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
+    let floor_ms = settings.remind_after.as_millis() as f64;
+    let threshold_ms = (f64::from(settings.reminder_factor) * typical_wait_ms).max(floor_ms);
+    let episodes = request_hold_episodes(tx, row).await?;
+    let elapsed_ms = episodes.active_elapsed(wire_time(row.created_at), now_ms) as f64;
+    if elapsed_ms > threshold_ms {
+        return Ok(Some(now));
+    }
+    let threshold = chrono::Duration::milliseconds(threshold_ms.ceil() as i64);
+    Ok(episodes.add_active(row.created_at.to_utc(), threshold))
 }
 
 async fn is_reminder_due(

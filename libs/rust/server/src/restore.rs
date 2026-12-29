@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use lorebay_auth::{count_live_sign_ins, release_credentials};
-use lorebay_core::{mark_due_request_reminders, mark_due_request_reminders_in_tx};
+use lorebay_core::{RequestSettings, mark_due_request_reminders, mark_reminder_ids_in_tx};
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_messages::{Value, message};
@@ -17,7 +17,6 @@ use lorebay_storage::{
     delay_queued_bytes, require_open_hold,
 };
 use lorebay_types::{Clock, Parts};
-use sea_orm::DbErr;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -195,28 +194,64 @@ async fn drain_and_finish(
         .context("missing storage Settings")?;
     release_credentials(database, hold_id, clock.now(), auth.accounts_batch).await?;
     close_waiting_deliveries(database, hold_id, clock.now(), emails.emails_batch).await?;
-    mark_due_request_reminders(database, hold_id, &core.requests, clock.now()).await?;
     let pre_keep = keep_until.max(DateTimeUtc::from(clock.now() + keep.0).fixed_offset());
     if let Some(marks) = marks {
         marks.publish_keep_until(pre_keep.into()).await?;
     }
     delay_queued_bytes(database, hold_id, pre_keep, storage.purge_step).await?;
-    let durable = database.durable().await?;
-    let (next_seq, committed_keep) = durable
-        .write(
-            async |tx| -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
-                // Lock and mark remaining due reminders atomically with released_at.
-                require_open_hold(tx, hold_id).await?;
-                let now = clock.now();
-                mark_due_request_reminders_in_tx(tx, &core.requests, now)
-                    .await
-                    .map_err(|error| ReleaseError::Database(DbErr::Custom(error.to_string())))?;
-                commit_release_in_tx(tx, hold_id, (now, keep.0), (observed_seq, store_keep)).await
-            },
-        )
-        .await?;
+    let (next_seq, committed_keep) = commit_with_reminders(
+        database,
+        hold_id,
+        (clock.as_ref(), &core.requests, keep.0),
+        (observed_seq, store_keep),
+    )
+    .await?;
     let extra_keep = (committed_keep > pre_keep).then_some(committed_keep);
     publish_release(marks, extra_keep, next_seq).await
+}
+
+async fn commit_with_reminders(
+    database: &Database,
+    hold_id: Uuid,
+    (clock, requests, keep_after): (&dyn Clock, &RequestSettings, Duration),
+    (observed_seq, store_keep): (i64, Option<DateTimeWithTimeZone>),
+) -> Result<(i64, DateTimeWithTimeZone)> {
+    let durable = database.durable().await?;
+    loop {
+        let sweep_now = clock.now();
+        let near_until = sweep_now + Duration::from_secs(60);
+        let near_due =
+            mark_due_request_reminders(database, hold_id, requests, (sweep_now, near_until))
+                .await?;
+        let committed = durable
+            .write(
+                async |tx| -> Result<Option<(i64, DateTimeWithTimeZone)>, ReleaseError> {
+                    require_open_hold(tx, hold_id).await?;
+                    let now = clock.now();
+                    if now > near_until {
+                        return Ok(None);
+                    }
+                    let due_ids: Vec<Uuid> = near_due
+                        .iter()
+                        .filter(|(_, due_at)| *due_at <= now)
+                        .map(|(id, _)| *id)
+                        .collect();
+                    mark_reminder_ids_in_tx(tx, &due_ids, now).await?;
+                    let result = commit_release_in_tx(
+                        tx,
+                        hold_id,
+                        (now, keep_after),
+                        (observed_seq, store_keep),
+                    )
+                    .await?;
+                    Ok(Some(result))
+                },
+            )
+            .await?;
+        if let Some(result) = committed {
+            return Ok(result);
+        }
+    }
 }
 
 async fn publish_release(

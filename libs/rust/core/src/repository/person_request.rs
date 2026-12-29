@@ -1142,10 +1142,78 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query.limit(2).all(self.connection).await
     }
 
+    pub async fn release_reminder_candidates(
+        &self,
+        after: Option<Uuid>,
+        cutoff: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut scope = reminder_base_scope(after, cutoff)
+            .filter(Column::Status.is_in(["pending", "resolved"]));
+        let picks = self.picks(&scope, now).await?;
+        scope = scope
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .filter(effective_waits_on(now, &picks).is_not_null())
+            .filter(
+                Column::OpenedBy
+                    .is_null()
+                    .or(Expr::col(Column::OpenedBy).ne(effective_waits_on(now, &picks))),
+            );
+        scope.limit(2).all(self.connection).await
+    }
+
+    pub async fn mark_reminded_ids(&self, ids: &[Uuid], now: DateTime<Utc>) -> Result<u64, DbErr> {
+        let mut updated = 0_u64;
+        for chunk in ids.chunks(100) {
+            updated = updated.saturating_add(
+                Entity::update_many()
+                    .col_expr(Column::RemindedAt, Expr::val(now.fixed_offset()))
+                    .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .filter(Column::RemindedAt.is_null())
+                    .exec(self.connection)
+                    .await?
+                    .rows_affected,
+            );
+        }
+        Ok(updated)
+    }
+
     pub async fn typical_wait_ms(
         &self,
         row: &Model,
         since: DateTime<Utc>,
+        min_samples: i64,
+    ) -> Result<Option<f64>, DbErr> {
+        self.median_wait_ms(row, since, None, min_samples).await
+    }
+
+    pub async fn typical_wait_ms_at(
+        &self,
+        row: &Model,
+        (since, now): (DateTime<Utc>, DateTime<Utc>),
+        min_samples: i64,
+    ) -> Result<Option<f64>, DbErr> {
+        let mut scope = Entity::find()
+            .filter(Column::Status.eq("resolved"))
+            .filter(Column::DecidedAt.is_not_null())
+            .filter(Column::DecidedAt.gte(since));
+        scope = if let Some(space_id) = row.space_id {
+            scope.filter(Column::SpaceId.eq(space_id))
+        } else {
+            scope
+                .filter(Column::TenantId.eq(row.tenant_id))
+                .filter(Column::SpaceId.is_null())
+        };
+        let picks = self.picks(&scope, now).await?;
+        self.median_wait_ms(row, since, Some((now, &picks)), min_samples)
+            .await
+    }
+
+    async fn median_wait_ms(
+        &self,
+        row: &Model,
+        since: DateTime<Utc>,
+        effective: Option<(DateTime<Utc>, &PickDeadlines)>,
         min_samples: i64,
     ) -> Result<Option<f64>, DbErr> {
         let wait = Alias::new("wait");
@@ -1154,7 +1222,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let waits = resolved_waits(
             self.connection.get_database_backend(),
             row,
-            since,
+            (since, effective),
             wait.clone(),
         );
         let ranked = Query::select()
@@ -1273,10 +1341,28 @@ fn resolved_agent_requests_query(tenant: Uuid) -> sea_orm::Select<Entity> {
         )
 }
 
+fn reminder_base_scope(after: Option<Uuid>, cutoff: DateTime<Utc>) -> sea_orm::Select<Entity> {
+    let mut query = Entity::find()
+        .filter(Column::RemindedAt.is_null())
+        .filter(Column::CreatedAt.lte(cutoff))
+        .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
+        .filter(
+            Column::SpaceId
+                .is_null()
+                .or(Column::SpaceId.in_subquery(super::space::active_space_ids())),
+        )
+        .filter(Expr::exists(active_request_hold()).not())
+        .order_by_asc(Column::Id);
+    if let Some(after) = after {
+        query = query.filter(Column::Id.gt(after));
+    }
+    query
+}
+
 fn resolved_waits(
     backend: DbBackend,
     row: &Model,
-    since: DateTime<Utc>,
+    (since, effective): (DateTime<Utc>, Option<(DateTime<Utc>, &PickDeadlines)>),
     wait_alias: Alias,
 ) -> SelectStatement {
     let raw_wait = if backend == DbBackend::Postgres {
@@ -1303,6 +1389,9 @@ fn resolved_waits(
         .and_where(Expr::col(Column::Status).eq("resolved"))
         .and_where(Expr::col(Column::DecidedAt).is_not_null())
         .and_where(Expr::col(Column::DecidedAt).gte(since));
+    if let Some((now, picks)) = effective {
+        query.and_where(Expr::col(Column::Id).not_in_subquery(expired_holds(now, picks, "not_me")));
+    }
     if let Some(space_id) = row.space_id {
         query.and_where(Expr::col(Column::SpaceId).eq(space_id));
     } else {

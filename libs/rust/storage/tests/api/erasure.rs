@@ -496,7 +496,7 @@ async fn hold_and_release(
     keep_for: Duration,
 ) -> (Uuid, DateTime<chrono::FixedOffset>) {
     use lorebay_storage::{
-        ReleasePlan, begin_release, check_restore, delay_queued_bytes, finish_release,
+        ReleasePlan, begin_release, check_restore, commit_release_in_tx, delay_queued_bytes,
     };
     let now = fixture.clock.now();
     let latest = marks.latest().await.unwrap();
@@ -528,14 +528,20 @@ async fn hold_and_release(
     delay_queued_bytes(&fixture.db.runtime, hold, keep_until, 10)
         .await
         .unwrap();
-    let (next_seq, committed) = finish_release(
-        &fixture.db.runtime,
-        hold,
-        (fixture.clock.as_ref(), keep_for),
-        (observed_seq, store_keep),
-    )
-    .await
-    .unwrap();
+    let clock = fixture.clock.clone();
+    let durable = fixture.db.runtime.durable().await.unwrap();
+    let (next_seq, committed) = durable
+        .write(async |tx| {
+            commit_release_in_tx(
+                tx,
+                hold,
+                (clock.now(), keep_for),
+                (observed_seq, store_keep),
+            )
+            .await
+        })
+        .await
+        .unwrap();
     marks.publish_keep_until(committed.into()).await.unwrap();
     marks.publish_mark(next_seq).await.unwrap();
     (hold, committed)
