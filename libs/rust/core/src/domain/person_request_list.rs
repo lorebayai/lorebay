@@ -869,7 +869,7 @@ async fn project_nonempty_requests(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = &computed_requests(handle.transaction(), rows, &holds, &picks).await?;
     let reader = mode.reader(caller);
-    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
+    let (mut children, assignments, approvals, versions, duplicates, mut linkable_entries) =
         projection_history((handle, state), reader, rows, (&ids, &holds, &picks)).await?;
     apply_held_edits(mode, reader, &mut children);
     let (children, versions, differences) =
@@ -882,6 +882,8 @@ async fn project_nonempty_requests(
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
+    let erase_targets =
+        load_erase_targets((handle, state), tenant, reader, rows, &mut linkable_entries).await?;
     let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
@@ -898,6 +900,7 @@ async fn project_nonempty_requests(
         differences: &differences,
         duplicates: &duplicates,
         linkable_entries: &linkable_entries,
+        erase_targets: &erase_targets,
         assignments: &assignments,
         names: &names,
         former: &former,
@@ -958,6 +961,7 @@ struct ProjectionData<'a> {
     differences: &'a HashMap<Uuid, Vec<String>>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
+    erase_targets: &'a HashMap<Uuid, entry::Model>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     former: &'a HashSet<String>,
@@ -995,6 +999,7 @@ impl<'a> ProjectionData<'a> {
             differences: self.differences,
             duplicates: self.duplicates,
             linkable_entries: self.linkable_entries,
+            erase_targets: self.erase_targets,
             assignments: self.assignments,
             names: self.names,
             former: self.former,
@@ -1175,6 +1180,67 @@ type RequestExtras = (
     HashMap<Uuid, DateTimeWithTimeZone>,
     HashSet<Uuid>,
 );
+
+async fn load_erase_targets(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    tenant: &str,
+    reader: Option<&Caller>,
+    rows: &[space_person_request::Model],
+    linkable_entries: &mut HashSet<Uuid>,
+) -> Result<HashMap<Uuid, entry::Model>, PersonRequestError> {
+    let candidates: Vec<(Uuid, Uuid, Uuid)> = rows
+        .iter()
+        .filter(|row| row.operation.as_deref() == Some("erase_knowledge"))
+        .filter_map(|row| {
+            let space = row.space_id?;
+            let entry = row.arguments.as_ref()?.get("entry")?.as_str()?;
+            Some((row.id, space, stored_id(entry)?))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tenant_id = require_stored_id(tenant)?;
+    let space_ids: Vec<Uuid> = candidates.iter().map(|(_, space, _)| *space).collect();
+    let tx = handle.transaction();
+    let allowed_spaces: HashSet<Uuid> = match reader {
+        Some(reader) => readable_space_roles(tx, reader, &space_ids)
+            .await?
+            .into_iter()
+            .filter(|(_, role)| READ_ROLES.contains(role))
+            .map(|(space, _)| space)
+            .collect(),
+        None => space_ids.iter().copied().collect(),
+    };
+    if allowed_spaces.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let allowed_space_ids: Vec<Uuid> = allowed_spaces.iter().copied().collect();
+    let entry_ids: Vec<Uuid> = candidates
+        .iter()
+        .filter(|(_, space, _)| allowed_spaces.contains(space))
+        .map(|(_, _, entry)| *entry)
+        .collect();
+    let loaded = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .live_in_spaces_by_ids(tenant_id, &allowed_space_ids, &entry_ids)
+        .await?;
+    let readable: HashMap<Uuid, entry::Model> = readable_entries(state, tx, reader, loaded)
+        .await?
+        .into_iter()
+        .map(|entry| (entry.id, entry))
+        .collect();
+    let mapped: HashMap<Uuid, entry::Model> = candidates
+        .into_iter()
+        .filter_map(|(request, space, entry_id)| {
+            let entry = readable.get(&entry_id)?;
+            (entry.space_id == space).then(|| (request, entry.clone()))
+        })
+        .collect();
+    linkable_entries.extend(review_entry_links((tx, state), reader, mapped.values()).await?);
+    Ok(mapped)
+}
 
 async fn erased_requests(
     tx: &DatabaseTransaction,
@@ -1526,6 +1592,7 @@ struct RequestProjection<'a> {
     differences: &'a HashMap<Uuid, Vec<String>>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
+    erase_targets: &'a HashMap<Uuid, entry::Model>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     former: &'a HashSet<String>,
@@ -2010,7 +2077,14 @@ impl RequestProjection<'_> {
                 });
         }
         if row.operation.is_some() {
-            return self.control_target(row);
+            return self.erase_targets.get(&row.id).map_or_else(
+                || self.control_target(row),
+                |entry| {
+                    let mut target = proposal_target(entry, self.settings, self.linkable_entries);
+                    target.version = Some(row.target_version);
+                    Some(target)
+                },
+            );
         }
         if row.kind == "agent_join" {
             return self.agent_join_target(row);
