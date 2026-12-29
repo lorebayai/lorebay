@@ -27,6 +27,7 @@ import {
   type MemberRoleOption,
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
+import { SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Check, ChevronRight, Ellipsis } from "lucide-react";
@@ -1111,16 +1112,22 @@ function Record({
                   }
                 />
                 {!phone && canStart && removal && (
-                  <Button
-                    ref={remove}
-                    type="button"
-                    disabled={locked || roleRunning || removalPending}
-                    focusableWhenDisabled
-                    loading={removalChecking}
-                    onClick={() => void previewRemoval()}
-                  >
-                    {t("web.people.personRecordView.removeAction")}
-                  </Button>
+                  <SidePanelActions
+                    inlineWithoutPanel
+                    other={
+                      <Button
+                        className={styles.removeAction}
+                        ref={remove}
+                        type="button"
+                        disabled={locked || roleRunning || removalPending}
+                        focusableWhenDisabled
+                        loading={removalChecking}
+                        onClick={() => void previewRemoval()}
+                      >
+                        {t("web.people.personRecordView.removeAction")}
+                      </Button>
+                    }
+                  />
                 )}
               </div>
             )}

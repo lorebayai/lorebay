@@ -267,11 +267,13 @@ export const RemoveMemberNoWork: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(
-        "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
-        { normalizer: visibleText },
-      ),
+      dialog.getByText("Dana Brooks loses access to Rowanfield now.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
+    await expect(
+      dialog.queryByRole("button", { name: "See what changes" }),
+    ).toBeNull();
     await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
   },
@@ -738,6 +740,7 @@ export const HeldHostRoleWhenOff: Story = {
         page.queryByRole("menuitemcheckbox", { name: "Reader" }),
       ).toBeNull();
     });
+    memberOption.focus();
     await userEvent.keyboard("{Escape}");
     await waitFor(async () => {
       await expect(
@@ -768,9 +771,7 @@ export const MembersFilteredByHostRole: Story = {
     ).toBeVisible();
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
-    await expect(
-      page.queryByRole("menuitemradio", { name: "Name" }),
-    ).toBeNull();
+    await expect(page.queryByRole("menuitem", { name: /^Sort/u })).toBeNull();
     await userEvent.click(
       await page.findByRole("menuitemcheckbox", { name: "Former members" }),
     );

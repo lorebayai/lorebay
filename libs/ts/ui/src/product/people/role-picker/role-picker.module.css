@@ -380,7 +380,8 @@
   gap: var(--space-xs);
 }
 
-.inviteRole > :first-child {
+.inviteRole > :first-child,
+.inviteRole > :first-child > :first-child {
   flex: 1;
 }
 
