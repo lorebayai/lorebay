@@ -6,9 +6,9 @@ use lorebay_core::{
     ApprovalValue, CallTarget, Caller, CallerError, ChangeReading, ControlOperation,
     ControlRequest, OrgRole, OwnSubject, Person, PersonDeparturePreview, PersonError,
     PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
-    RoleChange, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
-    active_person_by_username, change_holds, lock_person_control_change, namespace_name,
-    person_by_id, resolve_tenant,
+    RoleChange, SpacePassingRequestsPreview, TenantError, TextSanitizer, Verdict, Write,
+    WriteOperation, active_person_by_username, change_holds, lock_person_control_change,
+    namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -453,77 +453,146 @@ fn value(name: impl Into<String>, text: impl Into<String>) -> ApprovalValue {
     ApprovalValue::builder().name(name).value(text).build()
 }
 fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
-    let mut values = vec![value("Access", preview.access_line().english())];
+    let mut values = vec![value(
+        message!(messages, "control-approval-label-access").english(),
+        preview.access_line().english(),
+    )];
     values.extend(removal_owner_values(&preview.departure));
     values.extend(removal_goal_values(&preview.departure));
-    values.extend(preview.departure.agents.into_iter().map(|agent| value(format!("Agent {}", agent.agent_name), format!(
-        "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", agent.goals_released, agent.tasks_canceled, agent.planned_tasks_returned, agent.requests_withdrawn))));
-    if let Some(work) = preview.departure.private_work {
-        values.push(value("Private spaces", format!(
-        "{} spaces: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", work.spaces, work.goals_released, work.tasks_canceled, work.planned_tasks_returned, work.requests_withdrawn)));
-    }
-    values.extend(
-        preview
-            .departure
-            .withdrawn_requests
-            .into_iter()
-            .map(withdrawn_request_value),
-    );
-    values.extend(
-        preview
-            .departure
-            .passing_requests
-            .into_iter()
-            .map(passing_request_value),
-    );
-    if let Some(group) = preview.departure.private_requests {
-        values.push(value(
-            "Private requests",
-            format!(
-                "{} pass on and {} are left unassigned in {} private spaces.",
-                group.count, group.unassigned, group.spaces
-            ),
-        ));
-    }
+    values.extend(removal_work_values(&preview.departure));
+    values.extend(removal_request_values(&preview.departure));
     if preview.cli_sign_ins > 0 {
         values.push(value(
-            "CLI sign-ins",
-            format!("{} ended.", preview.cli_sign_ins),
+            message!(messages, "control-approval-label-cli").english(),
+            message!(
+                messages,
+                "control-approval-ended",
+                count = approval_count(preview.cli_sign_ins)
+            )
+            .english(),
         ));
     }
-    values.extend(
-        preview
-            .server
-            .lines
-            .into_iter()
-            .map(|line| value("Server", line.english())),
-    );
+    values.extend(preview.server.lines.into_iter().map(|line| {
+        value(
+            message!(messages, "control-approval-label-server").english(),
+            line.english(),
+        )
+    }));
     values
 }
 
-fn withdrawn_request_value(group: lorebay_core::SpaceWithdrawnRequestsPreview) -> ApprovalValue {
-    value(
-        group.space_name.map_or_else(
-            || "Organization requests".into(),
-            |name| format!("Requests in {name}"),
-        ),
-        format!("{} withdrawn.", group.count),
-    )
+fn removal_work_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values = Vec::new();
+    values.extend(preview.agents.iter().map(|agent| {
+        value(
+            message!(
+                messages,
+                "control-approval-label-agent",
+                name = MessageValue::Text(agent.agent_name.clone())
+            )
+            .english(),
+            message!(
+                messages,
+                "control-approval-agent-effects",
+                goals = approval_count(agent.goals_released),
+                tasks = approval_count(agent.tasks_canceled),
+                planned = approval_count(agent.planned_tasks_returned),
+                requests = approval_count(agent.requests_withdrawn)
+            )
+            .english(),
+        )
+    }));
+    if let Some(work) = &preview.private_work {
+        values.push(value(
+            message!(messages, "control-approval-label-private-spaces").english(),
+            message!(
+                messages,
+                "control-approval-private-effects",
+                spaces = approval_count(work.spaces),
+                goals = approval_count(work.goals_released),
+                tasks = approval_count(work.tasks_canceled),
+                planned = approval_count(work.planned_tasks_returned),
+                requests = approval_count(work.requests_withdrawn)
+            )
+            .english(),
+        ));
+    }
+    values
 }
 
-fn passing_request_value(group: lorebay_core::SpacePassingRequestsPreview) -> ApprovalValue {
+fn removal_request_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values = Vec::new();
+    values.extend(preview.withdrawn_requests.iter().map(|group| {
+        value(
+            group.space_name.as_ref().map_or_else(
+                || message!(messages, "control-approval-label-org-requests").english(),
+                |space| {
+                    message!(
+                        messages,
+                        "control-approval-label-requests",
+                        space = MessageValue::Text(space.clone())
+                    )
+                    .english()
+                },
+            ),
+            message!(
+                messages,
+                "control-approval-withdrawn",
+                count = approval_count(group.count)
+            )
+            .english(),
+        )
+    }));
+    values.extend(preview.passing_requests.iter().map(passing_requests_value));
+    if let Some(group) = &preview.private_requests {
+        values.push(value(
+            message!(messages, "control-approval-label-private-requests").english(),
+            message!(
+                messages,
+                "control-approval-private-requests",
+                count = approval_count(group.count),
+                unassigned = approval_count(group.unassigned),
+                spaces = approval_count(group.spaces)
+            )
+            .english(),
+        ));
+    }
+    values
+}
+
+fn passing_requests_value(group: &SpacePassingRequestsPreview) -> ApprovalValue {
     value(
-        format!("Requests in {}", group.space_name),
-        group.recipient.map_or_else(
-            || format!("{} left unassigned.", group.count),
-            |person| {
-                format!(
-                    "{} pass to {} (@{}).",
-                    group.count, person.name, person.username
+        message!(
+            messages,
+            "control-approval-label-requests",
+            space = MessageValue::Text(group.space_name.clone())
+        )
+        .english(),
+        group.recipient.as_ref().map_or_else(
+            || {
+                message!(
+                    messages,
+                    "control-approval-unassigned",
+                    count = approval_count(group.count)
                 )
+                .english()
+            },
+            |person| {
+                message!(
+                    messages,
+                    "control-approval-passed",
+                    count = approval_count(group.count),
+                    name = MessageValue::Text(person.name.clone()),
+                    username = MessageValue::Text(person.username.clone())
+                )
+                .english()
             },
         ),
     )
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
@@ -583,14 +652,13 @@ fn removal_goal_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
         }
     }
     if let Some(private) = &preview.private_goals {
-        let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
         values.push(value(
             message!(messages, "person-remove-private-goals-label").english(),
             message!(
                 messages,
                 "person-remove-private-goals-value",
-                goals = count(private.goals),
-                spaces = count(private.spaces)
+                goals = approval_count(private.goals),
+                spaces = approval_count(private.spaces)
             )
             .english(),
         ));
@@ -600,13 +668,12 @@ fn removal_goal_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
 
 fn private_owner_text(spaces: u64, yours: u64) -> String {
     let mut lines = Vec::new();
-    let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
     if yours > 0 {
         lines.push(
             message!(
                 messages,
                 "person-remove-private-owner-self",
-                count = count(yours)
+                count = approval_count(yours)
             )
             .english(),
         );
@@ -617,7 +684,7 @@ fn private_owner_text(spaces: u64, yours: u64) -> String {
             message!(
                 messages,
                 "person-remove-private-owner-other",
-                count = count(others)
+                count = approval_count(others)
             )
             .english(),
         );
@@ -650,8 +717,14 @@ impl PersonOperation {
         stored: &StoredPerson,
     ) -> Result<Vec<ApprovalValue>, PersonRequestError> {
         let mut values = vec![value(
-            "Person",
-            format!("{} (@{})", person.name, person.username),
+            message!(messages, "control-approval-label-person").english(),
+            message!(
+                messages,
+                "control-approval-person",
+                name = MessageValue::Text(person.name.clone()),
+                username = MessageValue::Text(person.username.clone())
+            )
+            .english(),
         )];
         if self.mode == WriteMode::Remove {
             values.extend(removal_values(
@@ -661,10 +734,21 @@ impl PersonOperation {
             ));
         } else {
             if let Some(name) = &stored.name {
-                values.push(value("Name", name));
+                values.push(value(
+                    message!(messages, "control-approval-label-name").english(),
+                    name,
+                ));
             }
             if let Some(role) = &stored.role {
-                values.push(value("Role", role));
+                values.push(value(
+                    message!(messages, "control-approval-label-role").english(),
+                    message!(
+                        messages,
+                        "control-approval-role",
+                        role = MessageValue::Text(role.clone())
+                    )
+                    .english(),
+                ));
             }
         }
         Ok(values)
