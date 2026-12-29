@@ -1823,6 +1823,10 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
         (&schema("approve_goal")["quote"], 30000),
         (&schema("decline_goal")["quote"], 30000),
         (&schema("decline_goal")["reason"], 3000),
+        (
+            &schema("ask_approval")["arguments"]["properties"]["reason"],
+            3000,
+        ),
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
     }

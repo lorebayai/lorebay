@@ -293,7 +293,7 @@ pub const FILE_UPLOADED: EventKind = EventKind {
     name: "file.uploaded",
     version: 1,
 };
-/// `DeleteAgentFile`, with [`OWNER_AUTHORIZED`] in its metadata.
+/// `DeleteFile`, with [`OWNER_AUTHORIZED`] in its metadata.
 pub const FILE_VERSION_DELETED: EventKind = EventKind {
     name: "file.version_deleted",
     version: 1,
@@ -422,6 +422,11 @@ pub const REQUEST_DECISION_VOIDED: EventKind = EventKind {
 /// The holder's Not me started counting down; it reaches no one else.
 pub const REQUEST_HELD: EventKind = EventKind {
     name: "request.held",
+    version: 1,
+};
+/// A held answer could not be sent; it reaches its holder alone.
+pub const REQUEST_ANSWER_NOT_SENT: EventKind = EventKind {
+    name: "request.answer_not_sent",
     version: 1,
 };
 /// The holder undid a counting Not me; it reaches no one else.
@@ -650,6 +655,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
     REQUEST_HELD,
@@ -797,7 +803,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeclinePersonalContextProposal => "DeclinePersonalContextProposal",
         WriteOperation::DeclineTask => "DeclineTask",
         WriteOperation::DeleteAccount => "DeleteAccount",
-        WriteOperation::DeleteAgentFile => "DeleteAgentFile",
+        WriteOperation::DeleteFile => "DeleteFile",
         WriteOperation::DeleteComment => "DeleteComment",
         WriteOperation::DeleteExpiredAccountLinks => "DeleteExpiredAccountLinks",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
@@ -959,7 +965,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeclinePersonalContextProposal => None,
         WriteOperation::DeclineTask => Some(TASK_DECLINED),
         WriteOperation::DeleteAccount => None,
-        WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
+        WriteOperation::DeleteFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteComment => Some(COMMENT_DELETED),
         WriteOperation::DeleteExpiredAccountLinks => None,
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
@@ -1232,7 +1238,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeclineRequest
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteComment
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
@@ -1827,6 +1833,7 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
         kind,
         GOAL_DROPPED
             | GOAL_REOPENED
+            | REQUEST_ANSWER_NOT_SENT
             | REQUEST_CREATED
             | REQUEST_DECISION_VOIDED
             | REQUEST_REMINDER_DUE
