@@ -97,8 +97,8 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
     });
     const words = "Refund the order after confirming the delivery date.";
     const answer = pane.getByRole("textbox");
-    const send = pane.getByRole("button", { name: "Send answer", exact: true });
-    await pane.getByRole("button", { name: /Write my own answer/u }).click();
+    const send = pane.getByRole("button", { name: "Send", exact: true });
+    await pane.getByRole("button", { name: /Write another answer/u }).click();
     await answer.fill(words);
     const refused = tab.waitForResponse(
       (response) =>

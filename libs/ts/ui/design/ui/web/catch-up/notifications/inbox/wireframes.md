@@ -4,13 +4,17 @@ The Inbox screen's text wireframes, one state per heading. [Notifications screen
 
 ## Inbox, the All tab
 
-All lists updates and requests beside the selected record. Every row
-shows the actor and kind, what happened, the space, any state and the time.
-A dot marks unread updates. The pane opens the request or update and links
-to its object. A filled `inboxBanner` slot sits above the tabs and counts
-nowhere. The kind filter's choices hold its `notificationGroups` place,
-where a server may name its own kinds in the label of the choice they file
-under, adding no choice.
+All lists updates and requests beside the selected record in a 392px list and
+reading pane split. Compact 56px rows show actor mark, title, muted actor, and
+trailing wait when over a day (or toggled on). A Display menu holds filters,
+order (`default`, `oldest` on All; `default`, `oldest`, `space`, `kind` on
+Waiting), show switches (`Name of the space`, `Kind of request`, `Age`) saved
+per organization and person, Unread only and Mark all as read on All, and
+Reset. On a phone it opens as a sheet; New for you shows two rows then
+`N more`. Resolved omits its daily total when 0. A filled `inboxBanner` slot
+sits above the tabs and counts nowhere. The kind filter's choices hold its
+`notificationGroups` place, where a server may name its own kinds in the label
+of the choice they file under, adding no choice.
 
 Stories in Storybook
 

@@ -604,7 +604,7 @@ export const KnowledgeReopened: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByText(/Taken back by/)).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Approve change" }),
+      page.getByRole("button", { name: "Approve" }),
     ).toBeEnabled();
   },
 };
@@ -652,7 +652,7 @@ export const KnowledgeRevisedWhileOpen: Story = {
     });
     await expect(page.getByText(/when finance approves/)).toBeInTheDocument();
     await expect(
-      await page.findByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();

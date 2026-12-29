@@ -59,7 +59,7 @@
     "whyDecline": "Why decline?",
     "duplicatePlaceholder": "Enter the entry key",
     "declineChange": "Decline change",
-    "approveChange": "Approve change",
+    "approveChange": "Approve",
     "declineEllipsis": "Decline…",
     "dismiss": "{outdated, select, yes {Dismiss} other {Dismiss proposal}}",
     "inferred": "inferred",

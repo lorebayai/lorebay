@@ -263,13 +263,13 @@ test("core/spaces/goals: Confirm a goal on claimed passes through the step-up pa
       .getByRole("checkbox", { name: "Pass this check" })
       .check();
     await session.page
-      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .getByRole("button", { name: "Confirm", exact: true })
       .click();
     await session.page
       .getByLabel("Password", { exact: true })
       .fill(ctx.person.password);
     await session.page
-      .getByRole("button", { name: "Confirm achieved", exact: true })
+      .getByRole("button", { name: "Confirm", exact: true })
       .click();
     await expect(
       session.page.getByText("Goal confirmed achieved"),

@@ -239,7 +239,7 @@ export class KnowledgePage {
       .click();
     await this.page.getByRole("button", { name: reason, exact: true }).click();
     await this.page
-      .getByRole("button", { name: "Decline change", exact: true })
+      .getByRole("button", { name: "Decline", exact: true })
       .click();
   }
 

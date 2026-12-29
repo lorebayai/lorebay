@@ -757,7 +757,7 @@ export const ConfirmResearchGoal: Story = {
   ...scenario("goal-achieved", false, "Confirm the Research goal from Inbox"),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Confirm achieved/i }),
+      await canvas.findByRole("button", { name: /Confirm/i }),
     );
     await expect(
       await canvas.findByText(
@@ -851,7 +851,7 @@ function claimedGoal(
     ],
     play: async ({ canvas }) => {
       await expect(
-        canvas.queryByRole("button", { name: "Confirm achieved" }),
+        canvas.queryByRole("button", { name: "Confirm" }),
       ).toBeNull();
       const handoff = canvas.getByRole("link", {
         name: "Continue to approval",

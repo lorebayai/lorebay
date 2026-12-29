@@ -429,16 +429,16 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     const inbox = new InboxPage(session.page, web);
     await inbox.open(org.slug);
     await inbox.select("Checklist.md");
-    await inbox.revealAndDecide("Approve change");
+    await inbox.revealAndDecide("Approve");
     await expect(
       session.page
         .locator("[data-queue-row]")
         .filter({ hasText: "Checklist.md" }),
     ).toBeHidden();
     await inbox.select("Notes.md");
-    await inbox.decide("Decline…");
+    await inbox.decide("Decline");
     await inbox.decide("Not true");
-    await inbox.decide("Decline change");
+    await inbox.decide("Decline");
     await expect(
       session.page.locator("[data-queue-row]").filter({ hasText: "Notes.md" }),
     ).toBeHidden();

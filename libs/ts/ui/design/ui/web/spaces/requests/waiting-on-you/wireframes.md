@@ -4,16 +4,24 @@ The Waiting on you screen's text wireframes, one state per heading. [Requests sc
 
 ## Waiting on you, the Inbox's default tab
 
-The Inbox's default tab at `/inbox?namespace=acme`. Blocking requests
-lead, and only the tab counts what waits. Filters and the order show once
-what waits takes more than one page, or while the address holds a filter. Selecting
-a row opens its decision with the target in view. The asker's recommended
-answer comes first and is filled. A pick stays in view with Undo for ten
-seconds, including after reloading, and records when that time passes.
-Goal kinds and You can also decide sit in the same list, and the pane's ⋯
-offers Hand off… and Answer later… where the request allows them. A
-question asked with no task or goal shows its space alone, with no target
-link, and its row names its asker.
+The Inbox's default tab at `/inbox?namespace=acme`. Requests holding up work
+lead, and only the tab counts what waits. A Display menu holds filters, the
+order (`default`, `oldest`, `space`, `kind`), and show switches (`Name of the
+space`, `Kind of request`, `Age`) saved per organization and person; on Waiting
+it shows once what waits takes more than one page or while the address holds a
+filter, and it opens as a sheet on a phone. Selecting a row opens its decision
+with the target in view. Up to four supplied answers show at once, with any
+supplied recommendation first and filled; more expand in place under "Show N
+more answers", and "Write another answer" opens the editor with Cancel and Send.
+A pick stays in view with Undo for ten seconds, including after reloading, and
+records when that time passes. Goal kinds and You can also decide sit in the
+same list, and the pane's ⋯ offers Hand off… and Answer later… where the
+request allows them. A question asked with no task or goal shows its space
+alone, with no target link, and its row names its asker. When the server
+confirms the open request was withdrawn or went stale, the card turns read-only
+in place with a neutral line (naming an actor only when the server provides
+one) and any unsent draft with Copy, without showing the Inbox load error.
+Access loss or missing records clear the cached content immediately.
 
 The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,

@@ -77,7 +77,7 @@ export const ReviewChecksAndConfirm: Story = {
       canvas.getByRole("link", { name: "the interview notes" }),
     ).toHaveAttribute("href", "http://research.example.com/interview-notes");
     const confirm = canvas.getByRole("button", {
-      name: "Confirm achieved",
+      name: "Confirm",
     });
     await expect(confirm).toHaveAttribute("aria-disabled", "true");
     pass.focus();

@@ -167,7 +167,7 @@
 .split {
   --pane-offset: 16px;
   display: grid;
-  grid-template-columns: minmax(300px, 0.64fr) minmax(0, 1fr);
+  grid-template-columns: 392px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-lg);
   min-width: 0;

@@ -20,7 +20,8 @@ import { ActivityRow } from "./all";
 import css from "./all.module.css";
 import { type InboxViewProps, pagingStates } from "./inbox-model";
 
-const newest = 3;
+const desktopLimit = 3;
+const phoneLimit = 2;
 
 /** Finished results the reader hasn't opened; each row opens its task. */
 export function NewForYou({
@@ -53,9 +54,12 @@ export function NewForYou({
       ? 0
       : (view.newWorkTotal ?? loaded.length) - loaded.length;
   const total = rows.length + Math.max(0, unloaded);
+  const baseLimit = view.phone ? phoneLimit : desktopLimit;
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
-  const folded = !all && total > newest;
-  const limit = fit.crowded && view.phone ? newest - 1 : newest;
+  const folded = !all && total > baseLimit;
+  const limit =
+    fit.crowded && view.phone ? Math.max(1, baseLimit - 1) : baseLimit;
+  const remaining = Math.max(0, total - limit);
 
   useEffect(() => {
     let width = window.innerWidth;
@@ -140,7 +144,9 @@ export function NewForYou({
               showAll(event.detail === 0);
             }}
           >
-            {t("web.catchUp.showAllFinished", { count: total })}
+            {view.phone
+              ? t("web.catchUp.moreFinishedCount", { count: remaining })
+              : t("web.catchUp.showAllFinished", { count: total })}
           </Button>
         </div>
       )}

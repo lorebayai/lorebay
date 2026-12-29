@@ -73,7 +73,11 @@ import {
 import { isOpenRequest, type Activity } from "./activity";
 import { AllList } from "./all";
 import { FailedWrites } from "./failed-writes";
-import { InboxControls } from "./inbox-controls";
+import {
+  defaultInboxDisplay,
+  InboxControls,
+  type InboxDisplayChoice,
+} from "./inbox-controls";
 import {
   countLabel,
   isTakenBack,
@@ -407,6 +411,42 @@ function InboxContent(projection: InboxViewProps) {
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
   const [allNew, setAllNew] = useState(false);
+  const viewerKey =
+    projection.frame?.viewer.username ?? projection.frame?.viewer.email;
+  const displayKey = viewerKey
+    ? `lorebay.display.inbox.${projection.namespaceId}.${viewerKey}`
+    : undefined;
+  const [displayChoice, setDisplayChoice] = useState<InboxDisplayChoice>(() => {
+    if (!displayKey || typeof window === "undefined")
+      return defaultInboxDisplay;
+    try {
+      const raw = window.localStorage.getItem(displayKey);
+      if (!raw) return defaultInboxDisplay;
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Partial<
+          Record<keyof InboxDisplayChoice, unknown>
+        >;
+        return {
+          space: Boolean(record.space),
+          kind: Boolean(record.kind),
+          age: Boolean(record.age),
+        };
+      }
+    } catch {
+      return defaultInboxDisplay;
+    }
+    return defaultInboxDisplay;
+  });
+  function updateDisplay(next: InboxDisplayChoice) {
+    setDisplayChoice(next);
+    if (!displayKey || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(displayKey, JSON.stringify(next));
+    } catch {
+      // Storage may be unavailable or full in private windows.
+    }
+  }
   const [viewed, setViewed] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
@@ -1363,7 +1403,18 @@ function InboxContent(projection: InboxViewProps) {
     />
   ) : undefined;
   const hasFilters = Object.values(filters).some((values) => values.length);
-  const controls = <InboxControls view={view} />;
+  const controls = (
+    <InboxControls
+      view={view}
+      display={displayChoice}
+      onDisplayChange={updateDisplay}
+      onMarkAllRead={
+        !loading && view.markThrough && unread.size > 0
+          ? markAllRead
+          : undefined
+      }
+    />
+  );
   const skeleton = (
     <div className={css.split}>
       {tab === "all" ? <LoadingActivity /> : <LoadingRows rows={rows} />}
@@ -1745,6 +1796,7 @@ function InboxContent(projection: InboxViewProps) {
                         rows={rows}
                         resolved={resolvedToday}
                         view={listView}
+                        display={displayChoice}
                         list={queueList}
                         viewed={viewed}
                         cues={cues}
