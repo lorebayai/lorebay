@@ -150,6 +150,34 @@ async fn add_waiter(
     Ok(text(bob, "id")?.to_owned())
 }
 
+const HELD_PERSON_OPS: &[&str] = &[
+    "ChangeSpace",
+    "AskSponsor",
+    "RotateJoinCode",
+    "AddPin",
+    "MovePin",
+    "RemovePin",
+    "ChangeSpaceLayout",
+    "ChangeSpaceTemplate",
+    "RestoreSpaceLayout",
+    "HideSetupCard",
+    "DismissSetupCard",
+    "NotMeKnowledge",
+    "UpToDateKnowledge",
+    "DismissKnowledge",
+    "ApproveGoal",
+    "DeclineGoal",
+    "SetGoal",
+    "ChangeGoal",
+    "ChangeGoalGates",
+    "DropGoal",
+    "ConfirmGoal",
+    "NotYetGoal",
+    "BlockGoal",
+    "AnswerGoal",
+    "ReopenGoal",
+];
+
 async fn refused_person_writes(
     server: &RunningServer,
     fixture: &TwoTenants,
@@ -158,34 +186,7 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(
-            operation,
-            "ChangeSpace"
-                | "AskSponsor"
-                | "RotateJoinCode"
-                | "AddPin"
-                | "MovePin"
-                | "RemovePin"
-                | "ChangeSpaceLayout"
-                | "ChangeSpaceTemplate"
-                | "RestoreSpaceLayout"
-                | "HideSetupCard"
-                | "DismissSetupCard"
-                | "NotMeKnowledge"
-                | "UpToDateKnowledge"
-                | "DismissKnowledge"
-                | "ApproveGoal"
-                | "DeclineGoal"
-                | "SetGoal"
-                | "ChangeGoal"
-                | "ChangeGoalGates"
-                | "DropGoal"
-                | "ConfirmGoal"
-                | "NotYetGoal"
-                | "BlockGoal"
-                | "AnswerGoal"
-                | "ReopenGoal"
-        ) {
+        if !HELD_PERSON_OPS.contains(&operation) {
             continue;
         }
         refused_http(
@@ -198,15 +199,24 @@ async fn refused_person_writes(
         .await?;
         ledger.insert(format!("case held_{operation}"));
     }
-    refused_http(
-        server,
-        &fixture.bob.browser,
-        Method::POST,
-        &format!("{request}/approve"),
-        json!({}),
-    )
-    .await?;
-    ledger.insert("case held_ApproveRequest".into());
+    for (op, suffix, body) in [
+        ("ApproveRequest", "approve", json!({})),
+        (
+            "HandOffRequest",
+            "hand-off",
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+    ] {
+        refused_http(
+            server,
+            &fixture.bob.browser,
+            Method::POST,
+            &format!("{request}/{suffix}"),
+            body,
+        )
+        .await?;
+        ledger.insert(format!("case held_{op}"));
+    }
     refused_http(
         server,
         &target.owner.browser,

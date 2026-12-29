@@ -1860,9 +1860,13 @@ async fn load_people_names(
     }
     for assignment in assignments.values() {
         ids.extend(
-            [assignment.from_person_id, assignment.to_person_id]
-                .into_iter()
-                .flatten(),
+            [
+                assignment.from_person_id,
+                assignment.to_person_id,
+                assignment.by_person_id,
+            ]
+            .into_iter()
+            .flatten(),
         );
     }
     for list in proposals.values() {

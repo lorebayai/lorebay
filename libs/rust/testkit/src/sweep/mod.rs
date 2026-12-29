@@ -437,6 +437,7 @@ macro_rules! isolation_sweep {
             AskQuestion => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/ask"),
             AskSponsor => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor"),
             DeclineRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline"),
+            HandOffRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off"),
             RecordRequestPickup => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RecordKnowledgeReads => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             MarkRequestOpened => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

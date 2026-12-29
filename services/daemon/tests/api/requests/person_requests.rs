@@ -14,6 +14,7 @@ use helpers::*;
 mod approval_relays;
 mod batches;
 mod control_changes;
+mod hand_offs;
 pub(crate) mod helpers;
 pub(crate) mod knowledge_proposals;
 mod links;

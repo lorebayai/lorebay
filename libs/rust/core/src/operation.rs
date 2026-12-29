@@ -3791,6 +3791,7 @@ pub enum WriteOperation {
     EndAbandonedStores,
     EraseKnowledge,
     FinishTask,
+    HandOffRequest,
     HideHomeSuggestion,
     HideSetupCard,
     JoinGoal,
