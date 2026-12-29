@@ -410,12 +410,6 @@
   overscroll-behavior: contain;
 }
 
-.cardBrand {
-  display: grid;
-  justify-items: center;
-  padding: var(--space-xs);
-}
-
 @container (width <= 640px) {
   .page[data-appearance="decision"][data-full-screen] .layout {
     --full-page-control-height: var(--space-2xl);

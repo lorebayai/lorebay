@@ -66,12 +66,6 @@
   margin-block-end: var(--space-md);
 }
 
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -230,35 +224,6 @@
   display: none;
 }
 
-.profile[data-compact] .identity {
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--space-xs);
-  padding-block-start: var(--space-sm);
-}
-
-.profile[data-compact] .identity:not(:has(.photoAction)) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  column-gap: var(--space-sm);
-  padding-block: var(--space-sm);
-}
-
-.profile[data-compact] .photoAction {
-  min-block-size: var(--space-target-touch);
-}
-
-.profile[data-compact] .identity:has(.photoAction) .identityActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2xs) var(--space-md);
-  grid-column: 2;
-  grid-row: 2;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
-}
-
 .profile[data-compact] [data-profile-edit] {
   --button-ghost-text-color: var(--color-primary);
 
@@ -270,10 +235,6 @@
 .profile[data-compact] .record [data-slot="settings-row-content"] {
   row-gap: var(--space-2xs);
   padding-block: var(--space-xs);
-}
-
-.profile[data-compact] .identity + .editor {
-  padding-block-end: var(--space-md);
 }
 
 .profile[data-compact] :is(.actions, .actions > *) {

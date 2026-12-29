@@ -1,9 +1,3 @@
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -310,8 +304,7 @@
   font: var(--type-body-lg);
 }
 
-.skeletonRows,
-.skeletonMail {
+.skeletonRows {
   display: grid;
   gap: var(--space-xs);
 }
@@ -329,25 +322,6 @@
   grid-template-columns: 68% 20%;
 }
 
-.skeletonMail > div {
-  inline-size: var(--space-3xl);
-}
-
-.skeletonMail > div:nth-child(2),
-.skeletonMail > div:nth-child(4) {
-  inline-size: 75%;
-}
-
-.layout:is([data-compact], [data-without-email]) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.layout[data-compact] .schedule .control {
-  --time-field-height: calc(var(--space-target-touch) + var(--space-2xs));
-
-  min-block-size: var(--time-field-height);
-}
-
 .layout[data-compact] .option {
   min-block-size: var(--space-target-touch);
 }
@@ -362,10 +336,6 @@
 }
 
 @container settings-page (width <= 620px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .preview {
     max-inline-size: 33rem;
   }

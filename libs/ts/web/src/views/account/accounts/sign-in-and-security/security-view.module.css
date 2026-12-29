@@ -11,12 +11,6 @@
   gap: var(--space-lg);
 }
 
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
 .section {
   min-inline-size: 0;
 }
@@ -216,16 +210,6 @@
   padding-inline-end: 0;
 }
 
-.methodRow[data-phone][data-variant="sign-in"][data-has-action]:not(
-    [data-interactive]
-  )
-  [data-slot="settings-row-content"] {
-  grid-template-areas:
-    "label"
-    "value"
-    "action";
-}
-
 .methodRow[data-phone][data-variant="sign-in"][data-has-reason]:not(
     [data-interactive]
   )
@@ -234,20 +218,6 @@
     "label"
     "value"
     "reason";
-}
-
-.methodRow[data-phone][data-variant="sign-in"]:not([data-interactive])
-  [data-slot="settings-row-action"] {
-  justify-content: flex-start;
-  max-inline-size: 100%;
-  margin-block-start: var(--space-3xs);
-}
-
-.methodRow[data-phone][data-variant="sign-in"]:not([data-interactive])
-  [data-slot="settings-row-action"]
-  > [data-variant="ghost"] {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
-  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 .unlinkAddress {

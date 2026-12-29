@@ -4,7 +4,6 @@ import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
-import { Link } from "@lorebay/ui/link";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
 
 import { isReleased } from "../capabilities";
@@ -12,7 +11,6 @@ import type { RouteId } from "../routes";
 import type { NavEntry } from "../slots";
 import type { SettingsNavExternal } from "@lorebay/ui/settings-nav";
 import type { FramePersonalLinks } from "./app-frame";
-import { EmailUs } from "./email-us";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -462,22 +460,6 @@ export function MeSheet({
     helpEmail !== undefined ||
     apiReferenceHref !== undefined ||
     isReleased("single_key_shortcuts", released);
-  const helpLine =
-    helpEmail || apiReferenceHref ? (
-      <>
-        {helpEmail && <EmailUs address={helpEmail} />}
-        {apiReferenceHref && (
-          <Link
-            href={apiReferenceHref}
-            onClick={(event) => {
-              onNavigate(event, apiReferenceHref);
-            }}
-          >
-            {t("web.shell.apiReference.title")}
-          </Link>
-        )}
-      </>
-    ) : undefined;
   const sessionsSummary = personalLinks.sessions
     ? activeLive?.summaries?.sessionCount !== undefined
       ? t("web.shell.meSheet.activeBrowsers", {
@@ -527,7 +509,6 @@ export function MeSheet({
           appearanceHref: personalLinks.appearance,
           entries: entries.length > 0 ? entries : undefined,
           developer: developer.length > 0 ? developer : undefined,
-          helpLine,
           onNavigate,
         }}
         summaries={{
