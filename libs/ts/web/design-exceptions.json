@@ -5,6 +5,7 @@
     "src/views/home/home-page/home-page-view.module.css",
     "src/views/home/personal-namespace/personal-landing.module.css",
     "src/views/spaces/files/file-view/file-view.module.css",
+    "src/views/spaces/files/files-page/files-list-view.module.css",
     "src/views/spaces/tasks/task-page/views.module.css"
   ],
   "font-weight": [
