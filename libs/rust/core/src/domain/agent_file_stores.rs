@@ -1437,6 +1437,7 @@ async fn persist_completed_file(
             .map(i64::try_from)
             .transpose()
             .map_err(|_| StorageError::Corrupt)?);
+        row.text_visibility_verified = Set(extracted.visibility_verified.then_some(true));
     }
     row.version_number = Set(Some(number));
     row.state = Set(Some(state.as_str().to_owned()));
