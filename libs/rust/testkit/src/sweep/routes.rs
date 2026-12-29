@@ -294,6 +294,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
     ),
     (

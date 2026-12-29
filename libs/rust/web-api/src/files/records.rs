@@ -4,7 +4,7 @@ use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
     AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
-    FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, RankedSpaceFile,
+    FileVersionAuthor, KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile,
     SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, TaskFileGroup,
     get_file_storage, list_space_file_tasks, list_space_files, list_space_files_ranked,
     read_space_file,
@@ -583,10 +583,14 @@ pub(crate) async fn read<S: WebApiState>(
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FileTasksQuery {
     /// Optional chosen task key or random ID to resolve even when outside the newest page.
     pub(super) task: Option<String>,
+    /// Maximum number of readable tasks to return (defaults to the server's list page size).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<u16>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -612,7 +616,6 @@ impl From<SpaceFileTasks> for FileTasksResponse {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        PageQuery,
         FileTasksQuery,
     ),
     responses(
@@ -621,6 +624,7 @@ impl From<SpaceFileTasks> for FileTasksResponse {
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -632,14 +636,16 @@ pub(crate) async fn tasks<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
-    page: PageQuery,
     ApiQuery(query): ApiQuery<FileTasksQuery>,
 ) -> Result<Json<FileTasksResponse>, ApiProblem> {
+    let pages = state.library().settings().core.pages;
+    let limit = u64::from(query.limit.unwrap_or(pages.list));
+    let options = PageOptions::builder().page_size(limit).cursor(None).build();
     let found = list_space_file_tasks(
         state.library(),
         &caller,
         &path.space,
-        page_options(&page),
+        options,
         query.task.as_deref(),
     )
     .await?;

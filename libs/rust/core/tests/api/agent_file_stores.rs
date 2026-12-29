@@ -2380,10 +2380,15 @@ async fn list_space_file_tasks_returns_readable_tasks_without_seven_day_cutoff()
         set_file_completed_at(fixture, &old_file.file_id, "2026-11-01T12:00:00+00:00").await;
         set_file_completed_at(fixture, &new_file.file_id, "2026-12-28T12:00:00+00:00").await;
         let one = PageOptions::new(Some(1), None, PageSizes::default()).unwrap();
-        let found =
-            list_space_file_tasks(&fixture.state, &fixture.person, SPACE, one, Some(&older.key))
-                .await
-                .unwrap();
+        let found = list_space_file_tasks(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            one,
+            Some(&older.key),
+        )
+        .await
+        .unwrap();
         assert_eq!(found.items.len(), 1);
         assert_eq!(found.items[0].key, newer.key);
         let selected = found.selected.expect("older selected task resolved");
@@ -2396,10 +2401,15 @@ async fn list_space_file_tasks_returns_readable_tasks_without_seven_day_cutoff()
         let keys: Vec<_> = all.items.iter().map(|t| t.key.as_str()).collect();
         assert_eq!(keys, vec![newer.key.as_str(), older.key.as_str()]);
         let refused_state = refused_get_file_state(fixture);
-        let hidden =
-            list_space_file_tasks(&refused_state, &fixture.person, SPACE, ten, Some(&older.key))
-                .await
-                .unwrap();
+        let hidden = list_space_file_tasks(
+            &refused_state,
+            &fixture.person,
+            SPACE,
+            ten,
+            Some(&older.key),
+        )
+        .await
+        .unwrap();
         assert!(hidden.items.is_empty() && hidden.selected.is_none());
     })
     .await;
