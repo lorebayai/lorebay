@@ -1059,10 +1059,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         QuerySelect::query(&mut query)
             .from_clear()
             .from_subquery(classified, Entity);
-        let failed: SimpleExpr = Expr::case(Column::State.eq("failed"), 1)
-            .finally(0)
-            .max()
-            .into();
+        let failed: SimpleExpr = Expr::case(Column::State.eq("failed"), 1).finally(0).max();
         query
             .select_only()
             .column_as(ctx.group_from_classified(), "task_group")
@@ -2058,7 +2055,7 @@ impl<'a> WebGroupCtx<'a> {
 
     fn waiting_you_flag(&self) -> SimpleExpr {
         let Some(reader) = self.reader else {
-            return Expr::val(0i32).into();
+            return Expr::val(0i32);
         };
         let ask = Expr::exists(
             self.open_task_ask(Some(reader))
