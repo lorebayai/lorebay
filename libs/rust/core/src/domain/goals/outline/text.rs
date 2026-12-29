@@ -1,4 +1,3 @@
-use crate::entity::space_task;
 use std::collections::{BTreeMap, HashMap};
 use std::iter::once;
 use std::slice::from_ref;
@@ -20,6 +19,7 @@ use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::AgentForms;
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
+use crate::entity::space_task;
 use crate::{Caller, LibraryState, PageArgument};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]

@@ -105,7 +105,11 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
         .await
         .unwrap();
         let mut round = round_input("Long account");
-        round.decisions = vec![DecisionInput::builder().choice("界".repeat(10_000)).build()];
+        round.decisions = vec![
+            DecisionInput::builder()
+                .choice("\u{754c}".repeat(10_000))
+                .build(),
+        ];
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
         let mut update = report(GoalHealthValue::OnTrack);
         update.spend = Some(
@@ -148,7 +152,7 @@ async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
-        let choice = "界".repeat(10_000);
+        let choice = "\u{754c}".repeat(10_000);
         let mut round = round_input("Keep the whole decision");
         round.decisions = vec![DecisionInput::builder().choice(choice.clone()).build()];
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
@@ -188,7 +192,7 @@ async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
         assert_eq!(
             format!("{}{}", first.text, second.text)
                 .chars()
-                .filter(|c| *c == '界')
+                .filter(|c| *c == '\u{754c}')
                 .count(),
             choice.chars().count()
         );
@@ -204,7 +208,7 @@ async fn waiting_parts_preserve_questions_and_refuse_an_answered_revision() {
         let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
         let mut request_id = String::new();
         for n in 0..5 {
-            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "界".repeat(1_980))})).unwrap();
+            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "\u{754c}".repeat(1_980))})).unwrap();
             request_id = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request.details.id.clone();
         }
         let first = outline(&t.state, &t.sam, at("G-1"), Input::default()).await.unwrap();
@@ -212,7 +216,7 @@ async fn waiting_parts_preserve_questions_and_refuse_an_answered_revision() {
         let later = Input::builder().part(Some(Json(json!(2)))).revision(Some(Text(first.revision.clone()))).build();
         let before = outline(&t.state, &t.sam, at("G-1"), later.clone()).await.unwrap();
         assert!(first.text.chars().count() <= 8_000 && before.text.chars().count() <= 8_000);
-        assert_eq!(format!("{}{}", first.text, before.text).chars().filter(|c| *c == '界').count(), 5 * 1_980);
+        assert_eq!(format!("{}{}", first.text, before.text).chars().filter(|c| *c == '\u{754c}').count(), 5 * 1_980);
         send_round(&t.state, &t.quill, "G-1", round_input("Unrelated work")).await.unwrap();
         let after = outline(&t.state, &t.sam, at("G-1"), later.clone()).await.unwrap();
         assert_eq!(before.text, after.text);
@@ -237,11 +241,11 @@ async fn large_outline_lists_ten_unclaimed_tasks_inside_the_cap() {
             send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
             t.clock.advance(7 * 24 * 3600);
         }
-        let items = (0..200).map(|n| NewPlanItem { title: Some(format!("Item {n} {}", "長".repeat(980))), ..NewPlanItem::default() }).collect::<Vec<_>>();
+        let items = (0..200).map(|n| NewPlanItem { title: Some(format!("Item {n} {}", "\u{9577}".repeat(980))), ..NewPlanItem::default() }).collect::<Vec<_>>();
         revise(&t.state, &t.quill, "G-1", NewPlanRevision::builder().base(0).reason("Deliver the plan").items(items).build()).await.unwrap();
         let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
         for n in 0..4 {
-            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "界".repeat(1_680))})).unwrap();
+            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "\u{754c}".repeat(1_680))})).unwrap();
             t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
         }
         let first = outline(&t.state, &t.sam, at("G-1"), Input::default()).await.unwrap();

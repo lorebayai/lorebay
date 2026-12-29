@@ -607,14 +607,15 @@ fn shared_notice(
     request: &mut PersonRequest,
 ) {
     if let Some(namespace) = namespace
-        && let Some(key) = &request.details.key
+        && request.details.key.is_some()
     {
+        let id = row.id.to_string();
         let (_, notice) = generic_waiting_sentence(
             &read.cursor.state.settings().web_base,
             (namespace, &read.cursor.caller.tenant_id),
             Some(&read.space.slug),
-            &row.id.to_string(),
-            Some(key),
+            &id,
+            Some(&id),
         );
         request.details.key = Some(notice);
     }

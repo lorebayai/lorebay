@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::messages;
 use axum::{Json, extract::State};
 use lorebay_core::{
     GoalChapterEvent, GoalFinding, GoalOutline, GoalOutlineChapter, GoalOutlineContent,
@@ -19,6 +18,7 @@ use uuid::Uuid;
 use super::GoalPath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
+use crate::messages;
 use crate::pagination::page_argument;
 use crate::person_requests::PersonRequestResponse;
 use crate::problems::ApiProblem;

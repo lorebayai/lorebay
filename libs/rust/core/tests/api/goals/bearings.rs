@@ -180,7 +180,7 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         .unwrap()
         .text;
         assert!(text.contains("A request is waiting · open in Lorebay:"));
-        assert!(!text.contains("  Confirm achievement:"));
+        assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
     })
     .await;
 }
