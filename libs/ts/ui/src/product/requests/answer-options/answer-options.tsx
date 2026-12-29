@@ -399,8 +399,15 @@ export function AnswerOptions({
     if (!scope) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      const active = scope.ownerDocument.activeElement;
+      if (!(active instanceof HTMLElement)) return;
+      const inPane = Boolean(active.closest("[data-request-pane]"));
+      const inSelectedRow = Boolean(
+        active.closest('[data-queue-row][aria-pressed="true"]'),
+      );
       if (
-        scope.contains(scope.ownerDocument.activeElement) &&
+        (inPane || inSelectedRow || root.current?.contains(active)) &&
+        scope.contains(active) &&
         root.current?.isConnected &&
         !root.current.closest("[inert]")
       ) {

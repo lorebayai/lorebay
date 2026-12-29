@@ -219,6 +219,8 @@
     "resolvedToday": "{count} today",
     "takenBack": "Taken back",
     "openToUndo": "Your answer counts in a few seconds. Open to undo.",
+    "questionWriteFailed": "That didn’t go through. Choose again.",
+    "undoFailed": "Undo didn’t go through",
     "undo": "Undo",
     "undoItem": "Undo \u2068{item}\u2069",
     "notMe": "Not me",

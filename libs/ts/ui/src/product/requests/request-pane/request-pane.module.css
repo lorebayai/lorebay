@@ -212,7 +212,10 @@
   white-space: normal;
 }
 
-.phonePaneBody .decisionFoot [data-request-held] button {
+.phonePaneBody
+  .decisionFoot
+  [data-request-held]:not([data-phone-answered-foot])
+  button {
   inline-size: auto;
   min-block-size: var(--space-target-touch);
   padding-block: 0;

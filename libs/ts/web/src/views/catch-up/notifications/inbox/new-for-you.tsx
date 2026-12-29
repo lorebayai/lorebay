@@ -66,7 +66,7 @@ export function NewForYou({
   return (
     <section
       ref={section}
-      className={css.activityList}
+      className={[css.activityList, css.newForYou].filter(Boolean).join(" ")}
       aria-labelledby={heading}
     >
       <h2 id={heading} className={css.day}>

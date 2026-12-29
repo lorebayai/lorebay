@@ -513,7 +513,8 @@ export function InboxStory({
             state === "empty" ||
             state === "empty-resolved" ||
             state === "first-run" ||
-            state === "one-question"
+            state === "one-question" ||
+            state === "two-questions"
           ? "done"
           : "idle",
   );

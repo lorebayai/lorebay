@@ -23,6 +23,60 @@
   min-width: 0;
 }
 
+.activityList.newForYou .day {
+  position: static;
+  padding: var(--space-xs) 0;
+  border-block-end: 0;
+}
+
+.activityList.newForYou .activityRow {
+  position: relative;
+  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "actor sentence time"
+    "actor context context";
+  padding-inline: var(--space-sm);
+}
+
+.activityList.newForYou .activityDot {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(-1 * var(--queue-row-dot-size) - 6px);
+  translate: 0 -50%;
+}
+
+.activityList.newForYou .activityRow:has(+ .activityRow)::after {
+  inset-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-xs)
+  );
+}
+
+.activityList.newForYou .showAll {
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-xs)
+  );
+}
+
+[data-phone] .activityList.newForYou .activityRow {
+  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "actor sentence time"
+    "actor context context";
+  padding-inline: 0;
+}
+
+[data-phone] .activityList.newForYou .activityDot {
+  inset-inline-start: calc(-1 * var(--queue-row-dot-size) - 4px);
+}
+
+[data-phone] .activityList.newForYou .activityRow:has(+ .activityRow)::after {
+  inset-inline-start: 0;
+}
+
+[data-phone] .activityList.newForYou .showAll {
+  padding-inline-start: calc(var(--queue-row-tile-size) + var(--space-xs));
+}
+
 .day {
   display: flex;
   align-items: baseline;

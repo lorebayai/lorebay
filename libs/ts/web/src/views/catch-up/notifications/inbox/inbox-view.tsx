@@ -46,6 +46,7 @@ import {
   AppFrame,
   FrameInboxKey,
   FrameWebBase,
+  PhoneHeaderEnd,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
 import { listStep } from "../../../../shell/list-keys";
@@ -1719,6 +1720,16 @@ function InboxContent(projection: InboxViewProps) {
         (view.emptyCard
           ? view.emptyCardSaysNothingWaiting
           : !(view.hasBanner ?? Boolean(view.inboxBanner))));
+  const onlyResolvedPage =
+    tab === "waiting" &&
+    !loading &&
+    !listError &&
+    !hasFilters &&
+    !view.count &&
+    !currentId &&
+    !rows.length &&
+    !also.length &&
+    resolvedToday.length > 0;
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine} data-empty={emptyPage || undefined}>
@@ -1774,7 +1785,6 @@ function InboxContent(projection: InboxViewProps) {
     <InboxFrame
       view={view}
       title={undefined}
-      phoneHeaderEnd={phone && showControls ? controls : undefined}
       onInboxKey={onInboxKey}
       onInboxNavigate={() => {
         setOpen(false);
@@ -1816,7 +1826,9 @@ function InboxContent(projection: InboxViewProps) {
         data-framed={Boolean(view.frame) || undefined}
         data-page-column="record"
         data-empty={emptyPage || undefined}
+        data-only-resolved={onlyResolvedPage || undefined}
       >
+        {phone && showControls && <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>}
         {phone && <VisuallyHidden>{title}</VisuallyHidden>}
         {view.offline ? (
           <OfflineNotice

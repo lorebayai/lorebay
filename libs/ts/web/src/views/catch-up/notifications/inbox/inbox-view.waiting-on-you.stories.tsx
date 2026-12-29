@@ -918,8 +918,9 @@ export const DismissLockedWhileUnknown: Story = {
   args: {
     state: "answer-unknown",
     request: { blocking: false, taskFinished: true },
+    onDecisionAttempt: fn(),
   },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ args, canvas, canvasElement, userEvent }) => {
     const pane = within(
       await canvas.findByRole("region", { name: "Selected record" }),
     );
@@ -936,10 +937,13 @@ export const DismissLockedWhileUnknown: Story = {
       .filter((el) => el.hasAttribute("data-answer-option"));
     await expect(options.length).toBeGreaterThan(0);
     for (const button of options) {
-      await expect(button).toBeDisabled();
+      await expect(button).toHaveAttribute("aria-disabled", "true");
     }
+    const heading = await pane.findByRole("heading", { level: 2 });
+    heading.focus();
+    await expect(heading).toHaveFocus();
     await userEvent.keyboard("1");
-    await expect(pane.queryByRole("button", { name: "Undo" })).toBeNull();
+    await expect(args.onDecisionAttempt).not.toHaveBeenCalled();
   },
 };
 
@@ -1003,18 +1007,44 @@ export const NextSkipsHeldQuestion: Story = {
 };
 
 export const NextExhaustedHidesOnDesktop: Story = {
-  ...scenario("one-question", false, "Next hidden when no waiting row remains"),
+  ...scenario(
+    "two-questions",
+    false,
+    "Next hidden when no waiting row remains",
+  ),
   play: async ({ canvas, userEvent }) => {
-    const pane = within(
-      await canvas.findByRole("region", { name: "Selected record" }),
-    );
-    const option = pane
+    const selectedPane = async () =>
+      within(await canvas.findByRole("region", { name: "Selected record" }));
+    const rows = () =>
+      canvas
+        .getAllByRole("button")
+        .filter((el) => el.hasAttribute("data-queue-row"));
+    const second = rows()[1];
+    const first = rows()[0];
+    if (!second || !first) throw new Error("Expected two queue rows");
+
+    await userEvent.click(second);
+    const paneB = await selectedPane();
+    const optionB = paneB
       .getAllByRole("button")
       .find((el) => el.hasAttribute("data-answer-option"));
-    if (!option) throw new Error("Expected answer option");
-    await userEvent.click(option);
-    await expect(pane.getByRole("button", { name: "Undo" })).toBeVisible();
-    await expect(pane.queryByRole("button", { name: "Next" })).toBeNull();
+    if (!optionB) throw new Error("Expected answer option on second row");
+    await userEvent.click(optionB);
+    await expect(paneB.getByRole("button", { name: "Undo" })).toBeVisible();
+
+    await userEvent.click(first);
+    const paneA = await selectedPane();
+    const optionA = paneA
+      .getAllByRole("button")
+      .find((el) => el.hasAttribute("data-answer-option"));
+    if (!optionA) throw new Error("Expected answer option on first row");
+    await userEvent.click(optionA);
+    await expect(paneA.getByRole("button", { name: "Undo" })).toBeVisible();
+
+    await expect(
+      paneA.getByRole("button", { name: "Next request" }),
+    ).toBeEnabled();
+    await expect(paneA.queryByRole("button", { name: "Next" })).toBeNull();
   },
 };
 

@@ -580,25 +580,38 @@ function writeWords(t: Translate, intent: InboxIntent) {
 type GoalIntent = Extract<InboxIntent, { kind: "goal-preview" }>;
 type GoalConsent = { intent: GoalIntent; preview: GoalConfirmation };
 
-const competingRequestOps = new Set(["answer_request", "decline_request"]);
+function isQuestionWrite(
+  intent: InboxIntent,
+  data: InboxData,
+  selected?: InboxItem,
+) {
+  const rowOf = (id: string) =>
+    selected && "row" in selected && selected.row.id === id
+      ? selected.row
+      : requestRowsOf(data).find((row) => row.id === id);
+  if (intent.kind === "decision") {
+    if (intent.operation === "answer_request") return true;
+    if (intent.operation === "decline_request")
+      return rowOf(intent.request.id)?.kind === "question";
+  }
+  if (
+    intent.kind === "not-me" &&
+    intent.phase === "undo" &&
+    intent.target.operation === "not_me_request"
+  )
+    return rowOf(intent.target.request.id)?.kind === "question";
+  return false;
+}
 
-// Competing decisions on the same request replace each other; other writes replace identical ops/payloads.
+// The same choice on the same record, worded or picked anew.
 function replaces(next: InboxIntent, earlier: InboxIntent) {
-  if (
-    next.kind !== "decision" ||
-    earlier.kind !== "decision" ||
-    next.undo ||
-    earlier.undo ||
-    next.targetId !== earlier.targetId
-  )
-    return false;
-  if (
-    competingRequestOps.has(next.operation) &&
-    competingRequestOps.has(earlier.operation)
-  )
-    return true;
   return (
+    next.kind === "decision" &&
+    earlier.kind === "decision" &&
+    !next.undo &&
+    !earlier.undo &&
     next.operation === earlier.operation &&
+    next.targetId === earlier.targetId &&
     samePayload(next.bound, earlier.bound)
   );
 }
@@ -1425,6 +1438,21 @@ export function InboxClient({
       }
       if (!response.ok) {
         if (response.code === "unavailable") {
+          if (
+            isQuestionWrite(intent, latest.current.data, selectedRef.current)
+          ) {
+            acceptedWrites.current.delete(accepted);
+            recordError(row, {
+              kind: "key",
+              key: isUndo(intent)
+                ? "web.catchUp.inbox.undoFailed"
+                : "web.catchUp.inbox.questionWriteFailed",
+            });
+            if (selectedRef.current && itemId(selectedRef.current) === row)
+              rerunFocus();
+            void refresh(latest.current.filters);
+            return false;
+          }
           const failure = {
             accepted,
             detail: {
@@ -1979,26 +2007,12 @@ export function InboxClient({
     return applied;
   }
 
-  function writeLocked(accepted: Accepted) {
-    if (heldNotes.notes[accepted.row] === "unknown") return true;
-    if (accepted.intent.kind !== "decision" || accepted.intent.undo)
-      return false;
-    if (heldEntries.has(accepted.row)) return true;
-    for (const other of acceptedWrites.current) {
-      if (
-        other !== accepted &&
-        other.pending &&
-        other.row === accepted.row &&
-        other.intent.kind === "decision" &&
-        !other.intent.undo
-      )
-        return true;
-    }
-    return false;
-  }
-
   function retryWrite(accepted: Accepted) {
-    if (sendingPreview || writeLocked(accepted)) return;
+    if (
+      sendingPreview ||
+      isQuestionWrite(accepted.intent, latest.current.data, selectedRef.current)
+    )
+      return;
     setSendingPreview(true);
     void send(accepted).finally(() => {
       setSendingPreview(false);
@@ -2679,14 +2693,18 @@ export function InboxClient({
       : undefined;
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived.
-    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
+    // No retry on questions, or until a read says whether an answer arrived.
+    .filter(
+      ({ accepted }) =>
+        !isQuestionWrite(accepted.intent, windowState.data, selected) &&
+        heldNotes.notes[accepted.row] !== "unknown",
+    )
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
       action: writeWords(t, accepted.intent),
       detail: showText(t, detail),
-      disabled: sendingPreview || writeLocked(accepted),
+      disabled: sendingPreview,
       sending: accepted.pending,
       declines:
         accepted.intent.kind === "decision" &&

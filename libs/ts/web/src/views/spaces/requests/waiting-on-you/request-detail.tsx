@@ -415,7 +415,11 @@ export function RequestDetail({
     />
   ) : outcome && held && onUndo && isTrueAnswer ? (
     phone && request.kind === "Question" ? (
-      <div className={css.phoneAnsweredFoot} data-request-held="">
+      <div
+        className={css.phoneAnsweredFoot}
+        data-request-held=""
+        data-phone-answered-foot=""
+      >
         {showNextButton && (
           <Button
             variant="primary"

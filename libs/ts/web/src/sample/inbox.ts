@@ -585,6 +585,8 @@ export function stateRequests(
   )
     return [];
   if (state === "one-question") return base.filter(({ id }) => id === "R-31");
+  if (state === "two-questions")
+    return base.filter(({ id }) => id === "R-31" || id === "R-32");
   if (state === "folds" || state === "newcomer")
     return [
       {
@@ -1505,6 +1507,7 @@ export const askedByYou: readonly PeopleRequest[] = [
 type BaseInboxState =
   | "default"
   | "one-question"
+  | "two-questions"
   | "held"
   | "undo-offline"
   | "undo-late"
