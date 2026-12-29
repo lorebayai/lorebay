@@ -2,7 +2,8 @@ use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     AskQuestion, GoalError, GoalHealthValue, GoalOutlineContent as Content,
     GoalOutlineInput as Input, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
-    RequestAnswer, answer_request, ask_question, get_goal_outline as outline,
+    RequestAnswer, TaskChanges, TaskGoalChange, answer_request, ask_question, change_task,
+    get_goal_outline as outline,
 };
 use serde_json::json;
 
@@ -13,7 +14,7 @@ use super::plans::revise;
 use super::pursuit::{at, drop_key};
 use super::rounds::{finish_planned_task, goal_parent, round_input, send_round};
 use super::updates::{report, send};
-use crate::helpers::SPACE;
+use crate::helpers::{SPACE, target};
 
 #[tokio::test]
 async fn outline_groups_typed_records_with_header_and_chapters() {
@@ -120,9 +121,15 @@ async fn outline_freezes_closed_counts_and_checks_after_canceling_planned_tasks(
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
-        super::tasks::try_plan(&t.state, (&t.quill, SPACE), &parent.key, "Planned work", None)
-            .await
-            .unwrap();
+        super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            &parent.key,
+            "Planned work",
+            None,
+        )
+        .await
+        .unwrap();
         record(&t, &t.dana, "C-1", pass()).await;
         send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
             .await
@@ -286,6 +293,49 @@ async fn outline_refuses_invalid_arguments_after_goal_access() {
                 .await
                 .unwrap_err();
             assert!(matches!(error, GoalError::Validation { .. }));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_require_a_full_read_when_a_task_changes_goal() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        super::set(f, &f.person, SPACE, super::input())
+            .await
+            .unwrap();
+        let task = goal_parent(&t.state, &t.quill, "Filed task").await;
+        for (change, affected) in [
+            (TaskGoalChange::Under("G-2".into()), vec!["G-1", "G-2"]),
+            (TaskGoalChange::Unfiled, vec!["G-2"]),
+            (TaskGoalChange::Under("G-1".into()), vec!["G-1"]),
+        ] {
+            let mut revisions = Vec::new();
+            for goal in ["G-1", "G-2"] {
+                let before = outline(&t.state, &f.person, at(goal), Input::builder().build())
+                    .await
+                    .unwrap();
+                revisions.push((goal, before.revision));
+            }
+            let changes = TaskChanges::builder().goal(change).build();
+            t.state
+                .run_write(async |w| change_task(w, &f.person, target(&task), changes).await)
+                .await
+                .unwrap();
+            for (goal, revision) in revisions {
+                let delta = outline(
+                    &t.state,
+                    &f.person,
+                    at(goal),
+                    Input::builder().since(Some(Text(revision))).build(),
+                )
+                .await;
+                assert!(delta.is_ok() || matches!(&delta,
+                    Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+                assert_eq!(delta.is_err(), affected.contains(&goal), "{delta:?}");
+            }
         }
     })
     .await;

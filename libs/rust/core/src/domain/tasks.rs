@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
@@ -1297,6 +1297,12 @@ pub async fn change_task(
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
+    let goal_change = (task.goal_id != changed.goal_id).then(|| {
+        BTreeMap::from([
+            ("previous_goal_id".into(), serde_json::json!(task.goal_id)),
+            ("next_goal_id".into(), serde_json::json!(changed.goal_id)),
+        ])
+    });
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1309,7 +1315,12 @@ pub async fn change_task(
     };
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
-    write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
+    write.record_metadata(
+        WriteOperation::ChangeTask,
+        &caller.tenant_id,
+        vec![refs],
+        goal_change.unwrap_or_default(),
+    );
     task_write_response(write, caller, task, removed).await
 }
 

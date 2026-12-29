@@ -74,6 +74,10 @@ impl Changes {
         (chapters, records, objects): (&[Chapter], &Records, &Objects),
     ) -> Result<(), GoalError> {
         if event.operation == "DeleteTask"
+            || (event.operation == "ChangeTask"
+                && ["previous_goal_id", "next_goal_id"]
+                    .iter()
+                    .any(|key| metadata_id(event, key) == Some(goal)))
             || matches!(
                 event.kind.as_str(),
                 "request.decision_voided" | "task.verdict_voided"
