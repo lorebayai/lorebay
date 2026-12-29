@@ -664,6 +664,22 @@ fn standing_clock(
     }))
 }
 
+pub(super) async fn terms_version_at(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    at: DateTime<chrono::FixedOffset>,
+) -> Result<i64, DbErr> {
+    let terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .history_through(row.tenant_id, row.id, Some(at))
+        .await?;
+    Ok(terms
+        .iter()
+        .max_by_key(|t| t.version)
+        .map_or(row.terms_version, |t| t.version))
+}
+
 async fn period_result(
     write: &Write<'_>,
     row: &space_goal::Model,
@@ -671,15 +687,7 @@ async fn period_result(
 ) -> Result<Option<&'static str>, GoalError> {
     Ok(match period.outcome.as_deref() {
         Some("closed") => {
-            let terms = GoalTermsRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .history_through(row.tenant_id, row.id, Some(period.due_at))
-                .await?;
-            let version = terms
-                .iter()
-                .max_by_key(|t| t.version)
-                .map_or(row.terms_version, |t| t.version);
+            let version = terms_version_at(write.transaction(), row, period.due_at).await?;
             let checks = crate::repository::GoalTermCheckRepository::builder()
                 .connection(write.transaction())
                 .build()

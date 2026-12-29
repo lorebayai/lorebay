@@ -309,6 +309,10 @@ pub(super) struct LoadedFacts {
 }
 
 impl LoadedFacts {
+    pub(super) fn reset_at(&self, goal: Uuid) -> Option<DateTime<chrono::FixedOffset>> {
+        self.reset_times.get(&goal).copied()
+    }
+
     pub(super) fn snapshot_due(&self, goal: Uuid, now: DateTime<Utc>) -> bool {
         super::periods::snapshot_boundary(self.periods.get(&goal).map_or(&[][..], Vec::as_slice))
             .is_some_and(|at| at <= now)

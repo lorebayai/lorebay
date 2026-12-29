@@ -355,7 +355,8 @@ pub(super) async fn capture_conversion(
     let inputs =
         super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
             .await?;
-    let reason = capture_reason(write, row, &reads, &inputs, (now, false)).await?;
+    let reset_at = reads.reset_times.get(&row.id).copied();
+    let reason = capture_reason(write, row, &reads, &inputs, (now, false, reset_at)).await?;
     GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
@@ -386,20 +387,23 @@ pub(super) async fn capture(
     }) {
         let mut snapshot = row.clone();
         let standing = row.kind == "standing";
-        let (at, inputs) = if standing {
+        let (at, inputs, reset_at) = if standing {
             let at = period.due_at.to_utc();
-            let loaded = health::load_facts_at(write, from_ref(row), at).await?;
+            snapshot.terms_version =
+                periods::terms_version_at(write.transaction(), row, period.due_at).await?;
+            let loaded = health::load_facts_at(write, from_ref(&snapshot), at).await?;
             let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
                 .await?
                 .pop();
             let derived = loaded.derive(
-                row,
+                &snapshot,
                 latest.as_ref(),
                 (at, write.task_settings().stalled_after),
             )?;
             snapshot.health = derived.health();
             snapshot.health_rules = derived.rules_json();
-            (at, loaded.inputs)
+            let reset_at = loaded.reset_at(row.id);
+            (at, loaded.inputs, reset_at)
         } else {
             (
                 now,
@@ -408,12 +412,13 @@ pub(super) async fn capture(
                     from_ref(row),
                 )
                 .await?,
+                reads.reset_times.get(&row.id).copied(),
             )
         };
         let mut active = period.clone().into_active_model();
         active.health = Set(snapshot.health.clone());
         active.health_reason = Set(Some(
-            capture_reason(write, &snapshot, &reads, &inputs, (at, standing)).await?,
+            capture_reason(write, &snapshot, &reads, &inputs, (at, standing, reset_at)).await?,
         ));
         GoalPeriodRepository::builder()
             .connection(write.transaction())
@@ -503,7 +508,7 @@ async fn capture_reason(
     row: &space_goal::Model,
     reads: &UpdateReads,
     inputs: &super::health_inputs::RuleInputs,
-    (now, historical): (DateTime<Utc>, bool),
+    (now, historical, reset_at): (DateTime<Utc>, bool, Option<DateTime<FixedOffset>>),
 ) -> Result<String, GoalError> {
     if row.state != "active" {
         return Ok(message!(
@@ -543,7 +548,7 @@ async fn capture_reason(
     if let Some(update) = reads.updates.get(&row.id).filter(|u| {
         pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
             && u.stopped_reason.is_none()
-            && health::update_is_current(u, reads.reset_times.get(&row.id).copied())
+            && health::update_is_current(u, reset_at)
     }) {
         return snapshot_statement(write, row, update).await;
     }

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    Caller, GoalAnswer, GoalBlock, GoalConfirm, GoalError, GoalHealthValue, GoalHistoryInput,
-    GoalStandingInput, LibraryState, NewFinding, NewGoalBudget, SpendInput, add_finding,
-    add_spend_report, answer_goal, block_goal, confirm_goal, get_goal_history, make_goal_standing,
-    set_goal,
+    Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
+    GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
+    SpendInput, add_finding, add_spend_report, answer_goal, block_goal, change_goal, confirm_goal,
+    get_goal_history, make_goal_standing, set_goal,
 };
 
 use super::findings::{fail, pass};
@@ -561,6 +561,43 @@ async fn standing_health_history_uses_the_due_time_for_blocks() {
         );
         assert!(
             goal.health.history[0].reason.contains("Vendor login"),
+            "{}",
+            goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_terms() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        finding(&state, &f.person, fail()).await;
+        clock.advance(FIRST_DUE);
+        let changes = GoalChanges {
+            version: 1,
+            checks: vec![GoalCheckChange {
+                check: Some("C-1".into()),
+                wording: Some("Updated release check".into()),
+                ..GoalCheckChange::default()
+            }],
+            ..GoalChanges::default()
+        };
+        state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes.clone()).await)
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(
+            goal.health.history[0].reason.contains("C-1 failed"),
             "{}",
             goal.health.history[0].reason
         );
