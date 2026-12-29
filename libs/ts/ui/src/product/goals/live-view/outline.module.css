@@ -52,6 +52,12 @@
   }
 }
 
+.shell[data-phone] {
+  inline-size: auto;
+  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
+    calc(-1 * var(--shell-inset-right, 0px));
+}
+
 .shell[data-phone] .layout {
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -463,7 +469,9 @@
   display: grid;
   grid-template-rows: 1fr auto;
   min-block-size: calc(100dvh - 140px);
-  padding: var(--space-xl) var(--space-sm) var(--space-md);
+  padding-block: var(--space-xl) var(--space-md);
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-right));
   gap: var(--space-lg);
 }
 

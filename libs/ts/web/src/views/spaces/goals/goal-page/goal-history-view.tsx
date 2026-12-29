@@ -230,11 +230,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     params: { key: goalKey },
   });
   return (
-    <div
-      className={css.page}
-      data-page-column="narrow"
-      data-phone-header={props.phone ? "" : undefined}
-    >
+    <div className={css.page} data-phone-header={props.phone ? "" : undefined}>
       {goalHref && (
         <Button
           className={css.back}

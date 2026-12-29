@@ -1265,6 +1265,8 @@ function LiveSurface({
           outline={{
             backHref: scene.goalHref,
             backLabel: scene.goal,
+            alert:
+              scene.tone === "off" && scene.status ? scene.status : undefined,
             byline: {
               actor: actors[scene.agent] ?? { name: scene.agent },
               text: scene.round ? (
@@ -1495,23 +1497,25 @@ function LiveSurface({
                                     open({ kind: "check", id: check.id });
                                   }}
                                 >
-                                  <Icon
-                                    icon={
-                                      check.state === "passed"
-                                        ? CircleCheck
-                                        : check.state === "failed"
-                                          ? CircleX
-                                          : CircleDashed
-                                    }
-                                    className={
-                                      check.state === "passed"
-                                        ? local.checkIconPassed
-                                        : check.state === "failed"
-                                          ? local.checkIconFailed
-                                          : local.checkIconOther
-                                    }
-                                  />
-                                  <span>{check.name}</span>
+                                  <span className={local.checkRowContent}>
+                                    <Icon
+                                      icon={
+                                        check.state === "passed"
+                                          ? CircleCheck
+                                          : check.state === "failed"
+                                            ? CircleX
+                                            : CircleDashed
+                                      }
+                                      className={
+                                        check.state === "passed"
+                                          ? local.checkIconPassed
+                                          : check.state === "failed"
+                                            ? local.checkIconFailed
+                                            : local.checkIconOther
+                                      }
+                                    />
+                                    <span>{check.name}</span>
+                                  </span>
                                 </Button>
                               </li>
                             ))}

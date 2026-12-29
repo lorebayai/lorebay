@@ -113,7 +113,7 @@ export function TaskOutline({
             variant="ghost"
             size={phone ? "touch" : "page-action"}
             onClick={() => {
-              if (next.id === latest?.id) {
+              if (!isTerminal && next.id === latest?.id) {
                 setNowOpen(true);
                 onOpenChapter(undefined);
                 return;
@@ -250,27 +250,29 @@ export function TaskOutline({
                     open({ kind: "result" });
                   }}
                 >
-                  <Icon
-                    icon={
-                      item.state === "passed"
-                        ? CircleCheck
-                        : item.state === "failed"
-                          ? CircleX
-                          : CircleDashed
-                    }
-                    className={
-                      item.state === "passed"
-                        ? css.checkIconPassed
-                        : item.state === "failed"
-                          ? css.checkIconFailed
-                          : css.checkIconOther
-                    }
-                  />
-                  <span className={css.checkText}>
-                    <strong>{item.title}</strong>
-                    {item.stateLine && (
-                      <span className={css.muted}>{item.stateLine}</span>
-                    )}
+                  <span className={css.checkRowContent}>
+                    <Icon
+                      icon={
+                        item.state === "passed"
+                          ? CircleCheck
+                          : item.state === "failed"
+                            ? CircleX
+                            : CircleDashed
+                      }
+                      className={
+                        item.state === "passed"
+                          ? css.checkIconPassed
+                          : item.state === "failed"
+                            ? css.checkIconFailed
+                            : css.checkIconOther
+                      }
+                    />
+                    <span className={css.checkText}>
+                      <strong>{item.title}</strong>
+                      {item.stateLine && (
+                        <span className={css.muted}>{item.stateLine}</span>
+                      )}
+                    </span>
                   </span>
                 </Button>
               </li>
@@ -384,6 +386,7 @@ export function TaskOutline({
       quiet={quiet}
       phone={phone}
       atEarlier={atEarlier}
+      hasSelectedChapter={Boolean(active)}
     />
   );
 }

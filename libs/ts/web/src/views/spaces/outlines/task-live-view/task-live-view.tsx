@@ -1431,14 +1431,34 @@ function ScopedTaskLive(
               },
           mapLabel: phone ? undefined : t("web.outlines.live.mapLabel"),
           extraSheet:
-            displayed.files.length > 0 ? (
-              <PhoneSheetAction
-                onClick={() => {
-                  open({ kind: "files" });
-                }}
-              >
-                {t("web.outlines.live.filesLabel")}
-              </PhoneSheetAction>
+            displayed.files.length > 0 || chapters.length > 2 ? (
+              <>
+                {displayed.files.length > 0 && (
+                  <PhoneSheetAction
+                    onClick={() => {
+                      open({ kind: "files" });
+                    }}
+                  >
+                    {t("web.outlines.live.filesLabel")}
+                  </PhoneSheetAction>
+                )}
+                {chapters.length > 2 && (
+                  <PhoneSheetAction
+                    onClick={() => {
+                      const current = props.outlineOrder ?? outlineOrder;
+                      const next = current === "oldest" ? "newest" : "oldest";
+                      setOutlineOrder(next);
+                      props.onOutlineOrderChange?.(next);
+                    }}
+                  >
+                    {t(
+                      (props.outlineOrder ?? outlineOrder) === "oldest"
+                        ? "web.outlines.live.newestFirst"
+                        : "web.outlines.live.oldestFirst",
+                    )}
+                  </PhoneSheetAction>
+                )}
+              </>
             ) : undefined,
         }}
         phone={phone}

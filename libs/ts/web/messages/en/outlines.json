@@ -214,6 +214,8 @@
     "ageAgo": "{age} ago",
     "loadingChapters": "Loading chapters…",
     "moreChaptersButton": "More chapters",
+    "newestFirst": "Newest first",
+    "oldestFirst": "Oldest first",
     "taskOutlineLabel": "Task outline"
   }
 }

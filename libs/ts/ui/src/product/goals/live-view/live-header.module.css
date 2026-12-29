@@ -465,6 +465,12 @@
   min-inline-size: 0;
 }
 
+.compactHeader[data-phone] {
+  inline-size: auto;
+  margin-inline: calc(-1 * var(--shell-inset-left, 0px))
+    calc(-1 * var(--shell-inset-right, 0px));
+}
+
 .compactInner {
   display: grid;
   gap: var(--space-xs);
@@ -512,7 +518,7 @@
   min-inline-size: 0;
 }
 
-.compactBylineActor strong {
+:where(.compactBylineActor) strong {
   color: var(--color-on-surface);
   font-weight: 600;
 }
@@ -523,7 +529,19 @@
   align-items: center;
   gap: var(--space-2xs);
   min-block-size: 56px;
-  padding: var(--space-2xs) var(--space-2xs);
+  padding-block: var(--space-2xs);
+  padding-inline: max(var(--space-2xs), env(safe-area-inset-left))
+    max(var(--space-2xs), env(safe-area-inset-right));
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.compactPhoneStatus {
+  padding-block: var(--space-2xs);
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-sm), env(safe-area-inset-right));
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+  font-weight: 600;
   border-block-end: 1px solid var(--color-outline-subtle);
 }
 

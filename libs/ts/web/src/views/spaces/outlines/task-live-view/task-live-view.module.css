@@ -136,9 +136,17 @@
 }
 
 .checkRow {
-  justify-content: flex-start;
+  justify-items: start;
   inline-size: 100%;
+  padding-inline: 0;
   text-align: start;
+}
+
+.checkRowContent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
 }
 
 .checkText {
@@ -148,14 +156,17 @@
 }
 
 .checkIconPassed {
+  flex: none;
   color: var(--color-success);
 }
 
 .checkIconFailed {
+  flex: none;
   color: var(--color-danger);
 }
 
 .checkIconOther {
+  flex: none;
   color: var(--color-on-surface-muted);
 }
 
@@ -249,7 +260,7 @@
   font: var(--type-body-sm);
 }
 .page[data-phone] {
-  padding-block: var(--space-xs) var(--space-lg);
+  padding-block: 0 var(--space-lg);
 }
 /* First in reading order, last on screen: the bar stays within thumb reach. */
 .page[data-docked] {
@@ -267,7 +278,7 @@
     var(--space-lg);
 }
 .page[data-phone] .reading {
-  padding: var(--space-xs) 0 0;
+  padding: 0;
 }
 .page[data-phone] .catchUp {
   display: grid;

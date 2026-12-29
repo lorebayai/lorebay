@@ -109,6 +109,7 @@ export interface LiveOutlineHeader {
   backLabel?: string;
   onBack?: () => void;
   byline?: { actor: RoadActor; text: ReactNode };
+  alert?: string;
   extraMenu?: ReactNode;
   extraSheet?: ReactNode;
   onOpenCanvas?: () => void;
@@ -460,12 +461,16 @@ function CompactOutlineHeader({
           ) : null}
           <h1
             className={local.compactPhoneTitle}
-            tabIndex={task ? -1 : undefined}
+            tabIndex={-1}
+            data-live-goal-status={!task ? "" : undefined}
           >
             {title}
           </h1>
           {tools}
         </div>
+        {outline.alert && (
+          <div className={local.compactPhoneStatus}>{outline.alert}</div>
+        )}
         {notice}
         {rhythm}
       </header>
@@ -489,16 +494,15 @@ function CompactOutlineHeader({
           </Link>
         )}
         <div className={local.titleRow}>
-          <h1 tabIndex={task ? -1 : undefined}>{title}</h1>
+          <h1 tabIndex={-1} data-live-goal-status={!task ? "" : undefined}>
+            {title}
+          </h1>
           {tools}
         </div>
         {(outline.byline || Boolean(presence?.length) || readerPresence) && (
           <div className={local.compactByline}>
             {outline.byline && (
-              <span
-                className={local.compactBylineActor}
-                data-live-goal-status={!task ? "" : undefined}
-              >
+              <span className={local.compactBylineActor}>
                 <RecordMark actor={outline.byline.actor} size="sm" badge />
                 <span>
                   {outline.byline.text}

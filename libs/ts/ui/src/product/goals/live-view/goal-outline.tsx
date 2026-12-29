@@ -74,6 +74,7 @@ export interface GoalOutlineProps {
   quiet?: LiveQuietState;
   phone: boolean;
   atEarlier?: boolean;
+  hasSelectedChapter?: boolean;
   defaultShowSteps?: boolean;
 }
 
@@ -90,12 +91,12 @@ export function GoalOutline({
   quiet,
   phone,
   atEarlier = false,
+  hasSelectedChapter = false,
   defaultShowSteps = false,
 }: GoalOutlineProps) {
   const t = useTranslations();
-  const [showingSteps, setShowingSteps] = useState(
-    defaultShowSteps || atEarlier,
-  );
+  const [showingSteps, setShowingSteps] = useState(defaultShowSteps);
+  const stepsVisible = showingSteps || atEarlier || hasSelectedChapter;
   const earlierRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -104,7 +105,7 @@ export function GoalOutline({
     earlierRef.current?.scrollIntoView({ block: "start" });
   }, [atEarlier]);
 
-  if (phone && quiet && !showingSteps) {
+  if (phone && quiet && !stepsVisible) {
     return (
       <section
         className={local.shell}
@@ -151,7 +152,7 @@ export function GoalOutline({
       <div className={cx(local.layout, hasSide && local.layoutWithSide)}>
         <div className={local.main}>
           {lead}
-          {quiet && (!phone || showingSteps) && (
+          {quiet && (!phone || stepsVisible) && (
             <div className={local.quietCard} data-quiet-card="">
               <div className={local.quietCardCopy}>
                 <strong className={local.quietCardTitle}>{quiet.title}</strong>
@@ -174,7 +175,7 @@ export function GoalOutline({
           {!hasSteps && empty && <p className={local.empty}>{empty}</p>}
           {(done.length > 0 || more) && (
             <div ref={earlierRef} tabIndex={-1} className={local.doneSection}>
-              {order && done.length > 1 && (
+              {!phone && order && done.length > 1 && (
                 <div className={local.orderRow}>
                   <Button
                     size="page-action"
@@ -258,12 +259,12 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
           </h2>
         ) : (
           <h2 className={local.nowHeading}>
-            <div className={local.nowStatic} data-story-now="">
+            <span className={local.nowStatic} data-story-now="">
               <NowHeaderContent
                 title={now.title}
                 progressText={phone ? undefined : progressText}
               />
-            </div>
+            </span>
           </h2>
         )}
         {hasProgress && (
