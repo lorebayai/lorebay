@@ -445,6 +445,7 @@ async fn replay_version_proposals(
     at: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let children = proposal::Entity::find()
+        .filter(proposal::Column::TenantId.eq(version.tenant_id))
         .filter(proposal::Column::KnowledgeId.eq(version.knowledge_id))
         .filter(proposal::Column::BaseVersion.eq(version.version))
         .all(tx)
@@ -453,11 +454,13 @@ async fn replay_version_proposals(
     let relays = relay::Entity::find()
         .select_only()
         .column(relay::Column::Id)
+        .filter(relay::Column::TenantId.eq(version.tenant_id))
         .filter(relay::Column::ProposalId.is_in(ids.iter().copied()))
         .into_query();
     hold::Entity::update_many()
         .col_expr(hold::Column::State, Expr::value("taken_back"))
         .col_expr(hold::Column::UpdatedAt, Expr::value(at.fixed_offset()))
+        .filter(hold::Column::TenantId.eq(version.tenant_id))
         .filter(hold::Column::State.eq("held"))
         .filter(hold::Column::Kind.eq("not_me"))
         .filter(hold::Column::DecisionId.in_subquery(relays))
@@ -476,15 +479,19 @@ async fn replay_version_proposals(
     let parents = children
         .iter()
         .map(|child| child.request_id)
-        .collect::<BTreeSet<_>>();
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let siblings = proposal::Entity::find()
+        .filter(proposal::Column::TenantId.eq(version.tenant_id))
+        .filter(proposal::Column::RequestId.is_in(parents.iter().copied()))
+        .all(tx)
+        .await?;
     let repository = PersonRequestRepository::builder().connection(tx).build();
-    for id in parents {
-        let parent = repository.by_ids(&[id]).await?.into_iter().next();
-        let siblings = proposal::Entity::find()
-            .filter(proposal::Column::RequestId.eq(id))
-            .all(tx)
-            .await?;
-        if let Some(model) = parent.and_then(|parent| replayed_request(parent, &siblings)) {
+    let requests = repository.locked_ids(&parents).await?;
+    // Each parent retains its own surviving decisions and pending siblings.
+    for parent in requests {
+        if let Some(model) = replayed_request(parent, &siblings) {
             repository.update(model).await?;
         }
     }
