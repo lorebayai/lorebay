@@ -12,14 +12,21 @@
 }
 
 .filesRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-xs) var(--space-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
   align-items: end;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.filesRow > :first-child {
+  flex: 1 1 auto;
   min-inline-size: 0;
 }
 
 .filesRow > :not(:first-child) {
+  flex: none;
   margin-block-end: var(--space-2xs);
 }
 
@@ -31,10 +38,12 @@
   padding-inline: 0;
 }
 
-/* The chips scroll to the screen's edges and start at the title's. */
+/* The chips scroll to the screen's end edge while the count stays inline at the start. */
 .result[data-phone] .fileChips {
+  flex: 1;
+  min-inline-size: 0;
   max-inline-size: none;
-  margin-inline: calc(-1 * var(--space-md));
+  margin-inline: 0 calc(-1 * var(--space-md));
 }
 
 .result[data-phone] .chip {
@@ -152,10 +161,15 @@
   display: flex;
   gap: var(--space-xs);
   align-items: center;
-  justify-content: space-between;
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.phoneFilePosition {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .phoneFileName {

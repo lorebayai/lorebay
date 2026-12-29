@@ -38,7 +38,13 @@ export function TitleTools({
   const offer = view.offer;
   const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
   const choices = resultChoices(view, t);
-  const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
+  const versionHere = choices.length > 1 && !isResultPage(view);
+  const compareDocs = view.documents.filter((doc) => !doc.singleVersion);
+  const canCompareInMenu =
+    isResultPage(view) &&
+    choices.length > 1 &&
+    compareDocs.length > 0 &&
+    !view.compareOpen;
   const showReviewMenu =
     view.supplementVerdicts ||
     (view.canDecideResult &&
@@ -215,6 +221,15 @@ export function TitleTools({
                 }}
               >
                 {t("web.tasks.taskPage.cancelTaskEllipsis")}
+              </MenuItem>
+            )}
+            {canCompareInMenu && (
+              <MenuItem
+                onSelect={() => {
+                  view.openCompare();
+                }}
+              >
+                {t("web.tasks.taskPage.compareAction")}
               </MenuItem>
             )}
             {link && (

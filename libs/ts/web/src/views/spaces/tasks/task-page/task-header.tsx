@@ -203,18 +203,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         {!phone && <TitleTools view={view} />}
       </div>
       {closeFocusVerdicts && <TitleTools view={view} />}
-      {phone && !view.onCloseFocus && (
+      {phone && !view.onCloseFocus && !isResultPage(view) && (
         <div className={css.phoneFactsLine}>
-          {isResultPage(view) && (
-            <span className={css.phoneAgent}>
-              <Mark name={scene.agent} />
-              <Name name={scene.agent} harness={scene.harness} />
-            </span>
-          )}
-          {!isResultPage(view) && <VersionSwitcher view={view} />}
-          {isResultPage(view) && !showsReviewDock(view) && (
-            <ChecksSummary view={view} />
-          )}
+          <VersionSwitcher view={view} />
         </div>
       )}
       <TaskStatus

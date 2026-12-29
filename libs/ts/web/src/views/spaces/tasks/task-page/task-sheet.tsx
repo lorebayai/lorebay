@@ -79,6 +79,17 @@ export function TaskFolds({ view }: { view: TaskView }) {
         >
           <div className={css.foldBody}>
             <VersionSwitcher view={view} />
+            {view.documents.some((doc) => !doc.singleVersion) && (
+              <Button
+                variant="ghost"
+                size={view.buttonSize}
+                onClick={() => {
+                  view.openCompare();
+                }}
+              >
+                {t("web.tasks.taskPage.compareAction")}
+              </Button>
+            )}
           </div>
         </TaskFold>
       )}

@@ -54,6 +54,9 @@ export const Versions: Story = {
     const view = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
+      await view.findByRole("button", { name: /^Versions(?:\s|\u00b7)+\d+$/u }),
+    );
+    await userEvent.click(
       await view.findByRole("button", { name: "Version 2" }),
     );
     await waitFor(async () => {
@@ -104,6 +107,9 @@ export const CompareTwoVersions: Story = {
   args: { state: "review" },
   async play({ canvasElement, userEvent }) {
     const view = within(canvasElement);
+    await userEvent.click(
+      await view.findByRole("button", { name: /^Versions(?:\s|\u00b7)+\d+$/u }),
+    );
     await userEvent.click(await view.findByRole("button", { name: "Compare" }));
     await expect(
       await view.findByRole("region", { name: "Compare versions" }),

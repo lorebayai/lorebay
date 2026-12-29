@@ -62,7 +62,6 @@ import { TestedContent } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
 import { showsReviewBar } from "./review-bar";
-import { resultChoices } from "./version-switcher";
 import css from "./result-page.module.css";
 
 export { isResultSummaryPart, resultReadPartIds };
@@ -221,38 +220,43 @@ function FilesRow({
   items,
   selected,
   phone,
+  position,
   onSelect,
   children,
 }: {
   items: readonly ResultItem[];
   selected: string;
   phone: boolean;
+  position?: string;
   onSelect: (id: string) => void;
   children?: ReactNode;
 }) {
   const t = useTranslations();
   if (phone) {
     return (
-      <ToggleChips
-        variant="scroll"
-        aria-label={t("web.tasks.taskPage.resultFiles")}
-        className={css.fileChips}
-      >
-        {items.map((item) => (
-          <ChoiceChip
-            key={item.id}
-            size="phone"
-            className={css.chip}
-            pressed={item.id === selected}
-            count={item.asks > 0 ? item.asks : undefined}
-            onPressedChange={(pressed) => {
-              if (pressed) onSelect(item.id);
-            }}
-          >
-            {item.title}
-          </ChoiceChip>
-        ))}
-      </ToggleChips>
+      <div className={css.phoneFileBar}>
+        {position && <span className={css.phoneFilePosition}>{position}</span>}
+        <ToggleChips
+          variant="scroll"
+          aria-label={t("web.tasks.taskPage.resultFiles")}
+          className={css.fileChips}
+        >
+          {items.map((item) => (
+            <ChoiceChip
+              key={item.id}
+              size="phone"
+              className={css.chip}
+              pressed={item.id === selected}
+              count={item.asks > 0 ? item.asks : undefined}
+              onPressedChange={(pressed) => {
+                if (pressed) onSelect(item.id);
+              }}
+            >
+              {item.title}
+            </ChoiceChip>
+          ))}
+        </ToggleChips>
+      </div>
     );
   }
   return (
@@ -537,12 +541,6 @@ export function ResultPage({ view }: { view: TaskView }) {
   const compareDocs = compareDoc
     ? view.documents.filter(({ id }) => id === compareDoc.id)
     : [];
-  const choices = resultChoices(view, t);
-  const hasSwitcher = choices.length > 1;
-  const canCompare =
-    Boolean(compareDoc && !compareDoc.singleVersion) &&
-    latest > 1 &&
-    hasSwitcher;
   const barShown = showsReviewBar(view);
   const select = (id: string) => {
     if (id === SUMMARY) view.closeFilePreview();
@@ -590,35 +588,32 @@ export function ResultPage({ view }: { view: TaskView }) {
       )
     : null;
   const controls =
-    !view.phone && (reading || canCompare) ? (
+    !view.phone && reading ? (
       <span className={css.filesControls}>
-        {reading && <ModeSwitch mode={mode} onChange={onMode} />}
-        {canCompare && (
-          <Button
-            variant="ghost"
-            size="md"
-            onClick={() => {
-              view.openCompare();
-            }}
-          >
-            {t("web.tasks.taskPage.compareAction")}
-          </Button>
-        )}
+        <ModeSwitch mode={mode} onChange={onMode} />
       </span>
     ) : null;
+  const selectedIndex = items.findIndex(({ id }) => id === selected);
+  const phonePosition =
+    view.phone && items.length > 1 && selectedIndex >= 0
+      ? t("web.tasks.taskPage.filePosition", {
+          current: selectedIndex + 1,
+          total: items.length,
+        })
+      : undefined;
   const row =
     items.length > 0 ? (
       <FilesRow
         items={items}
         selected={selected ?? ""}
         phone={view.phone}
+        position={phonePosition}
         onSelect={select}
       >
         <AsksCount view={view} />
         {controls}
       </FilesRow>
     ) : null;
-  const selectedIndex = items.findIndex(({ id }) => id === selected);
   const textEnd =
     !view.compareOpen &&
     view.canDecideResult &&
@@ -673,16 +668,6 @@ export function ResultPage({ view }: { view: TaskView }) {
       />
     ) : view.phone || !row ? (
       <>
-        {view.phone && items.length > 1 && selectedIndex >= 0 && (
-          <div className={css.phoneFileBar}>
-            <span>
-              {t("web.tasks.taskPage.filePosition", {
-                current: selectedIndex + 1,
-                total: items.length,
-              })}
-            </span>
-          </div>
-        )}
         {row}
         {!row && controls && <div className={css.controlsOnly}>{controls}</div>}
         {lead}
