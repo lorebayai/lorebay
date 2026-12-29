@@ -263,6 +263,7 @@ export function TaskClient({
   const {
     version,
     isCurrentVersion,
+    taskForDisplay,
     selectedChoice,
     resultChoices,
     selectedRow,
@@ -496,7 +497,7 @@ export function TaskClient({
           shortLink,
         )
       : undefined;
-  const projected = projectTask(task, {
+  const projected = projectTask(taskForDisplay, {
     t,
     reader,
     space,

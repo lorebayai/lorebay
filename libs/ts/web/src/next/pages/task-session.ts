@@ -285,7 +285,10 @@ export function useResultVersions(
     : invalidatedVersion === undefined
       ? read.rows
       : read.rows.filter(({ version }) => version !== invalidatedVersion);
-  const choices = resultChoices(t, locale, task, freshRows, timeZone);
+  // The latest result's review words can describe a verdict on an earlier version.
+  const taskForDisplay =
+    invalidatedVersion === undefined ? task : { ...task, review_words: null };
+  const choices = resultChoices(t, locale, taskForDisplay, freshRows, timeZone);
   const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{
@@ -546,6 +549,10 @@ export function useResultVersions(
     } catch {
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
+      setRead((prior) => ({
+        ...prior,
+        rows: prior.rows.filter((row) => row.version !== version),
+      }));
       setFailure({
         version,
         select,
@@ -681,6 +688,7 @@ export function useResultVersions(
     version: chosenSavedVersion ?? (task.state === "done" ? newest : 0),
     isCurrentVersion:
       chosenSavedVersion === undefined && selectedRow === undefined,
+    taskForDisplay,
     selectedChoice,
     resultChoices: choices,
     selectedRow,
