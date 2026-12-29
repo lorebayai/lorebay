@@ -33,6 +33,7 @@ import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { MovedAddress } from "../layouts/moved-address";
 import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
@@ -370,6 +371,9 @@ async function KnowledgePage({
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
+      <MovedAddress
+        moved={Boolean(resolved && "moved" in resolved && resolved.moved)}
+      />
       <PinUndoScope>
         <KnowledgeClient
           key={viewStateKey(reader, namespace.id, space.id)}

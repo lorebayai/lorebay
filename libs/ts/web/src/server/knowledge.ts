@@ -1,6 +1,7 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import "server-only";
 
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import {
@@ -29,6 +30,7 @@ import {
   type Entry,
   type Folder,
 } from "../views/spaces/knowledge/library/model";
+import { isPageRead } from "./address";
 import { call, WebApiError } from "./caller";
 
 type SpaceScope = { namespace: string; space: string };
@@ -48,6 +50,7 @@ export interface ResolvedKnowledgeEntry {
   version: number | undefined;
   olderVersion?: { viewing: number; latest: number; removal?: string };
   notKeptVersion?: { requested: number; current: number };
+  moved?: true;
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -59,6 +62,7 @@ export interface ResolvedKnowledgeHistory {
   currentVersion: number | undefined;
   versions: readonly EntryVersion[];
   selected: number;
+  moved?: true;
 }
 
 export interface ResolvedKnowledgeRedirect {
@@ -579,7 +583,10 @@ async function resolveEntryAddress(
     const current = !exactHistoryEntry
       ? await readEntryIfPresent(scope, entryPath)
       : undefined;
-    if (current && current.path.toLowerCase() !== entryPath.toLowerCase()) {
+    const moved = Boolean(
+      current && current.path.toLowerCase() !== entryPath.toLowerCase(),
+    );
+    if (current && moved && !isPageRead(await headers())) {
       return movedRedirect(current, true);
     }
     if (current) {
@@ -663,6 +670,7 @@ async function resolveEntryAddress(
           ),
         ),
         selected: chosenItem?.version ?? current.version ?? 1,
+        ...(moved ? { moved: true } : {}),
       };
     }
   }
@@ -673,10 +681,10 @@ async function resolveEntryAddress(
       call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
       call(readKnowledge, { ...scope, entry: entryPath }),
     ]);
-    if (
+    const moved =
       requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
-      latestEntry.path.toLowerCase() !== entryPath.toLowerCase()
-    ) {
+      latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
+    if (moved && !isPageRead(await headers())) {
       return movedRedirect(latestEntry);
     }
     const viewing = requestedEntry.version ?? undefined;
@@ -720,11 +728,13 @@ async function resolveEntryAddress(
       version: notKeptVersion?.current ?? latest,
       olderVersion,
       notKeptVersion,
+      ...(moved ? { moved: true } : {}),
     };
   }
 
   const current = await call(readKnowledge, { ...scope, entry: entryPath });
-  if (current.path.toLowerCase() !== entryPath.toLowerCase()) {
+  const moved = current.path.toLowerCase() !== entryPath.toLowerCase();
+  if (moved && !isPageRead(await headers())) {
     return movedRedirect(current);
   }
   const { root, entry } = mergeEntry(
@@ -738,5 +748,6 @@ async function resolveEntryAddress(
     entry,
     key: current.key,
     version: current.version ?? undefined,
+    ...(moved ? { moved: true } : {}),
   };
 }
