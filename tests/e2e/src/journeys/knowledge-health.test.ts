@@ -47,7 +47,7 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
   await reader.goto(`${web}/${org.slug}/${space.slug}/knowledge?view=health`);
   await reader.getByRole("button", { name: /^Review date passed/ }).click();
   await expect(
-    reader.getByRole("button", { name: /Oncall hours/ }),
+    reader.getByRole("button", { name: /^Oncall hours/ }),
   ).toBeVisible();
   await reader
     .getByRole("checkbox", {
@@ -57,7 +57,7 @@ test("core/spaces/knowledge: Filter overdue entry in Health and mark it up to da
   await reader.getByRole("button", { name: "Mark up to date" }).click();
   await expect(reader.getByText(/Marked 1 entry up to date/)).toBeVisible();
   await expect(
-    reader.getByRole("button", { name: /Oncall hours/ }),
+    reader.getByRole("button", { name: /^Oncall hours/ }),
   ).toHaveCount(0);
   await reader.goto(
     `${web}/${org.slug}/${space.slug}/knowledge/guides/oncall-hours`,
