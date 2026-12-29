@@ -112,6 +112,10 @@
   padding-block-start: var(--space-sm);
 }
 
+[data-phone-page="full"] .spacePage[data-compact]:has([data-phone-header]) {
+  padding-block-start: 0;
+}
+
 @media (width <= 640px), (width <= 1024px) and (height <= 480px) {
   .taskReader {
     position: relative;
