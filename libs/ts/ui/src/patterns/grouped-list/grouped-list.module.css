@@ -177,13 +177,212 @@
   }
 }
 
+.list[data-variant="sheet"] {
+  overflow: hidden;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.list[data-variant="sheet"][data-phone] {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sheetGroup + .sheetGroup {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sheetHeading {
+  margin: 0;
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  font-weight: 600;
+}
+
+.sheetHeading[data-band="closed"] {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.sheetHeading[data-phone] {
+  background: var(--color-surface-sunken);
+}
+
+.sheetHeading[data-band="closed"][data-phone] {
+  background: transparent;
+}
+
+.sheetHeadingInner,
+.sheetTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+  padding-inline: var(--space-md);
+  text-align: start;
+}
+
+.sheetHeading[data-phone] .sheetHeadingInner,
+.sheetTrigger[data-phone] {
+  padding-inline: var(--space-gutter-phone);
+}
+
+.sheetTrigger {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheetTrigger[data-band="closed"] {
+  min-block-size: var(--space-row-list);
+}
+
+.sheetTrigger[data-band="closed"][data-phone] {
+  min-block-size: var(--space-target-touch);
+}
+
+.sheetChevron {
+  flex: none;
+  margin-inline-start: auto;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-popover) var(--easing-out);
+}
+
+.sheetTrigger[aria-expanded="true"] > .sheetChevron {
+  transform: rotate(180deg);
+}
+
+.sheetTrigger:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.sheetRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: var(--space-md);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.sheetRow[data-phone] {
+  gap: var(--space-xs);
+  min-block-size: 56px;
+  padding-inline: var(--space-gutter-phone);
+}
+
+.sheetRow[data-selected],
+.sheetRow[data-kept] {
+  background: var(--color-surface-hover);
+}
+
+.sheetRow:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.rowMark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.sheetRow[data-phone] .rowTitle {
+  flex: 1 1 auto;
+}
+
+.sheetRow[data-phone] .rowReason {
+  max-inline-size: none;
+}
+
+.rowTitle {
+  flex: 1 1 45%;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  unicode-bidi: plaintext;
+}
+
+.rowFacts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  flex: 0 2 auto;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowFact {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowReason {
+  flex: 0 0 auto;
+  max-inline-size: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowTrailing {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sheetFooter {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheetTrigger:hover:not([aria-disabled="true"]),
+  .sheetRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .panel:not([hidden]),
-  .chevron {
+  .chevron,
+  .sheetChevron,
+  .sheetRow {
     transition: none;
   }
 }
 
-:global(:root[data-motion="reduce"]) :is(.panel:not([hidden]), .chevron) {
+:global(:root[data-motion="reduce"])
+  :is(.panel:not([hidden]), .chevron, .sheetChevron, .sheetRow) {
   transition: none;
 }
