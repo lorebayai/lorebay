@@ -1037,6 +1037,23 @@ async fn assert_decline_and_recipient_checks(
         .await
         .unwrap_err();
     assert_eq!(wrong_recipient.code(), "suggestion.not_recipient");
+    let other_task = new_task(state, &f.agent, "Another task").await;
+    let other_cp = append(state, &f.agent, &other_task, "Other step").await;
+    let foreign_by = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s1.id),
+                AddressSuggestionInput::builder()
+                    .by(other_cp.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(foreign_by.code(), "validation.failed");
     assert_decline_validation_and_success(f, state, s1).await;
 }
 
