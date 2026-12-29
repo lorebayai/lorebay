@@ -320,11 +320,10 @@ async fn suggestion_link_refuses_other_tenant() {
         assert_eq!(linked["id"], sent.id);
         assert_eq!(linked["target"]["key"], task.key);
         let other = super::isolation::other_tenant(f).await;
-        assert!(
-            resolve_short_link(&state, &other, "n", &token, None)
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            resolve_short_link(&state, &other, "n", &token, None).await,
+            Err(lorebay_core::LinkReadError::NotFound)
+        ));
         assert!(
             read_task_by_id(&state, &other, task.task_id.expose(), None)
                 .await
