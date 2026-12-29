@@ -199,6 +199,12 @@ async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
     let shown = team.shown(&key).await;
     assert_eq!(body(&output)["status"], "pending");
     assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
+    let shown = server
+        .run(&["request", "show", &key, "--space", &team.space])
+        .await;
+    let read = String::from_utf8_lossy(&shown.stdout);
+    let line = format!("· taken back by {} (Not me)\n", server.username);
+    assert!(read.contains(&line), "{read}");
 }
 
 #[tokio::test]

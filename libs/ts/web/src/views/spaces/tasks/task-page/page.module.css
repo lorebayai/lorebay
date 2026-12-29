@@ -21,6 +21,10 @@
   grid-column: 1;
 }
 
+.versionRetry {
+  margin-block-start: auto;
+}
+
 .strip {
   display: grid;
   gap: var(--space-md);
