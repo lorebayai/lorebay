@@ -2,7 +2,8 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::{RangeBounds, RangeInclusive};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{Error as DeError, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::checks::{Checked, Group, Written, sealed};
 
@@ -43,33 +44,33 @@ impl From<u64> for CountText {
 }
 
 impl<'de> Deserialize<'de> for CountText {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct CountVisitor;
 
-        impl serde::de::Visitor<'_> for CountVisitor {
+        impl Visitor<'_> for CountVisitor {
             type Value = CountText;
 
             fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
                 formatter.write_str("a whole number")
             }
 
-            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_string()))
             }
 
-            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_string()))
             }
 
-            fn visit_i128<E: serde::de::Error>(self, value: i128) -> Result<Self::Value, E> {
+            fn visit_i128<E: DeError>(self, value: i128) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_string()))
             }
 
-            fn visit_u128<E: serde::de::Error>(self, value: u128) -> Result<Self::Value, E> {
+            fn visit_u128<E: DeError>(self, value: u128) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_string()))
             }
 
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_owned()))
             }
         }
