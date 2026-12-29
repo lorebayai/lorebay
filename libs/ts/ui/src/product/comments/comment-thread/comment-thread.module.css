@@ -84,7 +84,8 @@
 .age,
 .count {
   color: var(--color-on-surface-muted);
-  font: var(--type-mono-sm);
+  font: var(--type-body-xs);
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
   white-space: nowrap;
 }

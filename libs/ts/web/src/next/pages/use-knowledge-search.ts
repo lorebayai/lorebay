@@ -26,6 +26,7 @@ interface Scope {
 interface Answer {
   asked: string;
   where: string;
+  words: string;
   page: number;
   found?: KnowledgeSearchPage;
 }
@@ -94,7 +95,7 @@ export function useKnowledgeSearch({
       } catch {
         if (signal.aborted) return;
       }
-      if (!signal.aborted) setAnswer({ asked, where, page, found });
+      if (!signal.aborted) setAnswer({ asked, where, words: q, page, found });
     }
     const timer = window.setTimeout(() => void read(), delayMs);
     return () => {
@@ -134,6 +135,7 @@ export function useKnowledgeSearch({
     };
     return {
       state: "ready",
+      words: answer.words,
       hits,
       busy: !current,
       page: answer.page,

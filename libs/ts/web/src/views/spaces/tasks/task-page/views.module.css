@@ -125,6 +125,71 @@
   align-items: center;
 }
 
+.now[data-phone] .way {
+  display: grid;
+}
+
+.now[data-phone] .way > * {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+}
+
+.failedCard {
+  display: grid;
+  gap: var(--space-md);
+  justify-items: start;
+  padding: var(--space-lg);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.failedCardHead {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.failedCardTitle {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+  text-wrap: balance;
+}
+
+.failedCardHint {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.failedCardActions {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+}
+
+.failedCardActions > button {
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+}
+
+.failedCardPrompt {
+  margin: 0;
+  max-inline-size: 100%;
+  padding: var(--space-sm);
+  overflow-wrap: anywhere;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-md);
+}
+
 .outlineRow {
   display: flex;
   gap: var(--space-xs);

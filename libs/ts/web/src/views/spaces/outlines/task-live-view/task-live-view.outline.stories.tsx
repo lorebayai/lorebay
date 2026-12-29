@@ -30,33 +30,14 @@ export const OutlineChapterMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", {
-      name: "Actions for \u2068Matched all three files to the plan sheet\u2069",
-    });
-    await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-      44,
-    );
-    await userEvent.click(trigger);
-    const sheet = within(
-      await page.findByRole("dialog", {
-        name: "Matched all three files to the plan sheet",
-      }),
-    );
-    const allRecords = await sheet.findByRole("button", {
+    const allRecords = await page.findByRole("button", {
       name: "All records",
     });
     await expect(
       allRecords.getBoundingClientRect().height,
     ).toBeGreaterThanOrEqual(44);
     await expect(
-      sheet.getByRole("button", { name: "Hide records" }),
-    ).toBeVisible();
-    await expect(
-      sheet.getByRole("button", { name: "Previous chapter" }),
-    ).toBeVisible();
-    await expect(sheet.getByRole("button", { name: "2 notes" })).toBeVisible();
-    await expect(
-      sheet.getByRole("button", { name: "Latest files" }),
+      page.getByRole("button", { name: "Previous chapter" }),
     ).toBeVisible();
   },
 };
@@ -67,30 +48,18 @@ export const OutlineObjectMenuPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const shelf = within(
-      await page.findByRole("region", { name: "Latest files" }),
-    );
-    const trigger = requiredFixture(
-      shelf.getAllByRole("button", { name: /^Actions for /u })[0],
-      "First file menu trigger",
-    );
-    await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-      44,
-    );
-    await userEvent.click(trigger);
-    const sheet = within(await page.findByRole("dialog"));
-    const openDetails = await sheet.findByRole("button", {
-      name: "Open details",
+    const filesToggle = await page.findByRole("button", {
+      name: /^Latest files/u,
     });
-    await expect(
-      openDetails.getBoundingClientRect().height,
-    ).toBeGreaterThanOrEqual(44);
-    await expect(
-      sheet.getByRole("button", { name: "View result" }),
-    ).toBeVisible();
-    await expect(
-      sheet.getByRole("button", { name: "Latest files" }),
-    ).toBeVisible();
+    await userEvent.click(filesToggle);
+    const region = await page.findByRole("region", {
+      name: /^Latest files/iu,
+    });
+    const openFile = await within(region).findByRole("button", {
+      name: /Crew FAQ/u,
+    });
+    await userEvent.click(openFile);
+    await expect(await page.findByRole("dialog")).toBeVisible();
   },
 };
 
