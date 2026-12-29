@@ -312,9 +312,27 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
+        for n in 1..=6 {
+            let headline = if n == 1 {
+                "Launch round".into()
+            } else {
+                format!("Progress round {n}")
+            };
+            let mut round = round_input(&headline);
+            round.decisions = (1..=4)
+                .map(|d| {
+                    DecisionInput::builder()
+                        .choice(format!("Step {d} {}", "detail ".repeat(24)))
+                        .build()
+                })
+                .collect();
+            send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        }
+        let reworded = "Reworded check ".repeat(120);
         let change: ProposedGoalChange = serde_json::from_value(json!({
             "version": 1,
             "title": "Partner launch",
+            "checks": [{"check": "C-1", "wording": {"parts": [{"quoted": reworded}]}}],
             "rationale": "Match partner rollout scope"
         }))
         .unwrap();
@@ -336,6 +354,17 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
             owner.text
         );
         assert!(owner.text.contains("Partner launch"), "{}", owner.text);
+        assert!(owner.text.contains(&reworded), "{}", owner.text);
+        assert!(owner.text.contains("Launch round"), "{}", owner.text);
+        let ch = outline(
+            &t.state,
+            &f.person,
+            at("G-1"),
+            Input::builder().chapter(Some(Json(json!(1)))).build(),
+        )
+        .await
+        .unwrap();
+        assert!(ch.text.contains(&reworded), "{}", ch.text);
     })
     .await;
 }

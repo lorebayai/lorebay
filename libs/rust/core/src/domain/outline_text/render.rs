@@ -98,6 +98,14 @@ pub(in crate::domain) fn format_asked_request_line(
     req: &PersonRequest,
     agents: AgentForms<'_>,
 ) -> Marked {
+    format_asked_request_line_capped(req, agents, None)
+}
+
+pub(in crate::domain) fn format_asked_request_line_capped(
+    req: &PersonRequest,
+    agents: AgentForms<'_>,
+    max_summary: Option<usize>,
+) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let author = format_requester(
         req.details.requester_agent_name.as_deref(),
@@ -105,6 +113,13 @@ pub(in crate::domain) fn format_asked_request_line(
         &req.details.requested_by,
         agents,
     );
+    let summary = asked_request_summary(req, max_summary);
+    Marked::from(format!("- {key} · {summary} · asked by "))
+        .then(author)
+        .then(agents.time(" · ", req.details.created_at))
+}
+
+fn asked_request_summary(req: &PersonRequest, max_summary: Option<usize>) -> String {
     let summary = match req.details.words.as_ref() {
         Some(RequestWords::Question(q)) => format!("Question: {}", q.question),
         Some(RequestWords::Approval(a)) => format!("Approval: {}", a.action),
@@ -129,14 +144,20 @@ pub(in crate::domain) fn format_asked_request_line(
         }
         _ => req.details.kind.clone(),
     };
-    Marked::from(format!("- {key} · {summary} · asked by "))
-        .then(author)
-        .then(agents.time(" · ", req.details.created_at))
+    max_summary.map_or(summary.clone(), |max| cap_one_line(&summary, max))
 }
 
 pub(in crate::domain) fn format_outcome_line(
     req: &PersonRequest,
     agents: AgentForms<'_>,
+) -> Marked {
+    format_outcome_line_capped(req, agents, None)
+}
+
+pub(in crate::domain) fn format_outcome_line_capped(
+    req: &PersonRequest,
+    agents: AgentForms<'_>,
+    max_outcome: Option<usize>,
 ) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let time = req
@@ -154,9 +175,13 @@ pub(in crate::domain) fn format_outcome_line(
                 .then(")"),
             (None, None) => "system".into(),
         };
+        let outcome = max_outcome.map_or_else(
+            || res.outcome.clone(),
+            |max| cap_one_line(&res.outcome, max),
+        );
         return Marked::from(format!("- {key} resolved by "))
             .then(decider)
-            .then(format!(": {} · ", res.outcome))
+            .then(format!(": {outcome} · "))
             .then(time);
     }
     let status = match req.details.status {
@@ -169,6 +194,11 @@ pub(in crate::domain) fn format_outcome_line(
     };
     let decider = req.decided_by.as_deref().unwrap_or("system");
     Marked::from(format!("- {key} {status} by {decider} · ")).then(time)
+}
+
+fn cap_one_line(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&line, max)
 }
 
 pub(in crate::domain) fn format_requester(
