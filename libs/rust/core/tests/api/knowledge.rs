@@ -680,8 +680,8 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
         ("\u{200B}", vec![]),
         ("doctor's", vec!["K-4", "K-5"]),
         ("doctor\u{2019}s", vec!["K-4", "K-5"]),
-        ("\"note\"", vec!["K-4", "K-5"]),
-        ("\u{201C}note\u{201D}", vec!["K-4", "K-5"]),
+        ("\"note\"", vec!["K-3", "K-4", "K-5"]),
+        ("\u{201C}note\u{201D}", vec!["K-3", "K-4", "K-5"]),
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
