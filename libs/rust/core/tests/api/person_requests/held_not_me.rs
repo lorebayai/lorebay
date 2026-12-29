@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewKnowledgeEntry, NotMeRead, PageOptions, PersonRequest, PersonRequestContent,
@@ -21,6 +21,7 @@ use super::super::helpers::{
 };
 use super::relays::{decision, setup};
 use super::{questions, writes};
+use crate::knowledge::erase_proposal::erase_text;
 
 const QUOTE: &str = "Go East.";
 
@@ -769,7 +770,8 @@ async fn erased_decline(f: &Fixture) {
                 &owner,
                 SPACE,
                 lorebay_core::EraseKnowledgeInput {
-                    target,
+                    target: Some(target),
+                    proposal: None,
                     version: Some(1),
                     confirm: true,
                     name: Some("Guide".into()),
@@ -808,7 +810,8 @@ async fn post_erase_decline_not_me(f: &Fixture, relayed: &Relayed, owner: &Calle
     let second = declined(f, relayed, &proposal).await;
     assert!(not_me_state(f, &second.id, second.decision).await.is_some());
     let erase_v3 = lorebay_core::EraseKnowledgeInput {
-        target,
+        target: Some(target),
+        proposal: None,
         version: Some(3),
         confirm: true,
         name: Some("Guide".into()),
@@ -841,4 +844,55 @@ async fn post_erase_decline_not_me(f: &Fixture, relayed: &Relayed, owner: &Calle
         .await
         .unwrap();
     assert!(listed.items.iter().any(|item| item.id == second.id));
+}
+
+#[tokio::test]
+async fn erase_proposal_takes_back_counting_not_me_and_refuses_due_reopening() {
+    for due in [false, true] {
+        with_sqlite(async |f, _| erase_held_proposal(f, due).await).await;
+        with_postgres(async |f| erase_held_proposal(f, due).await).await;
+    }
+}
+
+async fn erase_held_proposal(f: &Fixture, due: bool) {
+    let relay = relayed_answer(f, false).await;
+    let owner = member(f, "dana", SpaceRole::Owner).await;
+    let request = propose(&relay.state, &relay.agent, creation("Private guide")).await;
+    let declined = declined(f, &relay, &request).await;
+    hold(&declined).await;
+    if due {
+        questions::backdate(f, &declined.id).await.unwrap();
+    } else {
+        questions::set_pick_deadline(f, &declined.id, Utc::now() + Duration::days(365))
+            .await
+            .unwrap();
+    }
+    let child = &request.details.proposals[0];
+    let erased = erase_text(&f.state, &owner, (&child.id, &child.proposed_title)).await;
+    if due {
+        assert_eq!(erased.unwrap_err().code(), "knowledge.proposal_open");
+        let after = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(after["proposals"][0]["status"], "pending");
+        assert_eq!(
+            after["proposals"][0]["proposed_title"],
+            child.proposed_title
+        );
+        assert!(after["proposals"][0].get("erased").is_none());
+    } else {
+        erased.unwrap();
+        questions::backdate(f, &declined.id).await.unwrap();
+        let after = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(after["proposals"][0]["status"], "rejected");
+        assert!(after["proposals"][0]["erased"].is_object());
+        assert!(after["resolution"].get("not_me").is_none_or(Value::is_null));
+        assert_eq!(not_me_state(f, &declined.id, declined.decision).await, None);
+        let input = json!({"decision":declined.decision,"hold":true});
+        let error = not_me(&relay.state, &relay.web, &declined.id, input)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "person_request.not_found");
+        let refused = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(refused["proposals"], after["proposals"]);
+        assert_eq!(refused["resolution"], after["resolution"]);
+    }
 }

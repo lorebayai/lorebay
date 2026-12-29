@@ -91,7 +91,7 @@ function ExportDialog({
       targetId={me.personal}
       trigger={trigger}
       title="Export my spaces"
-      description="One ZIP file of your own org's spaces, with their Knowledge, goals, tasks and files."
+      description="One ZIP file of your own org's spaces, with their current Knowledge, tasks, requests and files."
       confirmLabel="Start the export"
       cancelLabel="Cancel"
       pendingLabel="Starting"
@@ -228,7 +228,7 @@ function QuietZone({
             <>
               <SettingsRow
                 label="Export my spaces"
-                value="Knowledge, goals, tasks and files"
+                value="Current Knowledge, tasks, requests and files"
                 action={
                   <ExportDialog
                     trigger={<Button>Export…</Button>}

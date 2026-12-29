@@ -20,6 +20,8 @@ use crate::idempotency::keyed_write;
 use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 
+const PROPOSAL_ROUTE: &str =
+    "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text";
 const VERSION_ROUTE: &str =
     "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}";
 
@@ -102,37 +104,115 @@ async fn erase_selected<S: WebApiState>(
     };
     let target = path.target()?;
     let (space, ids) = target_ids(&state, &caller, &path).await?;
+    perform_erase(
+        &state,
+        &caller,
+        (space, route, ids),
+        key,
+        (
+            arguments(&path, &request, version),
+            EraseKnowledgeInput {
+                version,
+                target: Some(target),
+                proposal: None,
+                confirm: request.confirm,
+                name: request.name,
+            },
+        ),
+    )
+    .await
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ProposalTextPath {
+    space: String,
+    proposal: Uuid,
+}
+
+#[utoipa::path(
+    delete, path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+    operation_id = "erase_knowledge_proposal",
+    params(("namespace" = String, Path), ("space" = String, Path), ("proposal" = String, Path, format = "uuid"), ("Idempotency-Key" = Option<String>, Header)),
+    request_body = EraseKnowledgeRequest,
+    responses(
+        (status = 200, body = EraseKnowledgeResponse),
+        (status = 202, description = "Agent's Approval is waiting for its Owner"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_open", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn erase_proposal<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ProposalTextPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<EraseKnowledgeRequest>,
+) -> Result<Response, ApiProblem> {
+    let space = read_space(state.library(), &caller, &path.space).await?.id;
+    let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+    perform_erase(
+        &state,
+        &caller,
+        (space, PROPOSAL_ROUTE, vec![id, path.proposal]),
+        key,
+        (
+            json!({"proposal":path.proposal,"name":request.name}),
+            EraseKnowledgeInput {
+                version: None,
+                target: None,
+                proposal: Some(path.proposal.to_string()),
+                confirm: request.confirm,
+                name: request.name,
+            },
+        ),
+    )
+    .await
+}
+
+async fn perform_erase<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (space, route, ids): (String, &str, Vec<Uuid>),
+    key: Option<IdempotencyKey>,
+    (arguments, input): (serde_json::Value, EraseKnowledgeInput),
+) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         return ask_for_change(
             state.library(),
-            &caller,
+            caller,
             ("DELETE", Some(&space), key, route),
-            Vec::new(),
-            ("erase_knowledge", arguments(&path, &request, version)),
+            ids.into_iter().skip(1).collect(),
+            ("erase_knowledge", arguments),
         )
         .await
         .map_err(Into::into);
     }
-    let keyed = erasure_claim(&caller, key, (route, ids), (&path, &request), version)?;
+    // Entry and version erasure must match the request fingerprint built by prepare_repeat.
+    let body = if input.proposal.is_none() {
+        let request = EraseKnowledgeRequest {
+            confirm: input.confirm,
+            name: input.name.clone(),
+        };
+        match input.version {
+            Some(number) => serde_json::to_value((&arguments["entry"], number, request)),
+            None => serde_json::to_value((&arguments["entry"], request)),
+        }
+        .map_err(anyhow::Error::from)?
+    } else {
+        json!((&arguments, input.confirm))
+    };
+    let keyed = keyed_write(caller, key, ("DELETE", route, ids), Some(&body))?;
     let call = WriteCall {
-        caller: &caller,
+        caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::EraseKnowledge,
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let erased = erase_knowledge(
-            write,
-            &caller,
-            &space,
-            EraseKnowledgeInput {
-                version,
-                target: target.clone(),
-                confirm: request.confirm,
-                name: request.name.clone(),
-            },
-        )
-        .await?;
+        let erased = erase_knowledge(write, caller, &space, input.clone()).await?;
         Ok::<_, ApiProblem>((
             erased.notice.map(|notice| notice.english()),
             RecordedOutcome {

@@ -926,7 +926,8 @@ async fn expanded_erasure(
                 &f.person,
                 SPACE,
                 lorebay_core::EraseKnowledgeInput {
-                    target: target.clone(),
+                    target: Some(target.clone()),
+                    proposal: None,
                     version: Some(1),
                     confirm: true,
                     name: Some("Guide".into()),

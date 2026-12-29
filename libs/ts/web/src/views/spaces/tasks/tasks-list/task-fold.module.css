@@ -2,6 +2,11 @@
   display: grid;
 }
 
+.fold > button[data-variant="row"] {
+  padding-inline: 0;
+  font: var(--type-body-md);
+}
+
 .label {
   display: flex;
   align-items: center;
@@ -12,6 +17,8 @@
 }
 
 .count {
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

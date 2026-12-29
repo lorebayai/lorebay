@@ -22,7 +22,7 @@ use crate::entity::{
 use crate::events::KNOWLEDGE_VERSION_ERASED;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
-use crate::{Caller, KnowledgeError, Write, WriteOperation, fold_letters, messages};
+use crate::{Caller, KnowledgeError, TargetKind, Write, WriteOperation, fold_letters, messages};
 
 pub(super) async fn selected_version(
     tx: &DatabaseTransaction,
@@ -85,6 +85,7 @@ pub(super) async fn preview_version(
         return Ok(preview);
     }
     Ok(EraseKnowledgePreview {
+        target: TargetKind::KnowledgeEntry,
         version: Some(number),
         erases_entry: false,
         versions: 1,

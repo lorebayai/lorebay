@@ -293,3 +293,209 @@ pub(super) fn interrupted_intents(
 pub(super) fn member_person(account: Uuid, tenant: Uuid) -> Uuid {
     Uuid::from_u128(account.as_u128() ^ tenant.as_u128().wrapping_mul(0x9e37_79b9_7f4a_7c15))
 }
+
+#[tokio::test]
+async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> {
+    use lorebay_notifications::close_waiting_deliveries;
+    use lorebay_storage::check_restore;
+    use sea_orm::ConnectionTrait;
+    with_database(async |db| {
+        let released: DateTime<Utc> = "2026-12-04T09:00:00Z".parse()?;
+        let slot: DateTime<Utc> = "2026-12-04T08:00:00Z".parse()?;
+        let clock = Arc::new(TestClock::new(slot - TimeDelta::hours(1)));
+        let account = Uuid::from_u128(11);
+        let directory = seed_pre_release_state(db, &clock, account, slot).await?;
+        let hold_id = check_restore(&db.database, None, Some(Uuid::now_v7()))
+            .await?
+            .context("missing hold")?;
+
+        let closed = close_waiting_deliveries(&db.database, hold_id, released.into(), 25).await?;
+        assert_eq!(closed, 100);
+        db.database
+            .write(async |tx| {
+                tx.execute(
+                    Query::update()
+                        .table(Alias::new("restore_state"))
+                        .value(Alias::new("released_at"), released.fixed_offset()),
+                )
+                .await
+            })
+            .await?;
+        assert_pre_release_closed(db, account).await?;
+
+        clock.set(released + TimeDelta::minutes(10));
+        let job = Arc::new(DigestJob::new(
+            Arc::new(directory),
+            clock,
+            EmailSettings::default(),
+            NotifierCapabilities::builder()
+                .channels(vec![Channel::Email])
+                .classes(vec![EmailClass::Activity])
+                .build(),
+        ));
+        let jobs = JobRunner::start(db.runner_settings(), vec![job]).await?;
+        wait_for_next_slot(db, account, released).await?;
+        jobs.stop().await;
+        assert_eq!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .len(),
+            100
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn seed_pre_release_state(
+    db: &TestDatabase,
+    clock: &TestClock,
+    account: Uuid,
+    slot: DateTime<Utc>,
+) -> Result<Directory> {
+    use sea_orm::sea_query::Expr;
+    use sea_orm::{ConnectionTrait, ExprTrait};
+    let floor = slot - TimeDelta::days(1);
+    let tenant = Uuid::from_u128(101);
+    let person = member_person(account, tenant);
+    let mut directory = Directory::default();
+    add_member(&mut directory, account, tenant, person, "UTC");
+    seed_directory(db, None, &directory).await?;
+    for id in 101..=200 {
+        let tenant = Uuid::from_u128(id);
+        seed_tenant_people(db, tenant, &[member_person(account, tenant)]).await?;
+    }
+    seed_schedule(db, clock, account, (8, "UTC"), DEFAULT_DIGEST_TIMER).await?;
+    db.database
+        .write(async |tx| {
+            tx.execute(&interrupted_intents(
+                account,
+                slot - TimeDelta::days(1),
+                floor - TimeDelta::days(1),
+                ":daily:calendar:2026-12-03",
+            ))
+            .await?;
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("digest_setting"))
+                    .value(Alias::new("next_slot_at"), slot.fixed_offset())
+                    .value(
+                        Alias::new("fanout"),
+                        json!({"at": slot, "period_key": ":daily:calendar:2026-12-04", "cap_floor": floor}),
+                    )
+                    .and_where(Expr::col(Alias::new("account_id")).eq(account)),
+            )
+            .await
+        })
+        .await?;
+    seed_relay_item(db, (account, tenant, person), slot).await?;
+    Ok(directory)
+}
+
+async fn seed_relay_item(
+    db: &TestDatabase,
+    (account, tenant, person): (Uuid, Uuid, Uuid),
+    slot: DateTime<Utc>,
+) -> Result<()> {
+    use sea_orm::ConnectionTrait;
+    db.database
+        .write(async |tx| {
+            tx.execute(
+                Query::insert()
+                    .into_table(Alias::new("notification_relay_item"))
+                    .columns(
+                        [
+                            "id",
+                            "person_id",
+                            "tenant_id",
+                            "account_id",
+                            "event_id",
+                            "decided_at",
+                            "held",
+                        ]
+                        .map(Alias::new),
+                    )
+                    .values_panic([
+                        Uuid::now_v7().into(),
+                        person.into(),
+                        tenant.into(),
+                        account.into(),
+                        Uuid::now_v7().into(),
+                        slot.fixed_offset().into(),
+                        false.into(),
+                    ]),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn assert_pre_release_closed(db: &TestDatabase, account: Uuid) -> Result<()> {
+    use lorebay_notifications::DeliveryState;
+    use sea_orm::sea_query::Expr;
+    use sea_orm::{ConnectionTrait, ExprTrait};
+    let rows = list_deliveries(db.database.connection(), account).await?;
+    assert!(rows.iter().all(|row| {
+        row.state == DeliveryState::Skipped
+            && row.reason.as_deref() == Some("restored")
+            && row.address.is_none()
+    }));
+    let unassigned = db
+        .database
+        .connection()
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("notification_relay_item")),
+        )
+        .await?;
+    assert!(unassigned.is_empty());
+    let fanout = db
+        .database
+        .connection()
+        .query_one(
+            Query::select()
+                .column(Alias::new("fanout"))
+                .from(Alias::new("digest_setting"))
+                .and_where(Expr::col(Alias::new("account_id")).eq(account)),
+        )
+        .await?
+        .context("missing digest_setting")?;
+    assert!(
+        fanout
+            .try_get::<Option<serde_json::Value>>("", "fanout")?
+            .is_none()
+    );
+    Ok(())
+}
+
+async fn wait_for_next_slot(
+    db: &TestDatabase,
+    account: Uuid,
+    released: DateTime<Utc>,
+) -> Result<()> {
+    use sea_orm::sea_query::Expr;
+    use sea_orm::{ConnectionTrait, ExprTrait};
+    timeout(WAIT, async {
+        loop {
+            let next: Option<DateTime<chrono::FixedOffset>> = db
+                .database
+                .connection()
+                .query_one(
+                    Query::select()
+                        .column(Alias::new("next_slot_at"))
+                        .from(Alias::new("digest_setting"))
+                        .and_where(Expr::col(Alias::new("account_id")).eq(account)),
+                )
+                .await?
+                .context("missing digest_setting")?
+                .try_get_by_index(0)?;
+            if next.is_some_and(|at| at.to_utc() > released) {
+                break Ok::<_, anyhow::Error>(());
+            }
+            yield_now().await;
+        }
+    })
+    .await?
+}

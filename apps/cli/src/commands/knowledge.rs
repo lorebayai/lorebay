@@ -47,10 +47,17 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             space,
             entry,
             version,
+            proposal,
             name,
             yes,
         } => {
-            super::knowledge_erase::erase(store, (space, entry), (version, name), (yes, mode)).await
+            super::knowledge_erase::erase(
+                store,
+                (space, entry, proposal),
+                (version, name),
+                (yes, mode),
+            )
+            .await
         }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         Command::Health { .. }

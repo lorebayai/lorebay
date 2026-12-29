@@ -21,6 +21,11 @@ knowledge-erase-removal-version = [qaa] v{ $version } is the entry's removal and
 knowledge-erase-rules-fallback = [qaa] v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
 knowledge-erase-version = [qaa] Version: v{ $version }
 
+knowledge-proposal-open = [qaa] Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
+knowledge-erase-proposal-copies = [qaa] The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
+knowledge-proposal-erased = [qaa] Change erased by { $person } · { $date }
+knowledge-proposal-erased-unknown = [qaa] Change erased · { $date }
+knowledge-erase-proposal-confirm = [qaa] Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
 core-feed-knowledge-moved = [qaa] Moved { $title }
 core-feed-knowledge-moved-removed = [qaa] Moved a removed Knowledge entry
 

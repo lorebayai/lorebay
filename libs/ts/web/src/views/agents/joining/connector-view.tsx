@@ -41,7 +41,7 @@ export function ConnectorView(props: ConnectorViewProps) {
     <FocusedPage
       fullScreen
       width="wide"
-      brand={<Logo />}
+      brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
       footer={language ?? undefined}
     >

@@ -24,6 +24,7 @@ import {
   requiresInboxHandoff,
   type InboxRequestDetail,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getKnowledge, getTask } from "../../api/objects";
@@ -57,7 +58,9 @@ import {
   readInbox,
   readInboxTarget,
   readInboxReview,
+  readRelayedDecision,
   readRemovedKnowledge,
+  relayedDecisionRef,
   singleRemovalTarget,
   readOlderInbox,
   requestAddress,
@@ -77,6 +80,7 @@ export type InboxScope = z.output<typeof scopeSchema>;
 const focusSchema = z.union([
   z.strictObject({ request: requestAddress }),
   z.strictObject({ update: z.string().min(1) }),
+  z.strictObject({ relayed: relayedDecisionRef }),
 ]);
 export type InboxFocus = z.output<typeof focusSchema>;
 
@@ -267,15 +271,24 @@ async function authorize(scope: InboxScope) {
   return { namespace, released, mode };
 }
 
-export async function refreshInbox(scope: InboxScope, filters: InboxFilters) {
+export async function refreshInbox(
+  scope: InboxScope,
+  filters: InboxFilters,
+  relayedCursor?: string,
+) {
   "use server";
 
   return actionResult(async () => {
     await authorize(scope);
+    const cursor =
+      typeof relayedCursor === "string" && relayedCursor
+        ? relayedCursor
+        : undefined;
     return readInbox(
       scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
+      cursor,
     );
   });
 }
@@ -390,9 +403,37 @@ async function updateDestination(
   }
 }
 
+async function relayedDestination(
+  scope: InboxScope,
+  item: RelayedDecisionItem,
+  namespaceSlug: string,
+) {
+  const pageScope = { namespace: namespaceSlug, space: item.space.slug };
+  if (item.request?.key)
+    return routePath("request", { ...pageScope, key: item.request.key });
+  if (!item.target) return;
+  if (item.target.kind === "task" || item.target.kind === "goal")
+    return routePath(item.target.kind, { ...pageScope, key: item.target.key });
+  try {
+    const entry = await call(getKnowledge, {
+      namespace: scope.namespaceId,
+      space: item.space.id,
+      entry: item.target.id,
+    });
+    return routePath("knowledge", { ...pageScope, path: entry.path });
+  } catch (error) {
+    if (error instanceof WebApiError && [402, 403, 404].includes(error.status))
+      return;
+    throw error;
+  }
+}
+
 async function approvedKnowledgeText(
   scope: InboxScope,
-  { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
+  {
+    not_me: target,
+    space,
+  }: { not_me: NotMe | null; space: { id: string } | null },
 ) {
   if (
     !space ||
@@ -485,6 +526,33 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       return {
         kind: "update" as const,
         update,
+        navigation,
+        destination,
+        approvedText,
+      };
+    }
+    if ("relayed" in input) {
+      if (!access.namespace.permissions.includes("read_content")) changed();
+      const item = await readRelayedDecision(scope.namespaceId, input.relayed);
+      if (!item) changed();
+      const navigation = await targetNavigation(
+        scope,
+        access,
+        item.space,
+      ).catch((error: unknown) => {
+        if (error instanceof WebApiError && error.status === 404)
+          return undefined;
+        throw error;
+      });
+      const [destination, approvedText] = navigation
+        ? await Promise.all([
+            relayedDestination(scope, item, access.namespace.slug),
+            approvedKnowledgeText(scope, item),
+          ])
+        : [];
+      return {
+        kind: "relayed" as const,
+        item,
         navigation,
         destination,
         approvedText,
@@ -994,6 +1062,11 @@ function sameTarget(left: NotMe, right: NotMe) {
       left.decision === right.decision &&
       left.mode === right.mode
     );
+  if (left.operation === "not_me_task" && right.operation === "not_me_task")
+    return (
+      left.task.task_id === right.task.task_id &&
+      left.decision === right.decision
+    );
   return (
     left.operation === "not_me_knowledge" &&
     right.operation === "not_me_knowledge" &&
@@ -1022,6 +1095,16 @@ async function prepareReversal(
     )
       changed();
     candidates = [update.not_me];
+  } else if ("relayed" in source) {
+    const item = await readRelayedDecision(scope.namespaceId, source.relayed);
+    if (
+      !item ||
+      !space ||
+      item.space.id !== space.id ||
+      item.relay.agent.id !== source.relayed.agentId
+    )
+      changed();
+    candidates = [item.not_me];
   } else {
     const row = await readFocusedRequest(scope.namespaceId, source.request);
     if ((row.space?.id ?? null) !== (space?.id ?? null)) changed();
@@ -1050,7 +1133,21 @@ async function prepareReversal(
         ...(exact.version === undefined
           ? { mark: exact.mark }
           : { version: exact.version }),
-        ...(phase === "confirm" ? { confirm: true } : {}),
+        ...(phase === "confirm" ? { confirm: true, preview } : {}),
+      }),
+    );
+  }
+  if (exact.operation === "not_me_task") {
+    if (!space || (phase !== "preview" && phase !== "confirm")) changed();
+    const endpoint = targetWrites.not_me_task;
+    return prepareWrite(
+      endpoint,
+      endpoint.input.parse({
+        namespace,
+        space: space.id,
+        task: exact.task.task_id,
+        decision: exact.decision,
+        ...(phase === "confirm" ? { confirm: true, preview } : {}),
       }),
     );
   }
@@ -1204,7 +1301,6 @@ export async function deliverInboxSubmission(
         }
         if (
           intent.phase === "confirm" &&
-          intent.target.operation === "not_me_request" &&
           error.status === 409 &&
           error.code === "request.preview_changed"
         )

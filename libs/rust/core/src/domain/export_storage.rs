@@ -1,12 +1,15 @@
 use std::collections::HashSet;
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     ErasureCause, KeyRange, Location, LocationOwner, ObjectKind, PurgeClass, PurgeFunction,
-    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, queue_erased_bytes, record_bytes_many,
+    PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, covering_tombstones,
+    queue_erased_bytes, record_bytes_many,
 };
-use sea_orm::sea_query::{Expr, ExprTrait, LockType, Order, Query, SelectStatement};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, ExprTrait, Func, LockType, Order, Query, SelectStatement};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult};
 use serde_json::Value;
 use uuid::Uuid;
@@ -253,6 +256,9 @@ impl PurgeTable {
                 }
                 let now = database_now(tx).await.map_err(storage_db)?.fixed_offset();
                 queue_erased_bytes(tx, &locations, request.class, now).await?;
+                if request.scope.kind == ScopeKind::Space {
+                    return detach_deleted_space_exports(tx, ids, request.scope, now).await;
+                }
                 delete
                     .from_table(export::Entity)
                     .and_where(export::Column::Id.is_in(ids));
@@ -261,6 +267,41 @@ impl PurgeTable {
         tx.execute(&delete).await.map_err(storage_db)?;
         Ok(())
     }
+}
+
+async fn detach_deleted_space_exports(
+    tx: &DatabaseTransaction,
+    ids: Vec<Uuid>,
+    scope: &Scope,
+    now: DateTimeWithTimeZone,
+) -> Result<(), StorageError> {
+    // Detach deleted-space rows so the starter sees why their export was voided until retention.
+    let tombstone = covering_tombstones(tx, from_ref(scope))
+        .await?
+        .into_iter()
+        .find(|tombstone| tombstone.cause == ErasureCause::Deletion)
+        .ok_or(StorageError::Corrupt)?;
+    let update = Query::update()
+        .table(export::Entity)
+        .value(export::Column::SpaceId, Expr::val(None::<Uuid>))
+        .value(export::Column::SpaceDeleted, true)
+        .value(export::Column::RunningScope, Expr::val(None::<String>))
+        .value(export::Column::StorageKey, Expr::val(None::<String>))
+        .value(
+            export::Column::RevokedAt,
+            Func::coalesce([Expr::col(export::Column::RevokedAt), Expr::val(now)]),
+        )
+        .value(
+            export::Column::RevokedByTombstoneId,
+            Func::coalesce([
+                Expr::col(export::Column::RevokedByTombstoneId),
+                Expr::val(tombstone.id),
+            ]),
+        )
+        .and_where(export::Column::Id.is_in(ids))
+        .to_owned();
+    tx.execute(&update).await.map_err(storage_db)?;
+    Ok(())
 }
 
 /// Ends the exports a deleted account's people started: their files are queued for erasure,

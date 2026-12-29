@@ -32,6 +32,12 @@ knowledge-version-changed = Knowledge entry changed since you opened it; version
 link-version-not-kept = Version { $requested } isn't kept. This is version { $current }.
 knowledge-version-restored-by = restored by { $person } from v{ $version }
 knowledge-version-taken-back-by = v{ $version } taken back by { $person } (Not me)
+export-knowledge-approver = Approver: { $person }
+export-knowledge-author-agent = Author: { $agent } (for { $person })
+export-knowledge-author-person = Author: { $person }
+export-knowledge-date = Date: { $at }
+export-knowledge-put-back = { $line }
+export-knowledge-version = Version: v{ $version }
 request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
 request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned or unused.
 request-invalid-query-knowledge-health-folder = Provide a valid folder path.
@@ -146,6 +152,11 @@ knowledge-erase-removal-version = v{ $version } is the entry's removal and holds
 knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
 knowledge-erase-version = Version: v{ $version }
 
+knowledge-proposal-open = Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
+knowledge-erase-proposal-copies = The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
+knowledge-proposal-erased = Change erased by { $person } · { $date }
+knowledge-proposal-erased-unknown = Change erased · { $date }
+knowledge-erase-proposal-confirm = Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
 core-feed-knowledge-moved = Moved { $title }
 core-feed-knowledge-moved-removed = Moved a removed Knowledge entry
 

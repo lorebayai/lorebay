@@ -327,7 +327,8 @@ async fn erases_only(f: &Fixture, removed: bool) {
                 &f.person,
                 SPACE,
                 EraseKnowledgeInput {
-                    target: target().unwrap(),
+                    target: Some(target().unwrap()),
+                    proposal: None,
                     version: Some(1),
                     confirm: false,
                     name: None,
@@ -468,7 +469,8 @@ async fn erase(f: &Fixture, version: i64) -> Result<EraseKnowledgeResult, Knowle
                 &f.person,
                 SPACE,
                 EraseKnowledgeInput {
-                    target: target().unwrap(),
+                    target: Some(target().unwrap()),
+                    proposal: None,
                     version: Some(version),
                     confirm: true,
                     name: Some("Guide".into()),
