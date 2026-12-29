@@ -21,8 +21,8 @@ use lorebay_auth::{
     AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, CreatedOrg, InboundError,
     InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin, OrgRole,
     ProfileChange, UsersFileAccounts, Verified, VerifiedCaller, WEB_API_SURFACE, add_org_person,
-    caller_resolver, change_profile, create_org, delete_account, invite_org_person,
-    remove_expired_credentials, rotate_signing_key, token_verifier,
+    caller_resolver, change_profile, count_live_sign_ins, create_org, delete_account,
+    invite_org_person, remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
@@ -1379,6 +1379,22 @@ async fn cli_signed_in_with_idle(
 /// The start of this hour, from which a test names its own minutes.
 fn this_hour() -> Result<SystemTime> {
     Ok(before_next_hour()? + Duration::from_secs(60))
+}
+
+#[tokio::test]
+async fn restore_status_sign_in_count_excludes_idle_cli_sign_ins() -> Result<()> {
+    with_database(async |db| {
+        let now = aligned_now()?;
+        let (_, auth, _, _) = cli_signed_in_with_idle(db, "10d", now).await?;
+        let connection = auth.database.connection();
+        let settings = &auth.settings;
+        let idle_at = now + settings.cli_idle;
+
+        assert_eq!(count_live_sign_ins(connection, now, settings).await?, 1);
+        assert_eq!(count_live_sign_ins(connection, idle_at, settings).await?, 0);
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

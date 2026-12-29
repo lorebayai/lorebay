@@ -1312,7 +1312,8 @@ async fn approve_with_edits(
         proposal.id,
         file_digest.unwrap_or_default()
     );
-    let (write, target) = match WriteKey::resume_bound(store, &session.sign_in, &digest).await? {
+    let saved = WriteKey::saved_with_target(store, &session.sign_in, Some(&digest)).await?;
+    let (write, target) = match saved {
         Some(bound) => bound,
         None => {
             if possible_retry
@@ -1755,6 +1756,7 @@ fn decision_call(
             }
             place.path(&[&id, action])?
         }
+        WriteTargetKind::TaskVerdict => return Err(invalid_response()),
     };
     Ok((path, body))
 }

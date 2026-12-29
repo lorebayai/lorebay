@@ -11,6 +11,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AllowlistAction,
     },
+    /// Inspect or hold a restored database.
+    Restore {
+        #[command(subcommand)]
+        action: RestoreAction,
+    },
     /// Replace the token-signing key; running servers pick the new one up.
     RotateSigningKey,
     /// Bind the configured role listeners and run until shutdown.
@@ -25,6 +30,15 @@ pub enum AllowlistAction {
     Add { address: String },
     /// Take the address off the list.
     Remove { address: String },
+}
+
+/// Operations available while recovering a database.
+#[derive(Clone, Debug, Subcommand)]
+pub enum RestoreAction {
+    /// Hold the server at its next start.
+    Hold,
+    /// Report the open hold and the records that need review.
+    Status,
 }
 
 impl ServerCommand {

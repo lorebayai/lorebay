@@ -4,4 +4,5 @@ pub mod erasure_entries;
 pub mod erasure_journal_mark;
 pub mod erasure_tombstones;
 pub mod purge_rows;
+pub mod restore_state;
 pub mod scope_keys;
