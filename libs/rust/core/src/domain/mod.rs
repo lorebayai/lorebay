@@ -224,6 +224,7 @@ pub enum CliSignInEndReason {
     RefreshReused,
     Removed,
     Reset,
+    Restored,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -405,6 +406,12 @@ pub fn cli_sign_in_ended(
         CliSignInEndReason::Reset => message!(
             messages,
             "core-cli-sign-in-ended-reset",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Restored => message!(
+            messages,
+            "core-cli-sign-in-ended-restored",
             device = device,
             host = host
         ),

@@ -966,6 +966,15 @@ impl LibraryState {
         self.clock.now().into()
     }
 
+    pub(crate) async fn restore_window(&self) -> InterfaceResult<lorebay_storage::RestoreWindow> {
+        let tx = self.database.begin_read().await?;
+        let window = lorebay_storage::restore_window(&tx).await;
+        let ended = self.database.end_read(tx).await;
+        let window = window?;
+        ended?;
+        Ok(window)
+    }
+
     pub(crate) fn display_accounts(&self) -> &dyn CallerResolver {
         self.caller.as_ref()
     }

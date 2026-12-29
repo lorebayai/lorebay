@@ -1,5 +1,6 @@
 import { useTranslations } from "#translator";
 import { resultReadKey } from "../../requests/read-first-keys";
+import { unreadResultPart } from "./result-read";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -152,7 +153,10 @@ export function Verdict({
               <TaskReviewActions
                 key={view.resultEditorKey}
                 keptAs={`${scene.id}:${String(version)}`}
-                textKey={resultReadKey(view.spaceId, scene.id, version)}
+                textKey={
+                  unreadResultPart(view, version)?.key ??
+                  resultReadKey(view.spaceId, scene.id, version)
+                }
                 editorKeys={{
                   changes: view.resultEditorKey,
                   decline: view.resultEditorKey,

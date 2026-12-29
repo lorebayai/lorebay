@@ -506,11 +506,24 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
         </form>
       ) : (
         <div className={css.actions} data-phone={view.phone || undefined}>
+          {view.canDeclinePayment && (
+            <Button
+              ref={declineTrigger}
+              size={view.buttonSize}
+              disabled={busy}
+              onClick={() => {
+                setDeclining(true);
+              }}
+            >
+              {t("web.tasks.taskReview.declineEllipsis")}
+            </Button>
+          )}
           <ReadFirstButton
             textKey={readKey}
             variant="primary"
             size={view.buttonSize}
             data-approval-approve=""
+            data-main-action=""
             disabled={!eligible || busy}
             onClick={(event) => {
               if (
@@ -526,18 +539,6 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
           >
             {t("web.tasks.taskPage.approveAct")}
           </ReadFirstButton>
-          {view.canDeclinePayment && (
-            <Button
-              ref={declineTrigger}
-              size={view.buttonSize}
-              disabled={busy}
-              onClick={() => {
-                setDeclining(true);
-              }}
-            >
-              {t("web.tasks.taskReview.declineEllipsis")}
-            </Button>
-          )}
         </div>
       )}
     </div>
