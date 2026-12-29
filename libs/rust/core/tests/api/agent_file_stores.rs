@@ -2087,6 +2087,19 @@ async fn ranked_space_files_skips_host_refused_file() {
         .unwrap();
         assert!(page.items.is_empty());
         assert!(page.next_cursor.is_none());
+        let exact = list_space_files(
+            &state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters {
+                name: Some(refused.file_id.clone()),
+                task: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(exact.items.is_empty());
         let open = list_space_files_ranked(
             &fixture.state,
             &fixture.person,

@@ -60,6 +60,16 @@ pub(crate) struct NamedVersion {
 
 type SearchRendition = (Uuid, Uuid, i64, DateTime<FixedOffset>, String);
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SearchVersionInfo {
+    pub id: Uuid,
+    pub version_number: Option<i64>,
+    pub scanned: Option<bool>,
+    pub state: Option<String>,
+    pub person_id: Option<Uuid>,
+}
+
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
@@ -77,18 +87,30 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query.one(self.connection).await
     }
 
-    pub(crate) async fn scanned_by_ids(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, bool>, DbErr> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
+    pub(crate) async fn search_version_info(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, SearchVersionInfo>, DbErr> {
+        let mut out = HashMap::new();
+        for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+            let rows = Entity::find()
+                .select_only()
+                .columns([
+                    Column::Id,
+                    Column::VersionNumber,
+                    Column::Scanned,
+                    Column::State,
+                    Column::PersonId,
+                ])
+                .filter(Column::Id.is_in(chunk.iter().copied()))
+                .into_model::<SearchVersionInfo>()
+                .all(self.connection)
+                .await?;
+            for row in rows {
+                out.insert(row.id, row);
+            }
         }
-        let rows = Entity::find()
-            .select_only()
-            .columns([Column::Id, Column::Scanned])
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .into_tuple::<(Uuid, bool)>()
-            .all(self.connection)
-            .await?;
-        Ok(rows.into_iter().collect())
+        Ok(out)
     }
 
     pub(crate) async fn text_index_page(

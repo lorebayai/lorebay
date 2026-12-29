@@ -430,17 +430,31 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(rows)
     }
 
-    pub async fn open_results_for_space(
+    /// Distinct task IDs whose pending result request currently waits on `person_id`.
+    pub(crate) async fn pending_result_tasks_for_person(
         &self,
-        tenant_id: Uuid,
-        space_id: Uuid,
-    ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        (tenant_id, space_id): (Uuid, Uuid),
+        person_id: Uuid,
+        task_filter: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::SpaceId.eq(space_id))
             .filter(Column::FromTaskId.is_not_null())
             .filter(Column::Kind.eq("result"))
-            .filter(Column::Status.eq("pending"))
+            .filter(Column::Status.eq("pending"));
+        if let Some(task_id) = task_filter {
+            query = query.filter(Column::FromTaskId.eq(task_id));
+        }
+        let picks = self.picks(&query, now).await?;
+        query
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .filter(effective_waits_on(now, &picks).eq(person_id))
+            .select_only()
+            .column(Column::FromTaskId)
+            .distinct()
+            .into_tuple()
             .all(self.connection)
             .await
     }
