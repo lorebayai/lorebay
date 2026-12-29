@@ -67,6 +67,7 @@ pub struct RelayedDecisionTarget {
     pub id: String,
     pub key: String,
     pub title: String,
+    #[schema(required = true)]
     pub short_link: Option<String>,
     pub version: Option<i64>,
     pub path: Option<String>,
@@ -101,14 +102,9 @@ pub async fn list_relayed_decisions(
             let places = relay_spaces(tx, caller, owner, space.as_ref().map(from_ref)).await?;
             let places = list_spaces(tx, (state, caller), places).await?;
             let agent = agent_filter(tx, owner.1, &places, filters.agent.as_deref()).await?;
-            let scope = serde_json::to_string(&(
-                owner,
-                space,
-                &agent,
-                &filters.kind,
-                audience == RequestAudience::SharedChannel,
-            ))
-            .map_err(anyhow::Error::from)?;
+            let shared = audience == RequestAudience::SharedChannel;
+            let scope = serde_json::to_string(&(owner, space, &agent, &filters.kind, shared))
+                .map_err(anyhow::Error::from)?;
             let binding = cursor_binding(format!("relayed:{}", sha256_hex(&scope)), 1, caller);
             let cursor = decode_keyset(
                 &binding,
@@ -127,11 +123,7 @@ pub async fn list_relayed_decisions(
                 (handle, state, caller),
                 &places,
                 (owner, space, agent),
-                (
-                    options.page_size as usize,
-                    filters.kind.as_deref(),
-                    audience,
-                ),
+                (&options, filters.kind.as_deref(), audience),
                 (&binding, marker),
             )
             .await
@@ -211,7 +203,7 @@ async fn read_page(
     (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     places: &HashMap<Uuid, InboxSpace>,
     (owner, space, agents): ((Uuid, Uuid), Option<Uuid>, Option<Vec<Uuid>>),
-    (limit, kind, audience): (usize, Option<&str>, RequestAudience),
+    (options, kind, audience): (&PageOptions, Option<&str>, RequestAudience),
     (binding, mut marker): (&CursorBinding, Option<String>),
 ) -> Result<RelayedDecisionsPage, PersonRequestError> {
     let tx = handle.transaction();
@@ -230,26 +222,25 @@ async fn read_page(
             rows.retain(|row| row.request_id.is_some());
         }
         let targets = read_relay_targets(tx, access, owner, places, &mut rows).await?;
-        if let Some(kind) = kind {
-            rows.retain(|row| {
+        rows.retain(|row| {
+            kind.is_none_or(|kind| {
                 row.request_id
                     .and_then(|id| targets.requests.get(&id))
                     .is_some_and(|request| request_wire_kind(request) == kind)
-            });
-        }
+            })
+        });
         total += rows.len() as u64;
         if let Some(key) = &marker {
-            if let Some(index) = rows
+            let Some(index) = rows
                 .iter()
                 .position(|row| sha256_hex(&row.id.to_string()) == *key)
-            {
-                rows.drain(..=index);
-                marker = None;
-            } else {
+            else {
                 continue;
-            }
+            };
+            rows.drain(..=index);
+            marker = None;
         }
-        let remaining = limit - items.len();
+        let remaining = options.page_size as usize - items.len();
         more |= rows.len() > remaining;
         rows.truncate(remaining);
         last_visible = rows.last().map(|row| row.id).or(last_visible);
@@ -262,11 +253,8 @@ async fn read_page(
     }
     // The same cursor format protects decision identity and timing in shared channels.
     let next_cursor = last_visible.filter(|_| more).map(|id| {
-        encode_keyset(
-            binding,
-            SortKey::Text(sha256_hex(&id.to_string())),
-            Uuid::nil(),
-        )
+        let key = SortKey::Text(sha256_hex(&id.to_string()));
+        encode_keyset(binding, key, Uuid::nil())
     });
     Ok(RelayedDecisionsPage {
         server_time: ApiTime(inbox_now(handle).await?),
