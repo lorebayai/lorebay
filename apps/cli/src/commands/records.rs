@@ -197,7 +197,7 @@ pub(super) async fn read_short(
 ) -> Result<(Store, Value)> {
     let query = match kind {
         "space" => None,
-        "file" => match compare_query(&short.query)? {
+        "file" => match query_value(&short.query, COMPARE) {
             Some(_) => None,
             None => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
         },

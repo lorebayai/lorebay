@@ -111,6 +111,10 @@ async fn assert_comparison_link_refusals(server: &Server, space: &str, links: &[
             );
         }
     }
+    let output = server
+        .run(&["file", "show", &format!("{}?compare=1", links[2]), "--json"])
+        .await;
+    assert_json_error(&output, 7, "server.feature_unsupported");
     let base = format!("{}/team/{space}", server.url);
     for suffix in ["", "/tasks/T-1"] {
         let output = server
