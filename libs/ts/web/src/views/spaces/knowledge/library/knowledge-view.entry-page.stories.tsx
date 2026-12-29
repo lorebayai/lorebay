@@ -5,7 +5,7 @@ import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { knowledgeSample } from "../../../../sample/knowledge";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { KnowledgeView } from "./knowledge-view";
-import type { Entry } from "./model";
+import { entriesIn, type Entry } from "./model";
 import { sampleRouteAddress } from "../../../../sample/sample-destination";
 import {
   SpaceStoryDestination,
@@ -210,9 +210,7 @@ export const StockEntryAliasAtRoot: Story = {
 
 const baseSample = knowledgeSample("reference");
 const baseEntry = requiredFixture(
-  baseSample.root.folders
-    .flatMap((folder) => folder.entries)
-    .find((entry) => entry.id === "invoice-fields"),
+  entriesIn(baseSample.root).find((entry) => entry.id === "invoice-fields"),
   "Invoice fields entry",
 );
 const relayedAgent = requiredFixture(world.agents[0], "A sample agent");
