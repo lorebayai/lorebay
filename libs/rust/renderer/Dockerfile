@@ -1,7 +1,7 @@
 # Tests build the dev profile; every shipped image is release.
 ARG PROFILE=release
 
-FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS chef
+FROM rust:1.101.0-slim-trixie@sha256:dd77d35fe86fff5409f650e7af7a216f5d9aa7b13ce1f28d2c964335b6aacb4c AS chef
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl python3 xz-utils \
     && rm -rf /var/lib/apt/lists/*

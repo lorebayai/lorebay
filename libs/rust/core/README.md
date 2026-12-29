@@ -25,7 +25,7 @@ lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
-Use `sqlite` for SQLite and Rust 1.100 or later. See the root [workspace manifest](../../../Cargo.toml).
+Use `sqlite` for SQLite and Rust 1.101 or later. See the root [workspace manifest](../../../Cargo.toml).
 
 Construct `LibraryState` with `LibraryState::new(...)?`. `NewTenant` takes ID,
 kind and optional creator IDs. `CreateTenant` carries the account subject
