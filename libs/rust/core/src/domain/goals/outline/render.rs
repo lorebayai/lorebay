@@ -705,7 +705,7 @@ fn header_checks(data: &Loaded, cuts: &Cuts, forms: AgentForms<'_>) -> Vec<Marke
 
 fn unclaimed_tasks(read: &Read<'_>, data: &Loaded, cuts: &Cuts) -> Vec<Marked> {
     let mut out = Vec::new();
-    let tasks = data
+    let mut tasks = data
         .objects
         .values()
         .filter_map(|o| match o {
@@ -713,6 +713,12 @@ fn unclaimed_tasks(read: &Read<'_>, data: &Loaded, cuts: &Cuts) -> Vec<Marked> {
             _ => None,
         })
         .collect::<Vec<_>>();
+    tasks.sort_by_key(|t| {
+        t.key
+            .trim_start_matches("T-")
+            .parse::<i64>()
+            .unwrap_or(i64::MAX)
+    });
     let keep = if cuts.tasks {
         tasks.len().min(10)
     } else {
