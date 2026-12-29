@@ -104,7 +104,7 @@
 }
 
 .postingSummary > svg {
-  color: var(--color-on-surface-muted);
+  color: var(--color-primary);
 }
 
 .postingSummary::-webkit-details-marker {

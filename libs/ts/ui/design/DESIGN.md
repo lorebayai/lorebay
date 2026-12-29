@@ -988,7 +988,7 @@ here.
   on a phone opening a sheet). Center the tool and organization or agent as a
   party pair (56px tiles, 28px marks, 18px arrow), or a single centered 56px
   tool tile when choosing the organization, with the tool name and verification
-  status beneath.
+  status beneath (omitted on a single verified choose-org tile).
 - **Connector diagrams.** Lead with the copyable connector name and
   address. Show two static setup diagrams side by side above 500px of
   content width and stacked below it. Keep each diagram at least 190px

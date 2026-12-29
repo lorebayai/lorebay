@@ -537,9 +537,10 @@ function PostingNative({
           </span>
         </span>
         <span className={styles.change}>
-          {t("web.accountAccess.consent.prompt.changePosting")}
+          <span aria-hidden="true">
+            {t("web.accountAccess.consent.prompt.changePosting")}
+          </span>
           <VisuallyHidden>
-            {" "}
             {t("web.accountAccess.consent.prompt.changePostingLabel")}
           </VisuallyHidden>
         </span>

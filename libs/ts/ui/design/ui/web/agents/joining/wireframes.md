@@ -9,7 +9,7 @@ the tool works, what it may do, and what it receives, under the vendor's
 data terms:
 
 ```text
-            [✦]  ↔  [R]
+            [✦]  →  [R]
           Codex · verified
    Let Codex act for you in Rowanfield?
 Sam Ortiz · mcp.lorebay.example.com/rowanfield
@@ -19,7 +19,7 @@ Sam Ortiz · mcp.lorebay.example.com/rowanfield
 
 Works only in Rowanfield.                Change
 Can work in the spaces it joins and pass on your answers.
-Codex gets what it reads there and your Personal context, under Codex's terms ›
+Codex gets what it reads there and your Personal context, under Codex's terms.
 Only you read its replies.               Change
 
 What exactly ⌄
