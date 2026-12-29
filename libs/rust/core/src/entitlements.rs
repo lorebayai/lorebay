@@ -461,6 +461,9 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeclineRequest
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery

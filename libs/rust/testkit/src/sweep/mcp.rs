@@ -9,8 +9,11 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "accept_task",
+    "address_suggestion",
     "not_me_task",
     "suggest_task",
+    "withdraw_suggestion",
+    "decline_suggestion",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -240,8 +243,8 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "list_knowledge"
         | "list_requests" => json!({"space_id":target.space["id"]}),
         "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
-        "suggest_task" => {
-            json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
+        "suggest_task" | "withdraw_suggestion" | "address_suggestion" | "decline_suggestion" => {
+            suggestion_arguments(name, target)
         }
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
@@ -269,6 +272,22 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
             json!({"task_id":target.task["task_id"], "item":"V-1", "pass":true, "note":"foreign verify"})
         }
         _ => json!({"task_id":target.task["task_id"]}),
+    }
+}
+
+fn suggestion_arguments(name: &str, target: &Target) -> Value {
+    match name {
+        "suggest_task" => {
+            json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
+        }
+        "withdraw_suggestion" => json!({"suggestion_id":target.suggestion["id"]}),
+        "address_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"by":"01900000-0000-7000-8000-000000000001"})
+        }
+        "decline_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"reason":"Not needed"})
+        }
+        _ => json!({}),
     }
 }
 

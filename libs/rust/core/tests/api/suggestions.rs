@@ -1,17 +1,21 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use futures_util::future::BoxFuture;
+use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AskQuestion, Caller, CancelTaskInput, CreatedTask, DecisionInput, FileAt,
-    FileVersionDeletion, LibraryState, RelaySignIn, RelayVendor, ReturnTaskInput,
-    SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
-    TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
-    VerifiedAgentOutcome, VerifiedItemInput, add_person, add_space_member, ask_question,
-    cancel_task, claim_task, delete_file_version, deliver_ordinary_arrivals, finish_task,
+    ActorChannel, AddressSuggestionInput, AskQuestion, Caller, CallerResolver, CancelTaskInput,
+    CreatedTask, DecisionInput, DeclineSuggestionInput, FileAt, FileVersionDeletion, LibraryState,
+    RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole,
+    SuggestTaskInput, Suggestion, SuggestionAnchorInput, SuggestionTarget, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, VerifiedAgentOutcome,
+    VerifiedItemInput, add_person, add_space_member, address_suggestion, ask_question, cancel_task,
+    claim_task, decline_suggestion, delete_file_version, deliver_ordinary_arrivals, finish_task,
     list_arrivals, read_task_by_id, read_task_outline, resolve_short_link, return_task,
-    suggest_task,
+    suggest_task, withdraw_suggestion,
 };
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::helpers::{
@@ -776,4 +780,523 @@ async fn return_and_reclaim(f: &Fixture, state: &LibraryState, task: &CreatedTas
         .run_write(async |write| claim_task(write, &f.agent, target(task)).await)
         .await
         .unwrap();
+}
+
+fn suggestion_target(id: &str) -> SuggestionTarget<'_> {
+    SuggestionTarget {
+        path_space: None,
+        suggestion_id: id,
+    }
+}
+
+#[tokio::test]
+async fn withdraw_suggestion_prevents_delivery_and_refuses_non_author_or_picked_up() {
+    databases(async |f| {
+        f.space().await;
+        let (state, personal_agent) = relay_agent(f, Gates::default(), RelayKind::Personal);
+        lorebay_core::record_agent_call(&state, &personal_agent)
+            .await
+            .unwrap();
+        let task = new_task(&state, &personal_agent, "Handle withdrawals").await;
+        let s1 = send(&state, &f.person, &task, "Skip the extra query").await;
+        let s2 = send(&state, &personal_agent, &task, "Relayed suggestion").await;
+        let s3 = send(&state, &f.person, &task, "Keep the retry bounded").await;
+        assert_non_author_withdraw_refused(f, &state, &s1.id).await;
+        assert_withdraw_before_and_after_pickup(f, &state, &personal_agent, (&s1, &s2, &s3)).await;
+    })
+    .await;
+}
+
+async fn assert_non_author_withdraw_refused(
+    f: &Fixture,
+    state: &LibraryState,
+    suggestion_id: &str,
+) {
+    let other = Caller {
+        person_id: Uuid::now_v7().to_string(),
+        ..f.person.clone()
+    };
+    state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &other.tenant_id,
+                other.tenant_kind,
+                &other.person_id,
+                lorebay_core::PersonDetails::new("bob".into(), "Bob".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, &f.person, SPACE, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let err = state
+        .run_write(async |write| {
+            withdraw_suggestion(write, &other, suggestion_target(suggestion_id)).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "access.role_not_allowed");
+}
+
+async fn assert_withdraw_before_and_after_pickup(
+    f: &Fixture,
+    state: &LibraryState,
+    personal_agent: &Caller,
+    (s1, s2, s3): (&Suggestion, &Suggestion, &Suggestion),
+) {
+    let withdrawn = state
+        .run_write(async |write| {
+            withdraw_suggestion(write, &f.person, suggestion_target(&s1.id)).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(withdrawn.receipts[1].kind, "withdrawn");
+    assert!(withdrawn.waiting.is_none());
+
+    let relayed_withdrawn = state
+        .run_write(async |write| {
+            withdraw_suggestion(write, personal_agent, suggestion_target(&s2.id)).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(relayed_withdrawn.receipts[1].kind, "withdrawn");
+
+    let delivered = deliver_ordinary_arrivals(state, personal_agent)
+        .await
+        .unwrap();
+    let arrived_keys: Vec<_> = delivered
+        .items
+        .iter()
+        .filter(|item| item.kind == "suggestion")
+        .filter_map(|item| item.key.as_deref())
+        .collect();
+    assert_eq!(arrived_keys, vec![s3.key.as_str()]);
+
+    let after_pickup = state
+        .run_write(async |write| {
+            withdraw_suggestion(write, &f.person, suggestion_target(&s3.id)).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(after_pickup.code(), "suggestion.already_picked_up");
+    let detail = after_pickup.message().english();
+    assert!(detail.contains("was picked up at"), "{detail}");
+    assert!(detail.contains("so it can't be withdrawn."), "{detail}");
+}
+
+#[tokio::test]
+async fn address_and_decline_suggestion_enforce_receipt_order_and_update_checkpoint_next() {
+    databases(async |f| {
+        f.space().await;
+        let state = released(f);
+        lorebay_core::record_agent_call(&state, &f.agent)
+            .await
+            .unwrap();
+        let task = new_task(&state, &f.agent, "Check suggestion answers").await;
+        let cp = append(&state, &f.agent, &task, "Initial step").await;
+        let s1 = send(&state, &f.person, &task, "Try smaller batches").await;
+        let s2 = send(&state, &f.person, &task, "Record the decision").await;
+
+        let before_pickup = state
+            .run_write(async |write| {
+                address_suggestion(
+                    write,
+                    &f.agent,
+                    suggestion_target(&s1.id),
+                    AddressSuggestionInput::builder()
+                        .by(cp.checkpoint.id.clone())
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(before_pickup.code(), "suggestion.state_invalid");
+
+        deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
+        assert_decline_and_recipient_checks(f, &state, &task, &cp.checkpoint.id, &s1).await;
+        assert_address_by_decision_and_next_clear(f, &state, &task, &s2).await;
+    })
+    .await;
+}
+
+async fn assert_decline_and_recipient_checks(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    cp_id: &str,
+    s1: &Suggestion,
+) {
+    let cp_after_pickup = append(state, &f.agent, task, "Picked up suggestions").await;
+    assert!(
+        cp_after_pickup
+            .next
+            .as_deref()
+            .is_some_and(|next| next.contains(&s1.key) && next.contains(&s1.id)),
+        "{:?}",
+        cp_after_pickup.next
+    );
+    let other_agent = f.agent_named(&f.person, "Other agent").await;
+    let wrong_recipient = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                &other_agent,
+                suggestion_target(&s1.id),
+                AddressSuggestionInput::builder()
+                    .by(cp_id.to_owned())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(wrong_recipient.code(), "suggestion.not_recipient");
+    assert_decline_validation_and_success(f, state, s1).await;
+}
+
+async fn assert_decline_validation_and_success(f: &Fixture, state: &LibraryState, s1: &Suggestion) {
+    let empty_reason = state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s1.id),
+                DeclineSuggestionInput::builder().reason("   ").build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(empty_reason.code(), "validation.failed");
+    let declined = state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s1.id),
+                DeclineSuggestionInput::builder()
+                    .reason("Batch size is already fixed")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(declined.receipts.last().unwrap().kind, "declined");
+    assert_eq!(
+        declined.receipts.last().unwrap().reason.as_deref(),
+        Some("Batch size is already fixed")
+    );
+}
+
+async fn assert_address_by_decision_and_next_clear(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    s2: &Suggestion,
+) {
+    let cp_before = append(state, &f.agent, task, "Still has suggestion").await;
+    assert!(
+        cp_before
+            .next
+            .as_deref()
+            .is_some_and(|next| next.contains(&s2.key)),
+        "{:?}",
+        cp_before.next
+    );
+    finish_and_reopen_with_decision(f, state, task).await;
+    let decision_id = read_task_outline(
+        state,
+        &f.agent,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap()
+    .objects
+    .into_iter()
+    .find_map(|item| matches!(item.content, TaskOutlineContent::Decision(..)).then_some(item.id))
+    .unwrap();
+
+    let addressed = state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s2.id),
+                AddressSuggestionInput::builder().by(decision_id).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let addressed_receipt = addressed.receipts.last().unwrap();
+    assert_eq!(addressed_receipt.kind, "addressed");
+    let by = addressed_receipt.by.as_ref().unwrap();
+    assert_eq!(by.kind, "decision");
+    assert_eq!(by.label, "the 1st decision of v1");
+
+    let cp_done = append(state, &f.agent, task, "All suggestions answered").await;
+    assert!(cp_done.next.is_none(), "{:?}", cp_done.next);
+
+    let second_answer = state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                &f.agent,
+                suggestion_target(&s2.id),
+                DeclineSuggestionInput::builder().reason("Too late").build(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(second_answer.code(), "suggestion.state_invalid");
+}
+
+async fn finish_and_reopen_with_decision(f: &Fixture, state: &LibraryState, task: &CreatedTask) {
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Recorded v1 decision".into()))
+            .decisions(vec![
+                DecisionInput::builder().choice("Use staged retry").build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &f.agent,
+                target(task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    return_and_reclaim(f, state, task).await;
+}
+
+#[tokio::test]
+async fn concealed_suggestion_stays_unacknowledged_until_personal_session_picks_it_up() {
+    databases(async |f| {
+        f.space().await;
+        let (state, shared_agent, personal_agent) = concealed_test_agents(f);
+        lorebay_core::record_agent_call(&state, &shared_agent)
+            .await
+            .unwrap();
+        list_arrivals(&state, &personal_agent, None).await.unwrap();
+        let task = new_task(&state, &shared_agent, "Move concealed suggestion").await;
+        let sent = send(&state, &f.person, &task, "Keep the private hint").await;
+
+        let shared_first = list_arrivals(&state, &shared_agent, None).await.unwrap();
+        let shared_notice = shared_first
+            .items
+            .iter()
+            .find(|item| item.kind == "suggestion")
+            .unwrap();
+        assert!(
+            shared_notice
+                .words
+                .as_deref()
+                .unwrap()
+                .starts_with("A suggestion is waiting · open in Lorebay: "),
+            "{:?}",
+            shared_notice.words
+        );
+        assert_eq!(
+            f.read(&task).await.suggestions[0]
+                .expect_full()
+                .receipts
+                .len(),
+            1
+        );
+        let shared_seen_retry = list_arrivals(&state, &shared_agent, Some(&shared_notice.id))
+            .await
+            .unwrap();
+        assert!(
+            shared_seen_retry
+                .items
+                .iter()
+                .all(|item| item.kind != "suggestion")
+        );
+
+        assert_personal_pickup_and_shared_waiting_wording(
+            f,
+            &state,
+            (&shared_agent, &personal_agent),
+            &task,
+            &sent,
+        )
+        .await;
+    })
+    .await;
+}
+
+struct SessionAudienceResolver {
+    shared_sign_in: String,
+    inner: TestCallerResolver,
+}
+
+impl CallerResolver for SessionAudienceResolver {
+    fn resolve<'a>(
+        &'a self,
+        headers: &'a HeaderMap,
+        extensions: &'a Extensions,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Caller>>> {
+        self.inner.resolve(headers, extensions)
+    }
+
+    fn relay_sign_in_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Option<RelaySignIn>>> {
+        self.inner.relay_sign_in_in_transaction(transaction, caller)
+    }
+
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<RequestAudience>> {
+        let audience = if caller.agent_sign_in_id.as_deref() == Some(self.shared_sign_in.as_str()) {
+            RequestAudience::SharedChannel
+        } else {
+            RequestAudience::Direct
+        };
+        Box::pin(async move { Ok(audience) })
+    }
+}
+
+fn concealed_test_agents(f: &Fixture) -> (LibraryState, Caller, Caller) {
+    let resolver = TestCallerResolver::default();
+    let shared_sign_in = Uuid::now_v7().to_string();
+    let personal_sign_in = Uuid::now_v7().to_string();
+    let relay = |posts| RelaySignIn {
+        posts,
+        unattended: false,
+        tool_name: "Juno".into(),
+        tool_version: None,
+        vendor: RelayVendor {
+            code: None,
+            name: "Juno".into(),
+            strength: "self_described".into(),
+        },
+    };
+    resolver.set_relay_sign_in(&shared_sign_in, relay(true));
+    resolver.set_relay_sign_in(&personal_sign_in, relay(false));
+    let state = f.state_with(Gates {
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        caller: Some(Arc::new(SessionAudienceResolver {
+            shared_sign_in: shared_sign_in.clone(),
+            inner: resolver,
+        })),
+        ..Gates::default()
+    });
+    let shared_agent = Caller {
+        agent_sign_in_id: Some(shared_sign_in),
+        agent_session_key: Some("shared-session".into()),
+        channel: Some(ActorChannel::Mcp),
+        ..f.agent.clone()
+    };
+    let personal_agent = Caller {
+        agent_sign_in_id: Some(personal_sign_in),
+        agent_session_key: Some("personal-session".into()),
+        channel: Some(ActorChannel::Mcp),
+        ..f.agent.clone()
+    };
+    (state, shared_agent, personal_agent)
+}
+
+async fn assert_shared_suggestion_say(
+    state: &LibraryState,
+    shared_agent: &Caller,
+    task: &CreatedTask,
+    prefix: &str,
+) {
+    let read = read_task_by_id(state, shared_agent, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            &read.suggestions[0],
+            lorebay_core::RequestRead::Waiting { say, .. } if say.starts_with(prefix)
+        ),
+        "{:?}",
+        read.suggestions[0]
+    );
+}
+
+async fn assert_personal_pickup_and_shared_waiting_wording(
+    f: &Fixture,
+    state: &LibraryState,
+    (shared_agent, personal_agent): (&Caller, &Caller),
+    task: &CreatedTask,
+    sent: &Suggestion,
+) {
+    state
+        .run_write(async |write| claim_task(write, personal_agent, target(task)).await)
+        .await
+        .unwrap();
+    let personal_arrivals = deliver_ordinary_arrivals(state, personal_agent)
+        .await
+        .unwrap();
+    let arrived = personal_arrivals
+        .items
+        .iter()
+        .find(|item| item.kind == "suggestion")
+        .unwrap();
+    assert_eq!(arrived.key.as_deref(), Some(sent.key.as_str()));
+    assert!(
+        arrived
+            .words
+            .as_deref()
+            .unwrap()
+            .contains("Keep the private hint")
+    );
+    assert_eq!(
+        f.read(task).await.suggestions[0].expect_full().receipts[1].kind,
+        "picked_up"
+    );
+
+    assert_shared_suggestion_say(
+        state,
+        shared_agent,
+        task,
+        "A suggestion is waiting · open in Lorebay: ",
+    )
+    .await;
+
+    state
+        .run_write(async |write| {
+            decline_suggestion(
+                write,
+                personal_agent,
+                suggestion_target(&sent.id),
+                DeclineSuggestionInput::builder()
+                    .reason("Already handled")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_shared_suggestion_say(
+        state,
+        shared_agent,
+        task,
+        "A suggestion has ended · open in Lorebay: ",
+    )
+    .await;
 }

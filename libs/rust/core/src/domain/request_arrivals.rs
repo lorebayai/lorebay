@@ -848,8 +848,16 @@ async fn read_arrivals_on(
         .connection(write.transaction())
         .build();
     let mut ack = required_ack(&repo, key).await?;
+    let audience = state.request_audience(write.transaction(), caller).await?;
     if let ArrivalDelivery::Seen(Some(id)) = delivery {
-        ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
+        ack = acknowledge_session(
+            &repo,
+            key,
+            (person_id, id),
+            ack,
+            (now, audience == RequestAudience::SharedChannel),
+        )
+        .await?;
     }
     // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
     let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
@@ -973,7 +981,7 @@ async fn acknowledge_session(
     key: AckSessionKey<'_>,
     (person, id): (Uuid, Uuid),
     ack: AckModel,
-    now: DateTimeWithTimeZone,
+    (now, skip_suggestions): (DateTimeWithTimeZone, bool),
 ) -> Result<AckModel, DbErr> {
     let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
@@ -981,7 +989,8 @@ async fn acknowledge_session(
     if seen.seq <= ack.seen_seq && !repo.is_pending_archive(key, id).await? {
         return Ok(ack);
     }
-    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
+    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq), skip_suggestions)
+        .await?;
     let ack = repo.advance_ack(ack, seen.seq, now).await?;
     Ok(ack)
 }
@@ -2114,6 +2123,7 @@ fn assemble_items(
     let format_lookups = ArrivalLookups {
         settings,
         suggestions: &lookups.suggestion_reads,
+        suggestion_rows: &lookups.suggestions,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
@@ -2151,10 +2161,7 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session"
-                || is_archive_cancellation(&row)
-                || is_archive_answer(&row, lookups)
-            {
+            if should_acknowledge_row(&row, context, lookups) {
                 acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));
@@ -2171,6 +2178,18 @@ fn assemble_items(
         max_seq,
         acknowledge_ids,
     })
+}
+
+fn should_acknowledge_row(
+    row: &agent_arrival::Model,
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+) -> bool {
+    // Concealed shared-channel suggestions advance seen_seq but stay unacknowledged so a personal session can still pick them up.
+    if row.kind == "suggestion" && context.audience == RequestAudience::SharedChannel {
+        return false;
+    }
+    row.route == "session" || is_archive_cancellation(row) || is_archive_answer(row, lookups)
 }
 
 fn render_request_row(
@@ -2315,9 +2334,33 @@ async fn load_suggestion_reads(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let now = stored_time(write.now_millis()?)?;
+    let picked = crate::repository::MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
+        .await?;
+    let mut picked_map: HashMap<Uuid, space_member_suggestion::Model> =
+        HashMap::with_capacity(picked.len());
+    for row in picked {
+        write.record(
+            crate::WriteOperation::RecordSuggestionPickup,
+            &caller.tenant_id,
+            vec![object_refs("suggestion", row.id, Some(row.space_id))],
+        );
+        picked_map.insert(row.id, row);
+    }
     let delivered: Vec<_> = ids
         .iter()
-        .filter_map(|id| lookups.suggestions.get(id).cloned())
+        .filter_map(|id| {
+            picked_map.get(id).cloned().or_else(|| {
+                lookups
+                    .suggestions
+                    .get(id)
+                    .filter(|row| row.picked_up_at.is_some())
+                    .cloned()
+            })
+        })
         .collect();
     let task_ids: BTreeSet<_> = delivered.iter().map(|row| row.task_id).collect();
     let tasks: Vec<_> = task_ids
@@ -2338,19 +2381,6 @@ async fn load_suggestion_reads(
             .into_iter()
             .filter_map(|read| stored_id(&read.id).map(|id| (id, read))),
     );
-    let now = stored_time(write.now_millis()?)?;
-    let picked = crate::repository::MemberSuggestionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
-        .await?;
-    for row in picked {
-        write.record(
-            crate::WriteOperation::RecordSuggestionPickup,
-            &caller.tenant_id,
-            vec![object_refs("suggestion", row.id, Some(row.space_id))],
-        );
-    }
     Ok(())
 }
 
@@ -2385,12 +2415,13 @@ fn suggestion_reaches_caller(
         .and_then(|id| lookups.suggestions.get(&id))
         .is_some_and(|suggestion| {
             suggestion.picked_up_at.is_some()
-                || row
-                    .task_id
-                    .and_then(|id| lookups.tasks.get(&id))
-                    .is_some_and(|task| {
-                        matches!(task.state.as_str(), "working" | "waiting")
-                            && task.holder == Some(context.agent_id)
-                    })
+                || (suggestion.withdrawn_at.is_none()
+                    && row
+                        .task_id
+                        .and_then(|id| lookups.tasks.get(&id))
+                        .is_some_and(|task| {
+                            matches!(task.state.as_str(), "working" | "waiting")
+                                && task.holder == Some(context.agent_id)
+                        }))
         })
 }

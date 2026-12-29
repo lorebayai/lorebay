@@ -41,6 +41,17 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await
     }
 
+    pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn latest_text_for_task(
         &self,
         task_id: Uuid,

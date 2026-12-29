@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::StoredReason;
 use crate::entity::{
     agent_arrival, space_goal, space_goal_finding, space_goal_plan, space_goal_pursuit,
-    space_knowledge_proposal, space_person_request, space_request_assignment, space_request_relay,
-    space_task, space_task_verdict,
+    space_knowledge_proposal, space_member_suggestion, space_person_request,
+    space_request_assignment, space_request_relay, space_task, space_task_verdict,
 };
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
@@ -41,6 +41,7 @@ pub(super) struct FlippedCheck {
 
 pub(super) struct ArrivalLookups<'a> {
     pub suggestions: &'a HashMap<Uuid, super::Suggestion>,
+    pub suggestion_rows: &'a HashMap<Uuid, space_member_suggestion::Model>,
     pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
@@ -74,7 +75,13 @@ pub(super) fn format_suggestion(
         let task = lookups.tasks.get(&row.task_id?)?;
         let key = format_key(KeyKind::Task, task.number);
         let address = task_web_address(lookups, task.space_id, &key);
-        let waiting = matches!(task.state.as_str(), "working" | "waiting");
+        let ended_on_suggestion = row
+            .source_id
+            .and_then(|id| lookups.suggestion_rows.get(&id))
+            .is_some_and(|s| {
+                s.withdrawn_at.is_some() || s.addressed_at.is_some() || s.declined_at.is_some()
+            });
+        let waiting = matches!(task.state.as_str(), "working" | "waiting") && !ended_on_suggestion;
         return Some(
             ArrivalItem::builder()
                 .id(row.id.to_string())
@@ -1605,6 +1612,7 @@ mod tests {
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             suggestions: &HashMap::new(),
+            suggestion_rows: &HashMap::new(),
             settings: &settings,
             names: &names,
             space_slugs: &space_slugs,

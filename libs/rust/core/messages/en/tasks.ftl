@@ -284,6 +284,17 @@ export-task-verified-not-run = Not run
 
 core-suggestion-too-many = You sent { $limit } suggestions this hour; try again at { $at }.
 core-suggestions-unsupported = Suggestions aren't available on this server.
+core-suggestion-not-found = Suggestion not found
+core-suggestion-already-picked-up = { $suggestion } was picked up at { $at }, so it can't be withdrawn.
+core-suggestion-not-recipient = { $suggestion } went to { $agent }.
+core-suggestion-state-invalid = { $suggestion } can't be answered in its current state.
+core-suggestion-state-invalid-unpicked = { $suggestion } hasn't been picked up yet.
+core-suggestion-state-invalid-withdrawn = { $suggestion } was withdrawn.
+core-suggestion-state-invalid-answered = { $suggestion } was already answered.
+core-suggestion-by-invalid = Choose a checkpoint or result decision of this task by ID.
+core-suggestion-reason-invalid = Write a reason of 1 to { $limit } characters.
+core-suggestion-next-step = { $suggestion } ({ $id }) from { $author } is picked up and unanswered. Call address_suggestion or decline_suggestion.
+core-suggestion-next-step-concealed = A picked-up suggestion is unanswered · open in Lorebay: { $address }
 core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
 core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.
 core-suggestion-default-agent = The agent

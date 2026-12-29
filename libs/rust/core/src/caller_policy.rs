@@ -154,6 +154,7 @@ pub enum TargetKind {
     KnowledgeEntry,
     KnowledgeProposal,
     Request,
+    Suggestion,
     Task,
 }
 
@@ -270,6 +271,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeclineRequest
             | WriteOperation::RecordSuggestionPickup
             | WriteOperation::SuggestTask
+            | WriteOperation::WithdrawSuggestion
+            | WriteOperation::AddressSuggestion
+            | WriteOperation::DeclineSuggestion
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
@@ -610,6 +614,13 @@ async fn target_object_space_id(
             .await?
             .filter(|goal| Some(goal.tenant_id) == stored_id(tenant))
             .map(|goal| goal.space_id),
+        TargetKind::Suggestion => {
+            crate::repository::MemberSuggestionRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
         TargetKind::Task => TaskRepository::builder()
             .connection(transaction)
             .build()

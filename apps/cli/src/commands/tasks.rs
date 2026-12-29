@@ -29,7 +29,10 @@ use super::{
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
-        TaskCommand::Suggest(options) => suggest(store, options).await,
+        TaskCommand::Address { .. }
+        | TaskCommand::DeclineSuggestion { .. }
+        | TaskCommand::Suggest(_)
+        | TaskCommand::Withdraw { .. } => run_suggestion(command, store).await,
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
         }
@@ -52,10 +55,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             space,
             page,
             filters,
-        } => {
-            let space = Space::required(store, space.as_deref(), TASK_GROUP).await?;
-            list(&space, page, filters, mode).await
-        }
+        } => run_list(store, space.as_deref(), page, filters, mode).await,
         TaskCommand::NotMe {
             space,
             task,
@@ -85,6 +85,37 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
+}
+
+async fn run_suggestion(command: TaskCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        TaskCommand::Suggest(options) => suggest(store, options).await,
+        TaskCommand::Withdraw { space, suggestion } => {
+            withdraw_suggestion(store, space.as_deref(), &suggestion).await
+        }
+        TaskCommand::Address {
+            space,
+            suggestion,
+            by,
+        } => address_suggestion(store, space.as_deref(), &suggestion, &by).await,
+        TaskCommand::DeclineSuggestion {
+            space,
+            suggestion,
+            reason,
+        } => decline_suggestion(store, space.as_deref(), &suggestion, &reason).await,
+        _ => Err(Failure::local(CLI_USAGE, "expected suggestion subcommand")),
+    }
+}
+
+async fn run_list(
+    store: &Store,
+    space: Option<&str>,
+    page: Page,
+    filters: TaskFilters,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let space = Space::required(store, space, TASK_GROUP).await?;
+    list(&space, page, filters, mode).await
 }
 
 async fn ask_sponsor(
@@ -283,7 +314,25 @@ fn checkpoint_output(body: Value) -> Outcome {
     }
     fields.push(Field::SingleLine("Saved at", display_time(&saved["at"])));
     fields.push(Field::SingleLine("ID", display_value(&saved["id"])));
+    if let Some(next) = body["next"].as_str() {
+        fields.push(Field::SingleLine("Next", next.to_owned()));
+    }
     Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+async fn suggestion_named(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+) -> Result<(Space, String)> {
+    let named = records::named(store, space, suggestion, RecordKind::Suggestion).await?;
+    Space::item(
+        &named.store,
+        named.space.as_deref(),
+        &named.item,
+        TASK_GROUP,
+    )
+    .await
 }
 
 async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
@@ -1540,6 +1589,64 @@ async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> 
     ))
 }
 
+async fn withdraw_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(store, space, suggestion, "withdraw", None).await
+}
+
+async fn address_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    by: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(store, space, suggestion, "address", Some(&json!({"by":by}))).await
+}
+
+async fn decline_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    reason: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(
+        store,
+        space,
+        suggestion,
+        "decline",
+        Some(&json!({"reason":reason})),
+    )
+    .await
+}
+
+async fn run_suggestion_action(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    action: &str,
+    payload: Option<&Value>,
+) -> Result<Outcome> {
+    let (space, suggestion) = suggestion_named(store, space, suggestion).await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&["suggestions", &suggestion, action])?,
+            payload,
+        )
+        .await?;
+    let line = suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        Fields::builder()
+            .values(vec![Field::Multiline("Suggestion", line)])
+            .build(),
+    ))
+}
+
 fn suggestion_line(suggestion: &Value) -> String {
     if let Some(say) = suggestion["say"].as_str() {
         return say.to_owned();
@@ -1551,6 +1658,18 @@ fn suggestion_line(suggestion: &Value) -> String {
         .and_then(|receipt| receipt["kind"].as_str())
         .unwrap_or("sent");
     let at = receipt.map_or_else(String::new, |receipt| display_time(&receipt["at"]));
+    let detail = receipt
+        .and_then(|receipt| {
+            receipt["by"]["label"]
+                .as_str()
+                .map(|label| format!(" ({label})"))
+                .or_else(|| {
+                    receipt["reason"]
+                        .as_str()
+                        .map(|reason| format!(" ({reason})"))
+                })
+        })
+        .unwrap_or_default();
     let relay = suggestion["relayed_by"]["name"]
         .as_str()
         .map_or_else(String::new, |name| format!(" (relayed by {name})"));
@@ -1558,7 +1677,7 @@ fn suggestion_line(suggestion: &Value) -> String {
         .as_str()
         .map_or_else(String::new, |words| format!(" · {words}"));
     format!(
-        "{} · {}{relay} · {kind} {at}{waiting}\n{}",
+        "{} · {}{relay} · {kind} {at}{detail}{waiting}\n{}",
         display_field(suggestion, "key"),
         display_field(&suggestion["author"], "name"),
         display_field(suggestion, "words")

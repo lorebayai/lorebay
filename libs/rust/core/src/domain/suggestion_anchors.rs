@@ -355,19 +355,23 @@ async fn add_checkpoint_records(
             key: None,
             kind: "checkpoint",
             revision: 1,
-            label: message!(
-                messages,
-                "core-suggestion-checkpoint",
-                number = Value::Number(row.chapter)
-            )
-            .english(),
+            label: checkpoint_label(row.chapter),
             current: true,
         });
     }
     Ok(())
 }
 
-fn decision_label(number: i64, version: i64) -> String {
+pub(super) fn checkpoint_label(number: i64) -> String {
+    message!(
+        messages,
+        "core-suggestion-checkpoint",
+        number = Value::Number(number)
+    )
+    .english()
+}
+
+pub(super) fn decision_label(number: i64, version: i64) -> String {
     let number = Value::Text(ordinal(usize::try_from(number).unwrap_or_default()));
     if version == 0 {
         message!(messages, "core-suggestion-decision-draft", number = number).english()

@@ -313,6 +313,9 @@ pub struct CheckpointAdded {
     pub title: String,
     pub checkpoint: Checkpoint,
     pub lacks: Vec<CheckpointLack>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
@@ -2860,7 +2863,9 @@ async fn complete_read(
                 && matches!(
                     suggestion,
                     RequestRead::Full(item)
-                        if !item.receipts.iter().any(|receipt| receipt.kind == "picked_up")
+                        if !item.receipts.iter().any(|receipt| {
+                            matches!(receipt.kind.as_str(), "withdrawn" | "addressed" | "declined")
+                        })
                 );
             *suggestion = RequestRead::Waiting {
                 say: super::agent_waiting::generic_suggestion_notice(&address, waiting),
@@ -3350,6 +3355,8 @@ async fn checkpoint_added(
     )
     .await?;
     let lacks = checkpoint_lacks(handle, (state, caller), task, checkpoint.result.as_ref()).await?;
+    let next =
+        super::suggestions::next_unanswered_suggestion(state, transaction, caller, task).await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
@@ -3359,6 +3366,7 @@ async fn checkpoint_added(
         title: task.title.clone(),
         checkpoint,
         lacks,
+        next,
         removed: Vec::new(),
     })
 }

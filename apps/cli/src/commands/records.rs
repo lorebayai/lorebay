@@ -27,6 +27,7 @@ pub(super) enum RecordKind {
     File,
     Goal,
     Request,
+    Suggestion,
     Task,
 }
 
@@ -37,6 +38,7 @@ impl RecordKind {
             Self::File => "f",
             Self::Goal => "g",
             Self::Request => "r",
+            Self::Suggestion => "n",
             Self::Task => "t",
         }
     }
@@ -47,6 +49,7 @@ impl RecordKind {
             Self::File => "file",
             Self::Goal => "goal",
             Self::Request => "request",
+            Self::Suggestion => "suggestion",
             Self::Task => "task",
         }
     }
@@ -57,7 +60,7 @@ impl RecordKind {
             Self::File => FILE_GROUP,
             Self::Goal => GOAL_GROUP,
             Self::Request => REQUEST_GROUP,
-            Self::Task => TASK_GROUP,
+            Self::Suggestion | Self::Task => TASK_GROUP,
         }
     }
 
@@ -67,6 +70,7 @@ impl RecordKind {
             Self::File => "a file",
             Self::Goal => "a goal",
             Self::Request => "a request",
+            Self::Suggestion => "a suggestion",
             Self::Task => "a task",
         };
         Failure::local(
@@ -137,6 +141,9 @@ pub(super) async fn named(
                 return Err(kind.wrong_kind());
             }
             let (store, link) = read_short(store, &short, kind.link_kind(), &api).await?;
+            if kind == RecordKind::Suggestion {
+                return named_short_suggestion(&store, &link, &api).await;
+            }
             if kind == RecordKind::Request && link.get("space").is_some_and(Value::is_null) {
                 let item = link["id"].as_str().ok_or_else(Failure::not_found)?;
                 Uuid::parse_str(item).map_err(|_| Failure::not_found())?;
@@ -155,6 +162,23 @@ pub(super) async fn named(
         }
     };
     named_address(&store, &address, &api, kind).await
+}
+
+async fn named_short_suggestion(store: &Store, link: &Value, api: &str) -> Result<Named> {
+    let address = canonical_address(store, link, api)?;
+    let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
+    let (namespace, slug, _) = address_parts(&parts)?;
+    let item = link["key"]
+        .as_str()
+        .ok_or_else(Failure::not_found)?
+        .to_owned();
+    let space = link_space(store, namespace, slug, api, RecordKind::Suggestion.group()).await?;
+    Ok(Named {
+        store: space.session.store,
+        space: Some(format!("{namespace}/{slug}")),
+        item,
+        revision: None,
+    })
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
