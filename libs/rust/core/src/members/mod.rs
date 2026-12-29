@@ -8,7 +8,7 @@ pub use departure::{
     PersonDeparturePreview, PrivateAgentWorkPreview, PrivateRequestsPreview,
     PrivateSpaceOwnersPreview, SpaceOwnersPreview, SpacePassingRequestsPreview,
     SpaceWithdrawnRequestsPreview, check_person_goal_departure, check_person_goal_departure_read,
-    lock_person_control_change, preview_person_departure,
+    lock_person_control_change, preview_person_departure, preview_person_departure_in,
 };
 pub use host_checks::{check_may_add_to_space, read_roles_in_spaces};
 pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};

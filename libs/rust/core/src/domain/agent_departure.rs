@@ -257,7 +257,7 @@ pub async fn agent_departure_reading(
 ) -> Result<Vec<crate::ReadingLine>, AgentMembershipError> {
     let tenant = &approver.tenant_id;
     // Settling due holds uses the same instant, so the counts cover what it reopens.
-    let now = write.pick_now().await.map_err(anyhow::Error::from)?;
+    let now = write.pick_now().await?;
     let effects = preview_departure(write.transaction(), tenant, input, (approval, now)).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
@@ -3170,7 +3170,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     (tenant, person, viewer): (&str, &str, &str),
-    now: DateTime<Utc>,
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<SponsoredDeparturePreview> {
     let members = sponsored_members(transaction, tenant, person, None).await?;
     let mut previews = agent_removal_previews(&members);
@@ -3183,7 +3183,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     if agents.is_empty() {
         return Ok(SponsoredDeparturePreview::default());
     }
-    let rows = departure_rows_for(
+    let mut rows = departure_rows_for(
         transaction,
         tenant,
         &agents,
@@ -3191,6 +3191,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         state.settings().core.texts.reason,
     )
     .await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
     let tasks = departure_task_agents(&rows, &agents);
     let visible = sponsored_visible_spaces(transaction, &rows, viewer).await?;
     let mut preview = SponsoredDeparturePreview {

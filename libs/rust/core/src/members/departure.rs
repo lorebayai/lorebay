@@ -51,8 +51,6 @@ pub async fn lock_person_control_change(
     let Some(approved) = departure else {
         return Ok(());
     };
-    // Holds settle at this instant; the card counted after it can only reopen as many or more.
-    write.pick_now().await?;
     let repository = MemberRepository::builder().connection(tx).build();
     let memberships = repository.memberships(&person.to_string()).await?;
     let spaces = departure_spaces(tx, tenant, &person.to_string(), &memberships).await?;
@@ -436,13 +434,35 @@ pub async fn preview_person_departure(
     caller: &Caller,
     person: &str,
 ) -> anyhow::Result<PersonDeparturePreview> {
-    let tenant = &caller.tenant_id;
     let now = live_database_now(transaction).await?;
+    departure_preview(state, transaction, caller, person, (None, now)).await
+}
+
+/// `preview_person_departure` as the write settles due holds, leaving out the `approval` being read.
+pub async fn preview_person_departure_in(
+    write: &Write<'_>,
+    caller: &Caller,
+    person: &str,
+    approval: Option<Uuid>,
+) -> anyhow::Result<PersonDeparturePreview> {
+    let now = write.pick_now().await?;
+    let at = (approval, now);
+    departure_preview(write.state(), write.transaction(), caller, person, at).await
+}
+
+async fn departure_preview(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    person: &str,
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
+) -> anyhow::Result<PersonDeparturePreview> {
+    let tenant = &caller.tenant_id;
     let mut sponsored = preview_org_sponsored_agent_departures(
         state,
         transaction,
         (tenant, person, caller.person_id()),
-        now,
+        (approval, now),
     )
     .await?;
     let mut listed = plan_host_join_withdrawals(
@@ -458,7 +478,7 @@ pub async fn preview_person_departure(
     listed.extend(
         outside
             .into_iter()
-            .filter(|row| sponsored.withdrawn.insert(row.id)),
+            .filter(|row| Some(row.id) != approval && sponsored.withdrawn.insert(row.id)),
     );
     let handoffs = preview_handoffs(
         state,

@@ -322,6 +322,7 @@ async fn approve_request_is_refused_when_removal_ends_more_sign_ins_than_read() 
         let arguments = json!({"person":target.person_id});
         let request = ask(&auth, &agent, "remove_person", arguments).await?;
         let mark = read_mark(&auth, &person, &request).await;
+        assert!(mark.is_some());
         cli_sign_in(&auth, "bob").await?;
         let error = approve_as_read(&auth, &person, (&request, mark))
             .await
@@ -332,6 +333,44 @@ async fn approve_request_is_refused_when_removal_ends_more_sign_ins_than_read() 
         assert_eq!(refusal.code(), "request.preview_changed");
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_card_leaves_itself_out_when_agent_removes_its_sponsor() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let arguments = json!({"person":person.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        let card = serde_json::to_string(&read.details)?;
+        assert!(card.contains("Agent Scout"), "{card}");
+        assert!(!card.contains("Organization requests"), "{card}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_role_it_sets_changed_since_read() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let arguments = json!({"person":target.person_id, "name":"Robert", "role":"member"});
+        let request = ask(&auth, &agent, "change_person", arguments).await?;
+        let mark = read_mark(&auth, &person, &request).await;
+        assert!(mark.is_some());
+        seed_org_admin(&harness, &target.person_id).await?;
+        let error = approve_as_read(&auth, &person, (&request, mark))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
         Ok(())
     })
     .await

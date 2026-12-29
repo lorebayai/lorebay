@@ -189,7 +189,8 @@ impl ControlOperation for PersonOperation {
                 Verdict::Ready(subject) => subject,
                 Verdict::AlreadyHolds(_) => None,
             };
-            let values = self.values(write, ask.approver, &person, &stored).await?;
+            let asked = (&person, request.id);
+            let values = self.values(write, ask.approver, asked, &stored).await?;
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
                 .prompt(format!(
@@ -268,7 +269,9 @@ impl ControlOperation for PersonOperation {
                 return Ok(None);
             };
             let stored = stored(request)?;
-            let lines = self.values(write, viewer, &person, &stored).await?;
+            let lines = self
+                .values(write, viewer, (&person, request.id), &stored)
+                .await?;
             let action = format!(
                 "{} {}",
                 if self.mode == WriteMode::Remove {
@@ -558,7 +561,7 @@ impl PersonOperation {
         &self,
         write: &Write<'_>,
         viewer: &Caller,
-        person: &Person,
+        (person, approval): (&Person, Uuid),
         stored: &StoredPerson,
     ) -> Result<Vec<ReadingLine>, PersonRequestError> {
         let mut values = vec![ReadingLine::stated(
@@ -567,7 +570,7 @@ impl PersonOperation {
         )];
         if self.mode == WriteMode::Remove {
             values.extend(removal_lines(
-                person_control_preview(write, viewer, person)
+                person_control_preview(write, viewer, person, approval)
                     .await
                     .map_err(people_error)?,
             ));
@@ -576,7 +579,7 @@ impl PersonOperation {
                 values.push(ReadingLine::stated("Name", name));
             }
             if let Some(role) = &stored.role {
-                values.push(ReadingLine::stated("Role", role));
+                values.push(role_line(write, viewer, stored.person_id, role).await?);
             }
         }
         Ok(values)
@@ -608,6 +611,22 @@ impl PersonOperation {
         }
         Ok((person, stored))
     }
+}
+
+async fn role_line(
+    write: &Write<'_>,
+    viewer: &Caller,
+    person: Uuid,
+    role: &str,
+) -> Result<ReadingLine, PersonRequestError> {
+    let link = AccountPersonRepository {
+        connection: write.transaction(),
+    }
+    .by_person(require_stored_id(&viewer.tenant_id)?, person)
+    .await?;
+    let held = link.and_then(|link| link.role);
+    let change = held.map_or_else(|| role.to_owned(), |held| format!("{held} → {role}"));
+    Ok(ReadingLine::stated("Role", change))
 }
 
 async fn check_person_change(
