@@ -144,7 +144,10 @@ fn asked_request_summary(req: &PersonRequest, max_summary: Option<usize>) -> Str
         }
         _ => req.details.kind.clone(),
     };
-    max_summary.map_or(summary.clone(), |max| cap_one_line(&summary, max))
+    match max_summary {
+        Some(max) => cap_one_line(&summary, max),
+        None => summary,
+    }
 }
 
 pub(in crate::domain) fn format_outcome_line(
