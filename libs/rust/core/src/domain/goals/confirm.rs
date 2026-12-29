@@ -653,6 +653,7 @@ async fn record_claimed_passes(
             value: Some(reading.value),
             unit: Some(reading.unit.clone()),
         });
+        let source = &finding.source;
         items.push(FindingInput {
             number: check
                 .check
@@ -672,16 +673,11 @@ async fn record_claimed_passes(
                 wording_version: Some(goal.terms_version),
             },
             round_id: None,
-            evidence_agent_id: finding
-                .source
-                .token
-                .is_none()
-                .then_some(finding.source.by.id),
-            evidence_token: finding
-                .source
+            evidence_agent_id: source.token.is_none().then_some(source.by.id),
+            evidence_token: source
                 .token
                 .as_ref()
-                .map(|token| (token.id, token.name.clone(), finding.source.by.id)),
+                .map(|token| (token.id, token.name.clone(), source.by.id)),
             evidence_version_id: check.evidence_version_id,
             evidence_file_id: None,
             has_file: false,

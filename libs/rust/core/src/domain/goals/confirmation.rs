@@ -1485,6 +1485,7 @@ mod tests {
                 recorded_at: ApiTime(Utc::now()),
                 words: String::new(),
             }))
+            .evidence_version_id(None)
             .corroboration(None)
             .build()
     }
