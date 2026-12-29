@@ -1159,24 +1159,22 @@ pub async fn add_checkpoint(
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
     caller.agent()?;
-    let (mut task, goal) = super::task_access::check_task_spend(
+    let (mut task, goal) = super::task_access::check_task_with_goal(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
-        input.spend.as_ref(),
+        &[],
     )
     .await?;
+    if input.spend.is_some() {
+        super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+            .await?;
+    }
     super::task_leases::renew(write, caller, &mut task).await?;
     let key = format_key(KeyKind::Task, task.number);
     let spend = input.spend.clone();
     let transaction = write.transaction();
-    let next_count = task
-        .checkpoint_count
-        .checked_add(1)
-        .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
-    let chapter = next_count
-        .checked_add(1)
-        .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    let (next_count, chapter) = checkpoint_numbers(task.checkpoint_count)?;
     let mut sanitizer = TextSanitizer::new();
     let limits = &write.state().settings().core.texts;
     let input = clean_checkpoint(input, &key, &mut sanitizer, limits)?;
@@ -1196,15 +1194,14 @@ pub async fn add_checkpoint(
         ),
     )
     .await?;
-    if let Some(spend) = spend {
-        let source = SpendSource::Checkpoint(checkpoint.id);
-        record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
-    }
+    let source = SpendSource::Checkpoint(checkpoint.id);
+    let pending = record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
         task
     };
+    super::goals::finish_task_spend(write, caller, goal.as_ref(), pending).await?;
     let marks = (write.state(), caller);
     let mut added = checkpoint_added(marks, write.handle(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
@@ -1290,8 +1287,15 @@ pub async fn change_task(
         )
         .await?
     } else {
-        let task = check_task(write.access(), caller, target.check(action)).await?;
-        (task, GoalLocks::default())
+        let (task, current) =
+            check_task_with_goal(write.access(), caller, target.check(action), &[]).await?;
+        (
+            task,
+            GoalLocks {
+                current,
+                target: None,
+            },
+        )
     };
     if action == TaskAction::File {
         super::task_leases::check_live_claim(write, caller, &mut task).await?;
@@ -1302,9 +1306,11 @@ pub async fn change_task(
     let (changed, removed) =
         apply_task_changes(write, caller, (&task, &goals), changes, action).await?;
     if changed == task {
+        super::goals::refresh_task_goals(write, from_ref(&task)).await?;
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
+    let old_goal = task.goal_id;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1318,6 +1324,11 @@ pub async fn change_task(
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
+    super::goals::refresh_goals(
+        write,
+        &old_goal.into_iter().chain(task.goal_id).collect::<Vec<_>>(),
+    )
+    .await?;
     task_write_response(write, caller, task, removed).await
 }
 
@@ -1975,7 +1986,7 @@ async fn resolve_start_goal(
     let Some(goal) = GoalRepository::builder()
         .connection(transaction)
         .build()
-        .share_in_space(space.id, reference)
+        .lock_in_space(space.id, reference)
         .await?
     else {
         return Err(missing_goal_validation(&space.name, reference));
@@ -2276,12 +2287,8 @@ async fn create_new_task(
         reserve_link_token(write.transaction(), LinkKind::Task, core.short_link_tries).await?;
     let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
-    let (title, brief) = clean_text(
-        (content.title, content.brief),
-        number,
-        &mut sanitizer,
-        &core.texts,
-    )?;
+    let text = (content.title, content.brief);
+    let (title, brief) = clean_text(text, number, &mut sanitizer, &core.texts)?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
@@ -2304,6 +2311,7 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
+    super::goals::refresh_task_goals(write, from_ref(&task)).await?;
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
     let mut created = CreatedTask::from_model(
         (task, parent, goal.map(TaskGoal::from)),
@@ -3805,4 +3813,14 @@ pub(super) async fn settle_task_requests(
         .by_id(&task.id.to_string())
         .await?
         .ok_or(TaskError::NotFound)
+}
+
+fn checkpoint_numbers(count: i64) -> Result<(i64, i64), DbErr> {
+    let next = count
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
+    let chapter = next
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    Ok((next, chapter))
 }

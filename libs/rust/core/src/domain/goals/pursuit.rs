@@ -34,16 +34,16 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::validate_one_line_form;
-use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
+use crate::entity::{space_goal, space_goal_pursuit, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalVerifierRepository,
-    MemberRepository, unique_uuids,
+    MemberRepository, TaskRepository, unique_uuids,
 };
 use crate::{
-    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
-    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
-    WriteOperation, check_changed, messages, open_space,
+    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
+    SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write, WriteOperation,
+    check_changed, messages, open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -877,7 +877,7 @@ fn release_operation(write: &Write<'_>) -> WriteOperation {
         .unwrap_or(WriteOperation::RemoveMember)
 }
 
-/// Ends the pursuits of agents that lost access and refreshes their goals, which the caller locked.
+/// Ends the pursuits of agents that lost access; the caller locks and refreshes all affected goals.
 pub(in crate::domain) async fn end_departed_pursuits(
     write: &mut Write<'_>,
     tenant: &str,
@@ -894,40 +894,48 @@ pub(in crate::domain) async fn end_departed_pursuits(
     }
     let now = stored_time(write.now_millis()?)?.to_utc();
     end_pursuits(write, tenant, &groups, now).await?;
-    let ended: HashMap<_, _> = pursuits
-        .iter()
-        .map(|row| {
-            let ended = space_goal_pursuit::Model {
-                ended_at: Some(now.fixed_offset()),
-                ..row.clone()
-            };
-            (row.goal_id, ended)
-        })
-        .collect();
-    refresh_released_goals(write, &ended, now).await?;
     Ok(())
 }
 
-pub(in crate::domain) async fn refresh_if_reopened(
+pub(in crate::domain) async fn refresh_request_goals(
     write: &mut Write<'_>,
-    before_status: &str,
-    row: &space_person_request::Model,
-) -> Result<(), PersonRequestError> {
-    if row.kind == "achievement"
-        && before_status == "resolved"
-        && row.status == "pending"
-        && let Some(goal_id) = row.goal_id
-    {
-        refresh_reopened_many(write, &[goal_id]).await?;
-    }
-    Ok(())
+    rows: &[space_person_request::Model],
+) -> anyhow::Result<()> {
+    let tasks = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(
+            &rows
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let ids = unique_uuids(
+        &rows
+            .iter()
+            .filter_map(|r| r.goal_id)
+            .chain(tasks.iter().filter_map(|t| t.goal_id))
+            .collect::<Vec<_>>(),
+    );
+    refresh_goals(write, &ids).await
 }
 
-/// Refreshes health in bulk for goals whose requests changed.
-pub(in crate::domain) async fn refresh_reopened_many(
+pub(in crate::domain) async fn refresh_task_goals(
+    write: &mut Write<'_>,
+    tasks: &[space_task::Model],
+) -> anyhow::Result<()> {
+    refresh_goals(
+        write,
+        &unique_uuids(&tasks.iter().filter_map(|t| t.goal_id).collect::<Vec<_>>()),
+    )
+    .await
+}
+
+pub(in crate::domain) async fn refresh_goals(
     write: &mut Write<'_>,
     goal_ids: &[Uuid],
-) -> Result<(), PersonRequestError> {
+) -> anyhow::Result<()> {
     if goal_ids.is_empty() {
         return Ok(());
     }
@@ -945,16 +953,6 @@ pub(in crate::domain) async fn refresh_reopened_many(
     let now = stored_time(write.now_millis()?)?.to_utc();
     refresh_goals_health(write, &ids, &latest, now).await?;
     Ok(())
-}
-
-// Goals that derive the same health share one update, however many agents left.
-async fn refresh_released_goals(
-    write: &mut Write<'_>,
-    ended: &HashMap<Uuid, space_goal_pursuit::Model>,
-    now: DateTime<Utc>,
-) -> Result<(), DbErr> {
-    let ids: Vec<_> = ended.keys().copied().collect();
-    refresh_goals_health(write, &ids, ended, now).await
 }
 
 async fn refresh_goals_health(
@@ -977,7 +975,12 @@ async fn refresh_goals_health(
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &goal.state, &derived);
         }
-        updates.entry(derived).or_default().push(goal.id);
+        if goal.health != derived.health()
+            || goal.health_rules != derived.rules_json()
+            || goal.health_due_at.map(|at| at.to_utc()) != derived.due_at
+        {
+            updates.entry(derived).or_default().push(goal.id);
+        }
     }
     for (derived, ids) in updates {
         let mut changes = space_goal::ActiveModel {

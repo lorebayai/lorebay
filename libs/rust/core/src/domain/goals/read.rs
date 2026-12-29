@@ -16,9 +16,11 @@ use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
 
 use super::check_state::{Board, PASSED};
 use super::confirmation;
+use super::health_inputs::RuleInputs;
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
 use super::requests::{waiting as block_waits, word_blocks};
+use super::spend_words::{read as read_spend, reads as read_spends};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
@@ -403,9 +405,9 @@ async fn render_with_words(
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let spend = super::spend_words::read(context, &row, &terms, (&names, pursuer.as_ref())).await?;
-    let health =
-        render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
+    let inputs = RuleInputs::load((tx, state), from_ref(&row)).await?;
+    let spend = read_spend(context, &row, &terms, (&names, pursuer.as_ref(), &inputs)).await?;
+    let health = render_health(context, &row, (pursuer.is_some(), said), &inputs).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
     let blocks = (&mut waiting, &mut health, words, space.slug.as_str());
@@ -841,7 +843,7 @@ pub(in crate::domain) async fn summaries(
 }
 
 pub(in crate::domain) async fn summaries_with_updates(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     rows: Vec<space_goal::Model>,
     terms: Vec<space_goal_terms::Model>,
     updates: &super::update_reads::UpdateReads,
@@ -856,14 +858,11 @@ pub(in crate::domain) async fn summaries_with_updates(
     let words = request_words((state, tx), caller).await?;
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     let proposals = super::proposal::views((tx, state, caller), &rows).await?;
-    let mut spends =
-        super::spend_words::reads((tx, state, caller), &rows, &terms, (&names, &pursuers)).await?;
-    let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
+    let inputs = RuleInputs::load((tx, state), &rows).await?;
+    let mut spends = read_spends(context, &rows, &terms, (&names, &pursuers, &inputs)).await?;
+    let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows, &inputs).await?;
     rows.into_iter()
         .map(|row| {
-            let terms = terms
-                .get(&row.id)
-                .ok_or_else(|| anyhow::anyhow!("Missing current goal terms"))?;
             let pursuer = pursuers.remove(&row.id);
             let spend = spends
                 .remove(&row.id)
@@ -880,9 +879,12 @@ pub(in crate::domain) async fn summaries_with_updates(
                 .get(&row.id)
                 .map(|proposed| proposal_reason(proposed, presentation))
                 .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
-            let current = (&row, terms, pursuer.as_ref());
             let now = state.read_time();
-            let health = summary_health(updates, current, (instead, &spend.figures, now))?;
+            let health = summary_health(
+                updates,
+                (&row, pursuer.as_ref()),
+                (instead, &health_reads, now),
+            )?;
             let waiting = waits.remove(&row.id).unwrap_or_default();
             Ok(GoalSummary {
                 id: row.id,
@@ -1047,30 +1049,18 @@ fn said_instead(
 }
 
 async fn render_health(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
+    context: (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
-    terms: &space_goal_terms::Model,
     (pursued, (confirmation, finished)): (bool, (&Option<GoalConfirmation>, Option<&GoalFinished>)),
-    spend: &GoalSpend,
+    inputs: &RuleInputs,
 ) -> Result<(GoalHealth, Option<String>), GoalError> {
-    let today = (state.read_time().date_naive(), pursued);
+    let (tx, state, caller) = context;
+    let reads = super::health_reads::load((tx, state, Some(caller)), from_ref(row), inputs).await?;
+    let read = reads
+        .get(&row.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
     let instead = said_instead(confirmation, finished, &row.state);
-    if terms.version == row.terms_version {
-        return Ok((
-            words::health(row, terms, today, instead.clone(), &spend.figures)?,
-            instead,
-        ));
-    }
-    let current = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(row.id, row.terms_version)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    Ok((
-        words::health(row, &current, today, instead.clone(), &spend.figures)?,
-        instead,
-    ))
+    Ok((words::health(row, pursued, instead.clone(), read)?, instead))
 }
 
 fn summary_space(
@@ -1088,24 +1078,17 @@ fn summary_space(
 
 fn summary_health(
     updates: &super::update_reads::UpdateReads,
-    (row, terms, pursuer): (
-        &space_goal::Model,
-        &space_goal_terms::Model,
-        Option<&GoalPursuer>,
-    ),
-    (instead, figures, now): (
+    (row, pursuer): (&space_goal::Model, Option<&GoalPursuer>),
+    (instead, reads, now): (
         Option<String>,
-        &[GoalSpendFigure],
+        &HashMap<Uuid, super::health_reads::HealthRead>,
         chrono::DateTime<chrono::Utc>,
     ),
 ) -> Result<GoalHealth, GoalError> {
-    let base = words::health(
-        row,
-        terms,
-        (now.date_naive(), pursuer.is_some()),
-        instead.clone(),
-        figures,
-    )?;
+    let read = reads
+        .get(&row.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
+    let base = words::health(row, pursuer.is_some(), instead.clone(), read)?;
     updates.health(row, pursuer, (base, instead), now)
 }
 
@@ -1230,7 +1213,13 @@ pub(super) async fn render_draft(
     identities.extend(draft.identities);
     draft.identities = identities;
     let mut goal = Box::pin(render(context, row.clone(), space, None)).await?;
-    goal.health = draft_health(context, row, (&draft, &goal)).await?;
+    let mut inputs = RuleInputs::load((tx, state), from_ref(row)).await?;
+    inputs.serving.retain(|(_, _, number)| {
+        draft.identities.iter().any(|id| {
+            id.number == *number && draft.checks.iter().any(|check| check.check_id == id.id)
+        })
+    });
+    goal.health = draft_health(context, row, (&draft, &goal), &inputs).await?;
     for check in &mut draft.checks {
         if check.wording_version == 0 {
             check.wording_version = row.terms_version + 1;
@@ -1253,9 +1242,13 @@ pub(super) async fn render_draft(
     )
     .await?;
     let checks = words::checks(&draft.identities, &draft.checks, &names, &board)?;
-    goal.spend =
-        super::spend_words::read(context, row, &draft.terms, (&names, goal.pursuer.as_ref()))
-            .await?;
+    goal.spend = super::spend_words::read(
+        context,
+        row,
+        &draft.terms,
+        (&names, goal.pursuer.as_ref(), &inputs),
+    )
+    .await?;
     goal.checks_passed = checks_passed(
         checks.iter().filter(|check| check.state == PASSED).count(),
         checks.len(),
@@ -1384,18 +1377,10 @@ async fn draft_health(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     row: &space_goal::Model,
     (draft, goal): (&super::change::Draft, &Goal),
+    inputs: &RuleInputs,
 ) -> Result<super::GoalHealth, GoalError> {
-    let standings = draft_standings(tx, row, draft).await?;
+    let mut derived = draft_derived((tx, state, caller), row, (draft, goal), inputs).await?;
     let latest = latest_pursuit((tx, state), caller, row.id).await?;
-    let spend = draft_spend(draft, goal);
-    let waiting = confirmation::draft_waiting(tx, row, (draft.checks.len(), &standings)).await?;
-    let mut derived = super::health::for_goal(
-        row,
-        &draft.terms,
-        (latest.as_ref().map(|p| &p.row), waiting),
-        (&standings, spend),
-        (state.read_time(), state.settings().core.tasks.stalled_after),
-    );
     let mut updates = super::update_reads::load(tx, state, from_ref(row)).await?;
     if draft.checks.iter().any(|check| check.wording_version == 0) {
         updates.updates.remove(&row.id);
@@ -1422,13 +1407,15 @@ async fn draft_health(
     let mut facts = row.clone();
     facts.health = derived.health();
     facts.health_rules = derived.rules_json();
-    let health = words::health(
-        &facts,
-        &draft.terms,
-        (state.read_time().date_naive(), goal.pursuer.is_some()),
-        None,
-        &goal.spend.figures,
-    )?;
+    let reads = super::health_reads::load_with_terms(
+        (tx, state, Some(caller)),
+        from_ref(&facts),
+        inputs,
+        from_ref(&draft.terms),
+    )
+    .await?;
+    let read = reads.get(&row.id).ok_or(GoalError::NotFound)?;
+    let health = words::health(&facts, goal.pursuer.is_some(), None, read)?;
     updates.health(
         &facts,
         goal.pursuer.as_ref(),
@@ -1436,6 +1423,40 @@ async fn draft_health(
         state.read_time(),
     )
 }
+
+async fn draft_derived(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    (draft, goal): (&super::change::Draft, &Goal),
+    inputs: &RuleInputs,
+) -> Result<super::health::Derived, GoalError> {
+    let standings = draft_standings(tx, row, draft).await?;
+    let latest = latest_pursuit((tx, state), caller, row.id).await?;
+    let spend = draft_spend(draft, goal);
+    let waiting = confirmation::draft_waiting(tx, row, (draft.checks.len(), &standings)).await?;
+    let mut derived = super::health::for_goal(
+        row,
+        &draft.terms,
+        (latest.as_ref().map(|p| &p.row), waiting),
+        (&standings, spend),
+        (state.read_time(), state.settings().core.tasks.stalled_after),
+    );
+    inputs.apply(
+        (
+            row,
+            &draft.terms,
+            latest
+                .as_ref()
+                .map(|p| &p.row)
+                .filter(|p| p.ended_at.is_none()),
+        ),
+        &standings,
+        (state.read_time(), &state.settings().core.tasks),
+        &mut derived,
+    );
+    Ok(derived)
+}
+
 async fn draft_standings(
     tx: &DatabaseTransaction,
     row: &space_goal::Model,

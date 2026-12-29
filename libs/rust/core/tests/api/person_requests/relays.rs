@@ -510,7 +510,7 @@ pub(crate) async fn decline(state: &LibraryState, caller: &Caller, space: &str, 
         .unwrap();
 }
 
-pub(super) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
+pub(crate) async fn decision(fixture: &Fixture, request: &str) -> Uuid {
     decision_nth(fixture, request, 1).await
 }
 
