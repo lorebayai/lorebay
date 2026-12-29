@@ -210,7 +210,7 @@ Story: Decline a duplicate.
 
 ## Someone else decided
 
-If another reviewer already decided the same result version, submitting a competing verdict closes the losing form and displays the server’s naming sentence beside the task status across page and panel updates.
+If another reviewer already decided the same result version, submitting a competing verdict closes the losing form and, across page and panel updates, says under the status line that nothing new was recorded. The status line names who decided and how; until it does, the server’s naming sentence shows there instead.
 
 Story: Someone else decided.
 

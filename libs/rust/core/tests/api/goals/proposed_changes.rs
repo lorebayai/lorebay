@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
     GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalHealthValue, GoalState, LibraryState,
@@ -57,6 +58,7 @@ async fn approve(
 fn request(goal: &Goal) -> String {
     goal.waiting
         .iter()
+        .map(RequestReadExt::expect_full)
         .find(|r| r.kind == "proposal")
         .unwrap()
         .request
@@ -354,6 +356,7 @@ async fn landed_version_makes_other_changes_stale() {
         let second = other
             .waiting
             .iter()
+            .map(RequestReadExt::expect_full)
             .find(|r| r.request.key != first)
             .unwrap()
             .request
@@ -419,7 +422,7 @@ async fn reworded_check_needs_a_step_up() {
         assert!(matches!(approve(&state, &f.person, &key, 1, None).await.unwrap(), ConfirmGoalOutcome::Waiting(_)));
         assert_eq!(approve(&state, &relay, &key, 1, Some("Approved")).await.unwrap_err().problem().unwrap().code.code, "request.relay_not_allowed");
         let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
-        let id = proposed.waiting[0].request.id;
+        let id = proposed.waiting[0].expect_full().request.id;
         let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:2 }).build()).await).await.unwrap_err();
         assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
         state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:1 }).build()).await).await.unwrap();
@@ -603,10 +606,8 @@ async fn proposed_drop_says_what_approving_does() {
             })
             .await
             .unwrap();
-        let achievement = read(&f.state, &f.person).await.waiting[0]
-            .request
-            .key
-            .clone();
+        let goal = read(&f.state, &f.person).await;
+        let achievement = goal.waiting[0].expect_full().request.key.clone();
         let proposed = propose(
             &f.state,
             &f.agent,
@@ -702,7 +703,7 @@ async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
     )
     .await;
     let key = request(&proposed);
-    let id = proposed.waiting[0].request.id.to_string();
+    let id = proposed.waiting[0].expect_full().request.id.to_string();
     r.state
         .run_write(async |w| {
             decline_goal(

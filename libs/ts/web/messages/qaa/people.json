@@ -5,7 +5,9 @@
     "privateGoals": "[qaa] {goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "[qaa] {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateGoalsAndRequests": "[qaa] {goals, plural, one {# goal} other {# goals}} and {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
-    "nothing": "[qaa] Nothing"
+    "privateSpaces": "[qaa] {spaces, plural, one {# private space} other {# private spaces}}",
+    "nothing": "[qaa] Nothing",
+    "restoredAccess": "[qaa] {self, select, yes {Your higher roles in spaces apply again.} other {{name}’s higher roles in spaces apply again.}}"
   },
   "memberEffects": {
     "pursuits": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",

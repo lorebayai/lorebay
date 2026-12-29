@@ -22,6 +22,11 @@ use super::{
     person_remove,
 };
 
+pub(super) enum PeopleScope {
+    Current,
+    IncludingFormer,
+}
+
 pub(super) async fn run(
     command: PersonCommand,
     store: &Store,
@@ -48,8 +53,8 @@ pub(super) async fn run(
                         "person list --namespace {}",
                         shell_word(&session.sign_in.slug)
                     ))
-                    .columns(vec!["Username"])
-                    .fields(vec!["username"])
+                    .columns(vec!["Name", "Username"])
+                    .fields(vec!["name", "username"])
                     .build(),
             )
             .await
@@ -133,7 +138,7 @@ async fn account_argument(
     if let Some(id) = id {
         return matching_selectors(http, session, reference, id).await;
     }
-    let matches = people_called(http, session, person).await?;
+    let matches = people_called(http, session, person, PeopleScope::IncludingFormer).await?;
     match matches.as_slice() {
         [] => Err(Failure::local(
             NOT_FOUND_GENERIC,
@@ -160,7 +165,7 @@ async fn matching_selectors(
             other == id
         }
         Reference::Name(name) => {
-            let people = people_called(http, session, name).await?;
+            let people = people_called(http, session, name, PeopleScope::IncludingFormer).await?;
             if people.is_empty() {
                 return Err(Failure::not_found());
             }
@@ -198,15 +203,21 @@ fn disagree() -> Failure {
     }))
 }
 
-/// Current and former people, since the server's `find` matches names alone.
-async fn people_called(http: &Http, session: &Session, person: &str) -> Result<Vec<Value>> {
+// The server's `find` matches names alone, so exact username matches need the directory.
+pub(super) async fn people_called(
+    http: &Http,
+    session: &Session,
+    person: &str,
+    scope: PeopleScope,
+) -> Result<Vec<Value>> {
     let wanted = person.to_lowercase();
     let people = api_path(&[NAMESPACES, &session.sign_in.namespace, USERS])?;
+    let former = matches!(scope, PeopleScope::IncludingFormer).to_string();
     let mut found = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut query = form_urlencoded::Serializer::new(String::new());
-        query.append_pair("former", "true");
+        query.append_pair("former", &former);
         if let Some(cursor) = &cursor {
             query.append_pair("cursor", cursor);
         }

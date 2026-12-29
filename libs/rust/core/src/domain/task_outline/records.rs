@@ -103,20 +103,9 @@ impl OutlineRead<'_> {
         let mut extras = OutlineExtras::default();
         let latest = chapters.last().map(|chapter| chapter.heading.number);
         let db_now = super::super::live_database_now(self.handle.transaction()).await?;
-        let mut audience = None;
         let needs_records =
             latest.is_some() && affected.is_none_or(|chapters| !chapters.is_empty());
-        if latest.is_some() && self.space_allows("get_request").await? {
-            let result = self
-                .state
-                .request_audience(self.handle.transaction(), self.caller)
-                .await;
-            audience = Some(result.map_err(|error| {
-                error
-                    .downcast::<CallerError>()
-                    .map_or_else(TaskError::Internal, TaskError::Caller)
-            })?);
-        }
+        let (audience, concealed) = self.request_presentation(latest.is_some()).await?;
         extras.is_shared_channel = audience == Some(RequestAudience::SharedChannel);
         let (summary, children) = self
             .task_summaries(&mut records, &mut extras, db_now, audience)
@@ -134,8 +123,12 @@ impl OutlineRead<'_> {
             request_links: Vec::new(),
         };
         if needs_records && let Some(audience) = audience {
-            self.request_records((&mut records, &mut header, &mut extras), db_now, audience)
-                .await?;
+            self.request_records(
+                (&mut records, &mut header, &mut extras),
+                db_now,
+                (audience, concealed),
+            )
+            .await?;
         }
         if needs_records || (latest.is_none() && records.shelves()) {
             self.work_records(&mut records, &mut header, &mut extras)
@@ -146,6 +139,31 @@ impl OutlineRead<'_> {
             records.records,
             extras,
         ))
+    }
+
+    async fn request_presentation(
+        &self,
+        has_chapters: bool,
+    ) -> Result<(Option<RequestAudience>, bool), TaskError> {
+        if !has_chapters || !self.space_allows("get_request").await? {
+            return Ok((None, false));
+        }
+        let map_error = |error: anyhow::Error| {
+            error
+                .downcast::<CallerError>()
+                .map_or_else(TaskError::Internal, TaskError::Caller)
+        };
+        let tx = self.handle.transaction();
+        let audience = self
+            .state
+            .request_audience(tx, self.caller)
+            .await
+            .map_err(map_error)?;
+        let concealed =
+            super::super::request_reads::conceals_request_details(self.state, tx, self.caller)
+                .await
+                .map_err(map_error)?;
+        Ok((Some(audience), concealed))
     }
 
     async fn task_summaries(
@@ -332,7 +350,7 @@ impl OutlineRead<'_> {
             &mut OutlineExtras,
         ),
         now: DateTime<Utc>,
-        audience: RequestAudience,
+        (audience, concealed): (RequestAudience, bool),
     ) -> Result<(), TaskError> {
         let (rows, visible) = self.outline_requests(records, audience).await?;
         let items = project_requests_at(
@@ -383,7 +401,12 @@ impl OutlineRead<'_> {
                 from_task_key: Some(format_key(KeyKind::Task, self.task.number)),
                 details: Box::new(details),
             };
-            add_request((records, header, extras), row.id, request, audience);
+            add_request(
+                (records, header, extras),
+                row.id,
+                request,
+                (audience, concealed),
+            );
         }
         Ok(())
     }
@@ -462,7 +485,7 @@ fn add_request(
     ),
     id: Uuid,
     mut request: PersonRequest,
-    audience: RequestAudience,
+    (audience, concealed): (RequestAudience, bool),
 ) {
     let at = request.details.created_at;
     let pending = request.details.status == PersonRequestStatus::Pending;
@@ -470,6 +493,7 @@ fn add_request(
     let shelf = pending && records.shelves();
     if audience == RequestAudience::SharedChannel {
         if let Some(key) = request.details.key {
+            let key = if concealed { id.to_string() } else { key };
             if pending {
                 extras.shared_waiting_requests.push((id, at, key.clone()));
             }

@@ -500,9 +500,8 @@ pub(super) async fn put_down(
         let error = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        return Err(display_error(write.transaction(), caller, row, error)
-            .await?
-            .into());
+        let context = (write.transaction(), Some(write.state()));
+        return Err(display_error(context, caller, row, error).await?.into());
     }
     let lapsed = current_claim(write, row, now)
         .await?
@@ -512,9 +511,8 @@ pub(super) async fn put_down(
         !caller.is_agent() && lapsed && Some(row.person_id) == stored_id(caller.person_id());
     if !own && !by_hand {
         let error = TaskAccessError::NotHolder(Message::default());
-        return Err(display_error(write.transaction(), caller, row, error)
-            .await?
-            .into());
+        let context = (write.transaction(), Some(write.state()));
+        return Err(display_error(context, caller, row, error).await?.into());
     }
     let before = current_flags(write, row, now).await?;
     record_state_change(row, caller, now)?;

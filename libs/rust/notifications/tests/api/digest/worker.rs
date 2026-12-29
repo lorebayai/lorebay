@@ -22,7 +22,7 @@ use super::{add_member, run_digest, seed_schedule};
 use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail, queue_through};
 use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, run_worker, seed_directory,
-    until, with_database, worker_settings,
+    until, verbatim, with_database, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -142,13 +142,13 @@ impl DigestSections for OutsideSections {
 
 fn digest_section(subject: &str) -> Result<RenderedText> {
     Ok(RenderedText {
-        subject: subject.into(),
+        subject: verbatim(subject),
         preheader: None,
         lines: Vec::new(),
         action: Some(Action {
-            sentence: Some("Open the target.".into()),
+            sentence: Some(verbatim("Open the target.")),
             link: Some(Link {
-                label: "Open".into(),
+                label: verbatim("Open"),
                 url: "https://lorebay.example.com/team/feed".parse()?,
             }),
         }),

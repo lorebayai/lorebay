@@ -276,6 +276,8 @@ async fn agent_answer(
             .name,
     )
     .await?;
+    let concealed =
+        super::request_reads::conceals_request_details(state, handle.transaction(), caller).await?;
     let mut lines = vec![if summary.counts.total == 1 {
         "1 request waits on you:".to_owned()
     } else {
@@ -285,8 +287,11 @@ async fn agent_answer(
         .items
         .into_iter()
         .map(|item| {
-            let (item, line) =
-                worded_request(item, &words, audience == RequestAudience::SharedChannel);
+            let (item, line) = worded_request(
+                item,
+                &words,
+                (audience == RequestAudience::SharedChannel, concealed),
+            );
             lines.push(line);
             item
         })

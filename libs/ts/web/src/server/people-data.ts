@@ -106,18 +106,24 @@ export const readMemberById = cache(
 );
 
 export const readSponsoredAgents = cache(
-  async (namespace: string): Promise<Map<string, SponsoredAgent[]>> => {
+  async (
+    namespace: string,
+    all: boolean,
+  ): Promise<Map<string, SponsoredAgent[]>> => {
     const bySponsor = new Map<string, SponsoredAgent[]>();
+    const seen = new Set<string>();
     let cursor: string | undefined;
     do {
       const page = await call(listAgents, {
         namespace,
         limit: maxPageLimit,
+        sort: "name",
         cursor,
-        all: true,
+        all,
       });
       for (const agent of page.items) {
-        if (agent.disconnected !== null) continue;
+        if (agent.disconnected !== null || seen.has(agent.id)) continue;
+        seen.add(agent.id);
         const list = bySponsor.get(agent.sponsor) ?? [];
         list.push(projectAgent(agent));
         bySponsor.set(agent.sponsor, list);

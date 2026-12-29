@@ -22,6 +22,9 @@ use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, Transactio
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::agent_file_stores::uploaded_as;
+use crate::helpers::with_local_blob_stores;
+
 use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, change_space_member_role, target, title,
     wait_for_events, with_postgres, with_sqlite,
@@ -768,4 +771,61 @@ fn limited(fixture: &Fixture) -> LibraryState {
         entitlements: Some(Arc::new(OneMore::PrivateSpace)),
         ..Gates::default()
     })
+}
+
+#[tokio::test]
+async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Reviewed deletion").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
+        hold_for_review(&f.state, TENANT_ID, SpaceHoldScope::Tenant)
+            .await
+            .unwrap();
+        let arguments = json!({"file": file.file_id, "version": 1, "reason": "Outdated"});
+        let first = ask(f, &f.agent, "delete_file", arguments.clone())
+            .await
+            .unwrap();
+        let second = ask(
+            f,
+            &f.agent,
+            "delete_file",
+            json!({"file": file.file_id, "version": 1, "reason": "Old draft"}),
+        )
+        .await
+        .unwrap();
+        let at = lorebay_core::FileAt {
+            space: SPACE,
+            file: &file.key,
+        };
+        let read = lorebay_core::read_space_file_detail(&f.state, &f.person, at.clone(), None)
+            .await
+            .unwrap();
+        assert!(matches!(read, lorebay_core::FileDetailBody::Live(_)));
+        assert_resolved(
+            &approve(&f.state, &browser(&f.person), &first.request.details.id)
+                .await
+                .unwrap(),
+        );
+        let read = lorebay_core::read_space_file_detail(&f.state, &f.person, at, None)
+            .await
+            .unwrap();
+        let lorebay_core::FileDetailBody::Erased(gone) = read else {
+            panic!("approved version is live")
+        };
+        assert_eq!(gone.tombstone_values["reason"], "Outdated");
+        assert_eq!(gone.tombstone_values["by"], "alice");
+        let outcome = approve(&f.state, &browser(&f.person), &second.request.details.id)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, ApproveRequestOutcome::Withdrawn(_)));
+        let withdrawn = request(f, &second.request.details.id).await.unwrap();
+        assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+        assert_eq!(
+            withdrawn.details.cause.as_deref(),
+            Some("file.version_deleted")
+        );
+    })
+    .await;
 }

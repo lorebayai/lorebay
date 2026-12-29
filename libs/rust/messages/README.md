@@ -39,14 +39,8 @@ mail, with each value from outside the catalogs in `<bdi>`, except one the
 message also `select`s on: select on a kind, show a name, and pass them as
 two values.
 
-To convert a crate that still passes strings:
-
-1. Move each sentence to a file in `messages/en/`, one ID a sentence, and add
-   each new file's `File::new` line.
-2. Build the message with `message!`. Helpers that fill a problem already take
-   `impl Into<Message>`.
-3. Remove the crate's `features = ["untranslated"]` last. A sentence still
-   written as a string then fails to compile.
+`message!` builds the message, and helpers that fill a problem take
+`impl Into<Message>`.
 
 To store a refusal and read it back later, write `Message::values` beside its
 code (only text and counts are accepted; take a Host's from
@@ -66,7 +60,6 @@ moon run libs/rust/messages:format libs/rust/messages:lint \
 - A problem code's message ID is the code with `.` and `_` as `-`, and its
   title is that message's `.title`.
 - A Host's message IDs carry its prefix, as its codes do.
-- Only a crate that isn't converted turns on `untranslated`, and never from
-  `[dev-dependencies]`. Test dependencies and the isolated
+- Test dependencies and the isolated
   [journey daemon build](../../../tests/e2e/README.md#usage) may turn on
   `fixture-locale`, which offers the fixture language `qaa`.

@@ -25,11 +25,6 @@ file or entry, give them its `short_link` from the answer. When the server
 answers "This Lorebay server doesn't support <feature>.", say that sentence as
 written and never work around it.
 
-When your person asks for a change no tool makes, such as removing a person
-from the organization or changing their organization role, give them the web
-address of the page that does it (Lorebay's introduction names it), not an
-approval, which changes nothing.
-
 Never use the person's sign-in or personal token, on the CLI or anywhere else.
 Run the `lorebay` CLI only while `lorebay status` names you as the agent;
 otherwise use MCP alone and tell your person why, with your name in
@@ -492,15 +487,16 @@ with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for.
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
 
-A space's settings, join code, members and archiving are yours to ask for, not
-to do.
+A space's settings, join code and members, archiving, and deleting a file's
+version, are yours to ask for, not to change.
 Call `ask_approval` with `operation` and its `arguments` in place of `to`,
 `action` and `task_id`: `change_space`; `rotate_join_code`; `add_member` with
 `person` and, unless the space's joining role will do, `role`; `change_member`
 with `member` and `role`, and `sponsor` when the member is someone's agent;
 `remove_member` with `member`; `leave_space` with optional `goals` (goal ID
 or key to recipient username or person ID) and `requests` (recipient username
-or person ID); or `archive_space`, which only an Owner's agent may ask. An
+or person ID); `archive_space`, which only an Owner's agent may ask; or
+`delete_file` with `file` (file ID), `version` and `reason`. An
 agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization

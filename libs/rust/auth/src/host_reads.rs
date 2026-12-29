@@ -5,12 +5,16 @@ use chrono::Utc;
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
 use lorebay_messages::AccountLanguage;
 use lorebay_types::{Secret, unix_millis};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, ExprTrait,
+    PaginatorTrait, QueryFilter,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::access::tenant_kind;
 use crate::domain::session::session_idle_cutoff;
+use crate::entity::{agent_sign_in, person_sign_in, session};
 use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -133,6 +137,42 @@ pub async fn account_language_in(
 ) -> Result<AccountLanguage, InboundError> {
     let languages = account_languages_in(connection, &[account]).await?;
     Ok(languages.get(&account).copied().unwrap_or_default())
+}
+
+/// Counts browser, CLI and agent sign-ins whose credentials are still live.
+pub async fn count_live_sign_ins(
+    db: &impl ConnectionTrait,
+    now: SystemTime,
+    settings: &crate::Settings,
+) -> Result<u64, DbErr> {
+    let now = chrono::DateTime::<Utc>::from(now);
+    let browser = session::Entity::find()
+        .filter(session::Column::EndedAt.is_null())
+        .filter(session::Column::LastUsedAt.gt(session_idle_cutoff(
+            now.timestamp_millis(),
+            settings.browser_idle,
+        )?))
+        .count(db)
+        .await?;
+    let cli = person_sign_in::Entity::find()
+        .filter(person_sign_in::Column::EndedAt.is_null())
+        .filter(person_sign_in::Column::ExpiresAt.gt(now.fixed_offset()))
+        .filter(person_sign_in::Column::LastUsedAt.gt(session_idle_cutoff(
+            now.timestamp_millis(),
+            settings.cli_idle,
+        )?))
+        .count(db)
+        .await?;
+    let agent = agent_sign_in::Entity::find()
+        .filter(agent_sign_in::Column::EndedAt.is_null())
+        .filter(
+            agent_sign_in::Column::RefreshExpiresAt
+                .gt(now.fixed_offset())
+                .or(agent_sign_in::Column::RunCodeExpiresAt.gt(now.fixed_offset())),
+        )
+        .count(db)
+        .await?;
+    Ok(browser + cli + agent)
 }
 
 /// Whether the ID is the account's browser session, not ended and used within `browser_idle`.

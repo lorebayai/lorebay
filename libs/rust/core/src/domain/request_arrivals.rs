@@ -714,6 +714,7 @@ struct ArrivalContext {
     agent_id: Uuid,
     person_id: Uuid,
     audience: RequestAudience,
+    concealed: bool,
     now: DateTime<Utc>,
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
@@ -1078,6 +1079,7 @@ async fn load_context(
     let tx = handle.transaction();
     let now = live_database_now(tx).await?;
     let audience = state.request_audience(tx, caller).await?;
+    let concealed = super::request_reads::conceals_request_details(state, tx, caller).await?;
     let agent_name = caller
         .agent
         .as_ref()
@@ -1106,6 +1108,7 @@ async fn load_context(
         agent_id,
         person_id,
         audience,
+        concealed,
         now,
         words_input,
         allowed_agent_spaces: spaces.active,
@@ -2100,6 +2103,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        concealed: context.concealed,
         zone,
     };
     let mut unreadable_count = 0_u64;
@@ -2158,7 +2162,7 @@ fn render_request_row(
         row,
         projected.clone(),
         &context.words_input,
-        context.audience,
+        (context.audience, context.concealed),
     );
     Some((row.seq, item))
 }

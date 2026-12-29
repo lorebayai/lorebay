@@ -464,8 +464,14 @@ export type RoleImpactDialogProps = Pick<
   impact: RoleChangeImpact;
   /** Replaces the Now row's line that the person keeps reading. */
   nowContent?: ReactNode;
+  /** Whether to show the Stops row. Defaults to true. */
+  showStops?: boolean;
+  /** Whether to show the Passes row. Defaults to true. */
+  showPasses?: boolean;
   /** Replaces the plain text in the Passes row with structured effects. */
   passesContent?: ReactNode;
+  /** Shows a Returns row for rights that come back. */
+  returnsContent?: ReactNode;
   currentLabel: string;
   option: MemberRoleOption;
   presentation?: "dialog" | "full";
@@ -475,7 +481,10 @@ export function RoleImpactDialog({
   person,
   impact,
   nowContent,
+  showStops = true,
+  showPasses = true,
   passesContent,
+  returnsContent,
   currentLabel,
   option,
   presentation = "dialog",
@@ -497,35 +506,47 @@ export function RoleImpactDialog({
             <dt>{t("ui.people.rolePicker.now")}</dt>
             <dd className={styles.passes}>{nowContent ?? labels.now}</dd>
           </div>
-          <div>
-            <dt>{t("ui.people.rolePicker.stops")}</dt>
-            <dd>
-              {impact.agents.length ? (
-                <ul className={styles.impactAgents}>
-                  {impact.agents.map((agent, index) => (
-                    <li key={index}>
-                      <ImpactAgent agent={agent} />
-                    </li>
-                  ))}
-                  {moreAgents > 0 && (
-                    <li>
-                      {t("ui.people.rolePicker.moreAgents", {
-                        count: moreAgents,
-                      })}
-                    </li>
-                  )}
-                </ul>
-              ) : moreAgents > 0 ? (
-                t("ui.people.rolePicker.onlyRead", { count: moreAgents })
-              ) : (
-                t("ui.people.rolePicker.noAgents")
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("ui.people.rolePicker.passes")}</dt>
-            <dd className={styles.passes}>{passesContent ?? impact.passes}</dd>
-          </div>
+          {showStops && (
+            <div>
+              <dt>{t("ui.people.rolePicker.stops")}</dt>
+              <dd>
+                {impact.agents.length ? (
+                  <ul className={styles.impactAgents}>
+                    {impact.agents.map((agent, index) => (
+                      <li key={index}>
+                        <ImpactAgent agent={agent} />
+                      </li>
+                    ))}
+                    {moreAgents > 0 && (
+                      <li>
+                        {t("ui.people.rolePicker.moreAgents", {
+                          count: moreAgents,
+                        })}
+                      </li>
+                    )}
+                  </ul>
+                ) : moreAgents > 0 ? (
+                  t("ui.people.rolePicker.onlyRead", { count: moreAgents })
+                ) : (
+                  t("ui.people.rolePicker.noAgents")
+                )}
+              </dd>
+            </div>
+          )}
+          {showPasses && (
+            <div>
+              <dt>{t("ui.people.rolePicker.passes")}</dt>
+              <dd className={styles.passes}>
+                {passesContent ?? impact.passes}
+              </dd>
+            </div>
+          )}
+          {returnsContent !== undefined && (
+            <div>
+              <dt>{t("ui.people.rolePicker.returns")}</dt>
+              <dd className={styles.passes}>{returnsContent}</dd>
+            </div>
+          )}
         </dl>
       }
     />

@@ -35,6 +35,8 @@ pub(crate) const WAITING_KEY: &str = "requests.waiting";
 pub(crate) const REMINDER_KEY: &str = "requests.reminder";
 /// The key of the type that tells the person who asked about a decision on their request.
 pub const REQUESTS_ANSWERED_TYPE_KEY: &str = "requests.answered";
+/// The key of the Inbox-only notice telling a holder their held answer wasn't sent.
+pub(crate) const ANSWER_NOT_SENT_KEY: &str = "requests.answer_not_sent";
 
 /// How many characters of someone's words an email quotes.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -60,7 +62,7 @@ pub fn email_quote(words: &str, limit: usize) -> Option<String> {
     (!words.is_empty()).then(|| format_email_quote(&words, limit))
 }
 
-pub(super) fn types() -> [NotificationType; 3] {
+pub(super) fn types() -> [NotificationType; 4] {
     let class = NotificationClass::Activity {
         category: Some(Category::WaitingOnYou),
     };
@@ -104,6 +106,17 @@ pub(super) fn types() -> [NotificationType; 3] {
             })
             .moments(BTreeMap::from([("request.resolved".into(), vec![1])]))
             .handler(Arc::new(Answered))
+            .build(),
+        NotificationType::builder()
+            .key(ANSWER_NOT_SENT_KEY)
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(super::UpdateKind::Answer))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([(
+                "request.answer_not_sent".into(),
+                vec![1],
+            )]))
+            .handler(Arc::new(AnswerNotSent))
             .build(),
     ]
 }
@@ -1024,5 +1037,55 @@ fn answer_kind(request_kind: &str, decision: Option<&str>) -> Option<&'static st
         (APPROVAL, Some("approve_request")) => Some("approved"),
         (APPROVAL, Some("decline_request")) => Some("declined"),
         _ => None,
+    }
+}
+
+struct AnswerNotSent;
+
+impl TypeHandler for AnswerNotSent {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let record = event
+            .refs
+            .record
+            .as_ref()
+            .filter(|record| record.kind == REQUEST_RECORD)?;
+        let key = moments::record_key(event, REQUEST_RECORD)?;
+        let reason = event.metadata.get(moments::REASON)?.as_str()?;
+        Some(Fields(BTreeMap::from([
+            (REQUEST_ID.into(), json!(record.id)),
+            (REQUEST_KEY.into(), json!(key)),
+            (TENANT_ID.into(), json!(event.tenant_id?)),
+            (SPACE_ID.into(), json!(event.refs.space_id)),
+            (moments::REASON.into(), json!(reason)),
+        ])))
+    }
+
+    fn agent(&self, _event: &Event) -> Option<Uuid> {
+        None
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let request = MessageValue::Text(fields.text(REQUEST_KEY)?.to_owned());
+        let reason = MessageValue::Text(fields.text(moments::REASON)?.to_owned());
+        let words = message!(
+            messages,
+            "notifications-answer-not-sent",
+            request = request,
+            reason = reason,
+        );
+        let mut lines = vec![words.clone()];
+        if let Some(space) = fields.optional_uuid(SPACE_ID)? {
+            lines.push(message!(
+                messages,
+                "notifications-relayed-place",
+                place = context.space_name(Some(space)),
+            ));
+        }
+        Some(RenderedText {
+            subject: words,
+            preheader: None,
+            lines,
+            action: None,
+        })
     }
 }

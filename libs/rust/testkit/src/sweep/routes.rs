@@ -304,6 +304,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
     ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+    ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
         "GET",
@@ -985,7 +989,9 @@ fn namespace_payload(
     template: &str,
     target: &Target,
 ) -> reqwest::RequestBuilder {
-    if template.ends_with("/files/{file}/upload") {
+    if template.ends_with("/files/{file}/versions/{version}") {
+        request.json(&json!({"reason":"foreign delete", "confirm":true}))
+    } else if template.ends_with("/files/{file}/upload") {
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())

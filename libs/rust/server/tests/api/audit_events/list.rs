@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::export::{assert_csv_headers, assert_hidden_csv_counts};
 use super::support::{
-    AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_agent_file_in_host,
+    AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_file_version_in_host,
     delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
     remove_space_member, rename_knowledge, restart_with_accounts, wait_for_hidden_events,
     wait_for_items,
@@ -508,10 +508,9 @@ async fn delete_direct_file_and_check_facts(
         )
         .await;
     }
-    delete_agent_file_in_host(
+    delete_file_version_in_host(
         world,
         &expected.visible_slug,
-        expected.direct_file_task["task_id"].as_str().unwrap(),
         expected.direct_file["key"].as_str().unwrap(),
     )
     .await;

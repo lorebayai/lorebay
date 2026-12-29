@@ -65,16 +65,46 @@ async fn person_remove_prints_list_and_removes_nobody_when_not_confirmed() {
 }
 
 #[tokio::test]
-async fn person_remove_removes_person_when_confirmed() {
+async fn person_list_shows_display_name_and_username() {
+    let server = removable_team().await;
+    let add = ["person", "add", "Lee Park", "--username", "lee"];
+    assert_success(&server.run(&add).await);
+
+    let listed = server.run(&["person", "list"]).await;
+
+    assert_success(&listed);
+    let shown = String::from_utf8_lossy(&listed.stdout);
+    assert!(shown.lines().any(|row| row == "Lee Park\tlee"), "{shown}");
+}
+
+#[tokio::test]
+async fn person_remove_accepts_username_when_display_name_differs() {
     let server = removable_team().await;
     let anna = person_id(&server, "anna").await;
+    let rename = ["person", "change", &anna, "--name", "Anna Reed"];
+    assert_success(&server.run(&rename).await);
 
-    let by_id = ["person", "remove", "--id", &anna];
-    let confirmed = terminal_answer(&server, &by_id, b"y\n").await;
+    let confirmed = terminal_answer(&server, &["person", "remove", "anna"], b"y\n").await;
 
     assert_success(&confirmed);
-    let done = format!("anna removed from Team by {} · ", server.username);
+    let done = format!("Anna Reed removed from Team by {} · ", server.username);
     assert!(String::from_utf8_lossy(&confirmed.stdout).starts_with(&done));
+    assert!(person_id(&server, "anna").await.is_empty());
+}
+
+#[tokio::test]
+async fn person_remove_requires_an_id_for_an_ambiguous_selector() {
+    let server = removable_team().await;
+    for (name, username) in [("Lee Park", "lee"), ("lee", "lee-two")] {
+        let add = ["person", "add", name, "--username", username];
+        assert_success(&server.run(&add).await);
+    }
+
+    let remove = ["person", "remove", "lee", "--yes", "--json"];
+    let refused = server.run(&remove).await;
+
+    assert_json_error(&refused, 2, "validation.failed");
+    assert!(!person_id(&server, "lee-two").await.is_empty());
 }
 
 #[tokio::test]
@@ -192,11 +222,13 @@ async fn person_remove_sends_nothing_when_another_run_confirmed_another_person()
     proxy.server.enable_username_changes().await;
     let anna = person_id(&proxy.server, "anna").await;
     let bobby = person_id(&proxy.server, "bobby").await;
-    let remove = ["person", "remove", "anna"];
+    let rename = ["person", "change", &anna, "--name", "Anna Reed"];
+    assert_success(&proxy.server.run(&rename).await);
+    let remove = ["person", "remove", "Anna Reed"];
     let (mut first, mut keyboard) = terminal(&proxy.server, &remove);
     let mut shown = BufReader::new(first.stderr.take().unwrap()).lines();
     removal_prompt(&mut shown).await.unwrap();
-    for (id, name) in [(&anna, "zed"), (&bobby, "anna")] {
+    for (id, name) in [(&anna, "zed"), (&bobby, "Anna Reed")] {
         let rename = ["person", "change", id, "--name", name];
         assert_success(&proxy.server.run(&rename).await);
     }

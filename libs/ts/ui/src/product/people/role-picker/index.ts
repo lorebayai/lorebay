@@ -12,6 +12,7 @@ export {
 } from "./role-picker";
 export {
   coreRoles,
+  firstName,
   roleChangeMessage,
   roleLabel,
   type MemberRoleOption,
