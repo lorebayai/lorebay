@@ -24,12 +24,12 @@ use super::tasks::{
     named_checkpoint, named_task, parents_for,
 };
 use crate::entity::{
-    space_checkpoint as checkpoint, space_person_request as request, space_task as task,
-    space_task_result as result, space_task_verdict as verdict,
+    space_agent_file as file, space_checkpoint as checkpoint, space_person_request as request,
+    space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{
     AgentActivityRepository, PersonRequestRepository, TaskRepository, TaskSnapshot,
-    TaskVerdictRepository,
+    TaskVerdictRepository, visible_files_query,
 };
 use crate::{
     Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
@@ -46,6 +46,8 @@ pub(super) struct ExportTask {
     pub task: Task,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
+    pub open_questions: Vec<String>,
+    pub links: Vec<(String, String)>,
 }
 
 pub(super) async fn read_tasks(
@@ -149,7 +151,14 @@ async fn load_people(
             ]
         })
         .flatten()
-        .chain(results.requests.values().filter_map(|row| row.waits_on))
+        .chain(results.requests.values().filter_map(|r| r.waits_on))
+        .chain(
+            results
+                .open_requests
+                .values()
+                .flatten()
+                .filter_map(|r| r.waits_on),
+        )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
         .map(|id| id.to_string())
         .collect::<Vec<_>>();
@@ -210,6 +219,8 @@ struct TaskResults {
     verdicts: HashMap<Uuid, Vec<TaskVerdict>>,
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
+    open_requests: HashMap<Uuid, Vec<request::Model>>,
+    links: HashMap<Uuid, Vec<(Uuid, String, String)>>,
 }
 
 async fn open_review_requests(
@@ -229,6 +240,55 @@ async fn open_review_requests(
         .into_iter()
         .filter_map(|row| row.from_task_id.map(|task_id| (task_id, row)))
         .collect())
+}
+
+async fn load_open_extras(
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+) -> Result<(
+    HashMap<Uuid, Vec<request::Model>>,
+    HashMap<Uuid, Vec<(Uuid, String, String)>>,
+)> {
+    let mut open_requests = HashMap::<_, Vec<_>>::new();
+    let mut links = HashMap::<_, Vec<_>>::new();
+    let open_ids: Vec<_> = tasks
+        .iter()
+        .filter(|r| r.state != "done")
+        .map(|r| r.id)
+        .collect();
+    if open_ids.is_empty() {
+        return Ok((open_requests, links));
+    }
+    let rows = request::Entity::find()
+        .filter(request::Column::FromTaskId.is_in(open_ids.clone()))
+        .filter(request::Column::Status.eq("pending"))
+        .filter(request::Column::Kind.is_in(["question", "approval"]))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((request::Entity, request::Column::Id)),
+        ))
+        .order_by_asc(request::Column::CreatedAt)
+        .all(tx)
+        .await?;
+    rows.into_iter()
+        .filter_map(|r| Some((r.from_task_id?, r)))
+        .for_each(|(id, r)| open_requests.entry(id).or_default().push(r));
+    let file_rows = visible_files_query()
+        .filter(file::Column::TaskId.is_in(open_ids))
+        .filter(file::Column::LinkAddress.is_not_null())
+        .order_by_asc(file::Column::CreatedAt)
+        .all(tx)
+        .await?;
+    for row in file_rows {
+        if let (Some(id), Some(url)) = (row.task_id, row.link_address) {
+            let label = row
+                .link_title
+                .or(row.file_name)
+                .unwrap_or_else(|| url.clone());
+            links.entry(id).or_default().push((row.id, label, url));
+        }
+    }
+    Ok((open_requests, links))
 }
 
 impl TaskResults {
@@ -273,6 +333,7 @@ impl TaskResults {
             grouped.entry(row.task_id).or_default().push(row);
         }
         let requests = open_review_requests(tx, tasks).await?;
+        let (open_requests, links) = load_open_extras(tx, tasks).await?;
         Ok(Self {
             rows: grouped,
             hydrated,
@@ -280,6 +341,8 @@ impl TaskResults {
             verdicts,
             latest_verdicts,
             requests,
+            open_requests,
+            links,
         })
     }
 
@@ -338,7 +401,24 @@ impl TaskResults {
             last_accepted,
         };
         let result_ids = rows.iter().map(|row| row.id).collect();
-        let deliverable_scopes = self.take_deliverable_scopes(&rows);
+        let mut deliverable_scopes = self.take_deliverable_scopes(&rows);
+        let links = self
+            .links
+            .remove(&row.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(file_id, label, address)| {
+                deliverable_scopes.push((ScopeKind::File, file_id));
+                (label, address)
+            })
+            .collect();
+        let open_questions = self
+            .open_requests
+            .remove(&row.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|req| format_open_question(req, people))
+            .collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
             db_id: row.id,
@@ -349,6 +429,8 @@ impl TaskResults {
             task,
             checkpoints,
             results,
+            open_questions,
+            links,
         })
     }
 
@@ -465,6 +547,17 @@ async fn load_export_verdicts(
         }
     }
     Ok((verdicts, latest))
+}
+
+fn format_open_question(row: request::Model, people: &HashMap<String, String>) -> String {
+    let key = row
+        .number
+        .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
+    let prompt = row.prompt.unwrap_or(row.kind);
+    match row.waits_on.and_then(|id| people.get(&id.to_string())) {
+        Some(name) => format!("{key}: {prompt} (waiting on {name})"),
+        None => format!("{key}: {prompt}"),
+    }
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {

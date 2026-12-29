@@ -11,16 +11,17 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DeclineReason, Export, ExportError, ExportRead, ExportScope,
-    ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
-    LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest, PersonRequestContent,
-    PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead, RequestWords,
-    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome,
-    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, answer_request,
-    approve_person_request, ask_question, create_export_in, create_knowledge_entry,
-    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
-    get_export, link_agent_file, read_export_content, read_task, reject_person_request,
-    savable_exports_in, submit_person_requests,
+    CallerResolver, CreatedTask, DeclineReason, DeclineTaskInput, Export, ExportError, ExportRead,
+    ExportScope, ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
+    RequestWords, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote,
+    TaskReason, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput,
+    VersionedKnowledgeTarget, accept_task, answer_request, approve_person_request, ask_question,
+    create_export_in, create_knowledge_entry, decline_task, delete_knowledge_entry,
+    export_location_owners, export_purge_functions, finish_task, get_export, link_agent_file,
+    read_export_content, read_task, reject_person_request, savable_exports_in,
+    submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -139,6 +140,11 @@ async fn space_export_names_the_verdict_on_a_review_request() {
         let Some(RequestRead::Full(review)) = task.review_request else {
             panic!("expected a review request");
         };
+        let before_md =
+            export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
+        assert!(before_md.contains("State: waiting for review\n"));
+        assert!(!before_md.contains("State: done\n"));
+        assert!(before_md.contains("Created: "));
         state
             .run_write(async |write| {
                 accept_task(
@@ -157,6 +163,179 @@ async fn space_export_names_the_verdict_on_a_review_request() {
                 .await;
         assert!(markdown.contains(&format!("Reviews: {}, result version 1\n", task.key)));
         assert!(markdown.contains("Decision: Accepted\n"));
+        let after_md =
+            export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
+        assert!(after_md.contains("  - Decided at "));
+    })
+    .await;
+}
+
+async fn export_task_markdown(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    scope: ExportScope<'_>,
+    key: &str,
+) -> String {
+    let export = build_export(store, state, owner, scope).await;
+    let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let mut markdown = String::new();
+    zip.by_name(&format!("tasks/{key}.md"))
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    markdown
+}
+
+#[tokio::test]
+async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let url = "https://example.com/deliverable";
+        let claimed_task = store.fixture.task("Deliverable check").await;
+        let link = NewAgentFileLink::builder()
+            .address(LinkAddress::try_from(url.to_owned()).unwrap())
+            .build();
+        state
+            .run_write(async |write| {
+                link_agent_file(write, &store.fixture.agent, target(&claimed_task), link).await
+            })
+            .await
+            .unwrap();
+        let draft = TaskResultDraft::builder()
+            .headline(Some("Checked".to_owned()))
+            .verified(vec![
+                VerifiedItemInput::builder()
+                    .what("Ran lint")
+                    .outcome(VerifiedAgentOutcome::Pass)
+                    .build(),
+            ])
+            .build();
+        let ending = TaskFinishInput::builder()
+            .result(Some(TaskResultInput::try_new(draft).unwrap()))
+            .review(Some(true))
+            .ending(TaskEnding::Done)
+            .build();
+        state
+            .run_write(async |write| {
+                finish_task(write, &store.fixture.agent, target(&claimed_task), ending).await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                decline_task(
+                    write,
+                    &owner,
+                    target(&claimed_task),
+                    DeclineTaskInput::builder()
+                        .version(1)
+                        .reason(TaskDeclineReason::NotNeeded)
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+
+        let failed_task = store.fixture.task("Broken build").await;
+        let failure = TaskFailureInput::builder()
+            .reason(TaskReason::try_from("Missing key".to_owned()).unwrap())
+            .tried(Some(
+                TaskNote::try_from("Retried twice".to_owned()).unwrap(),
+            ))
+            .needs(Some(TaskNote::try_from("API key".to_owned()).unwrap()))
+            .next(Some(TaskNote::try_from("Add secret".to_owned()).unwrap()))
+            .build();
+        let fail_ending = TaskFinishInput::builder()
+            .ending(TaskEnding::Failed(failure))
+            .build();
+        state
+            .run_write(async |write| {
+                finish_task(
+                    write,
+                    &store.fixture.agent,
+                    target(&failed_task),
+                    fail_ending,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+
+        let declined_md = export_task_markdown(
+            store,
+            &state,
+            &owner,
+            ExportScope::Space(SPACE),
+            &claimed_task.key,
+        )
+        .await;
+        assert!(declined_md.contains("State: declined\n"));
+        assert!(!declined_md.contains("State: done\n"));
+        assert!(declined_md.contains("- Not checked: Ran lint ("));
+        assert!(!declined_md.contains("Verified:"));
+        assert!(declined_md.contains("- Deliverable link: ") && declined_md.contains(url));
+        assert!(declined_md.contains("  - Decided at "));
+
+        let failed_md = export_task_markdown(
+            store,
+            &state,
+            &owner,
+            ExportScope::Space(SPACE),
+            &failed_task.key,
+        )
+        .await;
+        assert!(failed_md.contains("State: failed\n"));
+        assert!(failed_md.contains("Failure: Missing key\n"));
+        assert!(failed_md.contains("- Tried: Retried twice\n"));
+        assert!(failed_md.contains("- Needed: API key\n"));
+        assert!(failed_md.contains("- Next: Add secret\n"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_working_task_lists_links_and_open_question() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task = store.fixture.task("Draft report").await;
+        let url = "https://example.com/draft-doc";
+        let link = NewAgentFileLink::builder()
+            .address(LinkAddress::try_from(url.to_owned()).unwrap())
+            .build();
+        state
+            .run_write(async |write| {
+                link_agent_file(write, &store.fixture.agent, target(&task), link).await
+            })
+            .await
+            .unwrap();
+        let question = AskQuestion::builder()
+            .to(owner.person_id.clone())
+            .question("Include Q4 numbers?")
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        state
+            .run_write(async |write| {
+                ask_question(write, &store.fixture.agent, SPACE, question).await
+            })
+            .await
+            .unwrap();
+
+        let md =
+            export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
+        assert!(md.contains("State: working\n"));
+        assert!(md.contains("## Open questions\n"));
+        assert!(md.contains("Include Q4 numbers?"));
+        assert!(md.contains("## Files\n"));
+        assert!(md.contains("- Link: ") && md.contains(url));
     })
     .await;
 }
