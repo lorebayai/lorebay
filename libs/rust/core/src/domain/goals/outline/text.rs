@@ -19,9 +19,11 @@ use super::{
 use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::AgentForms;
+use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
-use crate::entity::space_task;
-use crate::{Caller, LibraryState, PageArgument};
+use crate::entity::{space_goal, space_task};
+use crate::{Caller, LibraryState, OperationHandle, PageArgument};
+use sea_orm::DatabaseTransaction;
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = None, setter(into)))]
@@ -125,21 +127,41 @@ pub async fn read_goal_outline_text(
         .run_read(caller, "get_goal_outline", target.into(), async |handle| {
             let (goal, space) = bearings::resolve(handle, caller, target).await?;
             let query = Query::parse(&input)?;
-            let read = Read {
-                text: true,
-                cursor: CursorRead {
-                    handle,
-                    state,
-                    caller,
-                    subject: Subject::Goal(&goal),
-                },
-                goal: &goal,
-                space: &space,
-            };
-            let loaded = load(&read).await?;
-            serve(&read, &loaded, &query)
+            read_loaded(handle, state, caller, (&goal, &space), &query).await
         })
         .await
+}
+
+pub(in crate::domain::goals) async fn for_pursuit(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<GoalOutlineText, GoalError> {
+    let handle = OperationHandle::Read(tx, &state.settings().catalogs);
+    let query = Query::parse(&GoalOutlineTextInput::default())?;
+    read_loaded(handle, state, caller, (goal, space), &query).await
+}
+
+async fn read_loaded(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    caller: &Caller,
+    (goal, space): (&space_goal::Model, &AuthorizedSpace),
+    query: &Query,
+) -> Result<GoalOutlineText, GoalError> {
+    let read = Read {
+        text: true,
+        cursor: CursorRead {
+            handle,
+            state,
+            caller,
+            subject: Subject::Goal(goal),
+        },
+        goal,
+        space,
+    };
+    let loaded = load(&read).await?;
+    serve(&read, &loaded, query)
 }
 
 async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {

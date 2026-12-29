@@ -335,7 +335,10 @@ person and exactly what you need.
 
 Pursue a goal only when your person asks, such as by pasting "Work on G-1 in
 annual-plans". Call `pursue_goal` before planning, and take your bearings from
-its answer, or later from `get_goal_bearings`. Record the whole plan with
+the outline in its answer, or in a later session from `get_goal_outline`; keep
+no progress file of your own. When the outline comes in parts, read every part
+before you act. When it leaves out older records or cuts a decision, ask for
+the chapter or round it names. Record the whole plan with
 `revise_plan` and each round with `add_round`, its headline saying what you do
 now. When an answer says the goal's update is due, post `add_goal_update` with a
 headline and a health, and link results instead of repeating them. Report done

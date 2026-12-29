@@ -585,6 +585,8 @@ async fn goal_context_and_binding_answer_through_web_api_and_mcp() {
             .unwrap()
             .starts_with("G-1 · terms v1")
     );
+    let outline = call(&server, &agent, "get_goal_outline", args.clone()).await;
+    assert_eq!(pursued["outline"], outline);
     let path = format!("{GOALS}/G-1/bind");
     let key = Uuid::now_v7().to_string();
     for _ in 0..2 {
