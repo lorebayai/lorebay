@@ -298,6 +298,7 @@ impl TryFrom<FileVersion> for FileVersionResponse {
     fn try_from(version: FileVersion) -> Result<Self, Self::Error> {
         match version {
             FileVersion::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
+                id: None,
                 number: version.number,
                 tombstone: version.tombstone,
                 tombstone_code: version.tombstone_code,
@@ -333,6 +334,11 @@ impl TryFrom<FileVersion> for FileVersionResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ErasedVersionResponse {
+    /// The file ID, set only when the last version is deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    #[builder(default = None)]
+    pub(super) id: Option<String>,
     number: u64,
     tombstone: String,
     tombstone_code: String,
@@ -352,6 +358,7 @@ impl TryFrom<AgentFileRead> for FileDetailResponse {
     fn try_from(read: AgentFileRead) -> Result<Self, Self::Error> {
         match read.detail {
             FileDetailBody::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
+                id: None,
                 number: version.number,
                 tombstone: version.tombstone,
                 tombstone_code: version.tombstone_code,

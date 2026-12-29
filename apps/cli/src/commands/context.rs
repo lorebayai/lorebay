@@ -151,37 +151,12 @@ async fn delete(
 ) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let cached = ensure_cached_space(&space).await?;
-    let path = space.path(&[CONTEXT_PATH])?;
     let http = Http::new()?;
+    let id = cached.space_id.to_string();
+    let space = super::knowledge_health::space_by_ids(&http, &space, &id).await?;
+    let path = space.path(&[CONTEXT_PATH])?;
     let index = private_index(PrivateContextOp::Delete, &cached, revision, None);
-    let result = http
-        .authorized_without_key(
-            &space.session,
-            Method::DELETE,
-            &path,
-            Some(&json!({"revision": revision.to_string(), "confirm": false})),
-        )
-        .await;
-    let preview = match result {
-        Err(Failure::Server { body, .. })
-            if body[CODE] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            Some(body["preview"].clone())
-        }
-        Err(Failure::Server { body, .. })
-            if body[CODE] == CONTEXT_CHANGED
-                && WriteKey::has_private_pending(
-                    &space.session.store,
-                    &space.session.sign_in,
-                    &index,
-                )
-                .await? =>
-        {
-            None
-        }
-        Err(error) => return Err(error),
-        Ok(_) => return Err(missing_preview()),
-    };
+    let preview = preview_delete(&http, &space, &path, (revision, &index)).await?;
     if let Some(preview) = preview {
         print_delete_preview(&preview, mode, yes)?;
         confirm_or_preview(
@@ -207,6 +182,42 @@ async fn delete(
         body,
         "Personal context deleted.",
     ))
+}
+
+async fn preview_delete(
+    http: &Http,
+    space: &Space,
+    path: &str,
+    (revision, index): (Uuid, &PrivateWriteIndex),
+) -> Result<Option<Value>> {
+    match http
+        .authorized_without_key(
+            &space.session,
+            Method::DELETE,
+            path,
+            Some(&json!({"revision": revision.to_string(), "confirm": false})),
+        )
+        .await
+    {
+        Err(Failure::Server { body, .. })
+            if body[CODE] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Ok(Some(body["preview"].clone()))
+        }
+        Err(Failure::Server { body, .. })
+            if body[CODE] == CONTEXT_CHANGED
+                && WriteKey::has_private_pending(
+                    &space.session.store,
+                    &space.session.sign_in,
+                    index,
+                )
+                .await? =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+        Ok(_) => Err(missing_preview()),
+    }
 }
 
 async fn propose(
@@ -315,6 +326,7 @@ async fn propose_knowledge(
 ) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
     let http = Http::new()?;
+    let space = super::pin_space_for_retry(&http, &space).await?;
     let url_path = space.path(&[CONTEXT_PATH, "propose"])?;
     let mut body = json!({
         "revision": revision.to_string(),

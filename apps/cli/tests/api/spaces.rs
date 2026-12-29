@@ -2,15 +2,18 @@ use crate::helpers::WAIT;
 use crate::helpers::done_body;
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Write;
 use std::iter::once;
 use std::process::Output;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 
 use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_removal, assert_removed, assert_space_member, assert_success,
-    assert_task_error, assert_usage, body, create, list_items, output_args, team, terminal_answer,
+    assert_task_error, assert_usage, body, create, list_items, output_args, team, terminal,
+    terminal_answer,
 };
 
 #[tokio::test]
@@ -201,6 +204,27 @@ async fn member_change_changes_role_in_member_list() {
             assert_eq!(items[1]["person"]["username"], SECOND_USERNAME);
             assert_eq!(items[1]["role"], role);
         }
+        let viewer = server
+            .run(&output_args(
+                mode,
+                &[
+                    "member",
+                    "change",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--role",
+                    "viewer",
+                    "--yes",
+                ],
+            ))
+            .await;
+        assert_success(&viewer);
+        let roster = server
+            .run(&["member", "list", "--space", &space, "--json"])
+            .await;
+        assert_success(&roster);
+        assert_eq!(list_items(&roster)[1]["role"], "viewer");
         let removed = server
             .run(&output_args(
                 mode,
@@ -721,4 +745,75 @@ async fn person_change_sets_name_role_and_both() {
         String::from_utf8_lossy(&both.stdout),
         format!("Name: Sam Updated\nUsername: {SECOND_USERNAME}\nRole: member\nID: {id}\n")
     );
+}
+
+#[tokio::test]
+async fn member_remove_returns_not_found_when_previewed_space_is_replaced() {
+    let server = team().await;
+    add_viewer_in_general(&server).await;
+
+    let (mut child, mut input) = terminal(
+        &server,
+        &[
+            "--json",
+            "member",
+            "remove",
+            SECOND_USERNAME,
+            "--space",
+            "general",
+        ],
+    );
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let (mut preview, mut prompt) = (String::new(), String::new());
+    timeout(WAIT, async {
+        stderr.read_line(&mut preview).await.unwrap();
+        stderr.read_line(&mut prompt).await.unwrap();
+    })
+    .await
+    .expect("member remove did not show its confirmation prompt");
+    assert!(preview.contains("preview"), "{preview}");
+    assert_eq!(
+        prompt,
+        format!("Remove {SECOND_USERNAME} from general? [y/N]\n")
+    );
+
+    assert_success(&server.run(&["space", "archive", "general", "--yes"]).await);
+    assert_success(
+        &server
+            .run(&["space", "delete", "general", "--name", "General", "--yes"])
+            .await,
+    );
+    add_viewer_in_general(&server).await;
+
+    input.write_all(b"y\n").unwrap();
+    let mut output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    stderr.read_to_end(&mut output.stderr).await.unwrap();
+    assert_task_error(&output, "json", "not_found.generic");
+
+    let roster = server
+        .run(&["member", "list", "--space", "general", "--json"])
+        .await;
+    assert_success(&roster);
+    assert!(
+        list_items(&roster)
+            .iter()
+            .any(|row| row["person"]["username"] == SECOND_USERNAME)
+    );
+}
+
+async fn add_viewer_in_general(server: &Server) {
+    assert_eq!(create(server, "General").await, "general");
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--space",
+        "general",
+        "--role",
+        "viewer",
+    ];
+    assert_success(&server.run(&add).await);
 }

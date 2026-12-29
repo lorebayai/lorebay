@@ -1,10 +1,16 @@
+use reqwest::Method;
+use uuid::Uuid;
+
+use crate::addressing::Space;
 use crate::agent_shell;
 use crate::args::{Command, OutputMode};
-use crate::constants::FEATURE_UNSUPPORTED;
+use crate::constants::{FEATURE_UNSUPPORTED, NOT_FOUND_EXIT};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
+use crate::http::{Http, required_text};
 use crate::output::Outcome;
+use crate::writes::WriteKey;
 
 mod account;
 mod agent_files;
@@ -119,4 +125,51 @@ pub(crate) fn unsupported(arguments: &[String]) -> Failure {
         FEATURE_UNSUPPORTED,
         format!("This Lorebay server doesn't support `{group}`."),
     )
+}
+
+/// Pins `space` and an optional item path to server IDs before a confirmation preview.
+pub(super) async fn pin_target(
+    http: &Http,
+    space: &Space,
+    item: Option<(&str, &str)>,
+) -> Result<(Space, Option<String>)> {
+    if let Some((path, id_field)) = item {
+        let current = http
+            .authorized(&space.session, Method::GET, path, None)
+            .await?;
+        if id_field == "id" && current["tombstone"].is_string() {
+            return Ok((space.clone(), None));
+        }
+        let space_id = required_text(&current["space"], "id")?;
+        let id = required_text(&current, id_field)?.to_owned();
+        let space = knowledge_health::space_by_ids(http, space, space_id).await?;
+        return Ok((space, Some(id)));
+    }
+    let space_id = match space.id.as_deref() {
+        Some(id) => id.to_owned(),
+        None if Uuid::parse_str(&space.slug).is_ok() => space.slug.clone(),
+        None => {
+            let current = http
+                .authorized(&space.session, Method::GET, &space.path(&[])?, None)
+                .await?;
+            required_text(&current, "id")?.to_owned()
+        }
+    };
+    let space = knowledge_health::space_by_ids(http, space, &space_id).await?;
+    Ok((space, None))
+}
+
+/// Pins `space` to IDs, falling back on 404 when a confirmed write's retry key is still pending.
+pub(super) async fn pin_space_for_retry(http: &Http, space: &Space) -> Result<Space> {
+    match pin_target(http, space, None).await {
+        Ok((space, _)) => Ok(space),
+        Err(error)
+            if error.exit_code() == NOT_FOUND_EXIT
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            Ok(space.clone())
+        }
+        Err(error) => Err(error),
+    }
 }

@@ -388,7 +388,13 @@ async fn remove(
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
+    api_path(&[agent])?;
     let space = Space::required(store, space, AGENT_GROUP).await?;
+    let space = if store.agent.is_some() {
+        space
+    } else {
+        super::pin_target(&Http::new()?, &space, None).await?.0
+    };
     control(
         &space.session,
         Method::DELETE,
