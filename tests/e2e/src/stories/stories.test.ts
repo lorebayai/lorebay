@@ -112,34 +112,69 @@ async function checkStory(
       ) {
         continue;
       }
-      const text = node.textContent?.trim() ?? "";
-      if (!text) continue;
-      range.selectNodeContents(node);
-      let visibleInViewport = false;
-      for (const rect of range.getClientRects()) {
-        if (rect.width === 0 || rect.height === 0) continue;
+      const text = node.textContent ?? "";
+      if (!text.trim()) continue;
+      let clipLeft = 0;
+      let clipTop = 0;
+      let clipRight = width;
+      let clipBottom = height;
+      let clipped = false;
+      for (let el: HTMLElement | null = parent; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
         if (
-          rect.right <= 0 ||
-          rect.bottom <= 0 ||
-          rect.left >= width ||
-          rect.top >= height
+          /inset\(\s*50%/.test(style.clipPath) ||
+          style.getPropertyValue("clip") === "rect(0px, 0px, 0px, 0px)"
         ) {
-          continue;
+          clipped = true;
+          break;
         }
-        visibleInViewport = true;
-        left = Math.min(left, Math.max(0, rect.left));
-        right = Math.max(right, Math.min(width, rect.right));
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+          const rect = el.getBoundingClientRect();
+          if (style.overflowX !== "visible") {
+            clipLeft = Math.max(clipLeft, rect.left);
+            clipRight = Math.min(clipRight, rect.right);
+          }
+          if (style.overflowY !== "visible") {
+            clipTop = Math.max(clipTop, rect.top);
+            clipBottom = Math.min(clipBottom, rect.bottom);
+          }
+          if (clipRight <= clipLeft || clipBottom <= clipTop) {
+            clipped = true;
+            break;
+          }
+        }
       }
-      if (visibleInViewport) words += text.split(/\s+/).length;
+      if (clipped) continue;
+      for (const match of text.matchAll(/\S+/g)) {
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        let wordVisible = false;
+        for (const rect of range.getClientRects()) {
+          if (rect.width === 0 || rect.height === 0) continue;
+          if (
+            rect.right <= clipLeft ||
+            rect.bottom <= clipTop ||
+            rect.left >= clipRight ||
+            rect.top >= clipBottom
+          ) {
+            continue;
+          }
+          wordVisible = true;
+          left = Math.min(left, Math.max(clipLeft, rect.left));
+          right = Math.max(right, Math.min(clipRight, rect.right));
+        }
+        if (wordVisible) words++;
+      }
     }
     const balanceGap =
       right > left && width > 0
         ? Math.round((Math.abs(left - (width - right)) / width) * 100)
         : 0;
-    return { words, balanceGap };
+    const renderedTheme = document.documentElement.dataset.theme;
+    return { words, balanceGap, renderedTheme };
   });
   console.log(
-    `[design-report] ${story.book} ${story.id} (${theme}, ${direction ?? storyGlobals?.direction ?? "ltr"}): words=${String(layoutReport.words)} balanceGapPct=${String(layoutReport.balanceGap)} overflowPx=${String(overflow)}`,
+    `[design-report] ${story.book} ${story.id} (${layoutReport.renderedTheme ?? theme}, ${direction ?? storyGlobals?.direction ?? "ltr"}): words=${String(layoutReport.words)} balanceGapPct=${String(layoutReport.balanceGap)} overflowPx=${String(overflow)}`,
   );
   const violations = await scanStill(page);
 

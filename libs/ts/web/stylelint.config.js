@@ -14,10 +14,12 @@ const duration = /\d+m?s\b/;
 const easing = /(?<![\w-])(?:cubic-bezier|ease(?:-in|-out|-in-out)?|linear)\b/;
 // Strictly wider than DESIGN.md's content-max (1200px / 75rem).
 const oversizedPageWidth =
-  /^(?:(?:12(?:0[1-9]|[1-9]\d)|1[3-9]\d{2}|[2-9]\d{3,})(?:\.\d+)?px|(?:7[6-9]|[8-9]\d|\d{3,})(?:\.\d+)?rem)$/i;
-const rawFontSize = /^(?!inherit$|initial$|unset$|revert$|var\().+/i;
+  /^(?:(?:1200\.0*[1-9]\d*|12(?:0[1-9]|[1-9]\d)(?:\.\d+)?|1[3-9]\d{2}(?:\.\d+)?|[2-9]\d{3}(?:\.\d+)?|\d{5,}(?:\.\d+)?)px|(?:75\.0*[1-9]\d*|(?:7[6-9]|[8-9]\d|\d{3,})(?:\.\d+)?)rem)$/i;
+const rawFontSize =
+  /(?<![\w-])\d+(?:\.\d+)?(?:px|rem|em|pt|pc|ch|ex|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh|cqw|cqh|cqi|cqb|cqmin|cqmax|%)/i;
 const gradient = /(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
-const badFontWeight = /^(?:(?!(?:400|500|600)$)\d+|bold|bolder|lighter)$/i;
+const badFontWeight =
+  /^(?:(?!(?:400|500|600)(?:\.0+)?$)\d+(?:\.\d+)?|bold|bolder|lighter)$/i;
 
 const baseDeclarations = {
   transition: [duration, easing],
