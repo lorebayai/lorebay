@@ -123,9 +123,20 @@ impl ServerWords {
             .map(|(_, words)| words(input))
     }
 
+    /// The host's configured words without checking a surface gate; `None` when none is registered.
+    pub fn override_words(
+        &self,
+        place: ServerWordPlace,
+        input: &ServerWordsInput,
+    ) -> Option<String> {
+        self.0
+            .get(&place)
+            .map(|(_, words)| words(input).unwrap_or_default())
+    }
+
     pub fn render(&self, place: ServerWordPlace, input: &ServerWordsInput) -> String {
-        if let Some((_, renderer)) = self.0.get(&place) {
-            return renderer(input).unwrap_or_default();
+        if let Some(words) = self.override_words(place, input) {
+            return words;
         }
         match place {
             ServerWordPlace::AccountJoinPrompt => String::new(),

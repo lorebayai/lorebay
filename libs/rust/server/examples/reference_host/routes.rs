@@ -402,7 +402,7 @@ async fn vendor_key(
             InvalidField::builder()
                 .field("label")
                 .code("length")
-                .detail("Enter a label of 1 to 100 characters.")
+                .detail(verbatim("Enter a label of 1 to 100 characters."))
                 .build(),
         ])
         .into());
@@ -452,14 +452,20 @@ pub(super) fn require_idempotency_key(
             InvalidField::builder()
                 .field("Idempotency-Key")
                 .code("required")
-                .detail("Send an Idempotency-Key to do this.")
+                .detail(verbatim("Send an Idempotency-Key to do this."))
                 .build(),
         ])
         .into()
     })
 }
 
-pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<Message>) -> AuthProblem {
+/// Reference host fixture text that reads the same in every language.
+pub(super) fn verbatim(text: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "reference host fixture text")]
+    Message::verbatim(text.into())
+}
+
+pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<String>) -> AuthProblem {
     with_code(
         ErrorCode {
             code,
@@ -471,8 +477,12 @@ pub(super) fn problem(status: u16, code: &'static str, detail: impl Into<Message
     )
 }
 
-fn with_code(code: ErrorCode, detail: impl Into<Message>) -> AuthProblem {
-    Problem::builder().code(code).detail(detail).build().into()
+fn with_code(code: ErrorCode, detail: impl Into<String>) -> AuthProblem {
+    Problem::builder()
+        .code(code)
+        .detail(verbatim(detail))
+        .build()
+        .into()
 }
 
 pub(super) fn invalid(error: impl ToString) -> AuthProblem {
