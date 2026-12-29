@@ -412,13 +412,67 @@ async fn assert_membership_failure_keeps_objects(
 
 #[tokio::test]
 async fn restore_keep_window_protects_files_and_second_release_never_shortens() {
-    use lorebay_storage::{begin_release, check_restore, delay_queued_bytes, finish_release};
+    use lorebay_storage::delay_queued_bytes;
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     let root = Root::new("scan").unwrap();
+    let owners = seed_owner_objects(&store, &root).await;
+    let now = fixture.clock.now();
+    let queued = Location::ext("ext/restore/queued").unwrap();
+    let due_before = now + Duration::from_secs(3_600);
+    bytes(&fixture.db.database, &queued, PurgeClass::Hour, due_before).await;
+
+    let keep = hold_and_release(&fixture, Duration::from_secs(35 * 86_400)).await;
+    assert_eq!(
+        delay_queued_bytes(&fixture.db.runtime, keep, 10)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(queued_due_at(&fixture.db.database, &queued).await, keep);
+
+    fixture.clock.advance(Duration::from_secs(2 * 86_400));
+    run_orphan_scan(&fixture, store.clone(), root.clone()).await;
+    for loc in &owners {
+        assert!(store.read(loc.as_str(), None, 16).await.is_ok());
+    }
+
+    assert_eq!(
+        hold_and_release(&fixture, Duration::from_secs(7 * 86_400)).await,
+        keep
+    );
+    fixture.clock.advance(Duration::from_secs(34 * 86_400));
+    run_orphan_scan(&fixture, store.clone(), root).await;
+    for loc in &owners {
+        assert!(matches!(
+            store.read(loc.as_str(), None, 16).await,
+            Err(StorageError::NotFound)
+        ));
+    }
+    fixture.db.close().await;
+}
+
+async fn hold_and_release(fixture: &Fixture, keep_for: Duration) -> DateTime<chrono::FixedOffset> {
+    use lorebay_storage::{begin_release, check_restore, finish_release};
+    let now = fixture.clock.now();
+    let hold = check_restore(&fixture.db.runtime, None, Some(Uuid::now_v7()))
+        .await
+        .unwrap()
+        .unwrap();
+    let keep = begin_release(&fixture.db.runtime, hold, now, keep_for)
+        .await
+        .unwrap()
+        .unwrap();
+    finish_release(&fixture.db.runtime, hold, now)
+        .await
+        .unwrap();
+    keep
+}
+
+async fn seed_owner_objects(store: &Arc<dyn BlobStore>, root: &Root) -> [Location; 2] {
     let tenant_obj = Location::new(
-        &root,
+        root,
         &Scope {
             kind: ScopeKind::Tenant,
             id: Uuid::now_v7(),
@@ -428,7 +482,7 @@ async fn restore_keep_window_protects_files_and_second_release_never_shortens() 
     )
     .unwrap();
     let account_obj = Location::new(
-        &root,
+        root,
         &Scope {
             kind: ScopeKind::Account,
             id: Uuid::now_v7(),
@@ -443,38 +497,14 @@ async fn restore_keep_window_protects_files_and_second_release_never_shortens() 
             .await
             .unwrap();
     }
-    let now = fixture.clock.now();
-    let queued = Location::ext("ext/restore/queued").unwrap();
-    bytes(
-        &fixture.db.database,
-        &queued,
-        PurgeClass::Hour,
-        now + Duration::from_secs(3_600),
-    )
-    .await;
-    let h1 = check_restore(&fixture.db.runtime, None, Some(Uuid::now_v7()))
-        .await
-        .unwrap()
-        .unwrap();
-    let keep = begin_release(
-        &fixture.db.runtime,
-        h1,
-        now,
-        Duration::from_secs(35 * 86_400),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        delay_queued_bytes(&fixture.db.runtime, keep, 10)
-            .await
-            .unwrap(),
-        1
-    );
-    finish_release(&fixture.db.runtime, h1, now).await.unwrap();
-    let due: DateTime<Utc> = fixture
-        .db
-        .database
+    [tenant_obj, account_obj]
+}
+
+async fn queued_due_at(
+    db: &DatabaseConnection,
+    queued: &Location,
+) -> DateTime<chrono::FixedOffset> {
+    let due: DateTime<Utc> = db
         .query_one(
             Query::select()
                 .column(Alias::new("due_at"))
@@ -486,41 +516,7 @@ async fn restore_keep_window_protects_files_and_second_release_never_shortens() 
         .unwrap()
         .try_get_by_index(0)
         .unwrap();
-    assert_eq!(due.fixed_offset(), keep);
-
-    fixture.clock.advance(Duration::from_secs(2 * 86_400));
-    run_orphan_scan(&fixture, store.clone(), root.clone()).await;
-    for loc in [&tenant_obj, &account_obj] {
-        assert!(store.read(loc.as_str(), None, 16).await.is_ok());
-    }
-
-    let h2 = check_restore(&fixture.db.runtime, None, Some(Uuid::now_v7()))
-        .await
-        .unwrap()
-        .unwrap();
-    let keep2 = begin_release(
-        &fixture.db.runtime,
-        h2,
-        fixture.clock.now(),
-        Duration::from_secs(7 * 86_400),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(keep2, keep);
-    finish_release(&fixture.db.runtime, h2, fixture.clock.now())
-        .await
-        .unwrap();
-
-    fixture.clock.advance(Duration::from_secs(34 * 86_400));
-    run_orphan_scan(&fixture, store.clone(), root).await;
-    for loc in [&tenant_obj, &account_obj] {
-        assert!(matches!(
-            store.read(loc.as_str(), None, 16).await,
-            Err(StorageError::NotFound)
-        ));
-    }
-    fixture.db.close().await;
+    due.fixed_offset()
 }
 
 async fn run_orphan_scan(fixture: &Fixture, store: Arc<dyn BlobStore>, root: Root) {

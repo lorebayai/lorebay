@@ -229,33 +229,13 @@ impl LogHandler for NotificationConsumer {
                 .get::<Arc<Recipients>>()
                 .context("missing prepared notifications")?;
             let now = DateTime::from(self.settings.clock.now());
-            // Even when the first event is a no-op, this transaction owns the whole prefix.
-            let prefix = if prepared.order.first() == Some(&event.id) {
-                let emails = &self.settings.emails;
-                let rest = self.settings.history.short_code_rest;
-                Some(
-                    prepared
-                        .claim_prefix(transaction, after, emails, (now, rest))
-                        .await?,
-                )
-            } else {
-                None
-            };
+            let prefix = self
+                .claim_event_prefix(transaction, prepared, event, after, now)
+                .await?;
             let delivers =
                 gate.delivers() && !is_before_release(transaction, event.occurred_at).await?;
-            if let Some(account) = prepared.profiles.get(&event.id)
-                && after.is_none()
-                && delivers
-            {
-                reschedule_digest(
-                    transaction,
-                    *account,
-                    prepared.zones.get(account),
-                    &self.settings.emails,
-                    now,
-                )
+            self.reschedule_if_delivered(transaction, prepared, event, (after, delivers, now))
                 .await?;
-            }
             let Some(update) = prepared.by_event.get(&event.id) else {
                 return Ok(Applied::Done);
             };
@@ -443,6 +423,49 @@ impl Gate {
 }
 
 impl NotificationConsumer {
+    async fn reschedule_if_delivered(
+        &self,
+        transaction: &DatabaseTransaction,
+        prepared: &Recipients,
+        event: &Event,
+        (after, delivers, now): (Option<Uuid>, bool, DateTime<Utc>),
+    ) -> Result<()> {
+        if let Some(account) = prepared.profiles.get(&event.id)
+            && after.is_none()
+            && delivers
+        {
+            reschedule_digest(
+                transaction,
+                *account,
+                prepared.zones.get(account),
+                &self.settings.emails,
+                now,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn claim_event_prefix(
+        &self,
+        transaction: &DatabaseTransaction,
+        prepared: &Recipients,
+        event: &Event,
+        after: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Result<Option<(HashSet<ErasureScope>, HashMap<Uuid, String>)>> {
+        // Even when the first event is a no-op, this transaction owns the whole prefix.
+        if prepared.order.first() != Some(&event.id) {
+            return Ok(None);
+        }
+        let emails = &self.settings.emails;
+        let rest = self.settings.history.short_code_rest;
+        prepared
+            .claim_prefix(transaction, after, emails, (now, rest))
+            .await
+            .map(Some)
+    }
+
     async fn resync_comment(&self, database: &Database, comment: (Uuid, Uuid, Uuid)) -> Result<()> {
         let rows = NotificationRows::new(database.connection());
         let mut after = None;
