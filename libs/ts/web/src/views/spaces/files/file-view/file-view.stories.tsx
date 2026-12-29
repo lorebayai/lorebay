@@ -107,8 +107,12 @@ export const Compare: Story = {
     await expect(preview).toHaveTextContent("center[U+200B] reach");
     const source = canvas.getByRole("button", { name: "Source" });
     await userEvent.click(source);
-    await expect(canvas.getByRole("heading", { name: "File v1" })).toBeVisible();
-    await expect(canvas.getByRole("heading", { name: "File v2" })).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: "File v1" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: "File v2" }),
+    ).toBeVisible();
     await expect(preview).toHaveTextContent(
       /\+.*<!-- Confirm the help address with Support\. -->/u,
     );

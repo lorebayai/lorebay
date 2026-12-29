@@ -31,16 +31,15 @@ function renderChangedLine(
   blankLineLabel: string,
 ) {
   const mark = beforeSide ? "removal" : "addition";
-  const hasVisibleText = spans.some((span) =>
-    "same" in span
-      ? span.same.trim().length > 0
-      : beforeSide
-        ? span.removed.trim().length > 0
-        : span.added.trim().length > 0,
-  );
-  if (!hasVisibleText) {
+  const text = spans
+    .map((span) =>
+      "same" in span ? span.same : beforeSide ? span.removed : span.added,
+    )
+    .join("");
+  if (!text.trim()) {
     return (
       <DiffMark kind={mark}>
+        {text}
         <VisuallyHidden>{blankLineLabel}</VisuallyHidden>
       </DiffMark>
     );
