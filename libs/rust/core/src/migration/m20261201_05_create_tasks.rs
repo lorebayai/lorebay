@@ -1605,23 +1605,15 @@ fn task_reason_checks(table: &mut TableCreateStatement) {
 
 async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     use SpaceMemberSuggestion as S;
-    use SpaceMemberSuggestionAnchor as A;
     manager.create_table(member_suggestion()).await?;
     manager.create_table(member_suggestion_anchor()).await?;
-    for definition in [
-        index(
+    manager
+        .create_index(index(
             "space_member_suggestion_tenant_id_space_id_task_id_number_idx",
             S::Table,
             [S::TenantId, S::SpaceId, S::TaskId, S::Number],
-        ),
-        index(
-            "space_member_suggestion_anchor_tenant_id_space_id_idx",
-            A::Table,
-            [A::TenantId, A::SpaceId],
-        ),
-    ] {
-        manager.create_index(definition).await?;
-    }
+        ))
+        .await?;
     Ok(())
 }
 

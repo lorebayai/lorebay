@@ -1625,7 +1625,8 @@ async fn delete_task_source(
     let files = files_repo
         .delete_task_agent_files(&task_id.to_string())
         .await?;
-    let result_requests = delete_task_records(tx, deletion.tenant_id, task_id).await?;
+    let result_requests =
+        delete_task_records(tx, deletion.tenant_id, deletion.space_id, task_id).await?;
     cleanup_file_versions(
         tx,
         entitlements,
@@ -1644,17 +1645,18 @@ async fn delete_task_source(
 async fn delete_task_records(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
+    space_id: Uuid,
     task_id: Uuid,
 ) -> Result<Vec<Uuid>, TaskError> {
     crate::repository::MemberSuggestionAnchorRepository::builder()
         .connection(transaction)
         .build()
-        .delete_for_task(task_id)
+        .delete_for_task(tenant_id, space_id, task_id)
         .await?;
     crate::repository::MemberSuggestionRepository::builder()
         .connection(transaction)
         .build()
-        .delete_for_task(task_id)
+        .delete_for_task(tenant_id, space_id, task_id)
         .await?;
     CommentRepository::builder()
         .connection(transaction)

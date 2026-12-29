@@ -15,8 +15,15 @@ pub(crate) struct MemberSuggestionRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
-    pub async fn delete_for_task(&self, task: Uuid) -> Result<(), DbErr> {
+    pub async fn delete_for_task(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        task: Uuid,
+    ) -> Result<(), DbErr> {
         Entity::delete_many()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
             .filter(Column::TaskId.eq(task))
             .exec(self.connection)
             .await?;
