@@ -322,29 +322,34 @@ async fn unsplit_standing_spend_shows_on_each_period_until_split() {
 
 #[tokio::test]
 async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_periods() {
-    databases(async |f| {
-        let (state, clock) = setup(f).await;
-        pursue(&state, &f.agent, "G-1").await.unwrap();
-        clock.advance(FIRST_DUE);
-        tick(&state).await;
-        drop_key(&state, &f.person, "G-1").await;
-        let history = super::history::history(&state, &f.person, None).await;
-        assert_eq!(history.items.len(), 2);
-        assert_eq!(
-            history
-                .items
-                .iter()
-                .flat_map(|c| &c.events)
-                .filter(|e| e.kind == "dropped")
-                .count(),
-            1
-        );
-        assert_eq!(
-            history.items[1].heading.ended_at,
-            Some(history.items[1].heading.due_at)
-        );
-    })
-    .await;
+    for run_tick in [true, false] {
+        databases(async |f| {
+            let (state, clock) = setup(f).await;
+            pursue(&state, &f.agent, "G-1").await.unwrap();
+            clock.advance(FIRST_DUE);
+            if run_tick {
+                tick(&state).await;
+            }
+            drop_key(&state, &f.person, "G-1").await;
+            let history = super::history::history(&state, &f.person, None).await;
+            assert_eq!(history.items.len(), 2);
+            let count = |kind: &str| {
+                history
+                    .items
+                    .iter()
+                    .flat_map(|c| &c.events)
+                    .filter(|e| e.kind == kind)
+                    .count()
+            };
+            assert_eq!(count("dropped"), 1);
+            assert_eq!(count("pursuit_ended"), 1);
+            assert_eq!(
+                history.items[1].heading.ended_at,
+                Some(history.items[1].heading.due_at)
+            );
+        })
+        .await;
+    }
     databases(async |f| {
         let (state, _) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();

@@ -184,7 +184,13 @@ pub(super) async fn end_goal(
     (ending, open): (Ending, Vec<space_task::Model>),
 ) -> Result<space_goal::Model, GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let now = super::periods::close_time(write, row, health::now(write)?).await?;
+    let clock_now = health::now(write)?;
+    if row.kind == "standing" {
+        while super::periods::advance(write, row, clock_now).await? {
+            super::updates::capture_elapsed_period(write, row, clock_now).await?;
+        }
+    }
+    let now = super::periods::close_time(write, row, clock_now).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {

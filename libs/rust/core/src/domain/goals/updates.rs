@@ -94,7 +94,7 @@ pub async fn add_goal_update(
     Ok(answer)
 }
 
-async fn capture_elapsed_period(
+pub(super) async fn capture_elapsed_period(
     write: &Write<'_>,
     row: &space_goal::Model,
     now: DateTime<Utc>,
