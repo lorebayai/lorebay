@@ -213,7 +213,7 @@ async fn change_profile_refuses_invalid_name() -> Result<()> {
     with_database(async |db| {
         let (harness, org_a, bob) = setup_bob_in_org(db, &["bob"]).await?;
         harness.take_records();
-        for name in ["Bob\0Park".to_owned(), "b".repeat(101)] {
+        for (name, form_error) in [("Bob\0Park".to_owned(), true), ("b".repeat(101), false)] {
             let err = change_profile(
                 &harness.state,
                 bob.account,
@@ -222,7 +222,17 @@ async fn change_profile_refuses_invalid_name() -> Result<()> {
             .await
             .expect_err("invalid name must be refused");
             assert!(
-                matches!(err, ProfileError::Person(PersonError::InvalidName)),
+                if form_error {
+                    matches!(err, ProfileError::Person(PersonError::InvalidName))
+                } else {
+                    matches!(
+                        err,
+                        ProfileError::Person(PersonError::NameTooLong(lorebay_core::OverLimit {
+                            actual: 101,
+                            limit: 100
+                        }))
+                    )
+                },
                 "{err:?}"
             );
             assert!(harness.take_records().is_empty());

@@ -29,6 +29,7 @@ import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { ifNoAnswerBy } from "./inbox-projection";
 import {
   mergeEarlierVerdicts,
   projectCompletedReview,
@@ -878,6 +879,7 @@ function taskContent(
     hrefs,
     reader,
     files,
+    fileOptions,
     followUpPrompt,
   }: {
     result?: string;
@@ -885,6 +887,7 @@ function taskContent(
     hrefs?: TaskLinkHrefs;
     reader?: string;
     files: readonly TaskFile[];
+    fileOptions?: TaskFileOptions;
     followUpPrompt?: string;
   },
 ): TaskPageViewProps["content"] {
@@ -903,10 +906,22 @@ function taskContent(
           drafts: files
             .filter((file) => !isPersonFile(file))
             .map((file) => {
-              const record = taskFile(file, task);
-              const { id, title, kind, size, host, url } = record;
+              const record = taskFile(file, task, fileOptions);
+              const { id, title, kind, size, host, url, href } = record;
               const unscanned = Boolean(fileWarning(t, record));
-              return { id, label: title, kind, size, unscanned, host, url };
+              return {
+                id,
+                label: title,
+                kind,
+                size,
+                unscanned,
+                host,
+                ...(url !== undefined
+                  ? { url }
+                  : href !== undefined
+                    ? { href }
+                    : {}),
+              };
             }),
         },
       };
@@ -1050,6 +1065,12 @@ function waitingAsk(
       answerer,
       meanwhile: words.meanwhile,
       fallback: words.if_no_answer?.text,
+      fallbackBy: ifNoAnswerBy(
+        words.if_no_answer?.by,
+        clock.locale,
+        clock.now,
+        clock.timeZone,
+      ),
     };
   }
   if ("action" in words) {
@@ -1487,6 +1508,7 @@ export function projectTask(
         hrefs: linkHrefs,
         reader,
         files,
+        fileOptions,
         followUpPrompt,
       }),
       subtasks: subtaskContent(t, task, linkHrefs, reader),

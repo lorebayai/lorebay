@@ -423,7 +423,7 @@ async fn write_oversized_proposal_content(fixture: &Fixture, proposal_id: Uuid, 
     }
 }
 
-async fn assert_too_large_budgets(fixture: &Fixture) {
+async fn assert_oversized_proposal_read_whole(fixture: &Fixture) {
     fixture.space().await;
     let submitted = fixture
         .state
@@ -447,7 +447,8 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
         .await
         .unwrap();
     let proposal_id = Uuid::parse_str(&submitted.proposal_ids[0]).unwrap();
-    write_oversized_proposal_content(fixture, proposal_id, "a".repeat(100_001)).await;
+    let oversized = "a".repeat(100_001);
+    write_oversized_proposal_content(fixture, proposal_id, oversized.clone()).await;
     let page = list_knowledge_proposals(
         &fixture.state,
         &fixture.person,
@@ -458,18 +459,18 @@ async fn assert_too_large_budgets(fixture: &Fixture) {
     .await
     .unwrap();
     let review = serde_json::to_value(&page.page.items[0].proposals[0]).unwrap();
-    assert_eq!(
-        review["change"]["entry"]["body"],
-        json!({"too_large": {"size": 100_001, "budget": 50_000}})
+    assert_eq!(review["change"]["entry"]["body"], oversized);
+    let diff = review["change"]["difference"].as_array().unwrap();
+    assert!(
+        diff.last()
+            .and_then(|line| line.as_str())
+            .is_some_and(|line| line.contains(&oversized)),
+        "expected whole oversized diff line"
     );
-    assert_eq!(
-        review["change"]["difference"],
-        json!({"too_large": {"size": 100_001, "budget": 100_000}})
-    );
-    assert_eq!(review["viewed"], false);
+    assert_eq!(review["viewed"], true);
     assert_eq!(
         page.page.items[0].viewed_count.as_deref(),
-        Some("0 of 1 viewed")
+        Some("1 of 1 viewed")
     );
 }
 
@@ -480,9 +481,9 @@ async fn list_knowledge_proposals_refuses_erased_tenant() {
 }
 
 #[tokio::test]
-async fn list_knowledge_proposals_enforces_too_large_budgets() {
-    with_sqlite(async |fixture, _| assert_too_large_budgets(fixture).await).await;
-    with_postgres(async |fixture| assert_too_large_budgets(fixture).await).await;
+async fn list_knowledge_proposals_reads_oversized_proposal_whole() {
+    with_sqlite(async |fixture, _| assert_oversized_proposal_read_whole(fixture).await).await;
+    with_postgres(async |fixture| assert_oversized_proposal_read_whole(fixture).await).await;
 }
 
 #[tokio::test]
@@ -749,6 +750,7 @@ async fn assert_edited_approval(fixture: &Fixture) -> anyhow::Result<()> {
     let req_id = &submitted.person_request.details.id;
     let req = read_person_request(&fixture.state, &bob, SPACE, req_id).await?;
     let hash = req.details.proposals[0].hash.clone();
+    assert_approval_edit_refuses_long_body(fixture, &bob, (prop_id, &hash)).await?;
     let edit = ApprovalEdit::new(
         None,
         DisplayNameChange::Keep,
@@ -1067,4 +1069,78 @@ async fn hold_rule_edit(
     let held = read_person_request(state, editor, SPACE, req_id).await?;
     assert_eq!(held.details.proposals[0].edited, ProposalEditState::Edited);
     Ok(proposed_hash)
+}
+
+#[tokio::test]
+async fn summary_with_diff_marks_keeps_its_review_row() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let entry = create_entry(&fixture.state, &fixture.person, "Guide", "Summary", "Body")
+            .await
+            .unwrap();
+        fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Space(SPACE),
+                    summary_change(&entry.key, "Use {+x+} syntax").unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let page = list_knowledge_proposals(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            KnowledgeProposalFilters::default(),
+        )
+        .await
+        .unwrap();
+        let review = serde_json::to_value(&page.page.items[0].proposals[0]).unwrap();
+        assert_eq!(review["change"]["text_changed"], false);
+        assert_eq!(
+            review["change"]["difference"],
+            serde_json::json!([r"Summary: Use \{+x\+} syntax"])
+        );
+    })
+    .await;
+}
+
+async fn assert_approval_edit_refuses_long_body(
+    fixture: &Fixture,
+    bob: &Caller,
+    (proposal_id, hash): (&str, &str),
+) -> anyhow::Result<()> {
+    let state = fixture.state_with(Gates {
+        texts: Some(lorebay_core::TextSettings {
+            knowledge_entry: 20,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let edit = ApprovalEdit::new(None, DisplayNameChange::Keep, None, Some("x".repeat(21)))?;
+    let error = state
+        .run_write(async |write| {
+            approve_person_request_with_edit(
+                write,
+                &browser(bob),
+                SPACE,
+                proposal_id,
+                (hash.to_owned(), None, Some(edit)),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.invalid_body");
+    let message = error.to_string();
+    assert!(
+        message.contains("21") && message.contains("20"),
+        "{message}"
+    );
+    Ok(())
 }

@@ -390,6 +390,39 @@ fn sign_in_event(verified: bool) -> Result<Event> {
 }
 
 #[tokio::test]
+async fn answer_not_sent_creates_inbox_update_without_email() -> Result<()> {
+    with_database(async |db| {
+        let directory = Directory {
+            addresses: HashMap::from([(LARK_ACCOUNT, "lark@example.test".into())]),
+            ..directory()
+        };
+        let mut event = moment(
+            "request.answer_not_sent",
+            "AnswerRequest",
+            metadata(json!({"reason": "removed", "holder_account_id": LARK_ACCOUNT}))?,
+        )?;
+        event.tenant_id = Some(TENANT);
+        event.actor = Some(person_actor(SAM));
+        event.recipients = vec![LARK];
+        event.refs = Refs::builder()
+            .space_id(Some(SPACE))
+            .record(Some(record("request", Uuid::now_v7(), Some("R-12"))))
+            .build();
+        raise(db, &directory, &event).await?;
+
+        let notice = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(notice.type_key, "requests.answer_not_sent");
+        assert!(
+            list_deliveries(db.database.connection(), LARK_ACCOUNT)
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn answer_not_sent_omits_withdrawing_agent() -> Result<()> {
     let mut event = moment(
         "request.answer_not_sent",
