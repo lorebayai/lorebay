@@ -42,6 +42,7 @@ pub(crate) mod profile;
 pub(crate) mod recovery_proof;
 pub(crate) mod renewal_token;
 pub(crate) mod resource;
+pub(crate) mod restore;
 pub(crate) mod server_admins;
 pub(crate) mod session;
 pub(crate) mod session_end;

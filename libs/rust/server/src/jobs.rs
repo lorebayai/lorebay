@@ -65,6 +65,9 @@ pub(crate) fn notification_jobs(
     let emails = parts
         .get::<EmailSettings>()
         .context("missing EmailSettings")?;
+    let identity = parts
+        .get::<lorebay_auth::Settings>()
+        .context("missing auth Settings")?;
     let unsubscribe_keys = parts
         .get::<Option<UnsubscribeKeys>>()
         .context("missing parsed UnsubscribeKeys")?;
@@ -86,7 +89,12 @@ pub(crate) fn notification_jobs(
         .clock(clock)
         .emails(emails)
         .build();
-    Ok(build_notification_jobs(registry, settings, bus.clone()))
+    Ok(build_notification_jobs(
+        registry,
+        settings,
+        bus.clone(),
+        identity.previous_email_clean_up_batch,
+    ))
 }
 
 fn oss_retention_rules(

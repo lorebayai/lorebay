@@ -1,4 +1,5 @@
 import type { Translate } from "@lorebay/ui/messages";
+import { knowledgeErasure } from "../api/requests";
 import { agentName } from "../agent-name";
 import type { PersonRequestDetail } from "../api/requests";
 
@@ -49,6 +50,16 @@ export function knowledgeProposalName(
       : undefined;
   if (request.proposals.length === 0 && typeof erasedAt === "string")
     return erasedKnowledgeName(t, erasedAt);
+  const first = request.proposals[0];
+  if (
+    request.proposals.length === 1 &&
+    first &&
+    typeof first === "object" &&
+    "erased" in first
+  ) {
+    const erased = knowledgeErasure.safeParse(first.erased);
+    if (erased.success) return erasedProposalName(t, erased.data);
+  }
   if (request.target)
     return t("web.requests.name.knowledgeTarget", {
       path: request.target.path,
@@ -107,4 +118,14 @@ export function isAgentJoinRequest(request: {
 
 export function erasedKnowledgeName(t: Translate, at: string): string {
   return t("web.requests.name.erased", { date: new Date(at) });
+}
+
+export function erasedProposalName(
+  t: Translate,
+  erased: { at: string; by?: { name: string } },
+): string {
+  const date = new Date(erased.at);
+  return erased.by
+    ? t("web.requests.name.erasedProposal", { name: erased.by.name, date })
+    : t("web.requests.name.erasedProposalUnknown", { date });
 }

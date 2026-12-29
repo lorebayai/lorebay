@@ -16,6 +16,7 @@ const verb = z.enum(["answer", "approve", "review", "decide"]);
 const named = z.object({ id, name: z.string() });
 const former = z.boolean().optional();
 const member = named.extend({ former });
+export const knowledgeErasure = z.object({ by: member.optional(), at: time });
 const space = z.object({ id, slug: z.string().min(1), name: z.string() });
 const keyed = z.object({ id, key: z.string() });
 const ref = keyed.extend({ key: z.string().nullable() });
@@ -125,6 +126,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          removes_rule: z.boolean().optional(),
         }),
       ),
     }),
@@ -578,6 +580,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
@@ -636,6 +639,7 @@ export type RequestKnowledgeProposal = z.output<
 
 export const inboxKnowledgeProposals = z.array(
   requestKnowledgeProposal.pick({
+    erased: true,
     id: true,
     taken_back_by: true,
     action: true,

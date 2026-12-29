@@ -463,7 +463,7 @@ pub async fn remove_person(
     remove_person_in_tenant(write, tenant, id, Departure::Removed).await
 }
 
-/// Records the person's own departure from the tenant as leaving rather than being removed.
+/// Locks the person before any departure effects, marking the departure as `left`.
 pub async fn leave_person(
     write: &mut Write<'_>,
     tenant: &str,
