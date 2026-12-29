@@ -1416,6 +1416,7 @@ pub struct NewGoalCheck {
 /// A measured target in the requested unit.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
@@ -1435,6 +1436,7 @@ pub struct NewGoalTarget {
 /// A budget amount and optional words.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
@@ -1448,6 +1450,7 @@ pub struct NewGoalBudget {
 /// Words for a gate and its deciding person.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct NewGoalGate {
     /// The words describing what this check or gate requires.
     pub wording: String,
@@ -1846,6 +1849,7 @@ pub struct GoalChanges {
 /// An edit to a current check, or a new check without a reference.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalCheckChange {
     /// A current check key or ID; omission adds a check.
     pub check: Option<String>,
@@ -1869,6 +1873,7 @@ pub struct GoalCheckChange {
 /// Gate changes resolved against the current terms before applying them.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateChanges {
     /// A gate to append.
     pub add: Option<NewGoalGate>,
@@ -1881,6 +1886,7 @@ pub struct GoalGateChanges {
 /// An edit to one current ask-first gate.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct GoalGateEdit {
     /// The gate ID or current one-based position.
     pub gate: String,

@@ -924,8 +924,32 @@ async fn refuse_unknown_proposal_fields(server: &Server, person: &Value, key: &V
             json!({"request":key,"version":1,"deadline":"2099-12-30"}),
         ),
         (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"ad":{"wording":"Ask first","person":"sam"}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"add":{"wording":"Ask first","person":"sam","typo":1}}}),
+        ),
+        (
+            format!("{GOALS}/G-1/approve"),
+            json!({"request":key,"version":1,"gates":{"edit":{"gate":"1","typo":1}}}),
+        ),
+        (
             format!("{GOALS}/G-1/edit-review"),
             json!({"request":key,"version":1,"deadline":"2099-12-30"}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"budget":{"amount":400,"unit":"USD","word":"typo"}}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":"Ready","evidence":"typo"}]}),
+        ),
+        (
+            format!("{GOALS}/G-1/edit-review"),
+            json!({"request":key,"version":1,"checks":[{"target":{"name":"Latency","unit":"ms","direction":"at_most","baseline":10,"target":5,"typo":1}}]}),
         ),
         (
             format!("{GOALS}/G-1/changes"),
