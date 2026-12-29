@@ -137,13 +137,12 @@ pub(super) async fn pin_target(
         let current = http
             .authorized(&space.session, Method::GET, path, None)
             .await?;
-        if id_field == "id" && current["tombstone"].is_string() {
-            return Ok((space.clone(), None));
+        if !(id_field == "id" && current["tombstone"].is_string()) {
+            let space_id = required_text(&current["space"], "id")?;
+            let id = required_text(&current, id_field)?.to_owned();
+            let space = knowledge_health::space_by_ids(http, space, space_id).await?;
+            return Ok((space, Some(id)));
         }
-        let space_id = required_text(&current["space"], "id")?;
-        let id = required_text(&current, id_field)?.to_owned();
-        let space = knowledge_health::space_by_ids(http, space, space_id).await?;
-        return Ok((space, Some(id)));
     }
     let space_id = match space.id.as_deref() {
         Some(id) => id.to_owned(),
