@@ -233,3 +233,7 @@ goal-offer-decide-as-goal = [qaa] Use the goal ownership decision to accept or d
 goal-history-offered = [qaa] { $offerer } offered ownership of the goal.
 goal-history-owner-changed = [qaa] { $person } took over from { $previous }.
 goal-history-offer-declined = [qaa] { $person } declined ownership of the goal.
+
+goal-offer-person-only = [qaa] Only a person can own a goal.
+goal-offer-member-only = [qaa] Only people in { $space } can own a goal.
+goal-offer-non-viewer = [qaa] Viewers in { $space } cannot own a goal.

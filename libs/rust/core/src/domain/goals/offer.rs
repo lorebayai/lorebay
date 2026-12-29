@@ -13,7 +13,7 @@ use super::confirm::{
 use super::input::deciding_person;
 use super::pursuit::PursuitTarget;
 use super::read::render;
-use super::{GoalError, GoalWrite, confirmation, requests};
+use super::{DeciderRefusal, GoalError, GoalWrite, confirmation, requests};
 use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::request_decide::{HoldAction, settle_or_take_back, withdraw_offer_rows};
@@ -167,7 +167,11 @@ async fn offer_recipient(
     let to = deciding_person(write.transaction(), caller, space, Some(reference))
         .await
         .map_err(|error| match error {
-            GoalError::DeciderNotAllowed(refusal) => GoalError::OfferNotAllowed(refusal.message()),
+            GoalError::DeciderNotAllowed(refusal) => GoalError::OfferNotAllowed(match refusal {
+                DeciderRefusal::Agent => message!(messages, "goal-offer-person-only"),
+                DeciderRefusal::NotMember { space } => message!(messages, "goal-offer-member-only", space = MessageValue::Text(space)),
+                DeciderRefusal::Viewer { space } => message!(messages, "goal-offer-non-viewer", space = MessageValue::Text(space)),
+            }),
             other => other,
         })?;
     if to == goal.owner_person_id {
