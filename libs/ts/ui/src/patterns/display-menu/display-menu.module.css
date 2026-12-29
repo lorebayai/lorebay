@@ -60,6 +60,14 @@
   color: var(--segmented-control-text-color);
   font: var(--segmented-control-typography);
   text-align: center;
+  transition:
+    transform var(--duration-fast) var(--easing-out),
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.viewOption.viewOption:active:not([data-disabled]) {
+  transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
 }
 
 .viewOption.viewOption[data-checked] {
