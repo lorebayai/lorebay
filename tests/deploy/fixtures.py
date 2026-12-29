@@ -7,6 +7,7 @@ from pathlib import Path
 
 def snapshot(*flags):
     exclude_db = "--exclude-db" in flags
+    marks = Path("/srv/data/blobs/lorebay/marks")
     items = {}
     paths = (
         "/etc/lorebay",
@@ -21,6 +22,8 @@ def snapshot(*flags):
         path = Path(name)
         children = sorted(path.rglob("*")) if path.is_dir() else []
         for entry in [path, *children]:
+            if exclude_db and entry.is_relative_to(marks):
+                continue
             if exclude_db and entry.parent == Path("/srv/data"):
                 if entry.name.startswith("lorebay.sqlite3-"):
                     continue

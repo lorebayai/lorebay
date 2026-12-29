@@ -65,8 +65,8 @@ gets a quarter of the server's connections and requests; the trusted gateway
 has no share, so one client can crowd out others. nginx buffers non-upload
 bodies and bounds clients by its worker connections. Services restart unless
 stopped; `up --wait` waits for health (`ps`); nginx follows `lorebayd` DNS. Use
-the env/file flags for `logs`, `restart`, `down` (keeps data). Only nginx serves
-HTTPS; logs omit query strings, preview tokens and loopback `GET /readyz`.
+the env/file flags for `logs`, `restart`, `down` (keeps data). Follow the [database restore procedure](../README.md#restore-a-database) to start from a backup.
+Only nginx serves HTTPS. Logs omit query strings, preview tokens and loopback `GET /readyz`.
 Replace certs with:
 ```bash
 python3 -B deploy/common/replace-certificate.py --domain "$DOMAIN" \
