@@ -84,6 +84,7 @@ pub(super) async fn call(
         ToolName::AskApproval | ToolName::AskQuestion | ToolName::OfferTask => {
             return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
         }
+        ToolName::SuggestTask => Box::pin(suggest(state, caller, &arguments)).await,
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
@@ -878,4 +879,32 @@ async fn repeated_task_write(
 
 fn task_record(task_id: &str) -> Result<Uuid, ToolError> {
     decode_task_id(task_id).ok_or_else(ToolError::internal)
+}
+
+async fn suggest(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.task_id()?;
+    let input = arguments.suggestion()?;
+    let call = arguments.write_call(caller, WriteOperation::SuggestTask, target(&task_id));
+    let written = write_once(state, call, async |write| {
+        let sent = lorebay_core::suggest_task(write, caller, target(&task_id), input).await?;
+        let id = record_id(&sent.id)?;
+        Ok::<_, ToolError>((sent, recorded(id)))
+    })
+    .await?;
+    let sent = match written {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => read_task_by_id(state, caller, &task_id, None)
+            .await?
+            .suggestions
+            .into_iter()
+            .find(|sent| first_id(&outcome).is_ok_and(|id| id.to_string() == sent.id))
+            .ok_or_else(|| ToolError::internal())?,
+    };
+    let mut response = value(sent)?;
+    response["outcome"] = json!("done");
+    Ok(response)
 }

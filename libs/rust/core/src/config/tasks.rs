@@ -26,6 +26,8 @@ pub struct TasksConfig {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct AdvancedTasksConfig {
+    /// Suggestions one author may send in an hour: 1 to 1,000, 30 by default.
+    pub suggestions_per_hour: Option<i64>,
     /// An agent's usual gap while too few are recorded, `1s` to `quiet`; the smaller of `30m` and `quiet` by default.
     pub quiet_early: Option<DurationText>,
     /// The usual gaps a task goes without a write before it is quiet: 1 to 20, 2 by default.
@@ -54,6 +56,8 @@ pub struct AdvancedTasksConfig {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskSettings {
+    #[builder(default = 30_u32)]
+    pub suggestions_per_hour: u32,
     #[builder(default = Duration::from_secs(1800))]
     pub claim_lease: Duration,
     #[builder(default = Duration::from_secs(86_400))]
@@ -215,6 +219,14 @@ impl AdvancedTasksConfig {
                 self.outline_changes,
                 settings.outline_changes,
                 OUTLINE_CHANGES_RANGE,
+            )
+            .value;
+        settings.suggestions_per_hour = group
+            .count(
+                "suggestions_per_hour",
+                self.suggestions_per_hour,
+                settings.suggestions_per_hour,
+                1..=1_000,
             )
             .value;
         self.check_plan_counts(group, settings);

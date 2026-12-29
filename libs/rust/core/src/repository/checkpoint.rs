@@ -22,6 +22,13 @@ pub(crate) struct CheckpointRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
+    pub async fn for_task(&self, task: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.eq(task))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, task_id: &str, id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TaskId.eq(stored_id(task_id)))

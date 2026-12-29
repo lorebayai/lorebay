@@ -2140,6 +2140,21 @@ pub(crate) enum TaskCommand {
     Show(TaskShowOptions),
     /// Start a task and hold its claim, as an agent.
     Start(TaskStartOptions),
+    /// Send a suggestion to the agent working on a task.
+    Suggest {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(
+            long,
+            value_name = "KEY[@REV]",
+            help = "Record key or ID, optionally at its revision; repeat to select several"
+        )]
+        on: Vec<String>,
+        #[arg(long, help = "Suggestion words; omit to read standard input")]
+        words: Option<String>,
+    },
     /// Record a verification pass or failure on one Verified item of a finished task.
     #[command(group(ArgGroup::new("verdict").required(true).args(["pass", "fail"])))]
     Verify {

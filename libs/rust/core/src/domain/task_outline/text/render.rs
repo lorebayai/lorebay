@@ -139,6 +139,16 @@ struct ResultPlacements<'a> {
     checks: BTreeMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>>,
 }
 
+pub(in crate::domain) fn ordinal(n: usize) -> String {
+    match (n % 10, n % 100) {
+        (1, 11) | (2, 12) | (3, 13) => format!("{n}th"),
+        (1, _) => format!("{n}st"),
+        (2, _) => format!("{n}nd"),
+        (3, _) => format!("{n}rd"),
+        _ => format!("{n}th"),
+    }
+}
+
 fn collect_placements<'a>(records: &'a super::Records) -> ResultPlacements<'a> {
     let mut result_chapter = BTreeMap::new();
     let mut raw_decisions: BTreeMap<i64, Vec<(i64, Uuid, &'a DecisionItem)>> = BTreeMap::new();
@@ -1195,16 +1205,6 @@ fn count_in_words(count: usize) -> String {
         0 => "no records".to_owned(),
         1 => "1 record".to_owned(),
         n => format!("{} records", format_count(n)),
-    }
-}
-
-fn ordinal(n: usize) -> String {
-    match (n % 10, n % 100) {
-        (1, 11) | (2, 12) | (3, 13) => format!("{n}th"),
-        (1, _) => format!("{n}st"),
-        (2, _) => format!("{n}nd"),
-        (3, _) => format!("{n}rd"),
-        _ => format!("{n}th"),
     }
 }
 

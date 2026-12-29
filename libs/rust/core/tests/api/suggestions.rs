@@ -1,0 +1,327 @@
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use lorebay_core::{
+    Caller, CreatedTask, LibraryState, SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput,
+    Suggestion, SuggestionAnchorInput, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskSettings, add_person, add_space_member, deliver_ordinary_arrivals,
+    finish_task, list_arrivals, read_task_by_id, resolve_short_link, suggest_task,
+};
+use uuid::Uuid;
+
+use super::helpers::{Fixture, Gates, SPACE, new_task, target, with_postgres, with_sqlite};
+use super::task_claims::StepClock;
+
+async fn databases(run: impl AsyncFn(&Fixture)) {
+    with_sqlite(async |f, _| run(f).await).await;
+    with_postgres(async |f| run(f).await).await;
+}
+
+fn released(f: &Fixture) -> LibraryState {
+    f.state_with(Gates {
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    })
+}
+
+fn input(words: impl Into<String>) -> SuggestTaskInput {
+    SuggestTaskInput::builder().words(words.into()).build()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a refused suggestion fails scenario setup"
+)]
+async fn send(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    words: &str,
+) -> Suggestion {
+    state
+        .run_write(async |write| suggest_task(write, caller, target(task), input(words)).await)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn suggest_task_keeps_author_and_relay_and_refuses_long_words() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Compare rollout options").await;
+        let state = released(f);
+        let direct = send(&state, &f.person, &task, "Try the smaller rollout").await;
+        let relayed = send(
+            &state,
+            &f.agent,
+            &task,
+            "My person suggests a staged rollout",
+        )
+        .await;
+        assert_eq!(direct.key, "S-1");
+        assert_eq!(direct.author.id.to_string(), f.person.person_id);
+        assert!(direct.relayed_by.is_none());
+        assert_eq!(relayed.relayed_by.unwrap().id, f.agent.agent().unwrap());
+        let read = f.read(&task).await;
+        assert_eq!(read.suggestions.len(), 2);
+        assert_eq!(read.suggestions[0].receipts[0].kind, "sent");
+        let error = state
+            .run_write(async |write| {
+                suggest_task(write, &f.person, target(&task), input("x".repeat(2_001))).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+        assert_eq!(f.read(&task).await.suggestions.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_delivers_in_order_and_records_pickup() {
+    databases(async |f| {
+        f.space().await;
+        let state = released(f);
+        let agent = Caller {
+            agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..f.agent.clone()
+        };
+        let task = new_task(&state, &agent, "Choose rollout order").await;
+        let mut anchored = input("Start with one region");
+        anchored.on.push(
+            SuggestionAnchorInput::builder()
+                .record(task.key.clone())
+                .revision(Some(1))
+                .build(),
+        );
+        state
+            .run_write(async |write| suggest_task(write, &f.person, target(&task), anchored).await)
+            .await
+            .unwrap();
+        send(&state, &f.person, &task, "Then compare error rates").await;
+        let delivered = deliver_ordinary_arrivals(&state, &agent).await.unwrap();
+        let suggestions: Vec<_> = delivered
+            .items
+            .iter()
+            .filter(|item| item.kind == "suggestion")
+            .collect();
+        assert_eq!(suggestions.len(), 2);
+        assert_eq!(suggestions[0].key.as_deref(), Some("S-1"));
+        let words = suggestions[0].words.as_deref().unwrap();
+        assert!(words.contains("Suggestion from alice"));
+        assert!(words.contains("selected at rev 1"));
+        assert_eq!(suggestions[1].key.as_deref(), Some("S-2"));
+        assert!(
+            f.read(&task)
+                .await
+                .suggestions
+                .iter()
+                .all(|sent| sent.receipts[1].kind == "picked_up")
+        );
+        assert!(
+            deliver_ordinary_arrivals(&state, &agent)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .all(|item| item.kind != "suggestion")
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_preserves_pickup_receipt_on_list_arrivals_retry() {
+    databases(async |f| {
+        f.space().await;
+        let state = released(f);
+        let agent = Caller {
+            agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..f.agent.clone()
+        };
+        let task = new_task(&state, &agent, "Check a rollout").await;
+        send(&state, &f.person, &task, "Compare the baseline").await;
+        let first = list_arrivals(&state, &agent, None).await.unwrap();
+        let receipt = f.read(&task).await.suggestions[0].receipts[1].at;
+        let again = list_arrivals(&state, &agent, None).await.unwrap();
+        let ids = |items: lorebay_core::ArrivalsList| {
+            items
+                .items
+                .into_iter()
+                .filter(|item| item.kind == "suggestion")
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(first), ids(again));
+        assert_eq!(f.read(&task).await.suggestions[0].receipts[1].at, receipt);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_stays_unpicked_when_task_ends_and_refuses_done_task() {
+    databases(async |f| {
+        f.space().await;
+        let state = released(f);
+        let agent = Caller {
+            agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..f.agent.clone()
+        };
+        let task = new_task(&state, &agent, "Finish rollout review").await;
+        send(&state, &f.person, &task, "Compare another region").await;
+        let finish = TaskFinishInput::builder()
+            .ending(TaskEnding::Done)
+            .result(Some(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Compared the regions".into()))
+                        .build(),
+                )
+                .unwrap(),
+            ))
+            .build();
+        state
+            .run_write(async |write| finish_task(write, &agent, target(&task), finish).await)
+            .await
+            .unwrap();
+        assert!(
+            deliver_ordinary_arrivals(&state, &agent)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .all(|item| item.kind != "suggestion")
+        );
+        let read = f.read(&task).await;
+        assert_eq!(read.suggestions[0].receipts.len(), 1);
+        assert_eq!(
+            read.suggestions[0].waiting.as_deref(),
+            Some("not picked up · T-1 ended")
+        );
+        let error = state
+            .run_write(async |write| {
+                suggest_task(write, &f.person, target(&task), input("Another idea")).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "task.state_invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_limits_author_per_hour() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Review first rollout").await;
+        let other = f.task("Review second rollout").await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let state = f.state_with(Gates {
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            clock: Some(clock.clone()),
+            task_timers: Some(TaskSettings::builder().suggestions_per_hour(2_u32).build()),
+            ..Gates::default()
+        });
+        send(&state, &f.person, &task, "Start small").await;
+        send(&state, &f.agent, &other, "Watch the error rate").await;
+        let error = state
+            .run_write(async |write| {
+                suggest_task(
+                    write,
+                    &f.person,
+                    target(&task),
+                    input("Pause between regions"),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "suggestion.too_many");
+        assert_eq!(f.read(&task).await.suggestions.len(), 1);
+        clock.advance(3_600);
+        send(&state, &f.person, &task, "Pause between regions").await;
+        assert_eq!(f.read(&task).await.suggestions.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggest_task_refuses_viewer_and_unreleased_surface() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Compare release notes").await;
+        let unsupported = f
+            .state
+            .run_write(async |write| {
+                suggest_task(write, &f.person, target(&task), input("Another option")).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(unsupported.code(), "server.feature_unsupported");
+        let viewer = Caller {
+            person_id: Uuid::now_v7().to_string(),
+            ..f.person.clone()
+        };
+        f.state
+            .run_write(async |write| {
+                add_person(
+                    write,
+                    &viewer.tenant_id,
+                    viewer.tenant_kind,
+                    &viewer.person_id,
+                    lorebay_core::PersonDetails::new("viewer".into(), "Viewer".into()).unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        add_space_member(&f.state, &f.person, SPACE, "viewer", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let state = released(f);
+        let refused = state
+            .run_write(async |write| {
+                suggest_task(write, &viewer, target(&task), input("Another option")).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "access.role_not_allowed");
+        assert!(f.read(&task).await.suggestions.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn suggestion_link_refuses_other_tenant() {
+    databases(async |f| {
+        f.space().await;
+        let task = f.task("Compare release plans").await;
+        let state = released(f);
+        let sent = send(&state, &f.person, &task, "Use the staged plan").await;
+        let token = sent
+            .short_link
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        let linked = resolve_short_link(&state, &f.person, "n", &token, None)
+            .await
+            .unwrap();
+        assert_eq!(linked["id"], sent.id);
+        assert_eq!(linked["target"]["key"], task.key);
+        let other = super::isolation::other_tenant(f).await;
+        assert!(
+            resolve_short_link(&state, &other, "n", &token, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            read_task_by_id(&state, &other, task.task_id.expose(), None)
+                .await
+                .is_err()
+        );
+        assert_eq!(f.read(&task).await.suggestions[0].key, "S-1");
+    })
+    .await;
+}

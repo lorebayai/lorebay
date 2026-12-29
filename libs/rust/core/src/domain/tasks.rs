@@ -484,6 +484,7 @@ pub enum TaskOffering {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
+    pub suggestions: Vec<super::Suggestion>,
     pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
     pub offer: Option<RequestRead<TaskOffer>>,
     #[builder(default = None)]
@@ -1644,6 +1645,16 @@ async fn delete_task_records(
     tenant_id: Uuid,
     task_id: Uuid,
 ) -> Result<Vec<Uuid>, TaskError> {
+    crate::repository::MemberSuggestionAnchorRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(task_id)
+        .await?;
+    crate::repository::MemberSuggestionRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(task_id)
+        .await?;
     CommentRepository::builder()
         .connection(transaction)
         .build()
@@ -2686,6 +2697,7 @@ async fn read_full_task(
     let silent_flag =
         waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
     let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
+    let suggestions = super::suggestions::suggestions_for_task(state, tx, caller, &task).await?;
     let task_id = task.id;
     let filing = (task.space_id, task_id, task.goal_id);
     let episodes = task_episodes(tx, from_ref(&task))
@@ -2714,6 +2726,7 @@ async fn read_full_task(
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.suggestions = suggestions;
     read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
     read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
@@ -3125,6 +3138,7 @@ fn task_record(
 ) -> Result<TaskRead, TaskError> {
     name_task_state_changer(&mut task, names)?;
     Ok(TaskRead {
+        suggestions: Vec::new(),
         waiting_requests: Vec::new(),
         offer: None,
         offering: None,

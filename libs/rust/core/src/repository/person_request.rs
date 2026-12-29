@@ -618,6 +618,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.all(self.connection).await
     }
+    pub async fn for_task(&self, tenant: Uuid, task: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FromTaskId.eq(task))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

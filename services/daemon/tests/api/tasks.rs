@@ -830,3 +830,65 @@ async fn assert_keyed_task_writes(
     )
     .await;
 }
+
+#[tokio::test]
+async fn suggest_task_web_reaches_next_mcp_call_and_shows_pickup() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Choose rollout order").await;
+    let before = read(&server, &person, "T-1").await;
+    assert_eq!(before["suggestions"], json!([]));
+    let path = format!("{}/T-1/suggestions", tasks_path());
+    let sent = request(
+        &server,
+        &person,
+        Method::POST,
+        &path,
+        json!({"words":"Start with one region", "on":[{"record":"T-1"}]}),
+    )
+    .await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let sent = sent.json::<Value>().await.unwrap();
+    assert_eq!(sent["outcome"], "done");
+    assert_eq!(sent["receipts"][0]["kind"], "sent");
+    let token = sent["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let linked = request(
+        &server,
+        &person,
+        Method::GET,
+        &format!("{}/links/{token}", namespace_path()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(linked.status(), StatusCode::OK);
+    let linked = linked.json::<Value>().await.unwrap();
+    assert_eq!(linked["id"], sent["id"]);
+    assert_eq!(linked["target"]["key"], "T-1");
+    let next = call_tool(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let arrived = next["arrived"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "suggestion")
+        .unwrap();
+    assert_eq!(arrived["key"], sent["key"]);
+    assert!(
+        arrived["words"]
+            .as_str()
+            .unwrap()
+            .contains("Start with one region")
+    );
+    let picked = read(&server, &person, "T-1").await;
+    assert_eq!(picked["suggestions"][0]["receipts"][1]["kind"], "picked_up");
+    server.stop().await;
+}

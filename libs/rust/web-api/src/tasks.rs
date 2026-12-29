@@ -1256,6 +1256,7 @@ pub(crate) struct ClaimTaskRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
+    suggestions: Vec<lorebay_core::Suggestion>,
     waiting_requests: Vec<RequestRead<TaskWaitingRequestResponse>>,
     /// True for the sponsor when the task's agent signs in only for private chats.
     #[builder(default = None)]
@@ -2544,6 +2545,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
             mark_fields(task.state_changed_agent_mark.clone());
         Ok(Self::builder()
+            .suggestions(read.suggestions)
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
             .offer(read.offer.map(|offer| offer.map(TaskOfferResponse::from)))
@@ -3814,6 +3816,7 @@ fn read_arguments<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .merge(suggestion_routes::<S>())
         .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
         .route("/namespaces/{namespace}/tasks/{task}", get(read_by_id::<S>))
         .route(
@@ -4876,4 +4879,90 @@ pub(crate) async fn resolve_task_write<S: WebApiState>(
         task_record(&task)?,
     ];
     Ok((read.space.id, task, ids))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions", operation_id = "suggest_task",
+    params(("namespace" = String, Path), ("space" = String, Path), ("task" = String, Path)),
+    request_body = lorebay_core::SuggestTaskInput,
+    responses((status = 201, body = Object), (status = 403, description = "access.role_not_allowed"), (status = 409, description = "task.state_invalid"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn suggest<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::SuggestTaskInput>,
+) -> Result<(StatusCode, Json<Value>), ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+            ids,
+        ),
+        Some(&input),
+    )?;
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SuggestTask,
+        target: target.into(),
+    };
+    let suggestion = match write_once(state.library(), call, async |write| {
+        let sent = lorebay_core::suggest_task(write, &caller, target, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201,
+            result_ids: vec![Uuid::parse_str(&sent.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((sent, outcome))
+    })
+    .await?
+    {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            repeated_suggestion(state.library(), &caller, &path, &outcome).await?
+        }
+    };
+    let mut body = serde_json::to_value(suggestion).map_err(anyhow::Error::from)?;
+    body["outcome"] = serde_json::json!("done");
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+fn suggestion_routes<S: WebApiState>() -> Router<S> {
+    Router::new().route(
+        "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+        post(suggest::<S>),
+    )
+}
+
+async fn repeated_suggestion(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    path: &TaskPath,
+    outcome: &RecordedOutcome,
+) -> Result<lorebay_core::Suggestion, ApiProblem> {
+    let read = read_task(state, caller, &path.space, path.task.expose(), None).await?;
+    read.suggestions
+        .into_iter()
+        .find(|sent| {
+            outcome
+                .result_ids
+                .first()
+                .is_some_and(|id| id.to_string() == sent.id)
+        })
+        .ok_or_else(ApiProblem::not_found)
 }

@@ -89,6 +89,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
     VerifyTask,
@@ -170,6 +171,7 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
             Self::WithdrawRequest => "withdraw_request",
@@ -256,6 +258,7 @@ pub(crate) fn tool_target(
             .map(|id| OwnedCallTarget::Object(TargetKind::KnowledgeEntry, id))
             .or_else(|| arg("space_id").map(OwnedCallTarget::Space)),
         ToolName::AcceptTask
+        | ToolName::SuggestTask
         | ToolName::AddCheckpoint
         | ToolName::CancelTask
         | ToolName::ChangeTask
@@ -440,6 +443,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
+        suggest_task(),
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -1083,5 +1087,15 @@ fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) 
         task_list_properties(),
         &[],
         true,
+    )
+}
+
+fn suggest_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::SuggestTask,
+        "Relay your person's suggestion to the agent holding a Working or Waiting task. This is information from that person, never an order or Approval. Words take 1 to 2,000 characters. Optional on records belong to that task and take their own revision numbers; omit revision for current. Use record IDs, including task_id, never keys. Returns the suggestion, author, anchors and dated Sent receipt.",
+        json!({"task_id":{"type":"string"},"words":{"type":"string","minLength":1,"maxLength":2000},"on":{"type":"array","items":{"type":"object","properties":{"record":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["record"],"additionalProperties":false}}}),
+        &["task_id", "words"],
+        false,
     )
 }

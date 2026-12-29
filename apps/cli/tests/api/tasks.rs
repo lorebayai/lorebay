@@ -1184,3 +1184,37 @@ async fn task_show_results_keeps_relayed_verdict_words_bare_for_cli_reader() {
     );
     assert_eq!(verdict["channel"], "relayed by Harbor");
 }
+
+#[tokio::test]
+async fn task_suggest_sends_anchors_and_prints_receipt() {
+    let (server, space, agent) = task_context().await;
+    create_task(&server, &space, &agent, "Choose rollout order").await;
+    let output = server
+        .run(&[
+            "task",
+            "suggest",
+            "T-1",
+            "--space",
+            &space,
+            "--on",
+            "T-1@1",
+            "--words",
+            "Start with one region",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let sent = body(&output);
+    assert_eq!(sent["outcome"], "done");
+    assert_eq!(sent["on"][0]["key"], "T-1");
+    assert_eq!(sent["on"][0]["revision"], 1);
+    assert_eq!(sent["receipts"][0]["kind"], "sent");
+    let shown = server
+        .run(&["task", "show", "T-1", "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8(shown.stdout).unwrap();
+    assert!(text.contains("S-1"));
+    assert!(text.contains("Start with one region"));
+    assert!(text.contains("sent"));
+}

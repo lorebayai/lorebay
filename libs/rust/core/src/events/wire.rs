@@ -52,6 +52,17 @@ enum Source<'a> {
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
 
+/// Records the first delivery of a member's suggestion.
+pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
+    name: "suggestion.picked_up",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's agent.
+pub const SUGGESTION_SENT: EventKind = EventKind {
+    name: "suggestion.sent",
+    version: 1,
+};
+
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
     name: "goal.terms_changed",
@@ -667,6 +678,8 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_PICKED_UP,
+    SUGGESTION_SENT,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -721,6 +734,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
+        WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestTask => "SuggestTask",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -896,6 +911,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordKnowledgeReads => None,
+        WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
+        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -1299,6 +1316,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery

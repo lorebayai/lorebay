@@ -359,6 +359,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
@@ -374,7 +375,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
-        AcceptTask
+        SuggestTask
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddPin
@@ -549,6 +551,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
@@ -569,7 +572,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
-        AcceptTask
+        SuggestTask
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddMember

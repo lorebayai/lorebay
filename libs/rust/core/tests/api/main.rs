@@ -1240,3 +1240,5 @@ async fn assert_bounded_stop_reason(fixture: &helpers::Fixture) {
     assert_eq!(reason.chars().count(), 200);
     assert!(reason.contains('…'), "{reason}");
 }
+
+mod suggestions;
