@@ -301,6 +301,14 @@ fn default_expiry() -> String {
     "30d".into()
 }
 
+pub(crate) fn verification_call(caller: &Caller) -> CallContext<'_> {
+    CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Read("verify_personal_token"))
+        .target(CallTarget::None)
+        .build()
+}
+
 pub(crate) async fn verify(
     parts: &VerifierParts,
     bearer: &Secret<String>,
@@ -382,11 +390,7 @@ async fn checked_identity(
         .org_role(role)
         .channel(Some(ActorChannel::WebApi))
         .build();
-    let call = CallContext::builder()
-        .caller(&caller)
-        .operation(CallOperation::Read("verify_personal_token"))
-        .target(CallTarget::None)
-        .build();
+    let call = verification_call(&caller);
     if let Allowance::TokenHeld(reason) = parts.caller_policy.allow(tx, &call).await? {
         return Err(CallerError::TokenHeld(reason).into());
     }

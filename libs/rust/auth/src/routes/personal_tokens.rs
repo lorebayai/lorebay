@@ -6,8 +6,8 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    ActorChannel, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    TokenRequestState, resolve_caller_namespace, token_requests_in,
+    ActorChannel, Allowance, Caller, CallerError, TokenRequestState, resolve_caller_namespace,
+    token_requests_in,
 };
 use lorebay_http::{
     ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, WriteOutcome, WriteResult,
@@ -374,13 +374,7 @@ async fn token_records(
                 .collect::<Result<_, sea_orm::DbErr>>()?;
             let calls: Vec<_> = callers
                 .iter()
-                .map(|caller| {
-                    CallContext::builder()
-                        .caller(caller)
-                        .operation(CallOperation::Read("list_tokens"))
-                        .target(CallTarget::None)
-                        .build()
-                })
+                .map(personal_tokens::verification_call)
                 .collect();
             let allowances = state
                 .library

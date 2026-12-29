@@ -63,7 +63,10 @@ impl CallerPolicy for TokenPolicy {
                         .line(message!(messages, "ref-hold"))
                         .build(),
                 )
-            } else if call.caller.token.is_some() && self.held.load(Ordering::SeqCst) {
+            } else if call.operation == CallOperation::Read("verify_personal_token")
+                && call.caller.token.is_some()
+                && self.held.load(Ordering::SeqCst)
+            {
                 Allowance::TokenHeld(message!(messages, "ref-hold"))
             } else {
                 Allowance::Allowed
@@ -175,6 +178,8 @@ async fn existing_token_is_held_only_while_policy_holds_it() {
     assert_eq!(tokens["items"][0]["reason"], refused["detail"]);
     policy.held.store(false, Ordering::SeqCst);
     read(internal, bearer, "", 200).await;
+    let tokens = read(internal, &alice, "/tokens", 200).await;
+    assert_eq!(tokens["items"][0]["state"], "active");
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
