@@ -30,10 +30,14 @@ import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
-  mergeEarlierVerdicts,
+  projectEarlierVerdicts,
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
+import {
+  resolveTaskVerdicts,
+  type ResolvedTaskVerdicts,
+} from "./task-verdicts";
 import {
   isQuietTask,
   quietWords,
@@ -1188,7 +1192,7 @@ export function waitingHoldAnswer(
 
 /** A task as its page draws it, from the server's answers alone. */
 export function projectTask(
-  task: TaskDetail,
+  record: TaskDetail,
   {
     t,
     reader,
@@ -1198,7 +1202,7 @@ export function projectTask(
     checkpoints,
     result,
     selectedRow,
-    historyRows = [],
+    verdicts = resolveTaskVerdicts(record),
     fileHref,
     fileThumbnail,
     waitingRequest,
@@ -1209,7 +1213,7 @@ export function projectTask(
     downloadUrl,
     placedNotes,
     documents = [],
-    files = task.files,
+    files = record.files,
   }: {
     t: Translate;
     /** The reader's person ID, when the server gives it. */
@@ -1222,7 +1226,7 @@ export function projectTask(
     result: TaskResult | null;
     /** Saved version selected from history or during rework, when not current. */
     selectedRow?: TaskResultVersion;
-    historyRows?: readonly TaskResultVersion[];
+    verdicts?: ResolvedTaskVerdicts;
     waitingRequest?: TaskRequestDetail;
     offerFact?: Fact;
     taskHref?: string;
@@ -1234,6 +1238,8 @@ export function projectTask(
     files?: readonly TaskFile[];
   } & TaskFileOptions,
 ) {
+  const task = verdicts.task;
+  const earlierVerdicts = projectEarlierVerdicts(t, verdicts.earlier, clock);
   const isSponsor = isTaskSponsor(task, reader);
   const completed = selectedRow !== undefined || task.state === "done";
   const fileOptions: TaskFileOptions = {
@@ -1245,6 +1251,9 @@ export function projectTask(
   if (completed) {
     const review = projectCompletedReview(t, task, {
       selected: selectedRow,
+      verdict: verdicts.versions.get(
+        selectedRow?.version ?? task.result_version,
+      ),
       reader,
       space,
       writable,
@@ -1253,14 +1262,6 @@ export function projectTask(
       taskHref,
     });
     const completedResult = result;
-    const earlierVerdicts = mergeEarlierVerdicts(
-      t,
-      task,
-      selectedRow,
-      historyRows,
-      review.standing?.id,
-      clock,
-    );
     const actors = agentMarks(
       t,
       reader,
@@ -1467,14 +1468,7 @@ export function projectTask(
     nameVerdictVersion: undefined,
     actors,
     verdictReason: undefined,
-    earlierVerdicts: mergeEarlierVerdicts(
-      t,
-      task,
-      undefined,
-      historyRows,
-      undefined,
-      clock,
-    ),
+    earlierVerdicts,
     returnReason: activeRework ? (task.return_reason ?? undefined) : undefined,
     returnTag:
       activeRework && task.return_tag

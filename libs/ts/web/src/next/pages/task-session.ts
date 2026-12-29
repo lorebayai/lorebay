@@ -43,7 +43,7 @@ import {
 import type { InitialHold } from "./task-projection";
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
-import { standingVerdict } from "./task-review";
+import type { ResolvedTaskVerdicts } from "./task-verdicts";
 
 /** The task whose record the browser reads and changes. */
 export interface TaskSource {
@@ -211,13 +211,13 @@ function choiceDate(
   return formats(locale, timeZone).monthDay(date);
 }
 
-function resultChoices(
+export function resultChoices(
   t: Translate,
   locale: string,
   task: TaskDetail,
   rows: readonly TaskResultVersion[],
   timeZone: string,
-  hideLatestReview: boolean,
+  verdicts: ResolvedTaskVerdicts,
 ): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
@@ -225,12 +225,6 @@ function resultChoices(
     (_, index) => {
       const version = task.result_version - index;
       const row = rows.find(({ version: loaded }) => loaded === version);
-      const review =
-        hideLatestReview &&
-        task.state === "done" &&
-        version === task.result_version
-          ? undefined
-          : row?.review_words;
       return {
         key: `saved:${String(version)}`,
         label:
@@ -243,7 +237,11 @@ function resultChoices(
         version,
         attempt: version,
         kind: "saved",
-        review: review || undefined,
+        review:
+          verdicts.versions.get(version)?.words ||
+          (version === task.result_version && verdicts.task.review_request
+            ? t("web.tasks.taskReview.statusToReview")
+            : undefined),
         date: row && choiceDate(row.created_at, locale, timeZone),
       };
     },
@@ -269,12 +267,9 @@ export function useResultVersions(
   source: TaskSource,
   task: TaskDetail,
   tab: TaskPageViewProps["tab"] = "result",
-  timeZone = "UTC",
   revalidate?: { id: string; version: number },
-  invalidatedVersion?: number,
 ) {
   const t = useTranslations();
-  const locale = useLocale();
   const newest = task.result_version;
   const scope = `${task.task_id}:${String(newest)}`;
   const [chosen, setChosen] = useState<number>();
@@ -284,52 +279,8 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const freshRows = read.stale
-    ? []
-    : invalidatedVersion === undefined
-      ? read.rows
-      : read.rows.filter(({ version }) => version !== invalidatedVersion);
-  const latestRow = freshRows.find(({ version }) => version === newest);
-  // A take-back mark is permanent, even across a task read already in flight.
-  const withdrawn = new Map(
-    (read.scope === task.task_id ? read.rows : [])
-      .flatMap(({ verdicts }) => verdicts)
-      .filter(({ voided_by }) => voided_by)
-      .map((verdict) => [verdict.id, verdict]),
-  );
-  const standing = standingVerdict(task.verdicts, newest, task.review);
-  const withdrawnStandingId =
-    task.state === "done" && standing && withdrawn.has(standing.id)
-      ? standing.id
-      : undefined;
-  // The latest summary can name an earlier verdict. Only the task read identifies its open request.
-  const hideLatestReview =
-    invalidatedVersion !== undefined ||
-    (task.review_request !== null &&
-      latestRow !== undefined &&
-      latestRow.review_words !== task.review_words);
-  const taskForDisplay = {
-    ...task,
-    verdicts: task.verdicts.map(
-      (verdict) => withdrawn.get(verdict.id) ?? verdict,
-    ),
-    review_words:
-      hideLatestReview || withdrawnStandingId ? null : task.review_words,
-    ...(withdrawnStandingId && {
-      review: null,
-      review_reason: null,
-      review_revision: null,
-      return_tag: null,
-    }),
-  };
-  const choices = resultChoices(
-    t,
-    locale,
-    task,
-    freshRows,
-    timeZone,
-    hideLatestReview,
-  );
+  const cachedRows = read.scope === task.task_id ? read.rows : [];
+  const freshRows = read.stale ? [] : cachedRows;
   const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{
@@ -701,7 +652,9 @@ export function useResultVersions(
         ? newest > 0
           ? `saved:${String(newest)}`
           : undefined
-        : choices[0]?.key;
+        : task.result_version > 0 && task.state !== "planned"
+          ? "current"
+          : undefined;
 
   const versionPage: TaskPageViewProps["versionPage"] = {
     loading,
@@ -731,12 +684,10 @@ export function useResultVersions(
     version: chosenSavedVersion ?? (task.state === "done" ? newest : 0),
     isCurrentVersion:
       chosenSavedVersion === undefined && selectedRow === undefined,
-    taskForDisplay,
-    withdrawnStandingId,
     selectedChoice,
-    resultChoices: choices,
     selectedRow,
     historyRows: freshRows,
+    cachedRows,
     result:
       chosenSavedVersion !== undefined
         ? (selectedRow?.result ?? null)
