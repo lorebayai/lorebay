@@ -1344,7 +1344,8 @@ async fn goal_set_offer_to_and_request_accept_or_decline() {
             .await,
     );
     server.seed_cli_sign_in(SECOND_USERNAME).await;
-    assert_success(&set(&server, &space, &["--offer-to", SECOND_USERNAME]).await);
+    let flags = ["--check", "The release is usable", "--offer-to", SECOND_USERNAME];
+    assert_success(&set(&server, &space, &flags).await);
     let offered = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
     let request = offered["waiting"][0]["request"]["key"].as_str().unwrap();
     let accepted = server
@@ -1355,7 +1356,7 @@ async fn goal_set_offer_to_and_request_accept_or_decline() {
         .await;
     assert_success(&accepted);
     assert_ne!(body(&accepted)["owner"]["id"], offered["owner"]["id"]);
-    assert_success(&set(&server, &space, &["--offer-to", SECOND_USERNAME]).await);
+    assert_success(&set(&server, &space, &flags).await);
     let declined = server
         .run_as(
             SECOND_USERNAME,
