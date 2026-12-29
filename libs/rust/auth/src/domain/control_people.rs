@@ -11,7 +11,7 @@ use lorebay_core::{
     person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, Parts, Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ use super::people_admin::{
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{OrgPersonError, PeopleSource};
+use crate::{OrgPersonError, PeopleSource, messages};
 
 /// The people operations auth owns, assembled before the library is opened.
 pub fn person_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -521,7 +521,12 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
         .iter()
         .map(|space| {
             value(
-                format!("New owners in {}", space.space_name),
+                message!(
+                    messages,
+                    "person-remove-space-owners-label",
+                    space = MessageValue::Text(space.space_name.clone())
+                )
+                .english(),
                 space
                     .owners
                     .iter()
@@ -533,7 +538,7 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
         .collect();
     if let Some(private) = &preview.private_space_owners {
         values.push(value(
-            "Private space owners",
+            message!(messages, "person-remove-private-owners-label").english(),
             private_owner_text(private.spaces, private.yours),
         ));
     }
@@ -542,18 +547,27 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
 
 fn private_owner_text(spaces: u64, yours: u64) -> String {
     let mut lines = Vec::new();
+    let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
     if yours > 0 {
-        let noun = if yours == 1 {
-            "private space"
-        } else {
-            "private spaces"
-        };
-        lines.push(format!("You become the owner of {yours} {noun}"));
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-self",
+                count = count(yours)
+            )
+            .english(),
+        );
     }
-    match spaces.saturating_sub(yours) {
-        0 => {}
-        1 => lines.push("1 private space gets a new owner".to_owned()),
-        others => lines.push(format!("{others} private spaces get new owners")),
+    let others = spaces.saturating_sub(yours);
+    if others > 0 {
+        lines.push(
+            message!(
+                messages,
+                "person-remove-private-owner-other",
+                count = count(others)
+            )
+            .english(),
+        );
     }
     lines.join(" · ")
 }
