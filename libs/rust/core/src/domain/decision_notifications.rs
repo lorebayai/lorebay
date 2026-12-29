@@ -66,6 +66,9 @@ pub struct DecisionNotificationRead {
 mod copy;
 mod relay;
 pub use copy::relay_copy_say;
+pub use relay::{
+    RelayedDecisionItem, RelayedDecisionTarget, RelayedDecisionsPage, list_relayed_decisions,
+};
 
 const READ_BATCH: usize = 500;
 

@@ -1049,6 +1049,23 @@ impl CallerResolver for TestCallerResolver {
         Box::pin(async move { Ok(result) })
     }
 
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<lorebay_core::RequestAudience>> {
+        Box::pin(async move {
+            let sign_in = self
+                .relay_sign_in_in_transaction(transaction, caller)
+                .await?;
+            Ok(if sign_in.is_some_and(|sign_in| sign_in.unattended) {
+                lorebay_core::RequestAudience::SharedChannel
+            } else {
+                lorebay_core::RequestAudience::Direct
+            })
+        })
+    }
+
     fn personal_context_access_in_transaction<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
