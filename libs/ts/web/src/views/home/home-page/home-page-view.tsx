@@ -1880,7 +1880,9 @@ function HomePageContent({
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
           prefs={preference}
-          {...widgetOptions(t, kind, optionData, format.compare)}
+          {...widgetOptions(t, kind, optionData, format.compare, {
+            agentScope: scopes,
+          })}
           showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
@@ -2235,6 +2237,10 @@ function HomePageContent({
       return view;
   }
   const read = currentView(selectedRead);
+  const readPreferences =
+    read && "kind" in read
+      ? (prefs[read.itemId ?? read.kind] ?? defaultPreferences)
+      : defaultPreferences;
   const readGoalSpace =
     read && "kind" in read && read.kind === "changes"
       ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
@@ -2703,9 +2709,7 @@ function HomePageContent({
                         ? []
                         : spaces
                     }
-                    prefs={
-                      prefs[read.itemId ?? read.kind] ?? defaultPreferences
-                    }
+                    prefs={readPreferences}
                     savedScopes={read.scopes}
                     onPrefs={(preference) => {
                       changePreferences(read.itemId ?? read.kind, preference);
@@ -2715,7 +2719,15 @@ function HomePageContent({
                       read.kind,
                       optionData,
                       format.compare,
-                      true,
+                      {
+                        fullList: true,
+                        agentScope:
+                          readPreferences.space === undefined
+                            ? read.scopes
+                            : readPreferences.space
+                              ? [readPreferences.space]
+                              : [],
+                      },
                     )}
                   />
                 )}
