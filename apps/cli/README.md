@@ -28,9 +28,8 @@ cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-on
 cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes # or: space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
-cargo run -p lorebay-cli -- person list
-cargo run -p lorebay-cli -- person add 'Lee Park' --username lee # agent: asks
-cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
+cargo run -p lorebay-cli -- person list # or: person add 'Lee Park' --username lee
+cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove lee
 cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --space acme/team # or: member change alice --role contributor --space acme/team
@@ -38,9 +37,9 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results # or: task not-me T-1 --space acme/team --decision <id>
 cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
-cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # or: task start --title 'Refund letter' --space acme/team, task create --parent T-1 --title 'Check amount', task claim T-2
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
-cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
+cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
@@ -76,12 +75,11 @@ sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
 act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
-`request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
-Approving a join opens the browser (`--no-wait` exits 5). Approvals return a
-browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
-Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`;
-agents use session keys. `request list`, `agent ok`, `goal list` and `feed list`
-cover the namespace. Request IDs need no space; `open` checks requests first.
+`request approve` can use the last review for an unedited approval. Edits require `--version` (the `approval_version` from `request show --json`) or `--hash`. With `--hash`, use the request ID or review the request first.
+Both approval commands can edit a single Knowledge creation or change with `--path`, `--name` (empty clears it), `--summary`, `--content`, or `--content-file` (`--body-file`).
+Approving a join opens the browser (`--no-wait` exits 5). Approvals return a browser link (exit 5). `request decline` accepts Knowledge proposals, joins and Approvals.
+Use refs (`acme/team#T-1`) or URLs for records. People default to `space use`; agents use session keys.
+`request list`, `agent ok`, `goal list` and `feed list` cover the namespace. Request IDs need no space; `open` checks requests first.
 Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser. Removal asks first in a terminal; elsewhere it needs `--yes`; last link is kept;
 `disconnect`/`--sponsor` need manage.
 `space join-prompt --tool <tool>` gives what connects a tool, or the prompt once it is connected, and keeps it as your last named tool. Omit it for a connected tool's, else the last named one's, else to choose in a terminal (exit 2 otherwise). `--prompt-only` prints the text to paste.

@@ -96,7 +96,7 @@ space-archived-unnamed = The space is archived. Ask an Owner to restore it in th
     .title = Space archived
 space-archived-session-start = { $space } is archived and only an Owner can restore it.
 space-not-found = Space not found
-task-agent-only = An agent is required
+task-agent-only = Only agents start and claim tasks. Ask your agent to start it.
     .title = Agents only
 task-not-found = Task not found
 
@@ -142,7 +142,7 @@ core-cli-sign-in-ended-restored = This CLI's sign-in ended: { $device } ended be
 core-cli-sign-in-ended-signed-out = This CLI's sign-in ended: { $device } was signed out. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-signed-out-elsewhere = This CLI's sign-in ended: { $device } was signed out everywhere else. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-unused = This CLI's sign-in ended: { $device } ended after { $idle } unused. Run lorebay login --server { $host }.
-core-validation-failed-space-role-cap-setter = Use 1 to 100 characters without control characters for the setter.
+core-validation-failed-space-role-cap-setter = Use nonempty text without control characters for the setter.
 core-validation-failed-space-role-cap-person = A Space-role cap requires an org person.
 core-validation-failed-space-role-cap-confirm = Confirm this Space-role cap change.
 core-access-role-not-allowed-comment-removal = Only an Owner of { $space } can remove a comment's text.

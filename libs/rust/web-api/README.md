@@ -72,7 +72,8 @@ Historical content through `?r=` remains person-only.
 Knowledge returns separate `path` and display `name` with multi-level paths.
 `PATCH` edits display name, summary and content;
 `POST .../knowledge/{entry}/move` takes `{version, to}` and keeps entry
-identity and custom display names. A path an entry left resolves to that entry
+identity and custom display names. A direct move returns `effect` when readable
+entries link to the entry. A path an entry left resolves to that entry
 for reads (including `?r=` and `/history`, with `moved_notice` naming its
 current path) and writes, while a live entry at that path or prefix keeps
 priority. History entries include `previous_path` and `previous_name` when a

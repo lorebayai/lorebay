@@ -248,6 +248,100 @@ async fn request_approve_requires_a_delivered_review() {
 }
 
 #[tokio::test]
+async fn request_approve_edits_the_reviewed_knowledge_proposal_from_a_file() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let reviewed = person_request_json(&server, &["show", key, "--space", &space]).await;
+    let version = reviewed["approval_version"].as_str().unwrap();
+    let file = server.home().join("approved-guide.md");
+    fs::write(&file, "Keep the release notes with the checklist.").unwrap();
+    let output = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--version",
+            version,
+            "--body-file",
+            file.to_str().unwrap(),
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let approved = done_body(&output);
+    assert_eq!(approved["applied"]["edited_by"]["name"], server.username);
+    let entry = show_entry(&server, &space, "guide.md").await;
+    assert_eq!(
+        entry["content"],
+        "Keep the release notes with the checklist."
+    );
+}
+
+#[tokio::test]
+async fn request_approve_edits_require_an_explicit_review() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    show_person_request(&server, &space, key).await;
+    let refused = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--summary",
+            "Release guide",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("requires --version or --hash"));
+    assert_no_knowledge(&server, &space).await;
+}
+
+#[tokio::test]
+async fn request_approve_hash_by_key_requires_a_review_of_that_request() {
+    let (server, space) = knowledge_context().await;
+    let request = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = request["key"].as_str().unwrap();
+    let hash = request["proposals"][0]["hash"].as_str().unwrap();
+    let refused = server
+        .run(&[
+            "request", "approve", key, "--space", &space, "--hash", hash, "--json",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(problem["preview"]["id"], request["id"]);
+    assert_eq!(problem["preview"]["status"], "pending");
+}
+
+#[tokio::test]
+async fn request_approve_rejects_batch_edits_before_reading_the_file() {
+    let (server, space, request) = rule_request(&["first.md", "second.md"]).await;
+    let refused = server
+        .run(&[
+            "request",
+            "approve",
+            request["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--hash",
+            request["proposals"][0]["hash"].as_str().unwrap(),
+            "--body-file",
+            server.home().join("absent.md").to_str().unwrap(),
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("a single Knowledge creation or change")
+    );
+}
+
+#[tokio::test]
 async fn person_request_approve_makes_agent_person_request_readable_as_knowledge() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
@@ -398,6 +492,10 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
     );
     assert!(text.contains("Decisions: Second.md: Decline\n"), "{text}");
     assert!(!text.contains("Approve ("), "{text}");
+    let listed = server.run(&["request", "list", "--space", &space]).await;
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("Second.md"), "{listed}");
+    assert!(!listed.contains("First.md"), "{listed}");
 }
 
 #[cfg_attr(
@@ -434,6 +532,77 @@ async fn request_approve_waits_for_the_step_up() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.starts_with(&receipt), "{stdout}");
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn request_approve_preserves_edit_removals_after_step_up() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let key = request["key"].as_str().unwrap();
+    let (opener, marker) = server.browser_opener();
+    let child = server
+        .cli(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--hash",
+            request["proposals"][0]["hash"].as_str().unwrap(),
+            "--summary",
+            "Release\u{202e} rules",
+            "--json",
+        ])
+        .env("BROWSER", &opener)
+        .spawn()
+        .unwrap();
+    assert_eq!(
+        server.wait_for_browser_url(&marker).await,
+        request["short_link"].as_str().unwrap()
+    );
+    let edited = show_person_request(&server, &space, key).await;
+    approve_on_step_up_page(&server, &space, &edited, &edited["proposals"][0]).await;
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_success(&output);
+    assert!(
+        body(&output)["removed"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("Hidden text removed")
+    );
+}
+
+#[tokio::test]
+async fn knowledge_approve_reports_edit_removals_without_waiting() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let proposal = &request["proposals"][0];
+    let output = server
+        .run(&[
+            "knowledge",
+            "approve",
+            proposal["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--hash",
+            proposal["hash"].as_str().unwrap(),
+            "--summary",
+            "Release\u{202e} rules",
+            "--no-wait",
+        ])
+        .await;
+    assert_eq!(output.status.code(), Some(5));
+    let warnings = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        warnings.matches("Hidden text removed").count(),
+        1,
+        "{warnings}"
+    );
 }
 
 #[tokio::test]

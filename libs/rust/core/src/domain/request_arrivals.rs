@@ -340,6 +340,24 @@ impl NewArrival {
         }
     }
 
+    pub(super) fn goal_answered(
+        pursuit: (Uuid, Uuid),
+        (pursuit_id, request): (Uuid, Uuid),
+        actor: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            request_id: Some(request),
+            ..Self::pursuit_notice(
+                "goal_answered",
+                pursuit,
+                (pursuit_id, None),
+                actor,
+                created_at,
+            )
+        }
+    }
+
     /// Tells the pursuing agent of a Not yet, keeping a goal-backed reason with the notice.
     pub(super) fn goal_not_yet(
         pursuit: (Uuid, Uuid),
@@ -714,6 +732,7 @@ struct ArrivalContext {
     agent_id: Uuid,
     person_id: Uuid,
     audience: RequestAudience,
+    concealed: bool,
     now: DateTime<Utc>,
     words_input: ServerWordsInput,
     allowed_agent_spaces: HashSet<Uuid>,
@@ -1078,6 +1097,7 @@ async fn load_context(
     let tx = handle.transaction();
     let now = live_database_now(tx).await?;
     let audience = state.request_audience(tx, caller).await?;
+    let concealed = super::request_reads::conceals_request_details(state, tx, caller).await?;
     let agent_name = caller
         .agent
         .as_ref()
@@ -1106,6 +1126,7 @@ async fn load_context(
         agent_id,
         person_id,
         audience,
+        concealed,
         now,
         words_input,
         allowed_agent_spaces: spaces.active,
@@ -1396,6 +1417,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
+            | "goal_answered"
             | "goal_ready"
             | "pursuit_released"
     )
@@ -2100,6 +2122,7 @@ fn assemble_items(
         plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
+        concealed: context.concealed,
         zone,
     };
     let mut unreadable_count = 0_u64;
@@ -2158,7 +2181,7 @@ fn render_request_row(
         row,
         projected.clone(),
         &context.words_input,
-        context.audience,
+        (context.audience, context.concealed),
     );
     Some((row.seq, item))
 }
@@ -2184,6 +2207,11 @@ fn render_agent_row(
         "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
+        "goal_answered" => Ok(super::request_arrivals_format::format_goal_notice(
+            row,
+            lookups,
+            "goal_answered",
+        )),
         "goal_ready" => Ok(format_goal_ready(row, lookups)),
         "pursuit_released" => Ok(format_pursuit_released(row, lookups)),
         "return" | "decline" => Ok(format_sent_back(row, lookups)),

@@ -86,7 +86,9 @@ pub(super) async fn task(
     let named = records::named(store, supplied, task, RecordKind::Task).await?;
     let (space, current) = if named.space.is_none() && records::is_task_id(&named.item) {
         let session = resolve_sign_in(&named.store, TASK_GROUP)?;
-        if let Some(saved) = WriteKey::saved_with_target(&session.store, &session.sign_in).await? {
+        if let Some(saved) =
+            WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+        {
             return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
@@ -99,7 +101,9 @@ pub(super) async fn task(
     } else {
         let (space, item) = Space::task(&named.store, named.space.as_deref(), &named.item).await?;
         let session = space.session.clone();
-        if let Some(saved) = WriteKey::saved_with_target(&session.store, &session.sign_in).await? {
+        if let Some(saved) =
+            WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+        {
             return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = space.path(&[TASKS, &item])?;
@@ -280,7 +284,7 @@ async fn by_id(space: Space, record: &Value) -> Result<Space> {
 fn noun(request: &Value) -> &'static str {
     match request["resolution"]["decision"].as_str() {
         Some("accept_task") => "acceptance",
-        Some("answer_request") => "answer",
+        Some("answer_request" | "answer_goal") => "answer",
         Some("approve_request" | "approve_knowledge") => "approval",
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",

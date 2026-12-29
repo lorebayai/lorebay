@@ -22,6 +22,7 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
+import { Notice } from "@lorebay/ui/notice";
 import type { ReactNode } from "react";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
@@ -297,7 +298,12 @@ export function ResultPage({ view }: { view: TaskView }) {
     body?.markdown || body?.document || body?.notices?.length,
   );
   const found = resultItems(view);
-  const attachments = view.files.filter(({ addedBy }) => addedBy !== undefined);
+  // A finished result's supporting files share one list with the added ones, under one heading.
+  const attachments = view.files.filter(
+    ({ id, group, addedBy }) =>
+      addedBy !== undefined ||
+      (delivered && group === "support" && !found.some((tab) => tab.id === id)),
+  );
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
     ? [
@@ -454,6 +460,10 @@ export function ResultPage({ view }: { view: TaskView }) {
           </Button>
         </div>
       )}
+      {!view.compareOpen &&
+        view.takenBackDecisions?.map(({ id, words }) => (
+          <Notice key={id}>{words}</Notice>
+        ))}
       {bodyContent}
       {!view.compareOpen &&
         (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (

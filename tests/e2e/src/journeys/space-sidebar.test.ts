@@ -2,6 +2,7 @@ import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  cliItems,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -35,6 +36,19 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
   await viewer.page.goto(at(web, `${org.slug}/${space.slug}`).href);
   if (!test.needs("surface.space_pages")) return expectLinkNotice(viewer.page);
 
+  const roster = cliItems<{ person: { id: string; username: string } }>(
+    await owner.cli.run("member", "list", "--space", space.slug),
+  );
+  const staysMember = roster.find(
+    (item) => item.person.username === stays.username,
+  )?.person;
+  const leavesMember = roster.find(
+    (item) => item.person.username === leaves.username,
+  )?.person;
+  if (!staysMember || !leavesMember) {
+    throw new Error("Expected both people in member list.");
+  }
+
   await viewer.page
     .context()
     .grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -42,10 +56,11 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
     .getByRole("button", { name: "Copy the join prompt", exact: true })
     .click();
   const prompt = viewer.page.getByRole("dialog", {
-    name: "Copy the join prompt",
+    name: "Add an agent",
   });
-  await prompt.getByRole("button", { name: "Codex", exact: true }).click();
-  await prompt.getByRole("button", { name: "Copy the message" }).click();
+  await prompt.getByRole("combobox", { name: "Tool" }).click();
+  await viewer.page.getByRole("option", { name: "Codex" }).click();
+  await prompt.getByRole("button", { name: "Copy message" }).click();
   await expect
     .poll(() => viewer.page.evaluate(() => navigator.clipboard.readText()))
     .toContain(`join my space "${space.slug}"`);
@@ -55,14 +70,12 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
   await viewer.page.getByRole("menuitem", { name: "Leave" }).click();
   await viewer.page
     .getByRole("alertdialog")
-    .getByRole("button", { name: "Leave Partner launch" })
+    .getByRole("button", { name: "Leave", exact: true })
     .click();
 
   await expect(viewer.page).toHaveURL(at(web, org.slug).href);
   const members = new SpaceMembersPage(owner.page, web);
   await members.open(org.slug, space.slug);
-  await members.expectMemberListed(stays.username);
-  await expect(
-    owner.page.getByText(leaves.username, { exact: true }),
-  ).toHaveCount(0);
+  await members.expectMemberListed(staysMember.id);
+  await members.expectMemberNotListed(leavesMember.id);
 });

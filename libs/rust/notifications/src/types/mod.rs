@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
+pub use account::ACCOUNT_EXPORTED_TYPE_KEY;
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
@@ -269,6 +270,9 @@ pub struct RenderContext {
     /// How much of someone's words a notice quotes.
     #[builder(default = QuoteLimits::default())]
     pub quote: QuoteLimits,
+    /// Reason loaded from `operator_act` when rendering an operator notice.
+    #[builder(default = None)]
+    pub operator_reason: Option<String>,
 }
 
 /// What rendered words call a task.

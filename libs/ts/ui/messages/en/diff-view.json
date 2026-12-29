@@ -27,6 +27,9 @@
     "after": "After",
     "notInEarlier": "Not in the earlier version",
     "removedInThis": "Removed in this version",
-    "blankLine": "blank line"
+    "blankLine": "blank line",
+    "now": "Now",
+    "new": "New",
+    "wordsRemoved": "{count, plural, one {{formatted} word removed} other {{formatted} words removed}}"
   }
 }

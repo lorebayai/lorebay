@@ -85,6 +85,14 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
             .await
     }
 
+    pub async fn all_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         self.lock_by_account(account_id, LockType::Update, None)
             .await

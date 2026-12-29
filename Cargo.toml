@@ -77,7 +77,7 @@ percent-encoding = { version = "2.3.2", default-features = false, features = ["a
 pin-project-lite = "0.2.19"
 png = "0.18.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json"] }
 resvg = { version = "0.51.0", default-features = false }
@@ -122,7 +122,7 @@ zip = { version = "9.9.0", default-features = false }
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 version = "0.1.4"
 license = "Apache-2.0"
 repository = "https://github.com/lorebayai/lorebay"
@@ -154,6 +154,8 @@ too_many_arguments = "deny"
 excessive_nesting = "deny"
 fn_params_excessive_bools = "deny"
 struct_excessive_bools = "deny"
+# Parsing constructors are `TryFrom<&str>` across the workspace; `FromStr` adds nothing.
+try_from_instead_of_from_str = "allow"
 
 # CI's rust-cache does not hash this root manifest: when [profile] or
 # [workspace.dependencies] features change, bump shared-key in

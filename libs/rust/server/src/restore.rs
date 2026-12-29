@@ -223,6 +223,23 @@ async fn publish_release(
     Ok(())
 }
 
+pub(crate) async fn ensure_not_held(
+    config: &Config,
+    parts: &Parts,
+    database: &Database,
+) -> Result<()> {
+    let latest = match open_marks(config, parts).await? {
+        Some(marks) => marks.latest().await?,
+        None => None,
+    };
+    if let Some(id) = check_restore(database, latest, None).await? {
+        return Err(anyhow!(
+            "database is held after a restore (hold {id}); operator commands are refused until it is released"
+        ));
+    }
+    Ok(())
+}
+
 async fn open_marks(config: &Config, parts: &Parts) -> Result<Option<RestoreMarks>> {
     if !configured(config) {
         return Ok(None);

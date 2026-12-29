@@ -6,8 +6,9 @@ use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::args::{
-    CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskCommand, TaskFilters,
-    TaskFinishOptions, TaskShowOptions,
+    CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskChangeOptions,
+    TaskClaimOptions, TaskCommand, TaskCreateOptions, TaskFilters, TaskFinishOptions,
+    TaskShowOptions, TaskStartOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
@@ -39,13 +40,12 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             reason,
             yes,
         } => run_cancel(store, space, task_id, reason, yes).await,
-        TaskCommand::Change { space, task, goal } => run_change(store, space, task, goal).await,
+        TaskCommand::Change(options) => run_change(store, options).await,
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
+        TaskCommand::Claim(options) => claim(store, options).await,
+        TaskCommand::Create(options) => create(store, options).await,
         TaskCommand::Finish(options) => finish(store, options).await,
-        TaskCommand::History { space, task, page } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            history(&space, &task, page).await
-        }
+        TaskCommand::History { space, task, page } => run_history(store, space, task, page).await,
         TaskCommand::List {
             space,
             page,
@@ -71,6 +71,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             reviewer,
         } => run_review(store, space, task, reviewer).await,
         TaskCommand::Show(options) => show(store, options, mode).await,
+        TaskCommand::Start(options) => start(store, options).await,
         TaskCommand::Verify {
             space,
             task,
@@ -107,14 +108,110 @@ async fn run_cancel(
     cancel(&space, &task, &reason, yes).await
 }
 
-async fn run_change(
+async fn run_change(store: &Store, options: TaskChangeOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    change(&space, &task, options).await
+}
+
+async fn run_history(
     store: &Store,
     space: Option<String>,
     task: String,
-    goal: String,
+    page: Page,
 ) -> Result<Outcome> {
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
-    change(&space, &task, &goal).await
+    history(&space, &task, page).await
+}
+
+async fn start(store: &Store, options: TaskStartOptions) -> Result<Outcome> {
+    let space = Space::required(
+        store,
+        options.space.as_deref().or_else(|| store.agent_space()),
+        TASK_GROUP,
+    )
+    .await?;
+    let mut request = json!({"title": options.title});
+    if let Some(goal) = options.goal {
+        request["goal"] = json!(goal);
+    }
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS])?,
+            Some(&request),
+        )
+        .await?;
+    Ok(created_task_output(body))
+}
+
+async fn create(store: &Store, options: TaskCreateOptions) -> Result<Outcome> {
+    let (space, parent) = task_named(store, options.space.as_deref(), &options.parent).await?;
+    let http = Http::new()?;
+    let parent = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[TASKS, &parent])?,
+            None,
+        )
+        .await?;
+    let mut request = json!({"title": options.title, "parent": required_text(&parent, "task_id")?});
+    if let Some(brief) = options.brief {
+        request["brief"] = json!(brief);
+    }
+    for (field, values) in [
+        ("blocked_by", options.blocked_by),
+        ("knowledge", options.knowledge),
+    ] {
+        if !values.is_empty() {
+            request[field] = json!(values);
+        }
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS])?,
+            Some(&request),
+        )
+        .await?;
+    Ok(created_task_output(body))
+}
+
+async fn claim(store: &Store, options: TaskClaimOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    let request = options.take_over.then(|| json!({"take_over": true}));
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, &task, "claim"])?,
+            request.as_ref(),
+        )
+        .await?;
+    Ok(task_output(body, None))
+}
+
+fn created_task_output(body: Value) -> Outcome {
+    let mut fields = vec![
+        Field::SingleLine("Key", display_value(&body["key"])),
+        Field::SingleLine("Title", display_value(&body["title"])),
+    ];
+    if !body["goal"].is_null() {
+        push_standard_field(&body, &mut fields, "Goal", "goal");
+    }
+    push_short_link(&body, &mut fields);
+    if !body["parent"].is_null() {
+        push_standard_field(&body, &mut fields, "Parent", "parent");
+    }
+    if !body["claim"].is_null() {
+        fields.push(Field::SingleLine(
+            "Claim lapses at",
+            display_time(&body["claim"]["lapses_at"]),
+        ));
+    }
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 async fn run_review(
@@ -489,13 +586,22 @@ const NOT_ME_TASK: &str = "not_me_task";
 const OWN: &str = "own";
 const TASKS: &str = "tasks";
 
-async fn change(space: &Space, task_id: &str, goal: &str) -> Result<Outcome> {
+async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Result<Outcome> {
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the change body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    for (field, value) in [("title", options.title), ("goal", options.goal)] {
+        if let Some(value) = value {
+            request.insert(field.into(), json!(value));
+        }
+    }
     let body = Http::new()?
-        .authorized(
+        .authorized_input(
             &space.session,
-            Method::PATCH,
-            &space.path(&[TASKS, task_id])?,
-            Some(&json!({ "goal": goal })),
+            (Method::PATCH, &space.path(&[TASKS, task_id])?),
+            Some(&Value::Object(request)),
+            digest.as_deref(),
         )
         .await?;
     Ok(task_output(body, None))
@@ -1319,9 +1425,7 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
-    if request.get("id").is_none()
-        && let Some(say) = request["say"].as_str()
-    {
+    if let Some(say) = output::notice_say(request) {
         return say.to_owned();
     }
     let base = format!(

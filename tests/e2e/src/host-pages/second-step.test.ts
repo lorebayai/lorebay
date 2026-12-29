@@ -168,9 +168,7 @@ test("web/account/accounts: Set up a new authenticator after a backup code", asy
   await expect(
     page.getByRole("list", { name: "10 backup codes" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("combobox", { name: "Language", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Language:/ })).toHaveCount(0);
   expect(
     (await page.context().cookies(web)).find(
       ({ name }) => name === "__Host-lorebay-language",
