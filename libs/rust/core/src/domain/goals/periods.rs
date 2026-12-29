@@ -311,12 +311,7 @@ pub(super) async fn end(
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
     let periods = ending_periods(write, row).await?;
-    for period in periods
-        .iter()
-        .filter(|p| p.outcome.as_deref() == Some("closed") && p.due_at <= now)
-    {
-        finish_result(write, row, period).await?;
-    }
+    finish_due_periods(write, row, &periods, now).await?;
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
@@ -374,6 +369,22 @@ pub(super) async fn end(
         .filter(|p| p.health_reason.is_none())
         .map(|p| p.due_at.with_timezone(&Utc).max(now))
         .min())
+}
+
+async fn finish_due_periods(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+    periods: &[space_goal_period::Model],
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    // Each result uses the terms and checks at its own due time.
+    for period in periods
+        .iter()
+        .filter(|p| p.outcome.as_deref() == Some("closed") && p.due_at <= now)
+    {
+        finish_result(write, row, period).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Result<(), GoalError> {
