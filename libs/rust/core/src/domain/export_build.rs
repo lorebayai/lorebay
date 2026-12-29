@@ -502,7 +502,7 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
     let mut total = if spaces.is_empty() {
         0
     } else {
-        count_entries(tx, ids).await?
+        count_entries(tx, row.tenant_id, ids).await?
     };
     if row.space_id.is_none() {
         total += namespace_requests(row.tenant_id).count(tx).await?;
@@ -515,7 +515,11 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
     }))
 }
 
-async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Result<u64> {
+async fn count_entries(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    spaces: SelectStatement,
+) -> Result<u64> {
     let knowledge = grouped_space_counts(
         tx,
         knowledge_rows().filter(knowledge::Column::SpaceId.in_subquery(spaces.clone())),
@@ -539,7 +543,7 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
     .await?;
     let files = grouped_space_counts(
         tx,
-        export_file_versions().filter(version::Column::SpaceId.in_subquery(spaces)),
+        export_file_versions(tenant).filter(version::Column::SpaceId.in_subquery(spaces)),
         version::Column::SpaceId,
         version::Column::Id,
     )
@@ -1127,7 +1131,7 @@ impl ExportWriter<'_> {
             let (batch, next) = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    let scope = (id, self.attempt.row.started_by);
+                    let scope = (id, self.attempt.row);
                     read_batch(handle, self.state, scope, contents, after).await
                 }))
                 .await?;
@@ -1293,7 +1297,7 @@ impl ExportWriter<'_> {
 async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
-    (scope, starter): (Uuid, Uuid),
+    (scope, export): (Uuid, &export::Model),
     contents: Contents,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1318,7 +1322,7 @@ async fn read_batch(
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
             read_requests(
                 (handle, state),
-                starter,
+                export.started_by,
                 query,
                 after,
                 state.settings().core.export_batch,
@@ -1328,14 +1332,22 @@ async fn read_batch(
         Contents::NamespaceRequests => {
             read_requests(
                 (handle, state),
-                starter,
+                export.started_by,
                 namespace_requests(scope),
                 after,
                 state.settings().core.export_batch,
             )
             .await
         }
-        Contents::Files => read_files(tx, scope, after, state.settings().core.export_batch).await,
+        Contents::Files => {
+            read_files(
+                tx,
+                (export.tenant_id, scope),
+                after,
+                state.settings().core.export_batch,
+            )
+            .await
+        }
     }
 }
 
@@ -1485,11 +1497,11 @@ fn knowledge_entry(
 
 async fn read_files(
     tx: &DatabaseTransaction,
-    space: Uuid,
+    (tenant, space): (Uuid, Uuid),
     after: Option<Uuid>,
     limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = export_file_versions().filter(version::Column::SpaceId.eq(space));
+    let query = export_file_versions(tenant).filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after, limit)
         .all(tx)
         .await?;
@@ -1502,7 +1514,7 @@ async fn read_files(
     let parents: HashMap<_, _> = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&ids)
+        .in_tenant(tenant, &ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))
@@ -1525,12 +1537,14 @@ async fn read_files(
     Ok((entries, next))
 }
 
-fn export_file_versions() -> Select<version::Entity> {
-    live_versions().filter(
-        Condition::any()
-            .add(version::Column::TaskId.is_not_null())
-            .add(version::Column::GoalId.is_not_null()),
-    )
+fn export_file_versions(tenant: Uuid) -> Select<version::Entity> {
+    live_versions()
+        .filter(version::Column::TenantId.eq(tenant))
+        .filter(
+            Condition::any()
+                .add(version::Column::TaskId.is_not_null())
+                .add(version::Column::GoalId.is_not_null()),
+        )
 }
 
 /// Each confirmed or waiting goal's key and title, which head its request's title.
