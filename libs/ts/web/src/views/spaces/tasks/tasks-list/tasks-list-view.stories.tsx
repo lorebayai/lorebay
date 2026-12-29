@@ -141,6 +141,17 @@ export const NoMatchPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const LoadError: Story = {
+  name: "Tasks didn’t load",
+  args: { state: "error" },
+};
+
+export const LoadErrorPhone: Story = {
+  name: "Tasks didn’t load on a phone",
+  args: { state: "error", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Panel: Story = {
   name: "In the side panel",
   args: { state: "panel" },

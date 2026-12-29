@@ -19,6 +19,7 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
+import { MAX_LIST_PAGE } from "../../web-settings";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -41,6 +42,7 @@ import {
 export const generateMetadata = pageTitleMetadata("tasks");
 
 type Params = { namespace: string; space: string };
+type WaitingSourceGroup = "waiting_on_people" | "to_review";
 
 // The list leaves out a task Done past seven days, so an unopened one is read by itself.
 async function readUnopened(
@@ -56,11 +58,17 @@ async function readUnopened(
     return undefined;
   };
   const listed = new Map(items.map((task) => [task.task_id, task]));
-  // Only the server can apply a filter to a task the list didn't give.
-  const filtered = Object.values({ ...query, group: undefined }).some(Boolean);
+  // Keep presentation params out of the filter check; only server filters hide unopened rows.
+  const filtered = Boolean(
+    query.q ||
+    query.agent ||
+    query.person ||
+    query.goal ||
+    query.state ||
+    query.own,
+  );
   const unopened: TaskSummary[] = [];
   let cursor: string | undefined;
-  // New for you also lists tasks of other groups, so one page may not hold a full page of Done ones.
   do {
     const finished = await call(listInbox, {
       namespace: namespaceId,
@@ -92,17 +100,38 @@ async function readUnopened(
   } while (cursor && unopened.length <= rows);
   return {
     unopened: unopened.slice(0, rows),
-    // A filtered list can't tell what else in the Inbox matches it.
     moreUnopened: !filtered && unopened.length > rows,
   };
 }
 
-// Only the lowercase, hyphenated form is an ID; another UUID form names nobody.
 const canonicalId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
 const idShaped =
   /^(?:urn:uuid:)?\{?[\da-f]{8}-?(?:[\da-f]{4}-?){3}[\da-f]{12}\}?$/iu;
 
-// Each row of a list filtered by a person names them, so only an empty one asks.
+// Resolve legacy username addresses to an ID before paging so renames can't shift cursors.
+async function resolvePersonId(
+  namespaceId: string,
+  person: string | undefined,
+  address: string,
+): Promise<string | undefined> {
+  if (!person || canonicalId.test(person) || idShaped.test(person)) {
+    return person;
+  }
+  const found = await call(listPeople, {
+    namespace: namespaceId,
+    find: person,
+    former: true,
+    limit: 5,
+  }).catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    return undefined;
+  });
+  const exact = found?.items.find(
+    (entry) => entry.username.toLowerCase() === person.toLowerCase(),
+  );
+  return exact?.id ?? person;
+}
+
 async function readChosenPerson(
   namespace: string,
   value: string | undefined,
@@ -112,7 +141,6 @@ async function readChosenPerson(
   if (!value) return undefined;
   const [row] = items;
   if (row) return { value: row.person_id, label: row.person };
-  // An old address holds a username, which reads well as it is.
   if (!idShaped.test(value)) return { value, label: value };
   const label = canonicalId.test(value)
     ? await call(listPeople, {
@@ -131,16 +159,125 @@ async function readChosenPerson(
   return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 
+// Drain waiting_on_people and to_review up to `waitingPages` pages at MAX_LIST_PAGE each.
+async function drainWaitingGroups(
+  scope: { namespace: string; space: string },
+  query: TasksQuery,
+  first: TasksAnswer,
+  waitingPages: number,
+  address: string,
+): Promise<{ answer: TasksAnswer; waitingOverflow: boolean }> {
+  const groups = first.groups
+    ? first.groups.map((entry) => ({ ...entry }))
+    : [];
+  const items = [...first.items];
+  const seen = new Set(items.map((item) => item.task_id));
+  const sources: WaitingSourceGroup[] = ["waiting_on_people", "to_review"];
+  let waitingOverflow = false;
+
+  await Promise.all(
+    sources.map(async (groupName) => {
+      const entry = groups.find((g) => g.group === groupName);
+      if (!entry?.next_cursor) return;
+      let cursor: string | null = entry.next_cursor;
+      let pagesRead = 1;
+      while (cursor && pagesRead < waitingPages) {
+        const next: TasksAnswer | undefined = await call(listTasks, {
+          ...scope,
+          group: groupName,
+          cursor,
+          without_prompt: true,
+          ...apiInput(query, MAX_LIST_PAGE),
+        }).catch((error: unknown) => {
+          endSessionOnRefusal(error, address);
+          return undefined;
+        });
+        if (!next) break;
+        for (const item of next.items) {
+          if (!seen.has(item.task_id)) {
+            seen.add(item.task_id);
+            items.push(item);
+          }
+        }
+        cursor = next.next_cursor;
+        pagesRead += 1;
+      }
+      entry.next_cursor = cursor;
+      if (cursor) waitingOverflow = true;
+    }),
+  );
+
+  return {
+    answer: {
+      ...first,
+      items,
+      groups: first.groups ? groups : undefined,
+    },
+    waitingOverflow,
+  };
+}
+
+function parseUrlViewOverride(
+  view: string | string[] | undefined,
+): "list" | "board" | "map" | undefined {
+  if (view === "list" || view === "board" || view === "map") return view;
+  return undefined;
+}
+
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
-  const rows = getConfig().lists.rows;
-  const query = tasksQuery(search);
-  const [page, answer, discovery] = await Promise.all([
+  const config = getConfig().lists;
+  const rawQuery = tasksQuery(search);
+  const urlViewOverride = parseUrlViewOverride(search.view);
+  const [page, discovery] = await Promise.all([
     readSpacePage(scope),
-    call(listTasks, { ...scope, ...apiInput(query, rows) }),
     host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
+  const resolvedPerson = await resolvePersonId(
+    page.namespace.id,
+    rawQuery.person,
+    address,
+  );
+  const query: TasksQuery = resolvedPerson
+    ? { ...rawQuery, person: resolvedPerson }
+    : rawQuery;
+  const idScope = {
+    namespace: page.namespace.id,
+    space: page.space.id,
+  };
+  const firstAnswer = await call(listTasks, {
+    ...idScope,
+    ...apiInput(query, config.rows),
+  }).catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    return undefined;
+  });
+
+  if (!firstAnswer) {
+    return {
+      kind: "open",
+      ...page,
+      unopened: [],
+      moreUnopened: false,
+      query,
+      answer: undefined,
+      waitingOverflow: false,
+      chosenPerson: undefined,
+      urlViewOverride,
+      discovery,
+      readAt: Date.now(),
+      initialError: true,
+    } as const;
+  }
+
+  const { answer, waitingOverflow } = await drainWaitingGroups(
+    idScope,
+    query,
+    firstAnswer,
+    config.waitingPages,
+    address,
+  );
   const chosenPerson = await readChosenPerson(
-    scope.namespace,
+    page.namespace.id,
     query.person,
     answer,
     address,
@@ -151,19 +288,23 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
         page.space.id,
         answer,
         query,
-        rows,
+        config.rows,
         address,
       )
     : { unopened: [], moreUnopened: false };
+
   return {
     kind: "open",
     ...page,
     ...finished,
     query,
     answer,
+    waitingOverflow,
     chosenPerson,
+    urlViewOverride,
     discovery,
     readAt: Date.now(),
+    initialError: false,
   } as const;
 }
 
@@ -252,8 +393,18 @@ async function TasksPage({
       </>
     );
   }
-  const { namespace, space, closed, query, answer, navigation, readAt } =
-    result.value;
+  const {
+    namespace,
+    space,
+    closed,
+    query,
+    answer,
+    waitingOverflow,
+    navigation,
+    readAt,
+    initialError,
+    urlViewOverride,
+  } = result.value;
   const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
   const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
@@ -271,7 +422,10 @@ async function TasksPage({
         reader={space.caller_person}
         readerId={namespace.person_id}
         query={query}
-        first={answer}
+        first={answer ?? { items: [], next_cursor: null, groups: [] }}
+        initialError={initialError}
+        waitingOverflow={waitingOverflow}
+        urlViewOverride={urlViewOverride}
         readAt={readAt}
         unopened={unopened}
         moreUnopened={moreUnopened}

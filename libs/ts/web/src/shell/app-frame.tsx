@@ -181,6 +181,22 @@ export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
+type PhoneHeaderActionsSlot = {
+  host: HTMLSpanElement | null;
+  mount: () => () => void;
+};
+const FramePhoneHeaderActions = createContext<PhoneHeaderActionsSlot | null>(
+  null,
+);
+
+/** Portals page-level actions (such as List options) beside Search in the phone space top bar. */
+export function PhoneHeaderActions({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneHeaderActions);
+  useLayoutEffect(() => slot?.mount(), [slot]);
+  if (!slot) return <>{children}</>;
+  return slot.host ? createPortal(children, slot.host) : null;
+}
+
 export type FramePersonalLinks = {
   settings: string;
   profile: string;
@@ -579,12 +595,25 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [headerActionsHost, setHeaderActionsHost] =
+    useState<HTMLSpanElement | null>(null);
+  const [headerActionsCount, setHeaderActionsCount] = useState(0);
   const mountPortalFooter = useCallback(() => {
     setPortalCount((count) => count + 1);
     return () => {
       setPortalCount((count) => Math.max(0, count - 1));
     };
   }, []);
+  const mountHeaderActions = useCallback(() => {
+    setHeaderActionsCount((count) => count + 1);
+    return () => {
+      setHeaderActionsCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const phoneHeaderActionsSlot = useMemo<PhoneHeaderActionsSlot>(
+    () => ({ host: headerActionsHost, mount: mountHeaderActions }),
+    [headerActionsHost, mountHeaderActions],
+  );
   const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
     () =>
       phoneWorkspaceFooter != null
@@ -1649,6 +1678,15 @@ export function AppFrame({
                   }}
                 />
               )}
+              {inSpace && (
+                <span
+                  ref={setHeaderActionsHost}
+                  className={
+                    headerActionsCount > 0 ? css.phoneHeaderActions : undefined
+                  }
+                  hidden={headerActionsCount === 0}
+                />
+              )}
               {compactAccount && accountMenu(true)}
             </>
           )
@@ -1705,21 +1743,25 @@ export function AppFrame({
               <FrameCompact.Provider value={compact}>
                 <FrameSingleKeys.Provider value={singleKeyShortcuts}>
                   <FrameInboxKey.Provider value={registerInboxKey}>
-                    {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                    {spacePageLayout ? (
-                      <div
-                        className={css.spacePage}
-                        data-compact={compact || undefined}
-                      >
+                    <FramePhoneHeaderActions.Provider
+                      value={phoneHeaderActionsSlot}
+                    >
+                      {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                      {spacePageLayout ? (
+                        <div
+                          className={css.spacePage}
+                          data-compact={compact || undefined}
+                        >
+                          <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                            {page}
+                          </FramePhoneFooter.Provider>
+                        </div>
+                      ) : (
                         <FramePhoneFooter.Provider value={phoneFooterSlot}>
                           {page}
                         </FramePhoneFooter.Provider>
-                      </div>
-                    ) : (
-                      <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                        {page}
-                      </FramePhoneFooter.Provider>
-                    )}
+                      )}
+                    </FramePhoneHeaderActions.Provider>
                   </FrameInboxKey.Provider>
                 </FrameSingleKeys.Provider>
               </FrameCompact.Provider>

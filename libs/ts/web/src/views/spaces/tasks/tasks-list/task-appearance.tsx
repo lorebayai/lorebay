@@ -1,20 +1,28 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { Formats } from "@lorebay/ui/format";
 import {
-  ArrowUp,
   Ban,
-  Check,
-  CircleSlash,
+  Circle,
+  CircleCheck,
+  CircleX,
+  Eye,
+  Hand,
+  Hourglass,
+  LoaderCircle,
+  Moon,
+  OctagonPause,
   RotateCcw,
-  Square,
-  SquareCheck,
-  Timer,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentProps } from "react";
 import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { Agent, type Tone } from "@lorebay/ui/space-list";
-import type { Task, TaskStatus } from "./tasks-list-model";
+import {
+  WAIT_AGE_MIN_MINUTES,
+  type Task,
+  type TaskStatus,
+} from "./tasks-list-model";
 import css from "./tasks-list-view.module.css";
 
 export const stylesFor: Record<
@@ -27,51 +35,66 @@ export const stylesFor: Record<
   }
 > = {
   waiting: {
-    glyph: ArrowUp,
+    glyph: Hand,
     word: "Waiting on a person",
     tone: "quiet",
     statusTone: "quiet",
   },
   "to review": {
-    glyph: SquareCheck,
+    glyph: Eye,
     word: "To review",
     tone: "quiet",
     statusTone: "quiet",
   },
   failed: {
-    glyph: CircleSlash,
+    glyph: CircleX,
     word: "Failed",
     tone: "risk",
     statusTone: "off",
   },
-  quiet: { glyph: Timer, word: "Quiet", tone: "quiet", statusTone: "quiet" },
+  quiet: { glyph: Moon, word: "Quiet", tone: "quiet", statusTone: "quiet" },
   returned: {
     glyph: RotateCcw,
     word: "Returned",
-    tone: "risk",
+    tone: "quiet",
     statusTone: "risk",
   },
-  working: { glyph: Square, word: "Working", tone: "good", statusTone: "on" },
+  working: {
+    glyph: LoaderCircle,
+    word: "Working",
+    tone: "good",
+    statusTone: "on",
+  },
   planned: {
-    glyph: Square,
+    glyph: Circle,
     word: "Planned",
     tone: "quiet",
     statusTone: "quiet",
   },
   delivered: {
-    glyph: SquareCheck,
+    glyph: CircleCheck,
     word: "Done",
     tone: "good",
     statusTone: "on",
   },
-  accepted: { glyph: Check, word: "Accepted", tone: "good", statusTone: "on" },
+  accepted: {
+    glyph: CircleCheck,
+    word: "Accepted",
+    tone: "good",
+    statusTone: "on",
+  },
   declined: {
-    glyph: SquareCheck,
+    glyph: CircleCheck,
     word: "Declined",
     tone: "quiet",
     statusTone: "quiet",
   },
-  done: { glyph: SquareCheck, word: "Done", tone: "good", statusTone: "on" },
+  done: {
+    glyph: CircleCheck,
+    word: "Done",
+    tone: "good",
+    statusTone: "on",
+  },
   canceled: {
     glyph: Ban,
     word: "Canceled",
@@ -80,13 +103,13 @@ export const stylesFor: Record<
   },
 };
 
+/** Requires both IDs to be present; never falls back to matching display names. */
 export function isWaitingOnReader(
   task: Pick<Task, "waiter" | "waiterId">,
-  currentReader?: string,
+  _currentReader?: string,
   readerId?: string,
 ) {
-  if (task.waiterId && readerId) return task.waiterId === readerId;
-  return !!currentReader && task.waiter === currentReader;
+  return Boolean(task.waiterId && readerId && task.waiterId === readerId);
 }
 
 export function statusWord(
@@ -132,23 +155,142 @@ export function taskStatusLabel(t: Translate, status: TaskStatus) {
   });
 }
 
+export type TaskMarkVisual =
+  | "question"
+  | "approval"
+  | "result"
+  | "failed"
+  | "quiet"
+  | "waiting_other"
+  | "blocked"
+  | "returned"
+  | "working"
+  | "planned"
+  | "done"
+  | "canceled";
+
+const markIcons: Record<TaskMarkVisual, LucideIcon> = {
+  question: Hand,
+  approval: ShieldCheck,
+  result: Eye,
+  failed: CircleX,
+  quiet: Moon,
+  waiting_other: Hourglass,
+  blocked: OctagonPause,
+  returned: RotateCcw,
+  working: LoaderCircle,
+  planned: Circle,
+  done: CircleCheck,
+  canceled: Ban,
+};
+
+export type TaskWithRequestKind = Task & {
+  waitingRequestKind?: string;
+};
+
+export function taskMarkVisual(
+  task: TaskWithRequestKind,
+  readerId?: string,
+): { visual: TaskMarkVisual; tone: "attention" | "danger" | "good" | "quiet" } {
+  const onReader = isWaitingOnReader(task, undefined, readerId);
+  if (task.status === "to review" || task.group === "review") {
+    return onReader || task.mayReview
+      ? { visual: "result", tone: "attention" }
+      : { visual: "waiting_other", tone: "quiet" };
+  }
+  if (task.status === "waiting" || task.group === "waiting") {
+    if (onReader) {
+      return {
+        visual:
+          task.waitingRequestKind === "approval" ? "approval" : "question",
+        tone: "attention",
+      };
+    }
+    return { visual: "waiting_other", tone: "quiet" };
+  }
+  if (task.status === "quiet") {
+    return { visual: "quiet", tone: "quiet" };
+  }
+  if (task.status === "failed") {
+    return { visual: "failed", tone: "danger" };
+  }
+  if (task.blocker) {
+    return { visual: "blocked", tone: "quiet" };
+  }
+  if (task.status === "returned" || task.group === "returned") {
+    return { visual: "returned", tone: "quiet" };
+  }
+  if (task.status === "canceled" || task.group === "canceled") {
+    return { visual: "canceled", tone: "quiet" };
+  }
+  if (
+    task.group === "done" ||
+    task.status === "done" ||
+    task.status === "accepted" ||
+    task.status === "delivered" ||
+    task.status === "declined"
+  ) {
+    return { visual: "done", tone: "quiet" };
+  }
+  if (task.status === "planned" || task.group === "planned") {
+    return { visual: "planned", tone: "quiet" };
+  }
+  return { visual: "working", tone: "good" };
+}
+
 export function taskTone(task: Task) {
   return task.mayReview && task.status !== "accepted"
     ? "attention"
     : stylesFor[task.status].tone;
 }
 
-export function TaskMark({ task }: { task: Task }) {
-  const Glyph = stylesFor[task.status].glyph;
+export function TaskMark({
+  task,
+  readerId,
+}: {
+  task: TaskWithRequestKind;
+  readerId?: string;
+}) {
+  const { visual, tone } = taskMarkVisual(task, readerId);
+  const Glyph = markIcons[visual];
   return (
-    <span
-      className={css.taskMark}
-      data-state={task.status}
-      data-tone={taskTone(task)}
-    >
-      <Glyph aria-hidden="true" />
+    <span className={css.taskMark} data-state={visual} data-tone={tone}>
+      <Glyph size={18} strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
+}
+
+/** Shows how long a task has waited once it is at least one full day (1440 minutes). */
+export function waitDurationOverDay(
+  task: Pick<Task, "minutes">,
+  format: Formats,
+): string | undefined {
+  if (
+    typeof task.minutes !== "number" ||
+    !Number.isFinite(task.minutes) ||
+    task.minutes < WAIT_AGE_MIN_MINUTES
+  ) {
+    return undefined;
+  }
+  return format.age(task.minutes, "words");
+}
+
+/** Parses server blocker text into a short display name and whether the blocker failed. */
+export function parseBlockerText(
+  blocker: string | undefined,
+): { target?: string; failed: boolean } | undefined {
+  if (!blocker) return undefined;
+  const trimmed = blocker.trim();
+  if (!trimmed) return undefined;
+  const failed = /·\s*failed$/iu.test(trimmed);
+  const withoutSuffix = trimmed.replace(/\s*·\s*(failed|canceled)$/iu, "");
+  const withoutPrefix = withoutSuffix.replace(/^Blocked by\s+/iu, "").trim();
+  // Keep keys out of list rows; show plain "Blocked" when the server gave only a task key.
+  const isBareKey = /^[A-Z]+-\d+$/u.test(withoutPrefix);
+  return {
+    target: !isBareKey && withoutPrefix ? withoutPrefix : undefined,
+    failed,
+  };
 }
 
 export function TaskAgent(props: ComponentProps<typeof Agent>) {
