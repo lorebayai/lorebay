@@ -1928,9 +1928,12 @@ async fn locked_departure_rows(
         .await?;
     let after_members = departure_rows(transaction, tenant, input, reason_limit).await?;
     let DepartureRows {
-        tasks, pursuits, ..
+        tasks,
+        pursuits,
+        requests,
+        ..
     } = &after_members;
-    lock_departure_goals(transaction, tasks, pursuits, &[], &[]).await?;
+    lock_departure_goals(transaction, tasks, pursuits, requests, &[]).await?;
     let task_ids: BTreeSet<_> = after_members
         .tasks
         .iter()
@@ -2334,7 +2337,7 @@ async fn wake_health(write: &Write<'_>, goals: &[Uuid], now: DateTime<Utc>) -> R
         .await
 }
 
-/// Locks the goals of planned tasks, pursuits, open confirmations and `owned` in one ID-ordered pass.
+/// Locks the goals of planned tasks, pursuits, requests and `owned` in one ID-ordered pass.
 async fn lock_departure_goals(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
@@ -2487,7 +2490,7 @@ pub(crate) async fn lock_sponsor_work(
     let transaction = write.transaction();
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope, usize::MAX).await?;
-    let (waiting, _) = departing_requests(transaction, spaces, person).await?;
+    let (mut waiting, _) = departing_requests(transaction, spaces, person).await?;
     let before_tasks =
         departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
     let task_ids = tasks
@@ -2503,6 +2506,7 @@ pub(crate) async fn lock_sponsor_work(
         .into_iter()
         .collect::<Vec<_>>();
     let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
+    waiting.extend(before_tasks);
     let goals = lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
     if !write.time_is_fixed() {
         super::goals::hold_after_close(write, &goals.iter().map(|g| g.id).collect::<Vec<_>>())
