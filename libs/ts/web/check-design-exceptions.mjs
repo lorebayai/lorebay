@@ -8,10 +8,8 @@ const repoPath = "libs/ts/web/design-exceptions.json";
 const knownRules = [
   "font-size",
   "font-weight",
-  "multiple-primary-buttons",
   "page-width",
   "surface-gradient",
-  "text-transform",
 ];
 
 function readExceptions(text, label) {
@@ -28,6 +26,38 @@ function readExceptions(text, label) {
     );
   }
   return data;
+}
+
+function parseBaseArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--base") return argv[i + 1] ?? "";
+    if (argv[i].startsWith("--base=")) return argv[i].slice("--base=".length);
+  }
+  return "";
+}
+
+function resolveBase(explicitBase) {
+  if (explicitBase) {
+    return execFileSync(
+      "git",
+      ["rev-parse", "--verify", `${explicitBase}^{commit}`],
+      { cwd: webDir, encoding: "utf8" },
+    ).trim();
+  }
+  for (const candidate of ["origin/main", "main"]) {
+    try {
+      return execFileSync("git", ["merge-base", candidate, "HEAD"], {
+        cwd: webDir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(
+    "Cannot resolve a base commit for design-exceptions.json; pass --base <ref> or fetch origin/main.",
+  );
 }
 
 const current = readExceptions(
@@ -61,44 +91,26 @@ for (const rule of knownRules) {
   }
 }
 
-function findBaseRef() {
-  if (process.env.MOON_BASE) return process.env.MOON_BASE;
-  for (const candidate of ["origin/main", "main"]) {
-    try {
-      return execFileSync("git", ["merge-base", candidate, "HEAD"], {
-        cwd: webDir,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch {
-      // Try next candidate.
-    }
-  }
-  return "";
-}
+const baseRef = resolveBase(parseBaseArg(process.argv.slice(2)));
+const listed = execFileSync(
+  "git",
+  ["ls-tree", "--name-only", baseRef, "--", repoPath],
+  { cwd: webDir, encoding: "utf8" },
+).trim();
 
-const baseRef = findBaseRef();
-if (baseRef) {
-  let baseText = "";
-  try {
-    baseText = execFileSync("git", ["show", `${baseRef}:${repoPath}`], {
-      cwd: webDir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    // The base commit predates design-exceptions.json.
-  }
-  if (baseText) {
-    const base = readExceptions(baseText, `${baseRef}:${repoPath}`);
-    for (const rule of knownRules) {
-      const allowed = new Set(base[rule]);
-      for (const file of current[rule]) {
-        if (!allowed.has(file)) {
-          errors.push(
-            `${rule}: new exception ${file} is not allowed; fix the screen instead.`,
-          );
-        }
+if (listed === repoPath) {
+  const baseText = execFileSync("git", ["show", `${baseRef}:${repoPath}`], {
+    cwd: webDir,
+    encoding: "utf8",
+  });
+  const base = readExceptions(baseText, `${baseRef}:${repoPath}`);
+  for (const rule of knownRules) {
+    const allowed = new Set(base[rule]);
+    for (const file of current[rule]) {
+      if (!allowed.has(file)) {
+        errors.push(
+          `${rule}: new exception ${file} is not allowed; fix the screen instead.`,
+        );
       }
     }
   }

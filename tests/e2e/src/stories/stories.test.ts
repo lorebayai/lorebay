@@ -91,38 +91,56 @@ async function checkStory(
   const layoutReport = await page.evaluate(() => {
     const excluded = ".sb-wrapper, #storybook-docs, #storybook-highlights-root";
     const width = document.documentElement.clientWidth || window.innerWidth;
+    const height = document.documentElement.clientHeight || window.innerHeight;
     let words = 0;
     let left = width;
     let right = 0;
+    const range = document.createRange();
     const walker = document.createTreeWalker(
       document.body,
       NodeFilter.SHOW_TEXT,
     );
     while (walker.nextNode()) {
-      const parent = walker.currentNode.parentElement;
+      const node = walker.currentNode;
+      const parent = node.parentElement;
       if (!parent || parent.closest(excluded)) continue;
-      const style = getComputedStyle(parent);
-      if (style.visibility === "hidden" || style.display === "none") continue;
-      const text = walker.currentNode.textContent?.trim() ?? "";
+      if (
+        !parent.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        })
+      ) {
+        continue;
+      }
+      const text = node.textContent?.trim() ?? "";
       if (!text) continue;
-      words += text.split(/\s+/).length;
-      const rect = parent.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      left = Math.min(left, rect.left);
-      right = Math.max(right, rect.right);
+      range.selectNodeContents(node);
+      let visibleInViewport = false;
+      for (const rect of range.getClientRects()) {
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (
+          rect.right <= 0 ||
+          rect.bottom <= 0 ||
+          rect.left >= width ||
+          rect.top >= height
+        ) {
+          continue;
+        }
+        visibleInViewport = true;
+        left = Math.min(left, Math.max(0, rect.left));
+        right = Math.max(right, Math.min(width, rect.right));
+      }
+      if (visibleInViewport) words += text.split(/\s+/).length;
     }
-    const leftGap = Math.max(0, left);
-    const rightGap = Math.max(0, width - right);
     const balanceGap =
       right > left && width > 0
-        ? Math.round((Math.abs(leftGap - rightGap) / width) * 100)
+        ? Math.round((Math.abs(left - (width - right)) / width) * 100)
         : 0;
     return { words, balanceGap };
   });
-  test.info().annotations.push({
-    type: "design-report",
-    description: `words=${String(layoutReport.words)} balanceGapPct=${String(layoutReport.balanceGap)} overflowPx=${String(overflow)}`,
-  });
+  console.log(
+    `[design-report] ${story.book} ${story.id} (${theme}, ${direction ?? storyGlobals?.direction ?? "ltr"}): words=${String(layoutReport.words)} balanceGapPct=${String(layoutReport.balanceGap)} overflowPx=${String(overflow)}`,
+  );
   const violations = await scanStill(page);
 
   expect.soft(errors, "console and page errors").toEqual([]);

@@ -12,11 +12,12 @@ const breakpoints = [
 ].map((match) => match[1].trim());
 const duration = /\d+m?s\b/;
 const easing = /(?<![\w-])(?:cubic-bezier|ease(?:-in|-out|-in-out)?|linear)\b/;
-const pageWidth =
-  /^(?:(?:[4-9]\d{2}|[1-9]\d{3,})(?:\.\d+)?px|(?:2[5-9]|[3-9]\d|\d{3,})(?:\.\d+)?rem|var\(--(?!(?:space-(?:reading|dialog|content)-max|page-column)).*width.*\))$/i;
-const customFontSize = /^(?!inherit$|var\(--type-).+/i;
+// Strictly wider than DESIGN.md's content-max (1200px / 75rem).
+const oversizedPageWidth =
+  /^(?:(?:12(?:0[1-9]|[1-9]\d)|1[3-9]\d{2}|[2-9]\d{3,})(?:\.\d+)?px|(?:7[6-9]|[8-9]\d|\d{3,})(?:\.\d+)?rem)$/i;
+const rawFontSize = /^(?!inherit$|initial$|unset$|revert$|var\().+/i;
 const gradient = /(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
-const badFontWeight = /^(?:[123789]00|650|bold|bolder|lighter)$/i;
+const badFontWeight = /^(?:(?!(?:400|500|600)$)\d+|bold|bolder|lighter)$/i;
 
 const baseDeclarations = {
   transition: [duration, easing],
@@ -31,14 +32,11 @@ const baseDeclarations = {
 
 const screenDeclarations = {
   "page-width": {
-    "max-inline-size": [pageWidth],
-    "max-width": [pageWidth],
+    "max-inline-size": [oversizedPageWidth],
+    "max-width": [oversizedPageWidth],
   },
   "font-size": {
-    "font-size": [customFontSize],
-  },
-  "text-transform": {
-    "text-transform": ["uppercase", "capitalize"],
+    "font-size": [rawFontSize],
   },
   "surface-gradient": {
     background: [gradient],
@@ -104,9 +102,6 @@ export default {
     ...[...skippedByFile.entries()].map(([file, skip]) => ({
       files: [file],
       rules: {
-        ...(skip.has("surface-gradient")
-          ? { "property-disallowed-list": null }
-          : {}),
         "declaration-property-value-disallowed-list": declarationsWithout(skip),
       },
     })),

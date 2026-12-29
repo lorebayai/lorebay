@@ -42,7 +42,7 @@ tasks:
     script: |
       set -e
       stylelint --allow-empty-input "src/**/*.css"
-      node check-design-exceptions.mjs
+      node check-design-exceptions.mjs --base "${MOON_BASE:-}"
     deps: ["@lorebay/ui:tokens"]
     inputs:
       - "src/**/*.css"
@@ -54,6 +54,9 @@ tasks:
       - "/pnpm-workspace.yaml"
       - project: "@lorebay/ui"
         filter: ["design/DESIGN.md", "scripts/tokens.ts"]
+    options:
+      # Compares against the git base commit, which is outside file inputs.
+      cache: false
   storybook:
     toolchains: ["javascript", "node", "typescript"]
     command: "storybook dev -p 6007 --no-open"

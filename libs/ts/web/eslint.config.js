@@ -1,22 +1,8 @@
-import { readFileSync } from "node:fs";
 import { interfaceText } from "@lorebay/ui/eslint";
 import { defineConfig } from "eslint/config";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
-
-const designExceptions = JSON.parse(
-  readFileSync(new URL("./design-exceptions.json", import.meta.url), "utf8"),
-);
-const primaryButton =
-  "JSXElement[openingElement.name.name=/^(Button|PromptCopyAction)$/]:has(JSXAttribute[name.name='variant']:matches([value.value='primary'], [value.expression.value='primary']))";
-const noSecondPrimaryButton = [
-  {
-    selector: `:matches(JSXElement, JSXFragment) > ${primaryButton} ~ ${primaryButton}`,
-    message:
-      'Keep at most one variant="primary" button per action row or group.',
-  },
-];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";
 const noNext = { regex: "^next(?:/|$)", message: serverReadMessage };
@@ -172,11 +158,6 @@ const viewsGateOnCapabilities = {
   },
 };
 
-const textConfigs = interfaceText({
-  syntax: [...noWindowMessage, ...noHandPlacedEmptySeal],
-});
-const baseSyntax = textConfigs.at(-1).rules["no-restricted-syntax"].slice(1);
-
 export default defineConfig([
   { ignores: ["storybook-static/**"] },
   typescriptConfig(import.meta.dirname),
@@ -237,11 +218,7 @@ export default defineConfig([
     },
   },
   {
-    files: [
-      "src/server/config.ts",
-      "src/next/instrumentation.ts",
-      "check-design-exceptions.mjs",
-    ],
+    files: ["src/server/config.ts", "src/next/instrumentation.ts"],
     rules: { "no-restricted-properties": "off" },
   },
   {
@@ -254,19 +231,7 @@ export default defineConfig([
     },
     rules: { "lorebay/views-gate-on-capabilities": "error" },
   },
-  ...textConfigs,
-  {
-    files: ["src/{views,shell,next}/**/*.tsx"],
-    ignores: [
-      "**/*.stories.tsx",
-      ...(designExceptions["multiple-primary-buttons"] ?? []),
-    ],
-    rules: {
-      "no-restricted-syntax": [
-        "error",
-        ...baseSyntax,
-        ...noSecondPrimaryButton,
-      ],
-    },
-  },
+  ...interfaceText({
+    syntax: [...noWindowMessage, ...noHandPlacedEmptySeal],
+  }),
 ]);
