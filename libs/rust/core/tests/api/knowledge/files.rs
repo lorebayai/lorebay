@@ -96,6 +96,14 @@ async fn waiting_file_visibility(fixture: &Fixture) {
         panic!("expected a proposal");
     };
     let child = &request.person_request.details.proposals[0];
+    assert_attachment_approval_event(fixture, child, &entry.id).await;
+}
+
+async fn assert_attachment_approval_event(
+    fixture: &Fixture,
+    child: &KnowledgeProposal,
+    entry_id: &str,
+) {
     let outcome = fixture
         .state
         .run_write(async |write| {
@@ -117,10 +125,6 @@ async fn waiting_file_visibility(fixture: &Fixture) {
     else {
         panic!("expected an applied version");
     };
-    assert_attachment_event(fixture, (&entry.id, &applied.version_id)).await;
-}
-
-async fn assert_attachment_event(fixture: &Fixture, (entry_id, version_id): (&str, &str)) {
     let events = wait_for_events(&fixture.database, 1, |event| {
         event.kind == "knowledge.file_attached"
     })
@@ -134,7 +138,10 @@ async fn assert_attachment_event(fixture: &Fixture, (entry_id, version_id): (&st
     assert_eq!(record.kind, "knowledge");
     assert_eq!(record.id.to_string(), entry_id);
     assert_eq!(event.refs.version, Some(2));
-    assert_eq!(event.metadata["version_id"].as_str(), Some(version_id));
+    assert_eq!(
+        event.metadata["version_id"].as_str(),
+        Some(applied.version_id.as_str())
+    );
 }
 
 #[tokio::test]

@@ -36,17 +36,7 @@ async fn removes_entry(f: &Fixture) {
         .unwrap();
     erase(f, &f.person, true, Some("Guide")).await.unwrap();
     let file_id = attachment.file.id.parse::<Uuid>().unwrap();
-    for (table, column) in [
-        ("space_agent_file", "id"),
-        ("space_agent_file_version", "file_id"),
-    ] {
-        let row = Query::select()
-            .column(Alias::new("id"))
-            .from(Alias::new(table))
-            .and_where(Expr::col(Alias::new(column)).eq(file_id))
-            .to_owned();
-        assert!(f.database.query_one(&row).await.unwrap().is_none());
-    }
+    assert_attachment_rows_erased(&f.database, file_id).await;
     assert!(matches!(
         read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap()).await,
         Err(KnowledgeError::NotFound)
@@ -82,6 +72,20 @@ async fn removes_entry(f: &Fixture) {
             .items
             .is_empty()
     );
+}
+
+async fn assert_attachment_rows_erased(database: &impl ConnectionTrait, file_id: Uuid) {
+    for (table, column) in [
+        ("space_agent_file", "id"),
+        ("space_agent_file_version", "file_id"),
+    ] {
+        let row = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new(column)).eq(file_id))
+            .to_owned();
+        assert!(database.query_one(&row).await.unwrap().is_none());
+    }
 }
 
 #[tokio::test]

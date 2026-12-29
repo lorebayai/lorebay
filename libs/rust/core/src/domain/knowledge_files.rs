@@ -224,21 +224,7 @@ pub(super) async fn complete_knowledge_file(
     }
     let target = KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
     let access = knowledge_write_entry(write, caller, &space, &target, SpaceWriteLock::Share).await;
-    let tx = write.transaction();
-    let parent = file_parent(
-        tx,
-        (candidate.tenant_id, candidate.file_id),
-        Some(LockType::Update),
-    )
-    .await?;
-    let row = AgentFileVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .in_tenant_by_id((candidate.tenant_id, candidate.id), Some(LockType::Update))
-        .await?
-        .ok_or(AgentFileError::NotFound)?;
-    check_store_owner_pub(caller, &row)?;
-    check_scopes(tx, &row).await?;
+    let (parent, row) = lock_knowledge_upload(write.transaction(), caller, &candidate).await?;
     if row.refused_at.is_some() {
         return Err(ended_store_error(&row, caller, &write.state().settings().catalogs).into());
     }
@@ -270,6 +256,28 @@ pub(super) async fn complete_knowledge_file(
         (file, row),
     )
     .await?))
+}
+
+async fn lock_knowledge_upload(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    candidate: &stored::Model,
+) -> Result<(file::Model, stored::Model), AgentFileError> {
+    let parent = file_parent(
+        tx,
+        (candidate.tenant_id, candidate.file_id),
+        Some(LockType::Update),
+    )
+    .await?;
+    let row = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .in_tenant_by_id((candidate.tenant_id, candidate.id), Some(LockType::Update))
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    check_store_owner_pub(caller, &row)?;
+    check_scopes(tx, &row).await?;
+    Ok((parent, row))
 }
 
 async fn land_knowledge_file(
