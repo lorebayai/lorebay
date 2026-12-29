@@ -377,7 +377,7 @@ fn round_lines(r: &GoalOutlineRound) -> Vec<String> {
     let mut lines = vec![format!(
         "Round {}: {} · {}",
         r.number,
-        cap(&r.headline, 200),
+        r.headline,
         cap(&r.by, 100)
     )];
     lines.extend(r.plan_read_back.iter().cloned());
@@ -896,15 +896,17 @@ fn chapter_group(
 }
 
 fn round_excerpt(r: &GoalOutlineRound, round_cap: Option<usize>) -> Marked {
-    let full = round(r);
-    match round_cap {
-        Some(0) => format!(
+    if round_cap == Some(0) {
+        return format!(
             "Round {}: {} · {}",
             r.number,
             cap(&r.headline, 200),
             cap(&r.by, 100)
         )
-        .into(),
+        .into();
+    }
+    let full = round(r);
+    match round_cap {
         Some(max) if full.chars() > max => full
             .truncated(max.saturating_sub(50))
             .then(format!("… · ask for round {}", r.number)),
