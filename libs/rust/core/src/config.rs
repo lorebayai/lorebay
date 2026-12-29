@@ -91,8 +91,10 @@ pub struct Config {
 pub struct Settings {
     pub lapse_batch: u64,
     pub export_batch: u64,
+    pub export_index_batch: usize,
     pub events_batch: u64,
     pub feed_batch: u64,
+    pub preview_backfill_batch: u64,
     pub preview_tries: i16,
     pub write_tries: u32,
     pub new_name_tries: u64,
@@ -108,9 +110,10 @@ pub struct Settings {
     pub knowledge_snippet_characters: NonZeroUsize,
     pub knowledge_unused_days: NonZeroU32,
     pub knowledge_agent_reads_days: NonZeroU32,
-    /// From `capacity`, as are `previews_at_once`, `pages` and `filter_ids`.
+    /// From `capacity`, as are `previews_at_once`, `searches_at_once`, `pages` and `filter_ids`.
     pub exports_at_once: NonZeroUsize,
     pub previews_at_once: NonZeroUsize,
+    pub searches_at_once: NonZeroUsize,
     pub pages: PageSizes,
     pub filter_ids: usize,
     /// From `files`: `FilesConfig::check` sets it.
@@ -322,8 +325,10 @@ impl Default for Settings {
         Self {
             lapse_batch: 32,
             export_batch: 100,
+            export_index_batch: 200,
             events_batch: 100,
             feed_batch: 128,
+            preview_backfill_batch: 100,
             preview_tries: 3,
             write_tries: 3,
             new_name_tries: 32,
@@ -340,6 +345,7 @@ impl Default for Settings {
             knowledge_agent_reads_days: DEFAULT_KNOWLEDGE_AGENT_READS_DAYS,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             previews_at_once: DEFAULT_PREVIEWS_AT_ONCE,
+            searches_at_once: DEFAULT_SEARCHES_AT_ONCE,
             pages: PageSizes::default(),
             filter_ids: DEFAULT_FILTER_IDS,
             files: FileSettings::default(),

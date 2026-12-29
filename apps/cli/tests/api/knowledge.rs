@@ -9,9 +9,10 @@ use crate::helpers::{
     assert_changed_history, assert_foreign_knowledge_id, assert_history_pages, assert_json_error,
     assert_knowledge_error, assert_knowledge_prefix_pages, assert_restored_removal_version,
     assert_rollback_content, assert_rollback_refusals, assert_success, confirm_deletion, create,
-    create_entry, done_body, knowledge_context, knowledge_json, knowledge_key, list_items,
-    next_command, output_args, pages, piped_yes, request_key, rollback_second_version,
-    run_list_hint, show_entry, space_path, terminal, without_health_fields,
+    create_entry, create_person_request, done_body, knowledge_context, knowledge_json,
+    knowledge_key, list_items, next_command, output_args, pages, person_request_json, piped_yes,
+    request_key, rollback_second_version, run_list_hint, show_entry, space_path, terminal,
+    without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -780,6 +781,36 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
         .run(&["--json", "knowledge", "show", key, "--space", &space])
         .await;
     assert_json_error(&missing, 4, "not_found.generic");
+}
+
+#[tokio::test]
+async fn knowledge_erase_proposal_needs_no_entry_argument() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let pending =
+        create_person_request(&server, &space, "Private draft", "Summary", "Private text").await;
+    let key = pending["key"].as_str().unwrap();
+    person_request_json(&server, &["decline", key, "--space", &space]).await;
+    let child = &pending["proposals"][0];
+    let erased = server
+        .run(&[
+            "knowledge",
+            "erase",
+            "--proposal",
+            child["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--name",
+            child["proposed_title"].as_str().unwrap(),
+            "--yes",
+        ])
+        .await;
+    assert_success(&erased);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Change erased by"));
 }
 
 #[tokio::test]

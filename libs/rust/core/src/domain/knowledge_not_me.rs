@@ -1108,7 +1108,10 @@ async fn lock_approval_target(
         .await?
         .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
         .ok_or(PersonRequestError::NotFound)?;
-    if locked.proposal.status != "approved" || locked.proposal.decision_id != Some(relay.id) {
+    if locked.proposal.erased_at.is_some()
+        || locked.proposal.status != "approved"
+        || locked.proposal.decision_id != Some(relay.id)
+    {
         return Err(PersonRequestError::NotFound);
     }
     Ok((locked, relay))

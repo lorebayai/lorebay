@@ -479,6 +479,8 @@ pub(super) enum SpaceKnowledgeProposal {
     DeclineDuplicateOf,
     DeclineReason,
     Edited,
+    ErasedAt,
+    ErasedBy,
     HeldEdit,
     HeldEditBy,
     Id,

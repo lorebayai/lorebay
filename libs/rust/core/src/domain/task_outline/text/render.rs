@@ -813,7 +813,10 @@ fn format_proposal_line(
     Marked::from(format!(
         "- {key} · proposal rev {} on {target_key} ({}) · by ",
         p.revision,
-        proposal_target_words(p)
+        p.erased.as_ref().map_or_else(
+            || proposal_target_words(p),
+            |erased| erased.words().english()
+        )
     ))
     .then(author)
 }

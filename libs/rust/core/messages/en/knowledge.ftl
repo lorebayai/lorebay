@@ -138,6 +138,12 @@ knowledge-erase-pins = Pins: { $count }
 knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 
 core-feed-approval-relay = { $approval }, relayed by { $agent }
+
+knowledge-proposal-open = Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
+knowledge-erase-proposal-copies = The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
+knowledge-proposal-erased = Change erased by { $person } · { $date }
+knowledge-proposal-erased-unknown = Change erased · { $date }
+knowledge-erase-proposal-confirm = Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
 core-feed-knowledge-moved = Moved { $title }
 core-feed-knowledge-moved-removed = Moved a removed Knowledge entry
 

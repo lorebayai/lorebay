@@ -27,7 +27,7 @@ use crate::{DIGEST_TYPE_KEY, EmailClass, EmailSettings, NotifierCapabilities, Re
 
 /// The library lease for digest scheduling.
 pub const DIGEST_LEASE: LeaseKey = LeaseKey::new(7);
-/// The maximum number of accounts in one scheduling page.
+/// The default maximum number of accounts in one scheduling page (`capacity.advanced.batches.digest_page`).
 pub const DIGEST_PAGE: u64 = 500;
 
 /// Schedules one durable digest intent per account, tenant and period.
@@ -67,7 +67,7 @@ impl DigestJob {
         let mut after = None;
         while !context.is_stopping() {
             let page = context
-                .step(rows.recovering_page(after, DIGEST_PAGE))
+                .step(rows.recovering_page(after, self.emails.digest_page))
                 .await?;
             let Some(last) = page.last() else { break };
             after = Some(last.account_id);
@@ -77,7 +77,7 @@ impl DigestJob {
         let mut after = None;
         while !context.is_stopping() {
             let page = context
-                .step(rows.due_page(now.fixed_offset(), after, DIGEST_PAGE))
+                .step(rows.due_page(now.fixed_offset(), after, self.emails.digest_page))
                 .await?;
             let Some(last) = page.last() else { break };
             after = last.next_slot_at.map(|at| (at, last.account_id));

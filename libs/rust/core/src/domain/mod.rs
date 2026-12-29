@@ -494,6 +494,7 @@ mod knowledge_list;
 mod knowledge_marks;
 mod knowledge_not_me;
 mod knowledge_part5;
+mod knowledge_proposal_erase;
 mod knowledge_proposals;
 mod knowledge_provenance;
 mod knowledge_reads;
