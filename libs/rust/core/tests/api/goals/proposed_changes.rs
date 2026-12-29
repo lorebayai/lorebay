@@ -1265,6 +1265,14 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         let ConfirmGoalOutcome::Waiting(wait) = approve_edit(&state, &f.person, approval.clone()).await.unwrap() else { panic!("expected wait") };
         let review = wait.review.unwrap();
         assert!(review.requires_step_up);
+        assert!(
+            review
+                .difference
+                .iter()
+                .any(|line| line.contains("gate decider") && line.contains(f.person.person_id())),
+            "{:?}",
+            review.difference
+        );
         assert_unapplied(&state, &f.person, &goal, &key).await;
         let browser = Caller {channel:Some(ActorChannel::Web), person_sign_in_id:Some(Uuid::now_v7().to_string()), ..f.person.clone()};
         let reviewed = lorebay_core::review_goal_edits(&state, &browser, SPACE, "G-1", lorebay_core::GoalEditReviewInput {request:key.clone(),version:1,edit:approval.edit.clone()}).await.unwrap();

@@ -260,6 +260,14 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
                 &attributed_words(gate.get("wording")),
                 adding,
             ));
+            if adding && let Some(person) = gate["person_id"].as_str() {
+                changed(
+                    lines,
+                    &format!("{} {}", label("gate"), label("decider")),
+                    ("", person),
+                    Tag::Neutral,
+                );
+            }
         }
     }
 }
