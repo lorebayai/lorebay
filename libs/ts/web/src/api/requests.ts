@@ -621,6 +621,7 @@ export type RequestKnowledgeProposal = z.output<
 
 export const inboxKnowledgeProposals = z.array(
   requestKnowledgeProposal.pick({
+    erased: true,
     id: true,
     taken_back_by: true,
     action: true,
