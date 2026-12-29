@@ -267,6 +267,9 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
         let name = format!("Discounts-{selector}");
         let mut entry = knowledge::seed(&server, &owner, &name).await;
         let path = knowledge::by_key(entry[selector].as_str().unwrap());
+        if selector == "key" {
+            entry = knowledge::change(&server, &owner, &path, json!({"summary":"Current"})).await;
+        }
         if selector == "path" {
             entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
         }
@@ -297,16 +300,24 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
                 .status(),
             StatusCode::OK
         );
-        assert_problem(
-            request(&server, &owner, Method::GET, &path, Value::Null).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
+        assert_erasure_target(&server, &owner, &path, suffix).await;
         let replay =
             waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
     }
     server.stop().await;
+}
+
+async fn assert_erasure_target(server: &Server, owner: &Value, path: &str, suffix: &str) {
+    if suffix == "history" {
+        assert_problem(
+            request(server, owner, Method::GET, path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    } else {
+        assert_eq!(knowledge::read(server, owner, path).await["version"], 2);
+    }
 }
