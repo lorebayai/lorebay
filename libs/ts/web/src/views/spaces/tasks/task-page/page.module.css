@@ -555,7 +555,7 @@
 }
 
 .page[data-tight] .side {
-  order: 2;
+  order: 0;
 }
 
 .page[data-tight] .footBar {

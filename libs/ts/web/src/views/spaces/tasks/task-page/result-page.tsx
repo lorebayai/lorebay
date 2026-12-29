@@ -615,19 +615,14 @@ export function ResultPage({ view }: { view: TaskView }) {
       />
     ) : view.phone || !row ? (
       <>
-        {view.phone && items.length > 0 && selectedIndex >= 0 && (
+        {view.phone && items.length > 1 && selectedIndex >= 0 && (
           <div className={css.phoneFileBar}>
-            <span className={css.phoneFileName}>
-              {items[selectedIndex]?.title}
+            <span>
+              {t("web.tasks.taskPage.filePosition", {
+                current: selectedIndex + 1,
+                total: items.length,
+              })}
             </span>
-            {items.length > 1 && (
-              <span>
-                {t("web.tasks.taskPage.filePosition", {
-                  current: selectedIndex + 1,
-                  total: items.length,
-                })}
-              </span>
-            )}
           </div>
         )}
         {row}
