@@ -1,3 +1,4 @@
+use crate::knowledge::helpers::seed;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -79,11 +80,11 @@ async fn request_bytes(server: &Server, agent: &Value, path: &str) -> String {
         .unwrap()
 }
 
-fn assert_waiting_notice(value: &Value) {
+pub(super) fn assert_waiting_notice(value: &Value) {
     assert_request_notice(value, "A request is waiting");
 }
 
-fn assert_request_notice(value: &Value, prefix: &str) {
+pub(super) fn assert_request_notice(value: &Value, prefix: &str) {
     let mut value = value.clone();
     value.as_object_mut().unwrap().remove("arrived");
     assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
@@ -693,11 +694,11 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
     .await;
     let text = outline["text"].as_str().unwrap();
     assert!(
-        text.contains(&format!("/requests/{}", waiting["key"].as_str().unwrap())),
+        text.contains(&format!("/requests/{}", waiting["id"].as_str().unwrap())),
         "{text}"
     );
     assert!(
-        text.contains(&format!("/requests/{}", proposed["key"].as_str().unwrap())),
+        text.contains(&format!("/requests/{}", proposed["id"].as_str().unwrap())),
         "{text}"
     );
     assert!(
@@ -705,6 +706,7 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
         "{text}"
     );
     assert!(text.contains("A request is waiting"), "{text}");
+    assert!(!text.contains("R-"), "{text}");
     for secret in [
         "Which lane?",
         "Use north lane",
@@ -721,7 +723,7 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
     )
     .await;
     let ch2_text = ch2["text"].as_str().unwrap();
-    assert!(ch2_text.contains(&format!("/requests/{}", waiting["key"].as_str().unwrap())));
+    assert!(ch2_text.contains(&format!("/requests/{}", waiting["id"].as_str().unwrap())));
     assert!(!ch2_text.contains(&format!("/requests/{}", answered["key"].as_str().unwrap())));
     assert!(!ch2_text.contains("Which lane?"));
     server.stop().await;
@@ -760,7 +762,7 @@ async fn list_arrivals_refuses_disconnected_agent() {
     server.stop().await;
 }
 
-async fn fixture() -> (Server, Value, Value) {
+pub(super) async fn fixture() -> (Server, Value, Value) {
     let server = two_people().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
@@ -1100,4 +1102,295 @@ pub(crate) fn assert_shared_decision_link(server: &Server, error: &Value, reques
         error["detail"],
         format!("Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {address}")
     );
+}
+
+#[tokio::test]
+async fn shared_request_feeds_use_id_addresses_and_private_feeds_keep_keys() {
+    let (server, owner, agent) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for token in [&shared, &agent] {
+        call(
+            &server,
+            token,
+            "list_arrivals",
+            json!({"session_id":"links"}),
+        )
+        .await;
+    }
+    let asker = authorize_for(&server, &owner, "Asker").await;
+    let question = private_question(&server, &asker).await;
+    for (token, field) in [(&shared, "id"), (&agent, "key")] {
+        let suffix = format!("/requests/{}", question[field].as_str().unwrap());
+        let arrivals = call(
+            &server,
+            token,
+            "list_arrivals",
+            json!({"session_id":"links"}),
+        )
+        .await;
+        assert!(
+            arrivals["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["address"]
+                    .as_str()
+                    .is_some_and(|address| address.ends_with(&suffix))),
+            "{arrivals}"
+        );
+        let start = call(
+            &server,
+            token,
+            "get_session_start",
+            json!({"session_id":"links"}),
+        )
+        .await;
+        assert!(start.to_string().contains(&suffix), "{start}");
+        let page = list_page(&server, token, &namespace_path("/requests"), &[]).await;
+        assert!(page["text"].as_str().unwrap().contains(&suffix), "{page}");
+        if field == "id" {
+            for read in [&arrivals, &start, &page] {
+                assert!(!read.to_string().contains("R-"), "{read}");
+            }
+        }
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_request_links_hide_keys_on_http_and_mcp() {
+    let (server, owner, agent) = fixture().await;
+    let request = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let short = request["short_link"].as_str().unwrap();
+    let token = short.rsplit('/').next().unwrap();
+    let path = namespace_path(&format!("/links/{token}"));
+    let base = short.split_once("/r/").unwrap().0;
+    let key = request["key"].as_str().unwrap();
+    let suffix = format!("/requests/{}", request["id"].as_str().unwrap());
+    let web = list_page(&server, &shared, &path, &[]).await;
+    assert!(web["key"].is_null(), "{web}");
+    for link in [
+        format!("{base}/team/team/requests/{key}"),
+        format!("{base}/team?request={key}"),
+    ] {
+        let mcp = call(&server, &shared, "get_link", json!({"link":link})).await;
+        assert!(mcp["key"].is_null(), "{mcp}");
+        assert!(mcp["address"].as_str().unwrap().ends_with(&suffix), "{mcp}");
+        assert_eq!(mcp["address"], web["address"]);
+    }
+    assert_eq!(
+        list_page(&server, &agent, &path, &[]).await["key"],
+        request["key"]
+    );
+    server.stop().await;
+}
+
+pub(crate) async fn shared_sign_in_of(server: &Server, owner: &Value, agent: &Value) -> Value {
+    let start = list_page(server, agent, &namespace_path("/session-start"), &[]).await;
+    let connection = start["binding"]["connection"].as_str().unwrap();
+    let details = list_page(
+        server,
+        owner,
+        &namespace_path(&format!("/sign-ins/{connection}")),
+        &[],
+    )
+    .await;
+    authorize_for_client_with(
+        server,
+        details["client_id"].as_str().unwrap(),
+        owner,
+        REDIRECT_URI,
+        Some(true),
+    )
+    .await
+    .tokens
+}
+
+#[tokio::test]
+async fn shared_ask_repeats_answer_notices_through_http_and_mcp() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"question":"Which private route?", "wait":false});
+    let path = format!("{}/ask", requests_path());
+    for pass in 0..2 {
+        let response = send(&server, &shared, (Method::POST, &path, &key), input.clone()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = response.json().await.unwrap();
+        if pass == 1 {
+            assert_eq!(body["outcome"], "done");
+            let mut notice = body;
+            notice.as_object_mut().unwrap().remove("outcome");
+            assert_waiting_notice(&notice);
+        }
+    }
+    let input = json!({"space_id":server.space_id(),"question":"Which private route?", "wait":false,"idempotency_key":Uuid::now_v7()});
+    call(&server, &shared, "ask_question", input.clone()).await;
+    let mut repeated = call(&server, &shared, "ask_question", input).await;
+    repeated.as_object_mut().unwrap().remove("outcome");
+    repeated.as_object_mut().unwrap().remove("next_calls");
+    assert_waiting_notice(&repeated);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_rule_repeats_omit_rule_note_and_task_title() {
+    let (server, owner) = super::helpers::setup_without_step_up().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &shared, "team", "Private task").await;
+    let key = Uuid::now_v7().to_string();
+    let entry = seed(&server, &owner, "Private rule").await;
+    let proposal = json!({"action":"change","target_key":entry["key"],"version":1,"rule":true,"rationale":"Promote to rule"});
+    let input = json!({"task_id":task["task_id"],"proposals":[proposal]});
+    let path = format!("{}/knowledge/propose", namespace_space_path("team"));
+    let first = send(&server, &shared, (Method::POST, &path, &key), input.clone()).await;
+    let status = first.status();
+    let first: Value = first.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let response = send(&server, &shared, (Method::POST, &path, &key), input).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let repeated: Value = response.json().await.unwrap();
+    assert_eq!(
+        repeated["requests"][0]["proposal_ids"],
+        first["requests"][0]["proposal_ids"]
+    );
+    let mut notice = repeated["requests"][0].clone();
+    notice.as_object_mut().unwrap().remove("proposal_ids");
+    assert_waiting_notice(&notice);
+    let args = json!({"request_id":first["requests"][0]["id"],"proposal_id":first["requests"][0]["proposal_ids"][0],"content":"Revised rule", "idempotency_key":Uuid::now_v7()});
+    call(&server, &shared, "revise_request", args.clone()).await;
+    let mut repeated = call(&server, &shared, "revise_request", args).await;
+    repeated.as_object_mut().unwrap().remove("proposal_id");
+    repeated.as_object_mut().unwrap().remove("next_calls");
+    assert_waiting_notice(&repeated);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_mcp_propose_and_http_revise_repeats_keep_notice_and_own_ids() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &shared, "team", "Private task").await;
+    let mut args = creation("Private guide");
+    args["task_id"] = task["task_id"].clone();
+    args["rationale"] = json!("Improve the guide");
+    args["idempotency_key"] = json!(Uuid::now_v7());
+    let first = call(&server, &shared, "propose_knowledge", args.clone()).await;
+    let mut repeated = call(&server, &shared, "propose_knowledge", args).await;
+    assert_eq!(repeated["proposal_ids"], first["proposal_ids"]);
+    repeated.as_object_mut().unwrap().remove("proposal_ids");
+    repeated.as_object_mut().unwrap().remove("next_calls");
+    assert_waiting_notice(&repeated);
+    let path = format!(
+        "{}/{}/revisions",
+        requests_path(),
+        first["id"].as_str().unwrap()
+    );
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"proposal_id":first["proposal_ids"][0],"content":"Revised guide"});
+    let response = send(&server, &shared, (Method::POST, &path, &key), input.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    let response = send(&server, &shared, (Method::POST, &path, &key), input).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let mut repeated: Value = response.json().await.unwrap();
+    assert_eq!(repeated["outcome"], "done");
+    assert_eq!(repeated["proposal_id"], first["proposal_id"]);
+    repeated.as_object_mut().unwrap().remove("outcome");
+    repeated.as_object_mut().unwrap().remove("proposal_id");
+    assert_waiting_notice(&repeated);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_pending_membership_cannot_probe_request_keys() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    create_space_with_slug(&server, &owner, "Second", "second").await;
+    let path = namespace_space_path("second");
+    body(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &path,
+            json!({"agent_ok":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let prompt = list_page(
+        &server,
+        &owner,
+        &format!("{path}/join-prompt?tool=other"),
+        &[],
+    )
+    .await;
+    let joined = call(
+        &server,
+        &shared,
+        "join_space",
+        json!({"name":"Shared bot","code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let proposal =
+        super::helpers::submit_in(&server, &owner, "second", creation("Second guide")).await;
+    let mut refusals = Vec::new();
+    for key in [proposal["key"].as_str().unwrap(), "R-999999"] {
+        let response = request(
+            &server,
+            &shared,
+            Method::GET,
+            &format!("{path}/requests/{key}"),
+            Value::Null,
+        )
+        .await;
+        let status = response.status();
+        let body: Value = response.json().await.unwrap();
+        refusals.push((status, body["code"].clone()));
+    }
+    assert_eq!(refusals[0], refusals[1]);
+    assert!(refusals[0].0.is_client_error(), "{refusals:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_withdraw_repeats_answer_notices_through_http_and_mcp() {
+    let (server, owner, _) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &shared, "team", "Draft guide").await;
+    for channel in ["http", "mcp"] {
+        let mut proposal = creation(&format!("Withdraw {channel}"));
+        proposal["rationale"] = json!("Improve the guide");
+        let pending = submit(&server, &shared, super::helpers::with_task(proposal, &task)).await;
+        let key = Uuid::now_v7().to_string();
+        let path = format!(
+            "{}/{}/withdraw",
+            requests_path(),
+            pending["id"].as_str().unwrap()
+        );
+        let args = json!({"request_id":pending["id"],"idempotency_key":key});
+        for pass in 0..2 {
+            let mut answer = if channel == "http" {
+                let response = send(&server, &shared, (Method::POST, &path, &key), json!({})).await;
+                let status = response.status();
+                let answer: Value = response.json().await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{answer}");
+                answer
+            } else {
+                call(&server, &shared, "withdraw_request", args.clone()).await
+            };
+            assert_eq!(answer["outcome"], "done", "{answer}");
+            if pass == 1 {
+                answer.as_object_mut().unwrap().remove("outcome");
+                answer.as_object_mut().unwrap().remove("next_calls");
+                answer.as_object_mut().unwrap().remove("space_context");
+                assert_request_notice(&answer, "A request has ended");
+            }
+        }
+    }
+    server.stop().await;
 }

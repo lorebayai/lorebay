@@ -682,16 +682,25 @@ async fn agent_shell_refuses_person_only_command() {
     assert_success(&after);
     assert_eq!(body(&after), before);
 
+    assert_person_only_commands(&server, &env).await;
+}
+
+async fn assert_person_only_commands(server: &Server, env: &[(String, String)]) {
+    let task_id = "00000000-0000-4000-8000-000000000001";
     for (args, command) in [
-        (vec!["namespace", "list"], "namespace list"),
-        (vec!["request", "not-me", "R-1"], "request not-me"),
+        (&["namespace", "list"][..], "namespace list"),
+        (&["request", "not-me", "R-1"], "request not-me"),
         (
-            vec!["knowledge", "not-me", "K-1", "--version", "1"],
+            &["knowledge", "not-me", "K-1", "--version", "1"],
             "knowledge not-me",
         ),
+        (
+            &["task", "not-me", "T-1", "--decision", task_id],
+            "task not-me",
+        ),
     ] {
-        let args = [&args[..], &["--json"]].concat();
-        let refused = run_shell(&server, &env, &args).await;
+        let args = [args, &["--json"]].concat();
+        let refused = run_shell(server, env, &args).await;
         assert_eq!(
             assert_json_error(&refused, 1, "caller.person_only")["detail"],
             format!("lorebay {command} runs only as a person.")
@@ -1039,6 +1048,68 @@ async fn agent_shell_runs_as_agent_in_antigravity_shell() {
         line.ends_with(" · through Antigravity's connection\n"),
         "{line}"
     );
+}
+
+#[tokio::test]
+async fn task_start_create_claim_change_as_agent() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let choice = (Some(agent_id.as_str()), Some(space.as_str()));
+    let env = agent_shell(&server, Some(&tokens), choice, "task-work").await;
+    let start = ["task", "start", "--title", "Refund letter"];
+    let start = [&start[..], &["--space", &space]].concat();
+    let started = run_shell(&server, &env, &start).await;
+    assert_success(&started);
+    let text = String::from_utf8_lossy(&started.stdout);
+    assert!(text.contains("Key: T-1\n"), "{text}");
+    assert!(text.contains("Claim lapses at: "), "{text}");
+    let list = server
+        .run(&["task", "list", "--space", &space, "--json"])
+        .await;
+    assert_eq!(list_items(&list)[0]["state"], "working");
+    let create = [
+        "task",
+        "create",
+        "--parent",
+        "T-1",
+        "--title",
+        "Check amount",
+    ];
+    let create = [&create[..], &["--brief", "Confirm the refund amount."]].concat();
+    assert_success(&run_shell(&server, &env, &create).await);
+    let shown = run_shell(&server, &env, &["task", "show", "T-2", "--json"]).await;
+    let child = body(&shown);
+    assert_eq!(child["state"], "planned");
+    assert_eq!(child["parent"]["key"], "T-1");
+    assert_eq!(child["brief"], "Confirm the refund amount.");
+    let claimed = run_shell(&server, &env, &["task", "claim", "T-2"]).await;
+    assert_success(&claimed);
+    let text = String::from_utf8_lossy(&claimed.stdout);
+    assert!(text.contains("State: working\n"), "{text}");
+    assert!(text.contains("Holder: Harbor\n"), "{text}");
+    let file = server.directory.path().join("result.json");
+    fs::write(
+        &file,
+        json!({"result":{"headline":"Amount confirmed"}}).to_string(),
+    )
+    .unwrap();
+    let change = ["task", "change", "T-1", "--title", "Refund letter v2"];
+    let change = [&change[..], &["--body-file", file.to_str().unwrap()]].concat();
+    assert_success(&run_shell(&server, &env, &change).await);
+    let shown = run_shell(&server, &env, &["task", "show", "T-1", "--json"]).await;
+    assert_eq!(body(&shown)["title"], "Refund letter v2");
+    assert_eq!(body(&shown)["result"]["headline"], "Amount confirmed");
+    for command in [&start[..], &["task", "claim", "T-2", "--space", &space]] {
+        let refused = server.run(command).await;
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        let text = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            text.contains("Only agents start and claim tasks. Ask your agent to start it."),
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]

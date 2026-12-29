@@ -259,7 +259,13 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         <OutcomeLine
           outcome={{
             kind: "refused",
-            message: view.verdictConflict.message,
+            // The standing verdict line above already names the reviewer and the verdict.
+            message:
+              view.verdictConflict.kind === "already_decided" &&
+              verdict &&
+              scene.verdictState
+                ? t("web.tasks.taskReview.nothingRecorded")
+                : view.verdictConflict.message,
           }}
         />
       )}

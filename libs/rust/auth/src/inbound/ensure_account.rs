@@ -1,5 +1,5 @@
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_core::{TENANT_NAME_MAX_CHARS, WriteOperation};
+use lorebay_core::WriteOperation;
 use lorebay_types::{hidden_chars, is_unseen, is_visible};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, TransactionTrait};
 use uuid::Uuid;
@@ -146,12 +146,13 @@ impl AccountInbound {
         )
         .await
         .map_err(anyhow::Error::from)?;
+        let name_limit = self.state.library.settings().core.texts.name;
         let name = claimed_name
             .as_deref()
             .map(|name| {
                 let end = name
                     .char_indices()
-                    .nth(TENANT_NAME_MAX_CHARS)
+                    .nth(name_limit)
                     .map_or(name.len(), |(index, _)| index);
                 name[..end].trim()
             })

@@ -24,7 +24,7 @@ sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chron
 sea-orm-migration.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "time"] }
+tokio = { workspace = true, features = ["fs", "sync", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
 url.workspace = true

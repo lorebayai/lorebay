@@ -6,15 +6,18 @@ use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::args::{
-    CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskCommand, TaskFilters,
-    TaskFinishOptions,
+    CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskChangeOptions,
+    TaskClaimOptions, TaskCommand, TaskCreateOptions, TaskFilters, TaskFinishOptions,
+    TaskShowOptions, TaskStartOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::{self, Http};
+use crate::http::{self, Http, required_text};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
+use super::knowledge_health::space_by_ids;
+use super::not_me;
 use super::pages::Paging;
 use super::person_requests;
 use super::records::{self, RecordKind};
@@ -37,13 +40,12 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             reason,
             yes,
         } => run_cancel(store, space, task_id, reason, yes).await,
-        TaskCommand::Change { space, task, goal } => run_change(store, space, task, goal).await,
+        TaskCommand::Change(options) => run_change(store, options).await,
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
+        TaskCommand::Claim(options) => claim(store, options).await,
+        TaskCommand::Create(options) => create(store, options).await,
         TaskCommand::Finish(options) => finish(store, options).await,
-        TaskCommand::History { space, task, page } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            history(&space, &task, page).await
-        }
+        TaskCommand::History { space, task, page } => run_history(store, space, task, page).await,
         TaskCommand::List {
             space,
             page,
@@ -52,6 +54,12 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             let space = Space::required(store, space.as_deref(), TASK_GROUP).await?;
             list(&space, page, filters, mode).await
         }
+        TaskCommand::NotMe {
+            space,
+            task,
+            decision,
+            yes,
+        } => not_me::task(store, (space.as_deref(), &task), decision, (yes, mode)).await,
         TaskCommand::Outline {
             space,
             task,
@@ -62,12 +70,8 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             task,
             reviewer,
         } => run_review(store, space, task, reviewer).await,
-        TaskCommand::Show {
-            space,
-            task,
-            results,
-            after,
-        } => show(store, space.as_deref(), &task, results, after).await,
+        TaskCommand::Show(options) => show(store, options, mode).await,
+        TaskCommand::Start(options) => start(store, options).await,
         TaskCommand::Verify {
             space,
             task,
@@ -104,14 +108,110 @@ async fn run_cancel(
     cancel(&space, &task, &reason, yes).await
 }
 
-async fn run_change(
+async fn run_change(store: &Store, options: TaskChangeOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    change(&space, &task, options).await
+}
+
+async fn run_history(
     store: &Store,
     space: Option<String>,
     task: String,
-    goal: String,
+    page: Page,
 ) -> Result<Outcome> {
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
-    change(&space, &task, &goal).await
+    history(&space, &task, page).await
+}
+
+async fn start(store: &Store, options: TaskStartOptions) -> Result<Outcome> {
+    let space = Space::required(
+        store,
+        options.space.as_deref().or_else(|| store.agent_space()),
+        TASK_GROUP,
+    )
+    .await?;
+    let mut request = json!({"title": options.title});
+    if let Some(goal) = options.goal {
+        request["goal"] = json!(goal);
+    }
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS])?,
+            Some(&request),
+        )
+        .await?;
+    Ok(created_task_output(body))
+}
+
+async fn create(store: &Store, options: TaskCreateOptions) -> Result<Outcome> {
+    let (space, parent) = task_named(store, options.space.as_deref(), &options.parent).await?;
+    let http = Http::new()?;
+    let parent = http
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[TASKS, &parent])?,
+            None,
+        )
+        .await?;
+    let mut request = json!({"title": options.title, "parent": required_text(&parent, "task_id")?});
+    if let Some(brief) = options.brief {
+        request["brief"] = json!(brief);
+    }
+    for (field, values) in [
+        ("blocked_by", options.blocked_by),
+        ("knowledge", options.knowledge),
+    ] {
+        if !values.is_empty() {
+            request[field] = json!(values);
+        }
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS])?,
+            Some(&request),
+        )
+        .await?;
+    Ok(created_task_output(body))
+}
+
+async fn claim(store: &Store, options: TaskClaimOptions) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    let request = options.take_over.then(|| json!({"take_over": true}));
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, &task, "claim"])?,
+            request.as_ref(),
+        )
+        .await?;
+    Ok(task_output(body, None))
+}
+
+fn created_task_output(body: Value) -> Outcome {
+    let mut fields = vec![
+        Field::SingleLine("Key", display_value(&body["key"])),
+        Field::SingleLine("Title", display_value(&body["title"])),
+    ];
+    if !body["goal"].is_null() {
+        push_standard_field(&body, &mut fields, "Goal", "goal");
+    }
+    push_short_link(&body, &mut fields);
+    if !body["parent"].is_null() {
+        push_standard_field(&body, &mut fields, "Parent", "parent");
+    }
+    if !body["claim"].is_null() {
+        fields.push(Field::SingleLine(
+            "Claim lapses at",
+            display_time(&body["claim"]["lapses_at"]),
+        ));
+    }
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 async fn run_review(
@@ -124,16 +224,12 @@ async fn run_review(
     review(&space, &task, reviewer.as_deref()).await
 }
 
-async fn show(
-    store: &Store,
-    space: Option<&str>,
-    task: &str,
-    results: bool,
-    after: Option<String>,
-) -> Result<Outcome> {
-    let (space, task) = task_named(store, space, task).await?;
-    if results {
-        result_versions(&space, &task, Page::builder().after(after).build()).await
+async fn show(store: &Store, options: TaskShowOptions, mode: OutputMode) -> Result<Outcome> {
+    let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
+    if options.results {
+        result_versions(&space, &task, Page::builder().after(options.after).build()).await
+    } else if matches!(mode, OutputMode::Human) && store.agent.is_none() {
+        read_with_take_back(&space, &task).await
     } else {
         read(&space, &task).await
     }
@@ -403,23 +499,112 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
             None,
         )
         .await?;
-    Ok(task_output(body))
+    Ok(task_output(body, None))
+}
+
+async fn read_with_take_back(space: &Space, task: &str) -> Result<Outcome> {
+    let listing = results_listing(space, task, String::new())?;
+    let body = read_page(
+        &space.session,
+        &Page::builder().after(None).build(),
+        &listing,
+    )
+    .await?;
+    let mut lines = Vec::new();
+    push_take_back_lines(&body["results"]["items"], &mut lines);
+    let mut next = results_cursor(&body);
+    if next.is_some() {
+        let task_id = required_text(&body, "task_id")?;
+        let space_id = required_text(&body["space"], "id")?;
+        let by_id = space_by_ids(&Http::new()?, space, space_id).await?;
+        let listing = results_listing(&by_id, task_id, String::new())?;
+        while let Some(cursor) = next {
+            let page = read_page(
+                &by_id.session,
+                &Page::builder().after(cursor).build(),
+                &listing,
+            )
+            .await?;
+            push_take_back_lines(&page["results"]["items"], &mut lines);
+            next = results_cursor(&page);
+        }
+    }
+    Ok(task_output(body, take_back_field(lines)))
+}
+
+fn results_listing(space: &Space, task: &str, command: String) -> Result<Listing> {
+    Ok(Listing::builder()
+        .path(space.path(&[TASKS, task])?)
+        .command(command)
+        .query(vec![(INCLUDE_RESULTS, "true".to_owned())])
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build())
+}
+
+fn results_cursor(body: &Value) -> Option<String> {
+    body["results"]["next_cursor"]
+        .as_str()
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned)
+}
+
+fn push_take_back_lines(versions: &Value, lines: &mut Vec<String>) {
+    for version in versions.as_array().into_iter().flatten() {
+        push_version_take_back_lines(version, lines);
+    }
+}
+
+fn push_version_take_back_lines(version: &Value, lines: &mut Vec<String>) {
+    for verdict in version["verdicts"].as_array().into_iter().flatten() {
+        let not_me = &verdict["not_me"];
+        if not_me["state"] == "available" && not_me["operation"] == NOT_ME_TASK {
+            let Some(decision) = not_me["decision"].as_str() else {
+                continue;
+            };
+            lines.push(format!(
+                "{decision} · v{} · {}",
+                display_field(verdict, "version"),
+                display_field(verdict, "words")
+            ));
+        }
+    }
+}
+
+fn take_back_field(lines: Vec<String>) -> Option<Field> {
+    (!lines.is_empty()).then(|| {
+        Field::Multiline(
+            "Verdicts you can take back",
+            format!("\n  {}", lines.join("\n  ")),
+        )
+    })
 }
 
 const HISTORY: &str = "history";
+const INCLUDE_RESULTS: &str = "include_results";
+const NOT_ME_TASK: &str = "not_me_task";
 const OWN: &str = "own";
 const TASKS: &str = "tasks";
 
-async fn change(space: &Space, task_id: &str, goal: &str) -> Result<Outcome> {
+async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Result<Outcome> {
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the change body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
+    };
+    for (field, value) in [("title", options.title), ("goal", options.goal)] {
+        if let Some(value) = value {
+            request.insert(field.into(), json!(value));
+        }
+    }
     let body = Http::new()?
-        .authorized(
+        .authorized_input(
             &space.session,
-            Method::PATCH,
-            &space.path(&[TASKS, task_id])?,
-            Some(&json!({ "goal": goal })),
+            (Method::PATCH, &space.path(&[TASKS, task_id])?),
+            Some(&Value::Object(request)),
+            digest.as_deref(),
         )
         .await?;
-    Ok(task_output(body))
+    Ok(task_output(body, None))
 }
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
@@ -464,7 +649,7 @@ async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result
             Some(&json!({"reason":reason,"confirm":true})),
         )
         .await?;
-    Ok(task_output(body))
+    Ok(task_output(body, None))
 }
 
 async fn list(
@@ -591,17 +776,12 @@ async fn history(space: &Space, task: &str, page: Page) -> Result<Outcome> {
 }
 
 async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcome> {
-    let listing = Listing::builder()
-        .path(space.path(&[TASKS, task])?)
-        .command(format!(
-            "task show {} --space {} --results",
-            output::shell_word(task),
-            space.argument()
-        ))
-        .query(vec![("include_results", "true".to_owned())])
-        .columns(Vec::new())
-        .fields(Vec::new())
-        .build();
+    let command = format!(
+        "task show {} --space {} --results",
+        output::shell_word(task),
+        space.argument()
+    );
+    let listing = results_listing(space, task, command)?;
     let body = read_page(&space.session, &page, &listing).await?;
     let items = body["results"]["items"]
         .as_array()
@@ -658,6 +838,11 @@ fn version_fields(version: &Value) -> (String, Fields) {
     );
     if let Some(verdicts) = verdict_lines(&version["verdicts"]) {
         fields.push(verdicts);
+    }
+    let mut take_back = Vec::new();
+    push_version_take_back_lines(version, &mut take_back);
+    if let Some(take_back) = take_back_field(take_back) {
+        fields.push(take_back);
     }
     (head, Fields::builder().values(fields).build())
 }
@@ -762,7 +947,7 @@ fn filter_query(filters: TaskFilters) -> Vec<(&'static str, String)> {
     query
 }
 
-fn task_output(body: Value) -> Outcome {
+fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
     let mut fields = Vec::new();
     for (label, field) in [
         ("Key", "key"),
@@ -800,6 +985,9 @@ fn task_output(body: Value) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    if let Some(take_back) = take_back {
+        fields.push(take_back);
+    }
     if body["attempt"].as_i64().is_some_and(|attempt| attempt >= 2) {
         fields.push(Field::SingleLine("Attempt", task_field(&body, "attempt")));
     }
@@ -1237,9 +1425,7 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
-    if request.get("id").is_none()
-        && let Some(say) = request["say"].as_str()
-    {
+    if let Some(say) = output::notice_say(request) {
         return say.to_owned();
     }
     let base = format!(

@@ -7,8 +7,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Card } from "@lorebay/ui/card";
 import { Icon } from "@lorebay/ui/icon";
 import { roleLabel } from "@lorebay/ui/role-picker";
+import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ChevronRight } from "lucide-react";
+import { Bot, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { HostRole } from "../../../host";
 import { filled } from "../../../slots";
@@ -41,7 +42,17 @@ function AgentTiles({ member }: { member: MemberRecord }) {
   const t = useTranslations();
   const format = useFormats();
   const remaining = member.agents - agents.length;
+  if (member.removed_at) return null;
   if (!agents.length && remaining <= 0) return null;
+  if (!agents.length)
+    return (
+      <span className={styles.agentTiles}>
+        <Tile icon={Bot} size="sm" />
+        <span className={styles.agentOverflow}>
+          {t("web.people.memberRoster.agentCount", { count: remaining })}
+        </span>
+      </span>
+    );
   return (
     <span className={styles.agentTiles}>
       <VisuallyHidden>
@@ -130,7 +141,7 @@ export function MemberRoster({
                         roleLabel(roles, memberRole(member, roles)),
                       )}
                 </span>
-                {!phone && <AgentTiles member={member} />}
+                <AgentTiles member={member} />
               </span>
               {href && (
                 <Icon icon={ChevronRight} className={styles.rowChevron} />

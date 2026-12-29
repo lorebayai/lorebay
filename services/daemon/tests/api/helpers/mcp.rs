@@ -229,7 +229,9 @@ fn assert_request_spaces(name: &str, structured_record: &Value) {
         && target.get("title").is_none();
     let full_request =
         name == "get_request" && !structured_record["address"].is_string() && !archive_receipt;
-    if matches!(name, "propose_knowledge" | "revise_request") || full_request {
+    let full_write = matches!(name, "propose_knowledge" | "revise_request")
+        && structured_record.get("id").is_some();
+    if full_write || full_request {
         assert!(structured_record["space"].is_object());
     }
     if name == "list_requests" {

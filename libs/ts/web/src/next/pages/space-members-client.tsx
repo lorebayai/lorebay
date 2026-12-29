@@ -260,7 +260,7 @@ export function SpaceMembersClient({
   }
 
   async function openRemoveDialog(person: RosterPerson) {
-    if (!person.username || inFlightRef.current) return;
+    if (inFlightRef.current) return;
     inFlightRef.current = true;
     confirmKeyRef.current = undefined;
     setConfirmPending(false);
@@ -271,7 +271,7 @@ export function SpaceMembersClient({
       const answer = await removeMemberAction({
         namespace: namespace.id,
         space: space.id,
-        member: person.username,
+        member: person.id,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
@@ -343,6 +343,7 @@ export function SpaceMembersClient({
         space: space.id,
         ...member,
         role: "viewer",
+        confirm: false,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
@@ -480,12 +481,11 @@ export function SpaceMembersClient({
     return rows.some((entry) => entry.agents.some((agent) => agent.id === id));
   }
 
-  // A person is named by username; an agent by its ID and its sponsor's.
+  // The preview and confirmation use the same stable IDs.
   function roleSubject(id: string) {
     for (const person of rows) {
-      if (person.left || !person.username) continue;
-      if (person.id === id)
-        return { person, member: { member: person.username } };
+      if (person.left) continue;
+      if (person.id === id) return { person, member: { member: person.id } };
       const agent = person.agents.find((entry) => entry.id === id);
       if (agent)
         return {
@@ -503,22 +503,6 @@ export function SpaceMembersClient({
     const subject = roleSubject(target.id);
     if (!subject || target.role === role || inFlightRef.current) return;
     if (role === "Viewer") {
-      if (subject.member.sponsor !== undefined) {
-        confirmKeyRef.current = undefined;
-        setConfirmPending(false);
-        setConfirmError(undefined);
-        setReceipt(undefined);
-        setRefusal(undefined);
-        setRemoval({
-          agents: subject.person.agents.map((agent) => ({
-            agent,
-            effects: [],
-          })),
-          goals: [],
-        });
-        setDialog({ kind: "viewer", id: subject.person.id });
-        return;
-      }
       void openViewerDialog(subject.person, subject.member);
       return;
     }

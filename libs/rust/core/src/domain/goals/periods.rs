@@ -167,6 +167,7 @@ pub(super) async fn advance(
     write: &mut Write<'_>,
     row: &space_goal::Model,
     now: DateTime<Utc>,
+    rest_until: Option<DateTime<Utc>>,
 ) -> Result<bool, GoalError> {
     if row.state != "active" {
         return Ok(false);
@@ -185,10 +186,9 @@ pub(super) async fn advance(
     let Some(last) = active.last().copied() else {
         return Ok(false);
     };
-    let missing = active
-        .iter()
-        .copied()
-        .find(|p| p.outcome.is_none() && p.missing_at <= now);
+    let missing = active.iter().copied().find(|p| {
+        p.outcome.is_none() && p.missing_at <= now && rest_until.is_none_or(|until| now >= until)
+    });
     if let Some(period) = missing.filter(|p| last.due_at > p.missing_at || last.due_at > now) {
         return mark_missing(write, row, period, &pursuits, now).await;
     }
@@ -256,18 +256,18 @@ pub(super) async fn settle(
 pub(super) fn next_boundary(
     periods: &[space_goal_period::Model],
     active_since: DateTime<Utc>,
+    rest_until: Option<DateTime<Utc>>,
 ) -> Option<DateTime<Utc>> {
     let active = active_periods(periods, active_since);
     active
         .last()
         .map(|p| p.due_at.with_timezone(&Utc))
         .into_iter()
-        .chain(
-            active
-                .iter()
-                .filter(|p| p.outcome.is_none())
-                .map(|p| p.missing_at.with_timezone(&Utc)),
-        )
+        .chain(active.iter().filter(|p| p.outcome.is_none()).map(|p| {
+            p.missing_at
+                .with_timezone(&Utc)
+                .max(rest_until.unwrap_or(p.missing_at.with_timezone(&Utc)))
+        }))
         .min()
 }
 

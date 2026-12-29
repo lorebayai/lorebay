@@ -75,7 +75,7 @@ pub struct NotMeKnowledgeInput {
 pub struct KnowledgeTakenBack {
     pub entry: KnowledgeEntry,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub request: Option<PersonRequest>,
+    pub request: Option<crate::RequestRead<PersonRequest>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
 }
@@ -236,16 +236,7 @@ async fn read_knowledge_taken_back_kind(
                 let request = if is_mark {
                     None
                 } else {
-                    Some(
-                        person_request_result(
-                            &caller.tenant_id,
-                            Some(caller),
-                            (handle, state),
-                            Some(&space.to_string()),
-                            ItemRef::Id(target_id),
-                        )
-                        .await?,
-                    )
+                    Some(taken_back_request((state, handle), caller, space, target_id).await?)
                 };
                 Ok(KnowledgeTakenBack {
                     entry,
@@ -255,6 +246,29 @@ async fn read_knowledge_taken_back_kind(
             },
         )
         .await
+}
+
+async fn taken_back_request(
+    (state, handle): (&LibraryState, crate::OperationHandle<'_>),
+    caller: &Caller,
+    space: Uuid,
+    request_id: &str,
+) -> Result<crate::RequestRead<PersonRequest>, PersonRequestError> {
+    let request = person_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (handle, state),
+        Some(&space.to_string()),
+        ItemRef::Id(request_id),
+    )
+    .await?;
+    let words = super::request_reads::task_request_words((state, handle.transaction()), caller)
+        .await
+        .map_err(super::agent_waiting_list::audience_refusal)?;
+    Ok(match &words {
+        Some(words) => super::request_reads::waiting_read(&request.details, words),
+        None => request.into(),
+    })
 }
 
 async fn take_back_mark(
@@ -778,7 +792,7 @@ async fn apply_take_back(
     .await?;
     Ok(KnowledgeTakenBack {
         entry,
-        request: Some(request),
+        request: Some(request.into()),
         removed,
     })
 }

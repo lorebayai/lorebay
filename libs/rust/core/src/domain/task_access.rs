@@ -235,7 +235,19 @@ async fn checked_task(
         }
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(access.handle().transaction(), caller, &task, error).await?);
+        return Err(display_error(
+            (
+                access.handle().transaction(),
+                match access {
+                    OperationAccess::Write(write) => Some(write.state()),
+                    OperationAccess::Read(_) => None,
+                },
+            ),
+            caller,
+            &task,
+            error,
+        )
+        .await?);
     }
     Ok((task, goals, descendants))
 }
@@ -430,14 +442,29 @@ async fn check_named_party(
     }
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, caller, task, error).await?),
+        Err(error) => Err(display_error((connection, None), caller, task, error).await?),
     }
 }
 
 async fn waiting_error(
-    connection: &DatabaseTransaction,
+    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
+    caller: &Caller,
     task: &Model,
 ) -> Result<TaskAccessError, TaskAccessError> {
+    let Some(state) = state else {
+        return Ok(TaskAccessError::Waiting {
+            requests: String::new(),
+        });
+    };
+    let concealed = super::request_reads::conceals_request_details(state, connection, caller)
+        .await
+        .map_err(|error| {
+            error
+                .downcast::<crate::CallerError>()
+                .map_or_else(TaskAccessError::Internal, |error| {
+                    TaskAccessError::Space(SpaceAccessError::Caller(error))
+                })
+        })?;
     let rows = PersonRequestRepository::builder()
         .connection(connection)
         .build()
@@ -446,6 +473,23 @@ async fn waiting_error(
             super::request_decide::live_database_now(connection).await?,
         )
         .await?;
+    if concealed {
+        let ids = rows
+            .iter()
+            .map(|row| (row.id, row.space_id))
+            .collect::<Vec<_>>();
+        let addresses = super::request_reads::request_id_addresses(
+            connection,
+            &state.settings().web_base,
+            &caller.tenant_id,
+            &ids,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        return Ok(TaskAccessError::Waiting {
+            requests: addresses.join(", "),
+        });
+    }
     let requests = rows
         .iter()
         .filter_map(|row| {
@@ -458,13 +502,13 @@ async fn waiting_error(
 }
 
 pub(super) async fn display_error(
-    connection: &DatabaseTransaction,
+    (connection, state): (&DatabaseTransaction, Option<&LibraryState>),
     caller: &Caller,
     task: &Model,
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        return waiting_error(connection, task).await;
+        return waiting_error((connection, state), caller, task).await;
     }
     if !matches!(
         error,
@@ -850,7 +894,7 @@ pub(super) async fn check_file_report(
     }
     match check_task_state(task, caller, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, caller, task, error).await?),
+        Err(error) => Err(display_error((connection, Some(state)), caller, task, error).await?),
     }
 }
 

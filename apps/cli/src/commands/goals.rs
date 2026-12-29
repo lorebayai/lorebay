@@ -36,6 +36,9 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        command @ (GoalCommand::Block { .. } | GoalCommand::Answer { .. }) => {
+            block_command(command, store).await
+        }
         GoalCommand::Propose(options) => {
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
@@ -172,6 +175,30 @@ pub(super) fn check_lines(terms: &Value) -> Vec<String> {
     lines
 }
 
+async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Block { target, on, needs } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action((&space, &goal), "block", json!({"on":on,"needs":needs})).await
+        }
+        GoalCommand::Answer {
+            target,
+            request,
+            answer,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            block_action(
+                (&space, &goal),
+                "answer",
+                json!({"request":request,"answer":answer,"quote":quote}),
+            )
+            .await
+        }
+        _ => Err(usage("Choose a supported goal command.")),
+    }
+}
+
 async fn run_existing(
     command: GoalCommand,
     store: &Store,
@@ -179,7 +206,9 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Propose(_)
+        GoalCommand::Block { .. }
+        | GoalCommand::Answer { .. }
+        | GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
         | GoalCommand::History { .. }
@@ -206,10 +235,7 @@ async fn run_existing(
             target,
             reason,
             yes,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            drop_goal(&space, &goal, &reason, yes, mode).await
-        }
+        } => drop_named(store, &target, &reason, yes, mode).await,
         GoalCommand::Gate(options) => {
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
@@ -235,6 +261,17 @@ async fn run_existing(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn drop_named(
+    store: &Store,
+    target: &GoalReference,
+    reason: &str,
+    yes: bool,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    drop_goal(&space, &goal, reason, yes, mode).await
 }
 
 async fn not_yet_named(
@@ -1697,6 +1734,10 @@ fn work_lines(work: &Value) -> Vec<String> {
         lines.push(format!("Work · {}", parts.join(" · ")));
     }
     for question in questions {
+        if let Some(say) = output::notice_say(question) {
+            lines.push(say.to_owned());
+            continue;
+        }
         lines.push(format!(
             "{} · {}",
             display_value(&question["key"]),
@@ -1897,6 +1938,10 @@ fn prepare_proposal(request: &mut Value, inferred: &[String], generated_title: b
 }
 
 fn proposal_lines(body: &Value, lines: &mut Vec<String>) {
+    if let Some(say) = output::notice_say(&body["proposed"]) {
+        lines.push(say.to_owned());
+        return;
+    }
     if let Some(words) = body["proposed"]["words"].as_str() {
         lines.push(format!(
             "{words} · proposal v{} · {}",
@@ -2142,6 +2187,26 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn block_action(
+    (space, goal): (&Space, &str),
+    action: &str,
+    input: Value,
+) -> Result<Outcome> {
+    let path = space.path(&[GOALS, goal, action])?;
+    let body = Http::new()?
+        .authorized(&space.session, Method::POST, &path, Some(&input))
+        .await?;
+    if body["outcome"] == OUTCOME_WAITING {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(body, line));
+    }
+    let line = record_line(&body);
+    Ok(goal_outcome(body, vec![line]))
 }
 
 async fn history(
