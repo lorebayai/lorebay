@@ -32,7 +32,6 @@ pub struct ProposedGoalChange {
 /// Marked proposal fields; omission preserves the proposed value in a revision.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
 pub struct ProposedGoalFields {
     pub title: Option<String>,
     pub outcome: Option<TextInput>,

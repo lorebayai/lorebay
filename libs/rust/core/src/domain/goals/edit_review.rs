@@ -17,7 +17,6 @@ use crate::{
 
 /// The owner's replacement fields; omitted fields preserve the proposal.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GoalEdits {
     pub title: Option<String>,
     pub outcome: Option<String>,
