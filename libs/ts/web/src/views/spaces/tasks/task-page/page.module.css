@@ -78,6 +78,8 @@
 }
 
 .strip {
+  --fact-list-padding-inline: 0px;
+
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
@@ -85,6 +87,34 @@
 
 .strip:empty {
   display: none;
+}
+
+.strip :global([data-variant="rows"]) {
+  padding-inline: 0;
+}
+
+.strip :global([data-variant="rows"]) > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-2xs);
+  align-items: baseline;
+  min-block-size: 0;
+  padding-block: 0;
+  border-block-start: 0;
+}
+
+.strip :global([data-variant="rows"]) > div > dt {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.strip :global([data-variant="rows"]) > div > dt::after {
+  content: ":";
+}
+
+.strip :global([data-variant="rows"]) > div > dd {
+  flex: 1 1 auto;
+  min-inline-size: 0;
 }
 
 .phoneFactsLine:empty {
