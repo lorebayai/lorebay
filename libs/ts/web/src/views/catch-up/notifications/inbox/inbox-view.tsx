@@ -1727,6 +1727,29 @@ function InboxContent(projection: InboxViewProps) {
   const newForYou =
     view.newWork?.some(({ id }) => view.unread.has(id)) ||
     (view.newWorkOlder !== undefined && view.newWorkOlder !== "done");
+  const showingEmptyCard = Boolean(
+    view.emptyCard &&
+    !(view.emptyCardIsOffer && also.length) &&
+    !(pickedAlso && view.emptyCardSaysNothingWaiting),
+  );
+  const hasBanner = view.hasBanner ?? Boolean(view.inboxBanner);
+  const hasResolvedBand =
+    resolvedToday.length > 0 || Boolean(view.onResolvedFilterChange);
+  const isRelayed = view.resolvedFilter === "relayed";
+  const showEmptyState =
+    tab === "waiting" &&
+    !loading &&
+    !listError &&
+    !isRelayed &&
+    !rows.length &&
+    !hasFilters &&
+    !view.count &&
+    !newForYou &&
+    !showingEmptyCard &&
+    !pickedAlso &&
+    !hasBanner;
+  const onlyResolved =
+    showEmptyState && !also.length && hasResolvedBand && !currentId;
   // Only a message about the whole tab centers the page; anything else keeps its layout.
   const emptyPage =
     !loading &&
@@ -1734,27 +1757,15 @@ function InboxContent(projection: InboxViewProps) {
     !hasFilters &&
     !view.count &&
     !currentId &&
-    view.resolvedFilter !== "relayed" &&
+    !isRelayed &&
     (tab === "all"
       ? !allRows.length
       : !rows.length &&
         !also.length &&
-        !resolved.length &&
+        !hasResolvedBand &&
         !newForYou &&
-        (view.emptyCard
-          ? view.emptyCardSaysNothingWaiting
-          : !(view.hasBanner ?? Boolean(view.inboxBanner))));
-  const onlyResolvedPage =
-    tab === "waiting" &&
-    !loading &&
-    !listError &&
-    !hasFilters &&
-    !view.count &&
-    !currentId &&
-    !rows.length &&
-    !also.length &&
-    !newForYou &&
-    resolvedToday.length > 0;
+        (view.emptyCard ? view.emptyCardSaysNothingWaiting : !hasBanner));
+  const onlyResolvedPage = onlyResolved;
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine} data-empty={emptyPage || undefined}>
@@ -1946,27 +1957,6 @@ function InboxContent(projection: InboxViewProps) {
                           }}
                         />
                       );
-                      const showEmptyState =
-                        !rows.length &&
-                        view.resolvedFilter !== "relayed" &&
-                        !hasFilters &&
-                        !view.count &&
-                        !newForYou &&
-                        !(
-                          view.emptyCard &&
-                          !(view.emptyCardIsOffer && also.length) &&
-                          !(pickedAlso && view.emptyCardSaysNothingWaiting)
-                        ) &&
-                        !pickedAlso &&
-                        !(view.hasBanner ?? Boolean(view.inboxBanner));
-                      const onlyResolved =
-                        !rows.length &&
-                        view.resolvedFilter !== "relayed" &&
-                        !also.length &&
-                        !view.count &&
-                        !newForYou &&
-                        resolvedToday.length > 0 &&
-                        !currentId;
                       const emptyBlock = (
                         <PageListState
                           pose="approved"
@@ -1998,7 +1988,7 @@ function InboxContent(projection: InboxViewProps) {
                               !rows.length &&
                               !view.count &&
                               !hasFilters &&
-                              view.resolvedFilter !== "relayed" ? (
+                              !isRelayed ? (
                                 <>
                                   {newForYouNode}
                                   <p className={css.quietEmpty}>
@@ -2016,7 +2006,7 @@ function InboxContent(projection: InboxViewProps) {
                             list={queueList}
                             viewed={viewed}
                             cues={cues}
-                            selected={queueRecord?.id}
+                            selected={currentId}
                             also={also}
                             orgName={orgActor?.name}
                             hasFilters={hasFilters}
@@ -2078,7 +2068,7 @@ function InboxContent(projection: InboxViewProps) {
                           {!phone && pane}
                         </div>
                       );
-                      if (showEmptyState && onlyResolved) {
+                      if (onlyResolved) {
                         return (
                           <div
                             className={css.emptyCenter}
@@ -2092,7 +2082,7 @@ function InboxContent(projection: InboxViewProps) {
                       return (
                         <>
                           {!rows.length &&
-                            view.resolvedFilter !== "relayed" &&
+                            !isRelayed &&
                             (hasFilters ? (
                               <NoListMatches
                                 message={t("web.catchUp.inbox.noRequestsMatch")}

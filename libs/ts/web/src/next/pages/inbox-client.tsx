@@ -3173,6 +3173,7 @@ export function InboxClient({
       onReset={() => {
         changeFilters({
           tab: query.tab,
+          resolvedFilter: query.resolvedFilter,
           order: "default",
         });
       }}

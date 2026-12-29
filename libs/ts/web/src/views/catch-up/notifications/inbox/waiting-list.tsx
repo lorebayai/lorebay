@@ -344,8 +344,16 @@ export function WaitingList({
                         actor={actor}
                         when={snapshot.when}
                         minutes={item.minutes}
+                        space={
+                          item.spaceName ??
+                          (item.space
+                            ? view.spaces[item.space]?.name
+                            : undefined)
+                        }
+                        showSpace={display.space}
                         showKind={display.kind}
                         showAge={display.age}
+                        outcomeCue={phone && (held || voided)}
                         words={item.title || item.text || item.object || ""}
                         detail={
                           held ? (
@@ -387,6 +395,7 @@ export function WaitingList({
                       showSpace={display.space}
                       showKind={display.kind}
                       showAge={display.age}
+                      outcomeCue={phone && isTakenBack(takenBack, item.id)}
                       words={requestWords(
                         t,
                         request,
