@@ -58,6 +58,20 @@ import {
 } from "./result-read";
 import { Headline } from "./tabs";
 import { renderTaskCheckpoint } from "./task-result-review";
+import { SeeDetailsLine } from "./task-sheet";
+
+export function isWaitingResultReview(view: TaskView) {
+  const unrequested =
+    isUnrequestedDelivery(view.scene) &&
+    !view.verdict &&
+    !view.reviewer &&
+    (view.canAccept || view.canRequestChanges);
+  return (
+    view.canDecideResult &&
+    !view.compareOpen &&
+    (view.decisionAsk?.kind === "verdict" || unrequested)
+  );
+}
 import { TestedContent } from "./tested-popover";
 import { checkedWords, type TaskView } from "./use-task";
 import { DeliveredWork } from "./views";
@@ -458,6 +472,11 @@ function ResultDecisionBar({
           )}
         </div>
       )}
+      {view.phone && showActions && (
+        <div className={css.decisionDetails}>
+          <SeeDetailsLine view={view} />
+        </div>
+      )}
     </div>
   );
 }
@@ -476,15 +495,7 @@ export function ResultPage({ view }: { view: TaskView }) {
   const selectedFailed = failedDocs.some(
     ({ id }) => id === (view.previewFile ?? view.resultFile),
   );
-  const unrequested =
-    isUnrequestedDelivery(view.scene) &&
-    !view.verdict &&
-    !view.reviewer &&
-    (view.canAccept || view.canRequestChanges);
-  const waitingReview =
-    view.canDecideResult &&
-    !view.compareOpen &&
-    (view.decisionAsk?.kind === "verdict" || unrequested);
+  const waitingReview = isWaitingResultReview(view);
   const revealedByRequest =
     (view.readingFileRequest?.token ?? 0) > initialToken;
   const clipPhone =

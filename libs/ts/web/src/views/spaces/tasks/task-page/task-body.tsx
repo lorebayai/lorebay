@@ -1,7 +1,7 @@
 import { CommentsPanel } from "../../comments/comments-panel";
 import type { ReactNode } from "react";
 import { History } from "./history/history";
-import { ResultPage } from "./result-page";
+import { isWaitingResultReview, ResultPage } from "./result-page";
 import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
 import { CanceledView, FailedView, NowView, PlannedView } from "./views";
@@ -34,7 +34,7 @@ export function TaskBody({
         {!view.historyRequest && !view.compareOpen && (
           <>
             {!view.phone && <TaskFolds view={view} />}
-            <SeeDetailsLine view={view} />
+            {!isWaitingResultReview(view) && <SeeDetailsLine view={view} />}
           </>
         )}
         {view.historyRequest && <TaskHistory view={view} />}

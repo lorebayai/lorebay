@@ -38,12 +38,12 @@
   padding-inline: 0;
 }
 
-/* The chips scroll to the screen's end edge while the count stays inline at the start. */
+/* Keep the chips clipped before the inline asks button instead of bleeding underneath it. */
 .result[data-phone] .fileChips {
   flex: 1;
   min-inline-size: 0;
   max-inline-size: none;
-  margin-inline: 0 calc(-1 * var(--space-md));
+  margin-inline: 0;
 }
 
 .result[data-phone] .chip {
@@ -184,7 +184,7 @@
 .previewClip {
   position: relative;
   overflow: clip;
-  max-block-size: 46dvh;
+  max-block-size: 38dvh;
 }
 
 .previewClip[data-overflowing]::after {
@@ -274,6 +274,20 @@
 
 .decisionRow[data-phone] > [data-main-action] {
   order: -1;
+}
+
+.decisionDetails {
+  display: grid;
+  justify-items: center;
+}
+
+.decisionDetails > button {
+  inline-size: auto;
+  justify-content: center;
+  min-block-size: var(--space-target-touch);
+  margin-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button);
 }
 
 .authorityNote {

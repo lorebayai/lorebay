@@ -11,8 +11,70 @@
   padding: var(--space-xs) 0 var(--space-3xl);
 }
 
-.page[data-page-column="wide"] {
+.page[data-page-column] {
+  max-inline-size: 1108px;
+}
+
+.page[data-page-column]:not([data-phone]) > * {
+  inline-size: 100%;
+  max-inline-size: 640px;
+  margin-inline: auto;
+}
+
+.page[data-page-column="wide"]:not([data-phone]) > * {
   max-inline-size: 680px;
+}
+
+.bodyGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  align-items: start;
+  min-inline-size: 0;
+}
+
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+@container page (inline-size >= 1000px) {
+  .page[data-page-column]:not([data-phone]) > * {
+    max-inline-size: none;
+  }
+
+  .bodyGrid {
+    grid-template-columns: minmax(0, 740px) 304px;
+    column-gap: 64px;
+    row-gap: var(--space-md);
+    align-items: start;
+  }
+
+  .bodyGrid > * {
+    grid-column: 1;
+  }
+
+  .main {
+    display: contents;
+  }
+
+  .main > * {
+    grid-column: 1;
+  }
+
+  .main > .folds {
+    position: sticky;
+    inset-block-start: var(--space-md);
+    grid-column: 2;
+    grid-row: 1 / span 10;
+    align-self: start;
+    padding-block-start: 0;
+    padding-inline-start: var(--space-lg);
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--color-outline-subtle);
+  }
 }
 
 .page[data-single] {
@@ -742,6 +804,20 @@
 
 .retryDock {
   --dock-stacked-button-height: var(--space-2xl);
+}
+
+.page[data-phone][data-failed] :is(.phoneDock, .retryDock) > section {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.page[data-phone][data-failed] :is(.phoneDock, .retryDock) > section > div {
+  flex: none;
+}
+
+.page[data-phone][data-failed] :is(.phoneDock, .retryDock) > section > button {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
 }
 
 @container page (width >= 19rem) {

@@ -272,6 +272,8 @@ test("core/spaces/tasks: Stale version refusal moves to version 2 and accepts it
   );
 
   const reviewerSession = await signIn(org, reviewer);
+  // Hold live updates so version 1 stays on screen until the first acceptance fails.
+  await reviewerSession.page.route("**/web/live?*", () => {});
   const view = new TaskPage(
     reviewerSession.page,
     org.web ?? discovery.bases.web,
@@ -288,7 +290,7 @@ test("core/spaces/tasks: Stale version refusal moves to version 2 and accepts it
     reviewerSession.page.getByText("Version 1 summary."),
   ).toBeVisible();
 
-  await session.cli.run(
+  await reviewerSession.cli.run(
     "task",
     "return",
     key,
@@ -318,6 +320,12 @@ test("core/spaces/tasks: Stale version refusal moves to version 2 and accepts it
       result: { headline: "Version 2 ready." },
     }),
   );
+  const assignedV2 = cliRecord<{
+    result_version: number;
+    review_request: { waits_on: { id: string } | null } | null;
+  }>(await session.cli.run("task", "show", key, "--space", space.slug));
+  expect(assignedV2.result_version).toBe(2);
+  expect(assignedV2.review_request?.waits_on?.id).toBe(reviewerId);
 
   await looksGood.click();
   await expect(
@@ -327,7 +335,7 @@ test("core/spaces/tasks: Stale version refusal moves to version 2 and accepts it
     reviewerSession.page.getByText("Version 2 summary."),
   ).toBeVisible();
   await expect(looksGood).toBeVisible();
-  await looksGood.click();
+  await looksGood.press("Enter");
   await expect(
     bar.getByRole("button", {
       name: /^(?:Looks good|Read the rest|Ask for changes)/u,

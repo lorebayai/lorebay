@@ -125,6 +125,15 @@
   align-items: center;
 }
 
+.now[data-phone] .way {
+  display: grid;
+}
+
+.now[data-phone] .way > * {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+}
+
 .outlineRow {
   display: flex;
   gap: var(--space-xs);

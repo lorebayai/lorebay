@@ -913,31 +913,33 @@ function TaskPage({
           </Button>
         )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}
-      {!phone && resultPage && (
-        <ReviewStrip
-          view={view}
-          action={waiting}
-          receipt={receipt}
-          pager={pager}
-          retry={retry}
-        />
-      )}
-      {!phone && !resultPage && !view.historyRequest && (
-        <Side
-          view={view}
-          action={waiting}
-          receipt={receipt}
-          pager={pager}
-          retry={
-            <>
-              {retry}
-              {offerFollowup}
-            </>
-          }
-        />
-      )}
-      <div className={css.main}>
-        <TaskBody view={view} compact={view.layout === "panel"} />
+      <div className={css.bodyGrid}>
+        {!phone && resultPage && (
+          <ReviewStrip
+            view={view}
+            action={waiting}
+            receipt={receipt}
+            pager={pager}
+            retry={retry}
+          />
+        )}
+        {!phone && !resultPage && !view.historyRequest && (
+          <Side
+            view={view}
+            action={waiting}
+            receipt={receipt}
+            pager={pager}
+            retry={
+              <>
+                {retry}
+                {offerFollowup}
+              </>
+            }
+          />
+        )}
+        <div className={css.main}>
+          <TaskBody view={view} compact={view.layout === "panel"} />
+        </div>
       </div>
       {phone && !phoneFactsFirst && !view.historyRequest && phoneFacts}
     </>
@@ -993,6 +995,7 @@ function TaskPage({
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}
       data-delivered={delivered || undefined}
+      data-failed={scene.kind === "failed" || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
