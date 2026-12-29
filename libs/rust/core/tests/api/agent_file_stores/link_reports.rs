@@ -302,6 +302,39 @@ async fn report_file_link_refuses_held_space() {
 }
 
 #[tokio::test]
+async fn withdraw_file_report_refuses_held_space() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (task, link) = setup_link(fixture).await;
+        fixture
+            .state
+            .run_write(async |write| report_file_link(write, &fixture.person, file_at(&link)).await)
+            .await
+            .unwrap();
+        hold_for_review(
+            &fixture.state,
+            TENANT_ID,
+            SpaceHoldScope::Space(task.space_id),
+        )
+        .await
+        .unwrap();
+        let err = fixture
+            .state
+            .run_write(async |write| {
+                withdraw_file_report(write, &fixture.person, file_at(&link)).await
+            })
+            .await;
+        assert!(matches!(
+            err,
+            Err(AgentFileError::Access(TaskAccessError::Space(
+                SpaceAccessError::Held { .. }
+            )))
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn report_file_link_tracks_person_rename_and_delete_task_cleans_reports() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;

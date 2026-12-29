@@ -290,7 +290,7 @@ fn render_link_reported(fields: &Fields, context: &RenderContext) -> Option<Rend
         "notifications-link-cant-open",
         actor = actor,
         agent = agent,
-        link = label.clone(),
+        link = label,
         space = space,
     );
     let key = MessageValue::Text(file_key.into());

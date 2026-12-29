@@ -384,6 +384,9 @@ async fn hydrate_report_outcome(
     (file, task, identity): (agent_file::Model, Option<space_task::Model>, SpaceIdentity),
 ) -> Result<LinkReportOutcome, AgentFileError> {
     let versions = FileVisibility::load(tx, from_ref(&file)).await?;
+    if !versions.visible(&file) {
+        return Err(AgentFileError::NotFound);
+    }
     let version = versions.version(file.id);
     let people = file_person_names(tx, &caller.tenant_id, from_ref(&file), version).await?;
     let names = agent_names_for_caller(tx, &[file.space_id], caller).await?;

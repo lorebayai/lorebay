@@ -3831,7 +3831,6 @@ pub enum WriteOperation {
     ReopenGoal,
     ReportFile,
     RestoreFile,
-    WithdrawReport,
     RestoreHomeLayout,
     RestoreSpace,
     RestoreSpaceLayout,
@@ -3851,6 +3850,7 @@ pub enum WriteOperation {
     UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,
+    WithdrawReport,
     WithdrawRequest,
 }
 

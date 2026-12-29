@@ -72,6 +72,28 @@ impl TryFrom<LinkReportOutcome> for LinkReportActionResponse {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ReportAction {
+    Report,
+    Withdraw,
+}
+
+impl ReportAction {
+    const fn operation(self) -> WriteOperation {
+        match self {
+            Self::Report => WriteOperation::ReportFile,
+            Self::Withdraw => WriteOperation::WithdrawReport,
+        }
+    }
+
+    const fn route(self) -> &'static str {
+        match self {
+            Self::Report => REPORT_ROUTE,
+            Self::Withdraw => WITHDRAW_REPORT_ROUTE,
+        }
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/report",
@@ -102,14 +124,7 @@ pub(super) async fn report<S: WebApiState>(
     key: Option<IdempotencyKey>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<LinkReportActionResponse>), ApiProblem> {
-    handle_action(
-        state,
-        caller,
-        path,
-        (key, body),
-        (WriteOperation::ReportFile, REPORT_ROUTE),
-    )
-    .await
+    handle_action(state, caller, path, (key, body), ReportAction::Report).await
 }
 
 #[utoipa::path(
@@ -142,14 +157,7 @@ pub(super) async fn withdraw_report<S: WebApiState>(
     key: Option<IdempotencyKey>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<LinkReportActionResponse>), ApiProblem> {
-    handle_action(
-        state,
-        caller,
-        path,
-        (key, body),
-        (WriteOperation::WithdrawReport, WITHDRAW_REPORT_ROUTE),
-    )
-    .await
+    handle_action(state, caller, path, (key, body), ReportAction::Withdraw).await
 }
 
 async fn handle_action<S: WebApiState>(
@@ -157,13 +165,19 @@ async fn handle_action<S: WebApiState>(
     caller: Caller,
     path: FilePath,
     (key, body): (Option<IdempotencyKey>, Bytes),
-    (operation, route): (WriteOperation, &'static str),
+    action: ReportAction,
 ) -> Result<(StatusCode, Json<LinkReportActionResponse>), ApiProblem> {
     caller.person()?;
     parse_empty_object(&body)?;
+    let operation = action.operation();
     let (space, file, ids) =
         resolve_report_target(&state, &caller, &path, operation, key.is_some()).await?;
-    let keyed = keyed_write(&caller, key, ("POST", route, ids), Option::<&Value>::None)?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        ("POST", action.route(), ids),
+        Option::<&Value>::None,
+    )?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -174,7 +188,7 @@ async fn handle_action<S: WebApiState>(
         space: &space,
         file: &file,
     };
-    let outcome = match run_report_write(&state, &caller, at.clone(), call, operation).await? {
+    let outcome = match run_report_write(&state, &caller, at.clone(), call, action).await? {
         Written::First(value) => value,
         Written::Repeated(_) => read_reported_link(state.library(), &caller, operation, at).await?,
     };
@@ -228,13 +242,12 @@ async fn run_report_write<S: WebApiState>(
     caller: &Caller,
     at: FileAt<'_>,
     call: WriteCall<'_>,
-    operation: WriteOperation,
+    action: ReportAction,
 ) -> Result<Written<LinkReportOutcome>, ApiProblem> {
     write_once(state.library(), call, async |write| {
-        let value = match operation {
-            WriteOperation::ReportFile => report_file_link(write, caller, at).await?,
-            WriteOperation::WithdrawReport => withdraw_file_report(write, caller, at).await?,
-            _ => unreachable!("only report and withdraw operations use handle_action"),
+        let value = match action {
+            ReportAction::Report => report_file_link(write, caller, at).await?,
+            ReportAction::Withdraw => withdraw_file_report(write, caller, at).await?,
         };
         let file_id = Uuid::parse_str(&value.file.file.id).map_err(anyhow::Error::from)?;
         let outcome = RecordedOutcome {
