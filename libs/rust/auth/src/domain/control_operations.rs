@@ -28,7 +28,7 @@ use super::named_agents::{
 use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AgentSignInTimers;
 use crate::entity::{agent, agent_sign_in};
-use crate::problem::{agent_only, sponsor_only_disconnect};
+use crate::problem::{agent_only, sponsor_only_disconnect_generic};
 use crate::repository::{agent::AgentRepository, agent_sign_in::AgentSignInRepository};
 
 /// The agent operations auth owns, assembled before the library is opened.
@@ -143,8 +143,7 @@ impl ControlOperation for AgentOperation {
                     .tenant("this organization")
                     .action("disconnect")
                     .build();
-                let sentence =
-                    sponsor_only_disconnect(&settings.server_words, &settings.released, &input);
+                let sentence = sponsor_only_disconnect_generic(&settings.server_words, &input);
                 return Err(CallerError::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)

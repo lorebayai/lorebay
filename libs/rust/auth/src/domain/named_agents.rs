@@ -5349,7 +5349,7 @@ async fn require_sponsored_manage_agents(
             .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
             .action("disconnect")
             .build();
-        let sentence = sponsor_only_disconnect(&settings.server_words, &settings.released, &input);
+        let sentence = sponsor_only_disconnect(&settings.server_words, &input);
         return Err(CallerError::Refused(
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Rule)

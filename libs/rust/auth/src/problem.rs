@@ -19,7 +19,6 @@ use lorebay_http::{
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
-use lorebay_types::Released;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -740,19 +739,15 @@ pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
 }
 
 /// Words the sponsor-only disconnect refusal, keeping a host override as written.
-pub(crate) fn sponsor_only_disconnect(
-    words: &ServerWords,
-    released: &Released,
-    input: &ServerWordsInput,
-) -> Message {
-    match words.entry_words(ServerWordPlace::SponsorOnlyAgentControl, input, released) {
+pub(crate) fn sponsor_only_disconnect(words: &ServerWords, input: &ServerWordsInput) -> Message {
+    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
         Some(text) =>
         {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "host override of SponsorOnlyAgentControl stays as configured"
             )]
-            Message::verbatim(text.unwrap_or_default())
+            Message::verbatim(text)
         }
         None => message!(
             messages,
@@ -760,6 +755,24 @@ pub(crate) fn sponsor_only_disconnect(
             sponsor = MessageValue::Text(input.sponsor.clone()),
             agent = MessageValue::Text(input.agent.clone()),
         ),
+    }
+}
+
+/// Words the generic sponsor-only disconnect refusal, keeping a host override as written.
+pub(crate) fn sponsor_only_disconnect_generic(
+    words: &ServerWords,
+    input: &ServerWordsInput,
+) -> Message {
+    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
+        Some(text) =>
+        {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "host override of SponsorOnlyAgentControl stays as configured"
+            )]
+            Message::verbatim(text)
+        }
+        None => message!(messages, "auth-sponsor-only-agent-disconnect-generic"),
     }
 }
 

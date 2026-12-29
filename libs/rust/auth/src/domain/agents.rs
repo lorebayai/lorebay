@@ -1380,7 +1380,6 @@ pub(crate) async fn find_agent_id(
         let settings = state.library.settings();
         return Err(rule_refusal(sponsor_only_disconnect(
             &settings.server_words,
-            &settings.released,
             &input,
         )));
     }
