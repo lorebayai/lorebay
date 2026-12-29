@@ -832,10 +832,28 @@ export function ResultPage({
   const checksNode = (
     <ResultChecks view={view} open={checksOpen} onOpenChange={setChecksOpen} />
   );
+  const selectedDoc = item?.doc;
+  const openingPlace = selectedDoc
+    ? selectedDoc.id === view.readingFileRequest?.id &&
+      view.readingFileRequest.place
+      ? view.readingFileRequest.place
+      : view.reading?.places.find((place) => place.fileId === selectedDoc.id)
+          ?.blockId
+    : undefined;
+  const docShowsChanges = Boolean(
+    selectedDoc &&
+    view.version > 1 &&
+    mode === "changes" &&
+    !selectedDoc.singleVersion,
+  );
+  const clipHasOmittedPrefix = Boolean(
+    selectedDoc && !docShowsChanges && openingPlace,
+  );
   const clipHasMore =
     previewOverflow ||
     items.length > 1 ||
     reading ||
+    clipHasOmittedPrefix ||
     Boolean(view.fileComments?.length);
   const decisionBarNode = (
     <ResultDecisionBar
