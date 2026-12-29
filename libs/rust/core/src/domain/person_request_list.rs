@@ -1599,13 +1599,7 @@ impl RequestProjection<'_> {
             words: self.request_words(row)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
-            receipts: Some(RequestReceipts {
-                picked_up_at: row
-                    .requester_agent_id
-                    .and(row.picked_up_at)
-                    .map(|at| ApiTime(at.with_timezone(&Utc))),
-                addressed: None,
-            }),
+            receipts: Some(request_receipts(row)),
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
@@ -1635,11 +1629,7 @@ impl RequestProjection<'_> {
             requester_agent_name: row
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
-            waits_on: (row.status == "pending")
-                .then_some(row.waits_on)
-                .flatten()
-                .map(|id| person(self.names, id))
-                .transpose()?,
+            waits_on: self.pending_waits_on(row)?,
             target: self.target(row, &proposals),
             proposals,
             assignments: history,
@@ -1647,6 +1637,17 @@ impl RequestProjection<'_> {
             opened_by: row.opened_by,
             achievement_title: self.achievement_title(row),
         })
+    }
+
+    fn pending_waits_on(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Option<PersonRequestPerson>, PersonRequestError> {
+        (row.status == "pending")
+            .then_some(row.waits_on)
+            .flatten()
+            .map(|id| person(self.names, id))
+            .transpose()
     }
 
     fn taken_back_decisions(
@@ -3074,6 +3075,16 @@ pub(super) fn knowledge_decision_outcome(
 }
 
 // Every stored assignment is a passing on: Core has no hand off or reassign operation.
+fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
+    RequestReceipts {
+        picked_up_at: row
+            .requester_agent_id
+            .and(row.picked_up_at)
+            .map(|at| ApiTime(at.with_timezone(&Utc))),
+        addressed: None,
+    }
+}
+
 fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
     history
         .iter()

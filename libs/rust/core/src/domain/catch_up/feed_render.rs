@@ -691,24 +691,7 @@ impl Records {
                 )
                 .english()
             }
-            "goal_update" => {
-                let stated = row.values.get("stated_health")?.as_str()?;
-                let derived = row
-                    .values
-                    .get("health")
-                    .and_then(Value::as_str)
-                    .unwrap_or("new");
-                message!(
-                    messages,
-                    "core-feed-goal-update",
-                    headline = MessageValue::Text(row.values.get("headline")?.as_str()?.to_owned()),
-                    stated = MessageValue::Text(stated.to_owned()),
-                    derived = MessageValue::Text(
-                        if stated == derived { "same" } else { derived }.to_owned()
-                    )
-                )
-                .english()
-            }
+            "goal_update" => return self.goal_update_words(row),
             "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
@@ -737,6 +720,26 @@ impl Records {
             .english(),
             _ => return None,
         })
+    }
+
+    fn goal_update_words(&self, row: &change::Model) -> Option<String> {
+        let stated = row.values.get("stated_health")?.as_str()?;
+        let derived = row
+            .values
+            .get("health")
+            .and_then(Value::as_str)
+            .unwrap_or("new");
+        Some(
+            message!(
+                messages,
+                "core-feed-goal-update",
+                headline = MessageValue::Text(row.values.get("headline")?.as_str()?.to_owned()),
+                stated = MessageValue::Text(stated.to_owned()),
+                derived =
+                    MessageValue::Text(if stated == derived { "same" } else { derived }.to_owned())
+            )
+            .english(),
+        )
     }
 
     fn plan_words(&self, row: &change::Model) -> Option<String> {

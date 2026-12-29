@@ -206,6 +206,55 @@ async fn latest_pursuits(
         .collect())
 }
 
+struct PursuitNames {
+    agents: HashMap<Uuid, GoalAgent>,
+    bare_names: Option<HashMap<Uuid, String>>,
+    sponsors: HashMap<String, (String, bool)>,
+    qualified: bool,
+    reader_person: Option<Uuid>,
+}
+
+impl PursuitNames {
+    fn build(&self, row: space_goal_pursuit::Model) -> Result<Pursuit, GoalError> {
+        let agent = self
+            .agents
+            .get(&row.agent_id)
+            .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+        let bare_name = match &self.bare_names {
+            Some(names) => agent_name(names, row.agent_id)?,
+            None => agent.name.clone(),
+        };
+        let (sponsor, sponsor_former) = self
+            .sponsors
+            .get(&row.sponsor_person_id.to_string())
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
+        let other = Some(row.sponsor_person_id) != self.reader_person;
+        let addressed_name = if self.qualified {
+            agent.name.clone()
+        } else {
+            qualified_agent_name(&agent.name, other.then_some(sponsor.as_str()))
+        };
+        let released_sponsor = other.then(|| {
+            if sponsor_former {
+                format!("{sponsor} · former member")
+            } else {
+                sponsor.clone()
+            }
+        });
+        let released_name = qualified_agent_name(&bare_name, released_sponsor.as_deref());
+        Ok(Pursuit {
+            agent: agent.clone(),
+            bare_name,
+            addressed_name,
+            released_name,
+            sponsor,
+            sponsor_former,
+            row,
+        })
+    }
+}
+
 /// Names each row's agent and sponsor, keeping the rows' order.
 async fn with_names(
     (tx, state): (&DatabaseTransaction, &LibraryState),
@@ -219,9 +268,10 @@ async fn with_names(
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
     let unique_spaces = unique_uuids(&spaces);
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let reader = qualifies_for_caller(caller).then_some(caller);
+    let qualified = qualifies_for_caller(caller);
+    let reader = qualified.then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
-    let bare_names = if reader.is_some() {
+    let bare_names = if qualified {
         Some(agent_names(tx, &unique_spaces).await?)
     } else {
         None
@@ -231,48 +281,14 @@ async fn with_names(
         .iter()
         .map(Uuid::to_string)
         .collect();
-    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
-    let reader_person = stored_id(caller.person_id());
-    rows.into_iter()
-        .map(|row| {
-            let agent = agents
-                .get(&row.agent_id)
-                .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
-            let bare_name = match &bare_names {
-                Some(names) => agent_name(names, row.agent_id)?,
-                None => agent.name.clone(),
-            };
-            let (sponsor, sponsor_former) = sponsors
-                .get(&row.sponsor_person_id.to_string())
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
-            let addressed_name = if qualifies_for_caller(caller) {
-                agent.name.clone()
-            } else {
-                let person =
-                    (Some(row.sponsor_person_id) != reader_person).then_some(sponsor.as_str());
-                qualified_agent_name(&agent.name, person)
-            };
-            let released_sponsor = (Some(row.sponsor_person_id) != reader_person).then(|| {
-                if sponsor_former {
-                    format!("{sponsor} · former member")
-                } else {
-                    sponsor.clone()
-                }
-            });
-            let released_name = qualified_agent_name(&bare_name, released_sponsor.as_deref());
-            let pursuit = Pursuit {
-                agent: agent.clone(),
-                bare_name,
-                addressed_name,
-                released_name,
-                sponsor,
-                sponsor_former,
-                row,
-            };
-            Ok(pursuit)
-        })
-        .collect()
+    let names = PursuitNames {
+        agents,
+        bare_names,
+        sponsors: people_with_former(tx, tenant, &sponsors).await?,
+        qualified,
+        reader_person: stored_id(caller.person_id()),
+    };
+    rows.into_iter().map(|row| names.build(row)).collect()
 }
 
 /// Each agent's name and vendor, for the words of pursuits, verifiers and findings.
