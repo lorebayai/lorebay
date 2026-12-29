@@ -8,6 +8,8 @@ fileGroups:
     - ".storybook/**/*"
     - "test/**/*"
     - "stylelint.config.js"
+    - "check-design-exceptions.mjs"
+    - "design-exceptions.json"
 
 tasks:
   format:
@@ -37,11 +39,16 @@ tasks:
         filter: ["src/**/*", "messages/**/*", "package.json", ".storybook/**/*"]
   stylelint:
     toolchains: ["javascript", "node", "typescript"]
-    command: 'stylelint --allow-empty-input "src/**/*.css"'
+    script: |
+      set -e
+      stylelint --allow-empty-input "src/**/*.css"
+      node check-design-exceptions.mjs
     deps: ["@lorebay/ui:tokens"]
     inputs:
       - "src/**/*.css"
       - "stylelint.config.js"
+      - "check-design-exceptions.mjs"
+      - "design-exceptions.json"
       - "package.json"
       - "/pnpm-lock.yaml"
       - "/pnpm-workspace.yaml"
