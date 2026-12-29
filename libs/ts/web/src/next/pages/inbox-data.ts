@@ -118,8 +118,9 @@ function updateKind(kind: string | undefined) {
   return listInbox.input.shape.kind.safeParse(kind).data;
 }
 
-function requestTime(row: InboxRequest) {
+function requestTime(row: InboxRequest & { shown_at?: string }) {
   return (
+    row.shown_at ??
     row.resolution?.resolved_at ??
     (row.state === "withdrawn" ? row.decided_at : undefined) ??
     row.asked_at

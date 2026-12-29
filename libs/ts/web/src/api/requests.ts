@@ -469,6 +469,7 @@ export const listSpaceRequestRows = {
 
 const position = z.object({
   position: z.string().min(1),
+  shown_at: time.optional(),
   decided_at: time.optional(),
 });
 export const listInboxRequests = {

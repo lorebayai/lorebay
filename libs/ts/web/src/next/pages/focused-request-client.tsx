@@ -261,8 +261,15 @@ export function FocusedRequestClient({
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
-    } else if (model?.status !== "pending" && !failedDecline) {
-      setFailedWrite(undefined);
+    } else if (model?.status !== "pending") {
+      if (!failedDecline) setFailedWrite(undefined);
+      if (
+        errorCode === "request.already_withdrawn" ||
+        errorCode === "request.already_stale"
+      ) {
+        setError(undefined);
+        setErrorCode(undefined);
+      }
     }
     setHold(clientHold(model?.hold));
     setNotMeHold(clientNotMeHold(model?.notMeHold));

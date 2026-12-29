@@ -836,14 +836,21 @@ export function InboxClient({
     if (windowRead.current === "refresh") void refresh(window.filters);
   });
 
-  const defaultWaitingItem =
-    !selection && windowState.matches && query.tab === "waiting"
-      ? rows.find((item) => "row" in item && item.row.state === "open")
+  const defaultOpenItem =
+    !selection && windowState.matches
+      ? query.tab === "waiting"
+        ? rows.find((item) => "row" in item && item.row.state === "open")
+        : rows[0] && "row" in rows[0] && rows[0].row.state === "open"
+          ? rows[0]
+          : undefined
       : undefined;
-  if (!phone && defaultWaitingItem) {
+  if (!phone && defaultOpenItem) {
     select({
-      source: defaultWaitingItem,
-      position: { id: itemId(defaultWaitingItem), section: "queue" },
+      source: defaultOpenItem,
+      position: {
+        id: itemId(defaultOpenItem),
+        section: query.tab === "all" ? "all" : "queue",
+      },
     });
   }
 
@@ -858,6 +865,23 @@ export function InboxClient({
         ? before
         : { ...before, [id]: { state, message } };
     });
+    for (const accepted of acceptedWrites.current) {
+      if (
+        !accepted.lost &&
+        accepted.row === id &&
+        accepted.intent.kind === "decision"
+      ) {
+        acceptedWrites.current.delete(accepted);
+      }
+    }
+    setFailedWrites((before) =>
+      before.filter(
+        ({ accepted }) =>
+          accepted.lost ||
+          accepted.row !== id ||
+          accepted.intent.kind !== "decision",
+      ),
+    );
     recordError(id);
     setReceipt((before) => (before?.row === id ? undefined : before));
   }
@@ -2465,21 +2489,6 @@ export function InboxClient({
         .join(""),
       ready: focusedRow,
     };
-  const focusedActivity =
-    !matched &&
-    !lostSelectedSpace &&
-    selection &&
-    selected &&
-    !(focusError?.source === selected && focusError.missing)
-      ? "row" in selected
-        ? showRequest(selected.row)
-        : showUpdate(selected.update)
-      : undefined;
-  if (
-    focusedActivity?.updateId &&
-    !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
-  )
-    unread.add(focusedActivity.id);
   const selectedClosed = selectedId ? closedRecords[selectedId] : undefined;
   if (selectedId && selectedClosed) {
     outcomes[selectedId] = {
@@ -2494,6 +2503,34 @@ export function InboxClient({
   ) {
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   }
+  const focusedActivity =
+    (!matched || selectedClosed) &&
+    !lostSelectedSpace &&
+    selection &&
+    selected &&
+    !(focusError?.source === selected && focusError.missing)
+      ? "row" in selected
+        ? selectedClosed
+          ? {
+              ...showRequest(selected.row),
+              waiting: undefined,
+              receipt: {
+                verb:
+                  selectedClosed.state === "withdrawn"
+                    ? "Withdrawn"
+                    : "Resolved",
+                text: selectedClosed.message ?? "",
+                channel: "",
+              },
+            }
+          : showRequest(selected.row)
+        : showUpdate(selected.update)
+      : undefined;
+  if (
+    focusedActivity?.updateId &&
+    !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
+  )
+    unread.add(focusedActivity.id);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
@@ -2648,10 +2685,19 @@ export function InboxClient({
           ),
         }
       : undefined;
+  const withdrawnIds = new Set(
+    rowRequests.filter((row) => row.state === "withdrawn").map(({ id }) => id),
+  );
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived.
-    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
+    // No retry until a read says whether the answer arrived, and never once closed.
+    .filter(
+      ({ accepted }) =>
+        heldNotes.notes[accepted.row] !== "unknown" &&
+        (accepted.lost ||
+          accepted.intent.kind !== "decision" ||
+          (!closedRecords[accepted.row] && !withdrawnIds.has(accepted.row))),
+    )
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,

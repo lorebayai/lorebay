@@ -74,6 +74,7 @@ export async function readTaskRequestStatusAction(
   input: z.input<typeof statusSchema>,
 ): Promise<
   ActionResult<{
+    id: string;
     status: string;
     kind: string;
     cause: string | null;
@@ -89,6 +90,7 @@ export async function readTaskRequestStatusAction(
     async () => {
       const value = await call(getTaskRequest, { namespace, space, request });
       return {
+        id: value.id,
         status: value.status,
         kind: value.kind,
         cause: value.cause,

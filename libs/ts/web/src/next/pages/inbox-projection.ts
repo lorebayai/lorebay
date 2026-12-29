@@ -703,17 +703,18 @@ export function requestRowActivity(
   }
   if (row.state === "withdrawn") {
     const at = row.decided_at ?? row.asked_at;
+    const text = outcome?.answer || outcome?.message || "";
     return {
       ...item,
       waiting: undefined,
-      actor: row.decided_by ?? undefined,
+      actor: undefined,
       actorIsYou: undefined,
       noteKind: undefined,
-      note: outcome?.message ?? "",
+      note: text,
       minutes: (now - Date.parse(at)) / minute,
       receipt: {
         verb: "Withdrawn",
-        text: outcome?.message ?? "",
+        text,
         channel: "",
       },
     };

@@ -594,7 +594,15 @@ export function TaskClient({
     !completed && activeWaitingRequest?.kind === "question"
       ? activeWaitingRequest.id
       : undefined;
-  if (currentQuestionId && currentQuestionId !== heldQuestionId) {
+  const heldStillWaiting = heldQuestionId
+    ? task.waiting_requests.some(({ id }) => id === heldQuestionId)
+    : false;
+  if (
+    currentQuestionId &&
+    (!heldQuestionId ||
+      (selectedRequestId === currentQuestionId &&
+        currentQuestionId !== heldQuestionId))
+  ) {
     setHeldQuestionId(currentQuestionId);
     setCheckedQuestionId(undefined);
     if (withdrawnBanner && withdrawnBanner.id !== currentQuestionId) {
@@ -602,9 +610,7 @@ export function TaskClient({
     }
   }
   const missingQuestionId =
-    heldQuestionId &&
-    !task.waiting_requests.some(({ id }) => id === heldQuestionId) &&
-    checkedQuestionId !== heldQuestionId
+    heldQuestionId && !heldStillWaiting && checkedQuestionId !== heldQuestionId
       ? heldQuestionId
       : undefined;
   const showWithdrawn = useEffectEvent(
@@ -621,16 +627,19 @@ export function TaskClient({
       space: source.space,
       request: missingQuestionId,
     }).then((result) => {
-      if (!active) return;
-      setCheckedQuestionId(missingQuestionId);
-      if (result.ok && result.value.status === "withdrawn") {
-        showWithdrawn(missingQuestionId, result.value);
+      if (!active || !result.ok) return;
+      setCheckedQuestionId(result.value.id);
+      if (result.value.status === "withdrawn") {
+        showWithdrawn(result.value.id, result.value);
+      } else if (currentQuestionId && currentQuestionId !== result.value.id) {
+        setHeldQuestionId(currentQuestionId);
+        setCheckedQuestionId(undefined);
       }
     });
     return () => {
       active = false;
     };
-  }, [missingQuestionId, source.namespace, source.space]);
+  }, [missingQuestionId, currentQuestionId, source.namespace, source.space]);
   if (activeAskKey !== syncedAskKey) {
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
