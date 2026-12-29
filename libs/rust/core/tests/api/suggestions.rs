@@ -91,7 +91,15 @@ async fn suggest_task_keeps_author_and_relay_and_refuses_long_words() {
         f.space().await;
         let task = f.task("Compare rollout options").await;
         let (state, agent) = relay_agent(f, Gates::default(), false, false);
-        let direct = send(&state, &f.person, &task, "Try the smaller rollout").await;
+        let direct = send(
+            &state,
+            &f.person,
+            &task,
+            "Try the\u{202E} smaller rollout",
+        )
+        .await;
+        assert_eq!(direct.words, "Try the smaller rollout");
+        assert!(!direct.removed.is_empty());
         let relayed = send(
             &state,
             &agent,

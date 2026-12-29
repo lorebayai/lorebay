@@ -286,6 +286,7 @@ core-suggestion-too-many = You sent { $limit } suggestions this hour; try again 
 core-suggestions-unsupported = Suggestions aren't available on this server.
 core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
 core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.
+core-suggestion-default-agent = The agent
 core-suggestion-ended = not picked up · { $task } ended
 core-suggestion-waiting-no-call = not picked up · { $hours } h · { $agent } hasn't called yet
 core-suggestion-waiting = not picked up · { $hours } h · { $agent }'s last call { $last } h ago

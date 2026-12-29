@@ -85,6 +85,9 @@ pub struct Suggestion {
     pub on: Vec<SuggestionAnchor>,
     pub receipts: Vec<SuggestionReceipt>,
     pub waiting: Option<String>,
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Error)]
@@ -162,7 +165,8 @@ pub async fn suggest_task(
     )
     .await
     .map_err(super::task_verdicts::task_relay_error)?;
-    let words = suggestion_words(input.words, write.state().settings().core.texts.suggestion)?;
+    let (words, removed) =
+        suggestion_words(input.words, write.state().settings().core.texts.suggestion)?;
     let records = anchor_records(write.transaction(), &task).await?;
     let anchors = selected_anchors(&records, input.on)?;
     write.charge_suggestion(caller, task.space_id).await?;
@@ -191,12 +195,19 @@ pub async fn suggest_task(
         vec![object_refs("suggestion", row.id, Some(task.space_id))],
     );
     let mut sent = suggestions_for_task(write.state(), write.transaction(), caller, &task).await?;
-    sent.pop()
-        .ok_or_else(|| DbErr::Type("Missing sent suggestion".into()).into())
+    let mut sent = sent
+        .pop()
+        .ok_or_else(|| DbErr::Type("Missing sent suggestion".into()))?;
+    sent.removed = removed;
+    Ok(sent)
 }
 
-fn suggestion_words(mut words: String, limit: usize) -> Result<String, TaskError> {
-    crate::TextSanitizer::new().clean(&mut words, "suggestion");
+fn suggestion_words(
+    mut words: String,
+    limit: usize,
+) -> Result<(String, Vec<String>), TaskError> {
+    let mut sanitizer = crate::TextSanitizer::new();
+    sanitizer.clean(&mut words, "suggestion");
     if words.trim().is_empty() || words.chars().count() > limit {
         return Err(TaskError::Validation {
             field: "words",
@@ -208,7 +219,7 @@ fn suggestion_words(mut words: String, limit: usize) -> Result<String, TaskError
             ),
         });
     }
-    Ok(words)
+    Ok((words, sanitizer.into_removals()))
 }
 
 async fn insert_suggestion(
@@ -414,10 +425,14 @@ fn waiting_words(
     }
     let now = stored_time(state.now_millis()?)?.to_utc();
     let age = (now - row.sent_at.to_utc()).num_hours().max(0);
-    let agent = row
-        .recipient_agent_id
-        .and_then(|id| agents.get(&id))
-        .map_or("The agent", String::as_str);
+    let fallback;
+    let agent = match row.recipient_agent_id.and_then(|id| agents.get(&id)) {
+        Some(name) => name.as_str(),
+        None => {
+            fallback = message!(messages, "core-suggestion-default-agent").english();
+            fallback.as_str()
+        }
+    };
     let last = row.recipient_agent_id.and_then(|id| calls.get(&id));
     Ok(Some(last.map_or_else(
         || {
@@ -484,5 +499,6 @@ fn suggestion_record(
         on,
         receipts,
         waiting,
+        removed: Vec::new(),
     })
 }
