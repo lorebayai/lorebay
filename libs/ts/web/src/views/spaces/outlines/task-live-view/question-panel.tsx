@@ -227,7 +227,13 @@ function ScopedQuestion({
         </div>
         {question.fallback && (
           <div>
-            <dt>{t("web.outlines.question.ifNoAnswer")}</dt>
+            <dt>
+              {question.fallbackBy
+                ? t("web.outlines.question.ifNoAnswerBy", {
+                    when: question.fallbackBy,
+                  })
+                : t("web.outlines.question.ifNoAnswer")}
+            </dt>
             <dd>
               <q>{question.fallback}</q>
             </dd>

@@ -410,7 +410,13 @@ function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
         )}
         {ask.fallback && (
           <div>
-            <dt>{outlineWords.ifNoAnswer(t)}</dt>
+            <dt>
+              {ask.fallbackBy
+                ? t("web.outlines.question.ifNoAnswerBy", {
+                    when: ask.fallbackBy,
+                  })
+                : outlineWords.ifNoAnswer(t)}
+            </dt>
             <dd>
               <q>{ask.fallback}</q>
             </dd>

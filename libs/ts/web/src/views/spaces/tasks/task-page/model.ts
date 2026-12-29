@@ -245,6 +245,7 @@ export interface Ask {
   chatHint?: string;
   meanwhile?: string;
   fallback?: string;
+  fallbackBy?: string;
   approval?: {
     decisions?: readonly InboxDecision[];
     values?: readonly { name: string; value: string }[];

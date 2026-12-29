@@ -313,11 +313,9 @@ export function FilesTab({
     if (next) open(next);
   }
 
-  const firstNonEmptyGroup = groupIds.find((groupId) =>
-    files.some((candidate) => candidate.group === groupId),
-  );
+  const hasSupport = files.some((candidate) => candidate.group === "support");
   const buttonInGroup =
-    Boolean(adding?.onChoose) && !heading && firstNonEmptyGroup !== undefined;
+    Boolean(adding?.onChoose) && !heading && hasSupport;
 
   return (
     <div
@@ -378,7 +376,7 @@ export function FilesTab({
                   sceneStatus={sceneStatus}
                   openable={openable}
                   onChoose={
-                    buttonInGroup && groupId === firstNonEmptyGroup
+                    buttonInGroup && groupId === "support"
                       ? adding?.onChoose
                       : undefined
                   }
