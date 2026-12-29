@@ -15,14 +15,14 @@ use crate::{CallTarget, Caller, KNOWLEDGE_SEARCH_SURFACE, LibraryState, TargetKi
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_path;
-use super::knowledge_search::{KnowledgeSearch, SearchHit, hits_digest};
+use super::knowledge_search::{KnowledgeSearch, SearchHit, SearchSnapshot};
 use super::knowledge_snippet::matching_snippet_by;
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
 
-// Keyword cursors carry (sort_key, hits_digest, entry_id), distinct from folder text cursors.
+// Keyword cursors carry (sort_key, cutoff_number, cutoff_version_id, entry_id), distinct from folder text cursors.
 const KEYWORD_CURSOR_VERSION: u16 = 3;
 const FOLDER_CURSOR_VERSION: u16 = 1;
 
@@ -148,7 +148,7 @@ async fn list_by_keyword(
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
     let search = KnowledgeSearch::new(keyword);
     let after_hit = match after {
-        Some(ListCursor::Keyword(hit, digest)) => Some((hit, digest)),
+        Some(ListCursor::Keyword(hit, snapshot)) => Some((hit, snapshot)),
         _ => None,
     };
     if search.is_empty() {
@@ -161,23 +161,24 @@ async fn list_by_keyword(
             })
         };
     }
-    let (mut rows, digest) = search_rows(
+    let (mut rows, snapshot) = search_rows(
         (context.state, context.caller),
         handle,
         (context.space, context.filters.prefix.as_deref()),
-        (
-            &search,
-            after_hit.as_ref().map(|(hit, d)| (*hit, d.as_str())),
-        ),
+        (&search, after_hit),
         options.page_size + 1,
     )
     .await?;
     let has_more = rows.len() > options.page_size as usize;
     rows.truncate(options.page_size as usize);
-    let next_cursor = rows
-        .last()
-        .filter(|_| has_more)
-        .map(|(hit, _)| encode_keyset(binding, SortKey::Text(hit.encode_cursor(&digest)), hit.id));
+    let next_cursor = match (rows.last().filter(|_| has_more), snapshot) {
+        (Some((hit, _)), Some(snapshot)) => Some(encode_keyset(
+            binding,
+            SortKey::Text(hit.encode_cursor(snapshot)),
+            hit.id,
+        )),
+        _ => None,
+    };
     let listed = Listed::new(
         context.filters,
         Some(&search),
@@ -244,27 +245,24 @@ pub async fn search_knowledge(
 
 enum ListCursor {
     Folder(String),
-    Keyword(SearchHit, String),
+    Keyword(SearchHit, SearchSnapshot),
 }
 
-/// Streams and ranks keyword matches, validates any cursor digest, and fetches one readable page.
+/// Streams and ranks keyword matches at a stable snapshot, then fetches one readable page.
 async fn search_rows(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
     (space, prefix): (&space::Model, Option<&str>),
-    (search, after): (&KnowledgeSearch, Option<(SearchHit, &str)>),
+    (search, after): (&KnowledgeSearch, Option<(SearchHit, SearchSnapshot)>),
     limit: u64,
-) -> Result<(Vec<(SearchHit, KnowledgeSearchRow)>, String), KnowledgeError> {
+) -> Result<(Vec<(SearchHit, KnowledgeSearchRow)>, Option<SearchSnapshot>), KnowledgeError> {
     let repository = KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build();
-    let hits = score_hits(&repository, space, prefix, search).await?;
-    let digest = hits_digest(&hits);
-    if let Some((_, expected)) = after
-        && digest != expected
-    {
-        return Err(KnowledgeError::InvalidCursor);
-    }
+    let after_snapshot = after.map(|(_, snapshot)| snapshot);
+    let (mut hits, max_version_id) =
+        score_hits(&repository, space, prefix, search, after_snapshot).await?;
+    hits.sort_unstable();
     let after_hit = after.map(|(hit, _)| hit);
     let eligible: Vec<SearchHit> = hits
         .into_iter()
@@ -279,6 +277,23 @@ async fn search_rows(
             break;
         }
     }
+    let snapshot = match after_snapshot {
+        Some(snapshot) => Some(snapshot),
+        None if chosen.len() >= wanted => {
+            let version_id = if prefix.is_some() {
+                repository
+                    .latest_version_id(space.tenant_id, space.id)
+                    .await?
+            } else {
+                max_version_id
+            };
+            version_id.map(|version_id| SearchSnapshot {
+                number: space.next_knowledge_number,
+                version_id,
+            })
+        }
+        None => None,
+    };
     let ids: Vec<Uuid> = chosen.iter().map(|hit| hit.id).collect();
     let fetched = repository
         .search_rows_by_ids(&space.tenant_id.to_string(), &space.id.to_string(), &ids)
@@ -289,7 +304,7 @@ async fn search_rows(
         .into_iter()
         .filter_map(|hit| by_id.remove(&hit.id).map(|row| (hit, row)))
         .collect();
-    Ok((rows, digest))
+    Ok((rows, snapshot))
 }
 
 async fn score_hits(
@@ -297,10 +312,36 @@ async fn score_hits(
     space: &space::Model,
     prefix: Option<&str>,
     search: &KnowledgeSearch,
-) -> Result<Vec<SearchHit>, KnowledgeError> {
+    snapshot: Option<SearchSnapshot>,
+) -> Result<(Vec<SearchHit>, Option<Uuid>), KnowledgeError> {
     let mut hits = Vec::new();
+    let mut max_version_id: Option<Uuid> = None;
+    if let Some(snapshot) = snapshot {
+        repository
+            .visit_snapshot_texts(
+                (space.tenant_id, space.id),
+                (snapshot.number, snapshot.version_id),
+                prefix,
+                |row| {
+                    let name = folded_entry_name(&row.path, row.display_name.as_deref());
+                    let summary = row.summary.as_deref().unwrap_or("");
+                    let content = row.content.as_deref().unwrap_or("");
+                    let text = fold_letters(&format!("{summary}\n{content}"));
+                    let newlines = summary.bytes().filter(|&b| b == b'\n').count();
+                    if let Some(sort_key) = search.score(&name, &text, newlines) {
+                        hits.push(SearchHit {
+                            sort_key,
+                            id: row.id,
+                        });
+                    }
+                },
+            )
+            .await?;
+        return Ok((hits, Some(snapshot.version_id)));
+    }
     repository
         .visit_search_texts((space.tenant_id, space.id), prefix, |row| {
+            max_version_id = max_version_id.max(Some(row.version_id));
             let text = row.text_folded.as_deref().unwrap_or("");
             let summary_newlines = row
                 .summary
@@ -314,8 +355,7 @@ async fn score_hits(
             }
         })
         .await?;
-    hits.sort_unstable();
-    Ok(hits)
+    Ok((hits, max_version_id))
 }
 
 async fn filter_readable(
@@ -368,9 +408,9 @@ fn decode_knowledge_cursor(
     };
     let after = match (keyword.is_some(), position.sort_key) {
         (true, SortKey::Text(raw)) => {
-            let (hit, digest) =
+            let (hit, snapshot) =
                 SearchHit::parse_cursor(&raw, position.id).ok_or(KnowledgeError::InvalidCursor)?;
-            ListCursor::Keyword(hit, digest)
+            ListCursor::Keyword(hit, snapshot)
         }
         (false, SortKey::Text(after)) if !after.is_empty() => ListCursor::Folder(after),
         _ => return Err(KnowledgeError::InvalidCursor),

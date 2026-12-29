@@ -67,7 +67,7 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn list_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
-        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space, best matches first (more distinct matched words, then matches in a name or summary), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
+        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space, best matches first (entries matching every typed word exactly first, then more distinct matched words, then matches in a name or summary, then exact over shared-start matches), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
         paged(json!({
             "space_id":space_id(),
             "prefix":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS + 1},

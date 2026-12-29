@@ -1,7 +1,5 @@
-use std::fmt::Write as _;
 use std::ops::Range;
 
-use lorebay_types::sha256_hex;
 use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
@@ -27,26 +25,28 @@ pub(super) struct SearchHit {
     pub id: Uuid,
 }
 
-impl SearchHit {
-    pub(super) fn encode_cursor(self, digest: &str) -> String {
-        format!("{}:{digest}", self.sort_key)
-    }
-
-    pub(super) fn parse_cursor(raw: &str, id: Uuid) -> Option<(Self, String)> {
-        let (score, digest) = raw.split_once(':')?;
-        let sort_key = score.parse().ok()?;
-        let valid_digest = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
-        valid_digest.then_some((Self { sort_key, id }, digest.to_owned()))
-    }
+/// The page-1 creation counter and latest version ID used to keep paging order stable.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SearchSnapshot {
+    pub number: i64,
+    pub version_id: Uuid,
 }
 
-/// Fingerprints the ordered match list so rank-changing edits invalidate old cursors.
-pub(super) fn hits_digest(hits: &[SearchHit]) -> String {
-    let mut raw = String::with_capacity(hits.len() * 50);
-    for hit in hits {
-        let _ = writeln!(raw, "{}:{}", hit.sort_key, hit.id);
+impl SearchHit {
+    pub(super) fn encode_cursor(self, snapshot: SearchSnapshot) -> String {
+        format!(
+            "{}:{}:{}",
+            self.sort_key, snapshot.number, snapshot.version_id
+        )
     }
-    sha256_hex(&raw)
+
+    pub(super) fn parse_cursor(raw: &str, id: Uuid) -> Option<(Self, SearchSnapshot)> {
+        let mut parts = raw.splitn(3, ':');
+        let sort_key = parts.next()?.parse().ok()?;
+        let number = parts.next()?.parse().ok()?;
+        let version_id = Uuid::parse_str(parts.next()?).ok()?;
+        Some((Self { sort_key, id }, SearchSnapshot { number, version_id }))
+    }
 }
 
 pub(super) struct SearchTerm {
@@ -62,9 +62,9 @@ impl SearchTerm {
     fn new(word: String) -> Self {
         let chars = word.chars().count();
         let cjk = contains_cjk(&word);
-        let whole_word = !cjk && chars <= WHOLE_WORD_MAX_CHARS;
-        let shared_start =
-            !cjk && chars >= SHARED_START_MIN_CHARS && word.chars().any(char::is_alphabetic);
+        let has_alpha = word.chars().any(char::is_alphabetic);
+        let whole_word = !cjk && has_alpha && chars <= WHOLE_WORD_MAX_CHARS;
+        let shared_start = !cjk && has_alpha && chars >= SHARED_START_MIN_CHARS;
         let needle = if shared_start {
             let prefix = chars
                 .saturating_sub(SHARED_START_MAX_DIFF_CHARS)
@@ -346,6 +346,8 @@ mod tests {
             ("cat", "cats", Some(MatchKind::Plain)),
             ("cats", "cat", None),
             ("api", "api\u{4ED5}\u{69D8}", Some(MatchKind::Plain)),
+            ("20", "2026", Some(MatchKind::Plain)),
+            ("4", "q4", Some(MatchKind::Plain)),
             ("2026", "2026\u{5E74}\u{5EA6}", Some(MatchKind::Plain)),
             ("card", "discard", None),
             ("cards", "company card", Some(MatchKind::Form)),

@@ -11,7 +11,8 @@ through Knowledge search or `list_knowledge`.
   title, summary or body. Queries with no words left return an empty page
   after space access and cursor validation.
 - Words of one or two non-CJK letters match only at word boundaries.
-- Non-CJK three-character words and pure numbers match as substrings.
+- Non-CJK three-letter words and pure numbers of any length match as
+  substrings.
 - Alphabetic words of 4 or more letters match at word boundaries as an exact
   word or as another word form sharing at least 4 leading letters with at most
   3 differing letters at the end on either word (for example, `card` and
@@ -37,8 +38,10 @@ shared-start form match line.
 
 ## Operators
 
-Knowledge search uses cursor version `3` for keyword searches. A keyword
-cursor stays valid while the matching entries and their ranks are unchanged; if
-an edit, move, addition or deletion changes them between pages, the server
-returns `InvalidCursor` so the caller restarts the search without a cursor.
-Snippet length is controlled by `core.knowledge_snippet_characters`.
+Knowledge search uses cursor version `3` for keyword searches. Each keyword
+cursor captures the first page's snapshot boundary so entries created, edited
+or moved during paging neither shift earlier ranks nor repeat or skip entries
+nor disclose changes to unreadable entries; deleted or newly restricted entries
+are omitted. Snippet length is controlled by
+`core.knowledge_snippet_characters` (see
+[server settings](../libs/rust/server/README.md)).

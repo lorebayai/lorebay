@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    KnowledgeTarget, LibraryState, PageOptions, VersionedKnowledgeTarget, move_knowledge_entry,
-    search_knowledge,
+    Caller, DisplayNameChange, KNOWLEDGE_SEARCH_SURFACE, KnowledgeChanges, KnowledgeEntry,
+    KnowledgeError, KnowledgeFilters, KnowledgeTarget, LibraryState, PageOptions,
+    VersionedKnowledgeTarget, change_knowledge_entry, move_knowledge_entry, search_knowledge,
 };
 
 use super::super::declined_duplicates::RefuseReadTarget;
@@ -36,9 +36,9 @@ async fn search_knowledge_matches_word_forms_through_shared_start() {
 }
 
 #[tokio::test]
-async fn search_knowledge_invalidates_cursor_after_move() {
-    with_postgres(assert_cursor_invalidated_after_move).await;
-    with_sqlite(async |fixture, _| assert_cursor_invalidated_after_move(fixture).await).await;
+async fn search_knowledge_keeps_cursor_stable_after_move_and_insert() {
+    with_postgres(assert_cursor_stable_after_move_and_insert).await;
+    with_sqlite(async |fixture, _| assert_cursor_stable_after_move_and_insert(fixture).await).await;
 }
 
 #[tokio::test]
@@ -132,7 +132,7 @@ async fn assert_shared_start(fixture: &Fixture) {
     );
 }
 
-async fn assert_cursor_invalidated_after_move(fixture: &Fixture) {
+async fn assert_cursor_stable_after_move_and_insert(fixture: &Fixture) {
     fixture.space().await;
     let first = seed(fixture, "finance/refund-invoice", "Notes", "Refund invoice").await;
     seed(fixture, "guides/notes", "Notes", "Refund invoice").await;
@@ -157,6 +157,7 @@ async fn assert_cursor_invalidated_after_move(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    seed(fixture, "urgent/refund-invoice", "Refund invoice", "New").await;
     let page2 = search_knowledge(
         &state,
         &fixture.person,
@@ -167,20 +168,66 @@ async fn assert_cursor_invalidated_after_move(fixture: &Fixture) {
             .build(),
         filters,
     )
-    .await;
-    assert!(
-        matches!(page2, Err(KnowledgeError::InvalidCursor)),
-        "{page2:?}"
-    );
+    .await
+    .unwrap();
+    assert_eq!(page2.items.len(), 1);
+    assert_eq!(page2.items[0].path, "guides/notes");
+    assert!(page2.next_cursor.is_none());
 }
 
 async fn assert_unreadable_left_out(fixture: &Fixture) {
     fixture.space().await;
-    let hidden = seed(fixture, "a/hidden", "Refund secrets", "Refund").await;
+    let hidden = seed(fixture, "a/hidden", "Notes", "Travel").await;
     seed(fixture, "b/open", "Notes", "Refund").await;
-    let state = released(fixture, Some(hidden.id));
-    let found = pages(&state, &fixture.person, "refund", None).await;
-    assert_eq!(found, [("b/open".to_owned(), Some("Refund".to_owned()))]);
+    seed(fixture, "c/open", "Notes", "Refund").await;
+    let state = released(fixture, Some(hidden.id.clone()));
+    let filters = KnowledgeFilters::search("refund".to_owned(), None).unwrap();
+    let page1 = search_knowledge(
+        &state,
+        &fixture.person,
+        SPACE,
+        PageOptions::builder().page_size(1_u64).cursor(None).build(),
+        filters.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page1.items[0].path, "b/open");
+    let cursor = page1.next_cursor.expect("next cursor");
+    let changes = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("Notes".to_owned()),
+        Some("Refund".to_owned()),
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(hidden.id)?, 1)?,
+                changes,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let page2 = search_knowledge(
+        &state,
+        &fixture.person,
+        SPACE,
+        PageOptions::builder()
+            .page_size(1_u64)
+            .cursor(Some(cursor))
+            .build(),
+        filters,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page2.items[0].path, "c/open");
+    assert!(page2.next_cursor.is_none());
 }
 
 async fn seed(fixture: &Fixture, name: &str, summary: &str, content: &str) -> KnowledgeEntry {
