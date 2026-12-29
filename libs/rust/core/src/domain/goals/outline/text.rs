@@ -336,7 +336,7 @@ fn whole_hash(
         .map(|(key, obj)| {
             format!(
                 "{key:?} {}",
-                super::render::object(obj, neutral, None).written()
+                super::render::object(loaded, obj, neutral, None).written()
             )
         })
         .collect::<Vec<_>>();

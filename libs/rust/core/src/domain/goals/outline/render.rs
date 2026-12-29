@@ -9,6 +9,7 @@ use super::super::{
 };
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
+use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{
@@ -272,7 +273,12 @@ pub(super) fn selected(
     Ok(lines)
 }
 
-pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option<usize>) -> Marked {
+pub(super) fn object(
+    data: &Loaded,
+    content: &Content,
+    forms: AgentForms<'_>,
+    round_cap: Option<usize>,
+) -> Marked {
     match content {
         Content::Round(r) => round_excerpt(r, forms, round_cap),
         Content::Event(e) => {
@@ -284,13 +290,21 @@ pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option
             }
             .into()
         }
-        Content::Finding(f) => format!(
-            "{} · {} · {}",
-            f.verdict,
-            cap(&f.source.by.name, 100),
-            format_month_day(f.recorded_at.0.fixed_offset())
-        )
-        .into(),
+        Content::Finding(f) => {
+            let key = data
+                .records
+                .checks
+                .get(&f.check)
+                .map(|n| format!("{} ", format_key(KeyKind::Check, *n)))
+                .unwrap_or_default();
+            format!(
+                "{key}{} · {} · {}",
+                f.verdict,
+                cap(&f.source.by.name, 100),
+                format_month_day(f.recorded_at.0.fixed_offset())
+            )
+            .into()
+        }
         Content::Request(r) => format_asked_request_line(r, forms),
         Content::Outcome(r) => format_outcome_line(r, forms),
         Content::RequestLink(line) => line.as_str().into(),
@@ -417,7 +431,7 @@ fn chapter(
         ("Checked and found:", 1),
         ("Results:", 2),
     ] {
-        let mut group = chapter_group(ch, (&rows, oldest_full), (forms, query), kind);
+        let mut group = chapter_group((data, ch), (&rows, oldest_full), (forms, query), kind);
         if kind == 1 {
             group.extend(checks(ch, query.chapter.is_some()));
         }
@@ -441,7 +455,7 @@ fn chapter_tail(
         rows.iter()
             .filter(|(_, o)| section(o) == 3 && !matches!(o, Content::Task(_)))
             .map(|(_, o)| {
-                let line = object(o, forms, None);
+                let line = object(data, o, forms, None);
                 match o {
                     Content::PlanRevision { number, .. } => {
                         line.then(plan_mark(data, *number, forms))
@@ -799,7 +813,7 @@ fn round_excerpt_cap(
 }
 
 fn chapter_group(
-    ch: &GoalOutlineChapter,
+    (data, ch): (&Loaded, &GoalOutlineChapter),
     (rows, oldest_full): (&[(&Position, &Content)], Option<i64>),
     (forms, query): (AgentForms<'_>, &Query),
     kind: u8,
@@ -811,7 +825,7 @@ fn chapter_group(
                 Content::Round(r) => round_excerpt_cap(ch, r, oldest_full, query),
                 _ => None,
             };
-            group.push(object(content, forms, excerpt));
+            group.push(object(data, content, forms, excerpt));
             if let Content::Round(r) = content
                 && excerpt == Some(0)
             {
