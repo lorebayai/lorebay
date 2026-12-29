@@ -118,11 +118,11 @@ import {
   TakeBackDialog,
   useNotMeMessages,
 } from "../../views/spaces/requests/take-back-dialog";
-import {
-  HealthView,
-  type HealthMarkOutcome,
-  type HealthMarkTarget,
-} from "../../views/spaces/knowledge/health/health-view";
+import { HealthView } from "../../views/spaces/knowledge/health/health-view";
+import type {
+  HealthMarkOutcome,
+  HealthMarkTarget,
+} from "../../views/spaces/knowledge/health/health-model";
 import {
   KnowledgeView,
   type KnowledgeFocusStore,
@@ -436,7 +436,8 @@ function HealthWorkspace({
       `${webBase}/web/knowledge-health?${params.toString()}`,
       { credentials: "same-origin", cache: "no-store" },
     );
-    if (!response.ok) throw new Error(`Health load failed: ${response.status}`);
+    if (!response.ok)
+      throw new Error(`Health load failed: ${String(response.status)}`);
     const body = (await response.json()) as KnowledgeHealthViewData & {
       reader?: string;
     };
@@ -3295,7 +3296,7 @@ function KnowledgeWorkspace({
               value={
                 reviewDateDialog.value &&
                 /^\d{4}-\d{2}-\d{2}$/u.test(reviewDateDialog.value)
-                  ? (reviewDateDialog.value as `${number}-${number}-${number}`)
+                  ? reviewDateDialog.value
                   : null
               }
               presentation={phone ? "sheet" : "auto"}
