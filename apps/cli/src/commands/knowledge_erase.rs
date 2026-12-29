@@ -21,10 +21,10 @@ pub(super) async fn erase(
 ) -> Result<Outcome> {
     let (space, path, entry) = erase_path(store, supplied.as_deref(), entry, proposal).await?;
     let is_proposal = entry.is_none();
-    let target = if is_proposal {
-        "proposal's target"
+    let (target, completion) = if is_proposal {
+        ("proposal's target", "Proposal text erased.")
     } else {
-        "entry"
+        ("entry", "Knowledge erased.")
     };
     let http = Http::new()?;
     let name = if store.agent.is_some() {
@@ -49,7 +49,12 @@ pub(super) async fn erase(
     } else {
         let preview = read_preview(&http, &space.session, &path).await?;
         super::space_members::print_preview(&preview, mode, yes && name.is_some())?;
-        confirmation_name(name, yes, target).map_err(|error| {
+        let prompt = if is_proposal {
+            "Type the name of the entry this proposal targets to erase the proposal's text: "
+        } else {
+            "Type the entry's name to erase it: "
+        };
+        confirmation_name(name, yes, prompt).map_err(|error| {
             if matches!(mode, OutputMode::Json) {
                 error.local_with_preview(preview)
             } else {
@@ -71,11 +76,6 @@ pub(super) async fn erase(
             Some(&json!({"confirm":true,"name":name})),
         )
         .await?;
-    let completion = if is_proposal {
-        "Proposal text erased."
-    } else {
-        "Knowledge erased."
-    };
     Ok(Outcome::completion_with_body(body, completion))
 }
 
@@ -107,7 +107,7 @@ async fn read_preview(http: &Http, session: &Session, path: &str) -> Result<Valu
     }
 }
 
-fn confirmation_name(name: Option<String>, yes: bool, target: &str) -> Result<String> {
+fn confirmation_name(name: Option<String>, yes: bool, prompt: &str) -> Result<String> {
     if let Some(name) = name
         && yes
     {
@@ -117,7 +117,7 @@ fn confirmation_name(name: Option<String>, yes: bool, target: &str) -> Result<St
         return Err(needs_confirmation());
     }
     let mut stderr = io::stderr().lock();
-    write!(stderr, "Type the {target}'s name to erase it: ")?;
+    write!(stderr, "{prompt}")?;
     stderr.flush()?;
     drop(stderr);
     let mut name = String::new();
