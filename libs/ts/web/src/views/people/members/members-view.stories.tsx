@@ -159,20 +159,25 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/Priya Nair loses access to Rowanfield/u),
+      dialog.getByText(/Priya Nair loses access to Rowanfield/u, {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.getByText("Customer research")).toBeVisible();
     await expect(
-      dialog.getByText("Elena Ortiz (can read it now)"),
+      dialog.getByText("Elena Ortiz (can read it now)", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.getByText("1 private space")).toBeVisible();
-    await expect(dialog.getByText("to you")).toBeVisible();
     await context.userEvent.click(
-      dialog.getByRole("button", { name: "Show 2 more" }),
+      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
     );
     const firstNew = dialog.getByText("1 question").closest("li");
     await expect(firstNew).toBeVisible();
     await expect(firstNew).toHaveFocus();
+    await expect(dialog.getByText("Also ends")).toBeVisible();
+    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
   },
 };
 
@@ -211,32 +216,32 @@ export const RemoveMember: Story = {
     const dialog = await openRemoval(context);
     for (const part of [
       /Priya Nair loses access to Rowanfield now/u,
-      /Quill stops\./u,
-      /1 task canceled/u,
-      /1 planned task returned/u,
-      /1 goal loses its agent/u,
-      /1 request withdrawn/u,
-      /1 token ends/u,
-      /1 CLI sign-in ends/u,
-      /1 webhook ends/u,
+      /Quill stops and 1 task is canceled\./u,
     ]) {
-      await expect(dialog.getByText(part)).toBeVisible();
+      await expect(
+        dialog.getByText(part, { normalizer: visibleText }),
+      ).toBeVisible();
     }
     await expect(dialog.getByText("Customer research")).toBeVisible();
     await expect(
-      dialog.getByText("Elena Ortiz (can read it now)"),
+      dialog.getByText("Elena Ortiz (can read it now)", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.getByText("Launch FAQ")).toBeVisible();
     await expect(dialog.getByText("1 private space")).toBeVisible();
-    await expect(dialog.getByText("to you")).toBeVisible();
     await expect(dialog.queryByText("Alex Novak", { exact: true })).toBeNull();
     await context.userEvent.click(
-      dialog.getByRole("button", { name: "Show 2 more" }),
+      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
     );
     const firstNew = dialog.getByText("1 question").closest("li");
     await expect(firstNew).toBeVisible();
     await expect(firstNew).toHaveFocus();
     await expect(dialog.getByText("1 private goal")).toBeVisible();
+    await expect(dialog.getByText("Also ends")).toBeVisible();
+    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
+    await expect(dialog.getByText("Goals losing their agent")).toBeVisible();
+    await expect(dialog.getByText("Requests withdrawn")).toBeVisible();
   },
 };
 
@@ -252,14 +257,14 @@ export const RemoveMemberNoWork: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(
-        "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
-        { normalizer: visibleText },
-      ),
+      dialog.getByText("Dana Brooks loses access to Rowanfield now.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
     await expect(dialog.queryByText("Passes on")).toBeNull();
+    await expect(dialog.queryByText("Also ends")).toBeNull();
   },
 };
 

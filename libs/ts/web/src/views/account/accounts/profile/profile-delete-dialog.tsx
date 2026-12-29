@@ -8,7 +8,7 @@ import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import {
   deletionAlwaysVisible,
   deletionConfirmation,
-  deletionWhatEndsLine,
+  deletionSummaryLine,
 } from "./deletion-content";
 
 const PHONE_SHEET_MEDIA = "(width < 600px)";
@@ -67,16 +67,12 @@ export function ProfileDeleteDialog({
       width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
-      description={deletionWhatEndsLine(
+      description={deletionSummaryLine(t, deletion)}
+      consequences={deletionAlwaysVisible(
         t,
         deletion,
         includeWebhooks,
         exportHref,
-        onFollow,
-      )}
-      consequences={deletionAlwaysVisible(
-        t,
-        deletion,
         onFollow,
         webBase,
         refusal,

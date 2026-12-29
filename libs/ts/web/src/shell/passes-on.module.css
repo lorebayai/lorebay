@@ -1,5 +1,11 @@
 .root {
   display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.group {
+  display: grid;
   gap: var(--space-xs);
   min-inline-size: 0;
 }
@@ -33,19 +39,31 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.row:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
 .item {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2xs);
   min-inline-size: 0;
   color: var(--color-on-surface);
 }
 
+.lockWrap {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  inset-block-start: 0.125em;
+  flex: none;
+}
+
 .lock {
   inline-size: var(--space-icon-sm);
   block-size: var(--space-icon-sm);
-  flex: none;
   color: var(--color-on-surface-muted);
 }
 
@@ -69,11 +87,6 @@
   .target {
     text-align: start;
   }
-}
-
-.row:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-focus-offset);
 }
 
 .showAll {

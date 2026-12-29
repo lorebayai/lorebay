@@ -113,6 +113,7 @@ export function deletionSample(
       {
         id: world.org.id,
         name: world.org.name,
+        staysAsFormerMember: true,
         signIns: new Set(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),
         ).size,

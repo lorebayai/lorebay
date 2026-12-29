@@ -85,6 +85,7 @@ interface TypedConfirmation {
   inputMode?: "email";
   required?: boolean;
   confirmationDescription?: ReactNode;
+  confirmOnEnter?: boolean;
 }
 
 type ConfirmationCase =
@@ -733,7 +734,8 @@ function ConfirmDialogBody(
                   }}
                   onKeyDown={(event) => {
                     if (
-                      props.variant !== "counted-effects" ||
+                      (props.variant !== "counted-effects" &&
+                        !confirmation.confirmOnEnter) ||
                       event.key !== "Enter" ||
                       event.nativeEvent.isComposing
                     )

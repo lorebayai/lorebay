@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Lock } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import styles from "./passes-on.module.css";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
@@ -16,6 +16,12 @@ export type PassesOnPerson = {
   username?: string;
   /** True only when the server lists this person as newly gaining access to this space. */
   gainsAccess?: boolean;
+};
+
+export type AlsoEndsRow = {
+  id: string;
+  label: ReactNode;
+  value: ReactNode;
 };
 
 export type PassesOnRow =
@@ -106,12 +112,20 @@ function createNameResolver(rows: readonly PassesOnRow[]) {
 }
 
 /**
- * Shared "Passes on" list for member removal, Profile deletion, and CLI deletion.
- * One row per thing in fixed order: newly-read private spaces, other spaces,
- * goals, open questions (one row at most), and hidden items.
+ * Shared "Passes on" + expandable "Also ends" list for member removal,
+ * Profile deletion, and CLI deletion.
  * Any row giving the viewer or anybody else new access to a private space always shows.
  */
-export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
+export function PassesOn({
+  rows,
+  alsoEnds = [],
+  headingLevel = "h3",
+}: {
+  rows: readonly PassesOnRow[];
+  alsoEnds?: readonly AlsoEndsRow[];
+  headingLevel?: "h2" | "h3";
+}) {
+  const Heading = headingLevel;
   const t = useTranslations();
   const [expanded, setExpanded] = useState(false);
   const focusFirstNewRef = useRef(false);
@@ -135,132 +149,177 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
     }
   }, [expanded]);
 
-  if (ordered.length === 0) return null;
+  if (ordered.length === 0 && alsoEnds.length === 0) return null;
   const resolveName = createNameResolver(ordered);
   const initialKeys = new Set(
     ordered.slice(0, 4).concat(ordered.filter(isAlwaysShown)).map(rowKey),
   );
-  const hiddenCount = ordered.filter(
-    (row) => !initialKeys.has(rowKey(row)),
-  ).length;
+  const hiddenPassesOn = ordered.filter((row) => !initialKeys.has(rowKey(row)));
+  const hiddenCount = hiddenPassesOn.length + alsoEnds.length;
   const visible = expanded
     ? ordered
     : ordered.filter((row) => initialKeys.has(rowKey(row)));
-  const firstNewKey = expanded
-    ? ordered.find((row) => !initialKeys.has(rowKey(row)))
-    : undefined;
-  const firstNewId = firstNewKey ? rowKey(firstNewKey) : undefined;
+  const firstNewPassesOnId =
+    expanded && hiddenPassesOn[0] ? rowKey(hiddenPassesOn[0]) : undefined;
+  const firstNewAlsoEndsId =
+    expanded && !firstNewPassesOnId && alsoEnds[0] ? alsoEnds[0].id : undefined;
 
   return (
-    <section
-      className={styles.root}
-      aria-label={t("web.shell.passesOn.heading")}
-    >
-      <h3 className={styles.heading}>{t("web.shell.passesOn.heading")}</h3>
-      <ul className={styles.list}>
-        {visible.map((row) => {
-          const key = rowKey(row);
-          const isFirstNew = key === firstNewId;
-          const rowProps = isFirstNew
-            ? { ref: firstNewRowRef, tabIndex: -1 }
-            : {};
-          if (row.kind === "space") {
-            const owners = row.owners
-              .map((owner) => {
-                const name = isolate(resolveName(owner));
-                return owner.gainsAccess
-                  ? t("web.shell.passesOn.canReadNow", { name })
-                  : name;
-              })
-              .join(", ");
-            return (
-              <li key={key} className={styles.row} {...rowProps}>
-                <span className={styles.item}>
-                  {row.isPrivate && (
-                    <>
-                      <Icon icon={Lock} className={styles.lock} aria-hidden />
-                      <VisuallyHidden>
-                        {t("web.shell.passesOn.privateSpaceLabel", {
-                          name: isolate(row.name),
-                        })}
-                      </VisuallyHidden>
-                    </>
-                  )}
-                  <bdi aria-hidden={row.isPrivate || undefined}>{row.name}</bdi>
-                </span>
-                <span className={styles.target}>{owners}</span>
-              </li>
-            );
-          }
-          if (row.kind === "goal") {
-            return (
-              <li key={key} className={styles.row} {...rowProps}>
-                <span className={styles.item}>
-                  <bdi>{row.title}</bdi>
-                  {row.spaceName && (
-                    <span className={styles.space}>
-                      <bdi>{row.spaceName}</bdi>
+    <div className={styles.root}>
+      {ordered.length > 0 && (
+        <section
+          className={styles.group}
+          aria-label={t("web.shell.passesOn.heading")}
+        >
+          <Heading className={styles.heading}>
+            {t("web.shell.passesOn.heading")}
+          </Heading>
+          <ul className={styles.list}>
+            {visible.map((row) => {
+              const key = rowKey(row);
+              const rowProps =
+                key === firstNewPassesOnId
+                  ? { ref: firstNewRowRef, tabIndex: -1 }
+                  : {};
+              if (row.kind === "space") {
+                const owners = row.owners
+                  .map((owner) => {
+                    const name = isolate(resolveName(owner));
+                    return owner.gainsAccess
+                      ? t("web.shell.passesOn.canReadNow", { name })
+                      : name;
+                  })
+                  .join(", ");
+                return (
+                  <li key={key} className={styles.row} {...rowProps}>
+                    <span className={styles.item}>
+                      {row.isPrivate && (
+                        <>
+                          <span className={styles.lockWrap}>
+                            <Icon
+                              icon={Lock}
+                              className={styles.lock}
+                              aria-hidden
+                            />
+                          </span>
+                          <VisuallyHidden>
+                            {t("web.shell.passesOn.privateSpaceLabel", {
+                              name: isolate(row.name),
+                            })}
+                          </VisuallyHidden>
+                        </>
+                      )}
+                      <bdi aria-hidden={row.isPrivate || undefined}>
+                        {row.name}
+                      </bdi>
                     </span>
-                  )}
-                </span>
-                <span className={styles.target}>
-                  <bdi>{resolveName(row.recipient)}</bdi>
-                </span>
-              </li>
-            );
-          }
-          if (row.kind === "questions") {
-            return (
-              <li key={key} className={styles.row} {...rowProps}>
-                <span className={styles.item}>
-                  {t("web.shell.passesOn.questions", { count: row.count })}
-                </span>
-                <span className={styles.target}>
-                  {t("web.shell.passesOn.questionsOwner", { count: row.count })}
-                </span>
-              </li>
-            );
-          }
-          if (row.kind === "hidden-space") {
-            return (
-              <li key={key} className={styles.row} {...rowProps}>
-                <span className={styles.item}>
-                  {t("web.shell.passesOn.hiddenSpaces", { count: row.count })}
-                </span>
-                <span className={styles.target}>
-                  {t(
-                    row.toYou
-                      ? "web.shell.passesOn.toYou"
-                      : "web.shell.passesOn.toAnOwner",
-                  )}
-                </span>
-              </li>
-            );
-          }
-          if (row.kind === "hidden-goal") {
-            return (
-              <li key={key} className={styles.row} {...rowProps}>
-                <span className={styles.item}>
-                  {t("web.shell.passesOn.hiddenGoals", { count: row.count })}
-                </span>
-                <span className={styles.target}>
-                  {t("web.shell.passesOn.toAnOwner")}
-                </span>
-              </li>
-            );
-          }
-          return (
-            <li key={key} className={styles.row} {...rowProps}>
-              <span className={styles.item}>
-                {t("web.shell.passesOn.hiddenRequests", { count: row.count })}
-              </span>
-              <span className={styles.target}>
-                {t("web.shell.passesOn.toAnOwner")}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+                    <span className={styles.target}>{owners}</span>
+                  </li>
+                );
+              }
+              if (row.kind === "goal") {
+                return (
+                  <li key={key} className={styles.row} {...rowProps}>
+                    <span className={styles.item}>
+                      <bdi>{row.title}</bdi>
+                      {row.spaceName && (
+                        <span className={styles.space}>
+                          <bdi>{row.spaceName}</bdi>
+                        </span>
+                      )}
+                    </span>
+                    <span className={styles.target}>
+                      <bdi>{resolveName(row.recipient)}</bdi>
+                    </span>
+                  </li>
+                );
+              }
+              if (row.kind === "questions") {
+                return (
+                  <li key={key} className={styles.row} {...rowProps}>
+                    <span className={styles.item}>
+                      {t("web.shell.passesOn.questions", { count: row.count })}
+                    </span>
+                    <span className={styles.target}>
+                      {t("web.shell.passesOn.questionsOwner", {
+                        count: row.count,
+                      })}
+                    </span>
+                  </li>
+                );
+              }
+              if (row.kind === "hidden-space") {
+                return (
+                  <li key={key} className={styles.row} {...rowProps}>
+                    <span className={styles.item}>
+                      {t("web.shell.passesOn.hiddenSpaces", {
+                        count: row.count,
+                      })}
+                    </span>
+                    <span className={styles.target}>
+                      {t(
+                        row.toYou
+                          ? "web.shell.passesOn.toYou"
+                          : "web.shell.passesOn.toAnOwner",
+                      )}
+                    </span>
+                  </li>
+                );
+              }
+              if (row.kind === "hidden-goal") {
+                return (
+                  <li key={key} className={styles.row} {...rowProps}>
+                    <span className={styles.item}>
+                      {t("web.shell.passesOn.hiddenGoals", {
+                        count: row.count,
+                      })}
+                    </span>
+                    <span className={styles.target}>
+                      {t("web.shell.passesOn.toAnOwner")}
+                    </span>
+                  </li>
+                );
+              }
+              return (
+                <li key={key} className={styles.row} {...rowProps}>
+                  <span className={styles.item}>
+                    {t("web.shell.passesOn.hiddenRequests", {
+                      count: row.count,
+                    })}
+                  </span>
+                  <span className={styles.target}>
+                    {t("web.shell.passesOn.toAnOwner")}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {expanded && alsoEnds.length > 0 && (
+        <section
+          className={styles.group}
+          aria-label={t("web.shell.passesOn.alsoEndsHeading")}
+        >
+          <Heading className={styles.heading}>
+            {t("web.shell.passesOn.alsoEndsHeading")}
+          </Heading>
+          <ul className={styles.list}>
+            {alsoEnds.map((item) => {
+              const rowProps =
+                item.id === firstNewAlsoEndsId
+                  ? { ref: firstNewRowRef, tabIndex: -1 }
+                  : {};
+              return (
+                <li key={item.id} className={styles.row} {...rowProps}>
+                  <span className={styles.item}>{item.label}</span>
+                  <span className={styles.target}>{item.value}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {!expanded && hiddenCount > 0 && (
         <Button
           type="button"
@@ -275,6 +334,6 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
           {t("web.shell.passesOn.showMore", { count: hiddenCount })}
         </Button>
       )}
-    </section>
+    </div>
   );
 }

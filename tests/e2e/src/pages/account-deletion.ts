@@ -16,7 +16,9 @@ export class AccountDeletionPage {
 
   async expectSummary(): Promise<void> {
     await expect(
-      this.page.getByText(/Access ends now; personal data deletes later/u),
+      this.page.getByText(
+        /Access ends now\. Personal data is deleted later, for good\./u,
+      ),
     ).toBeVisible();
   }
 

@@ -5,7 +5,11 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
-import { PassesOn, type PassesOnRow } from "../../../shell/passes-on";
+import {
+  PassesOn,
+  type AlsoEndsRow,
+  type PassesOnRow,
+} from "../../../shell/passes-on";
 import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
@@ -32,12 +36,12 @@ function hasPreviewEffects(impact: RemovalImpact) {
   );
 }
 
-function buildWhatEndsLine(
+function buildSummaryAndAlsoEnds(
   t: Translate,
   name: string,
   organization: string,
   impact: RemovalImpact,
-): string {
+): { description: string; alsoEnds: AlsoEndsRow[] } {
   const agents = impact.agents ?? [];
   let tasksCanceled = impact.privateTasks?.tasks ?? 0;
   let plannedTasks = impact.privateTasks?.plannedTasks ?? 0;
@@ -68,7 +72,21 @@ function buildWhatEndsLine(
         }),
   ];
   const singleAgent = agents.length === 1 ? agents[0] : undefined;
-  if (singleAgent) {
+  if (singleAgent && tasksCanceled > 0) {
+    sentences.push(
+      t("web.people.memberEffects.agentStopsAndTasks", {
+        agent: isolate(t, singleAgent.agent.name),
+        tasks: tasksCanceled,
+      }),
+    );
+  } else if (agents.length > 1 && tasksCanceled > 0) {
+    sentences.push(
+      t("web.people.memberEffects.agentsStopAndTasks", {
+        count: agents.length,
+        tasks: tasksCanceled,
+      }),
+    );
+  } else if (singleAgent) {
     sentences.push(
       t("web.people.memberEffects.agentStops", {
         agent: isolate(t, singleAgent.agent.name),
@@ -78,60 +96,63 @@ function buildWhatEndsLine(
     sentences.push(
       t("web.people.memberEffects.agentsStop", { count: agents.length }),
     );
-  }
-  const counts: string[] = [];
-  if (tasksCanceled > 0) {
-    counts.push(
-      t("web.people.memberEffects.tasksCanceledClause", {
-        count: tasksCanceled,
-      }),
+  } else if (tasksCanceled > 0) {
+    sentences.push(
+      t("web.people.memberEffects.tasksCanceledOnly", { count: tasksCanceled }),
     );
   }
+
+  const alsoEnds: AlsoEndsRow[] = [];
   if (plannedTasks > 0) {
-    counts.push(
-      t("web.people.memberEffects.plannedTasksClause", {
-        count: plannedTasks,
-      }),
-    );
+    alsoEnds.push({
+      id: "planned-tasks",
+      label: t("web.people.memberEffects.plannedTasksLabel"),
+      value: String(plannedTasks),
+    });
   }
   if (pursuits > 0) {
-    counts.push(
-      t("web.people.memberEffects.goalsReleasedClause", { count: pursuits }),
-    );
+    alsoEnds.push({
+      id: "goals-released",
+      label: t("web.people.memberEffects.goalsReleasedLabel"),
+      value: String(pursuits),
+    });
   }
   if (withdrawn > 0) {
-    counts.push(
-      t("web.people.memberEffects.requestsWithdrawnClause", {
-        count: withdrawn,
-      }),
-    );
+    alsoEnds.push({
+      id: "requests-withdrawn",
+      label: t("web.people.memberEffects.requestsWithdrawnLabel"),
+      value: String(withdrawn),
+    });
   }
   if (unassigned > 0) {
-    counts.push(
-      t("web.people.memberEffects.unassignedClause", { count: unassigned }),
-    );
+    alsoEnds.push({
+      id: "unassigned-requests",
+      label: t("web.people.memberEffects.unassignedLabel"),
+      value: String(unassigned),
+    });
   }
   if (impact.tokens) {
-    counts.push(
-      t("web.people.memberEffects.tokensEndClause", { count: impact.tokens }),
-    );
+    alsoEnds.push({
+      id: "tokens",
+      label: t("web.people.memberEffects.tokensLabel"),
+      value: String(impact.tokens),
+    });
   }
   if (impact.cliSignIns) {
-    counts.push(
-      t("web.people.memberEffects.cliSignInsEndClause", {
-        count: impact.cliSignIns,
-      }),
-    );
+    alsoEnds.push({
+      id: "cli-sign-ins",
+      label: t("web.people.memberEffects.cliSignInsLabel"),
+      value: String(impact.cliSignIns),
+    });
   }
   if (impact.webhooks) {
-    counts.push(
-      t("web.people.memberEffects.webhooksEndClause", {
-        count: impact.webhooks,
-      }),
-    );
+    alsoEnds.push({
+      id: "webhooks",
+      label: t("web.people.memberEffects.webhooksLabel"),
+      value: String(impact.webhooks),
+    });
   }
-  if (counts.length > 0) sentences.push(`${counts.join(", ")}.`);
-  return sentences.join(" ");
+  return { description: sentences.join(" "), alsoEnds };
 }
 
 function buildPassesOnRows(
@@ -253,9 +274,9 @@ export function MemberEffects({
   };
   const refusedWithoutPreview =
     Boolean(impact.refusal) && !hasPreviewEffects(impact);
-  const description = refusedWithoutPreview
+  const summary = refusedWithoutPreview
     ? undefined
-    : buildWhatEndsLine(t, name, organization, impact);
+    : buildSummaryAndAlsoEnds(t, name, organization, impact);
   const passesOnRows = refusedWithoutPreview
     ? []
     : buildPassesOnRows(t, impact, viewerId);
@@ -276,11 +297,11 @@ export function MemberEffects({
       presentation={phone ? "sheet" : "dialog"}
       tone="danger"
       title={t("web.people.memberEffects.removeFrom", names)}
-      description={description}
+      description={summary?.description}
       consequences={
         <>
           {hostLines}
-          <PassesOn rows={passesOnRows} />
+          <PassesOn rows={passesOnRows} alsoEnds={summary?.alsoEnds} />
         </>
       }
       notice={

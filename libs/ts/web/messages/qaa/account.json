@@ -1,17 +1,6 @@
 {
   "profile": {
     "delete": {
-      "orgCliSignIns": "[qaa] {count, plural, one {# CLI sign-in} other {# CLI sign-ins}}",
-      "tasksCanceled": "[qaa] {count, plural, one {# task canceled} other {# tasks canceled}}",
-      "plannedTasksReturned": "[qaa] {count, plural, one {# planned task returned} other {# planned tasks returned}}",
-      "goalsReleased": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
-      "inPrivateSpaces": "[qaa] {count, plural, one {In # other space} other {In # other spaces}}",
-      "passingRequests": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
-      "passingTo": "[qaa] Passes to {name}",
-      "passingNoRecipient": "[qaa] Nobody yet",
-      "withdrawnRequests": "[qaa] {count, plural, one {# request withdrawn in {space}} other {# requests withdrawn in {space}}}",
-      "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
-      "hostHeading": "[qaa] From your server",
       "members": "[qaa] Members ›",
       "membersLabel": "[qaa] Members of {name}",
       "inspectAction": "[qaa] See details…",

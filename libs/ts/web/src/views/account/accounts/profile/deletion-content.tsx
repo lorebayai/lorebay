@@ -1,9 +1,13 @@
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import { Fragment, type MouseEvent, type ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { basedRouteHref } from "../../../../shell/route-navigation";
-import { PassesOn, type PassesOnRow } from "../../../../shell/passes-on";
+import {
+  PassesOn,
+  type AlsoEndsRow,
+  type PassesOnRow,
+} from "../../../../shell/passes-on";
 import { routePath } from "../../../../routes";
 import {
   normalizeConfirmationValue,
@@ -14,14 +18,29 @@ import {
 export function deletionAlwaysVisible(
   t: Translate,
   deletion: DeleteAccount,
+  includeWebhooks: boolean,
+  exportHref: string | undefined,
   onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void,
   webBase: string,
   refusal?: string,
   refusalOrgs?: readonly DeletionRefusalOrg[],
+  headingLevel: "h2" | "h3" = "h3",
 ) {
   const hostLines = deletion.lines ?? [];
   const rows = deletionPassesOnRows(deletion);
-  if (!refusal && hostLines.length === 0 && rows.length === 0) {
+  const alsoEnds = deletionAlsoEndsRows(
+    t,
+    deletion,
+    includeWebhooks,
+    exportHref,
+    onFollow,
+  );
+  if (
+    !refusal &&
+    hostLines.length === 0 &&
+    rows.length === 0 &&
+    alsoEnds.length === 0
+  ) {
     return undefined;
   }
   return (
@@ -65,7 +84,11 @@ export function deletionAlwaysVisible(
           ))}
         </div>
       )}
-      <PassesOn rows={rows} />
+      <PassesOn
+        rows={rows}
+        alsoEnds={alsoEnds}
+        headingLevel={headingLevel}
+      />
     </>
   );
 }
@@ -112,7 +135,7 @@ export function deletionPassesOnRows(deletion: DeleteAccount): PassesOnRow[] {
   return rows;
 }
 
-export function deletionWhatEndsLine(
+export function deletionAlsoEndsRows(
   t: Translate,
   deletion: DeleteAccount,
   includeWebhooks: boolean,
@@ -121,10 +144,8 @@ export function deletionWhatEndsLine(
     event: MouseEvent<HTMLAnchorElement>,
     href: string,
   ) => void = () => {},
-): ReactNode {
+): AlsoEndsRow[] {
   const personal = deletion.personal;
-  let agents = 0;
-  let tasksCanceled = 0;
   let plannedTasks = 0;
   let goalsReleased = 0;
   let withdrawn = 0;
@@ -134,18 +155,15 @@ export function deletionWhatEndsLine(
   let tokens = 0;
 
   for (const org of deletion.organizations) {
-    agents += org.agents.length;
     signIns += org.signIns;
     cliSignIns += org.cliSignIns ?? 0;
     tokens += org.tokens;
     for (const agent of org.agents) {
-      tasksCanceled += agent.tasksCanceled;
       plannedTasks += agent.plannedTasksReturned;
       goalsReleased += agent.goalsReleased;
       withdrawn += agent.requests;
     }
     if (org.privateWork && org.privateWork.spaces > 0) {
-      tasksCanceled += org.privateWork.tasksCanceled;
       plannedTasks += org.privateWork.plannedTasksReturned;
       goalsReleased += org.privateWork.goalsReleased;
       withdrawn += org.privateWork.requestsWithdrawn;
@@ -158,25 +176,14 @@ export function deletionWhatEndsLine(
     }
   }
 
-  const parts: ReactNode[] = [t("web.account.profile.delete.timingSentence")];
-  const formerOrgs = deletion.organizations.filter(
-    (org) => org.staysAsFormerMember,
-  );
-  if (formerOrgs.length > 0) {
-    const names = formerOrgs.map((org) => `\u2068${org.name}\u2069`).join(", ");
-    parts.push(
-      ` ${t("web.account.profile.delete.formerMemberSentence", { orgs: names })}`,
-    );
-  }
-  const personalParts: ReactNode[] = [];
+  const rows: AlsoEndsRow[] = [];
   if (personal) {
     if (personal.spaces > 0) {
-      const label = t("web.account.profile.delete.personalSpaces", {
-        count: personal.spaces,
-      });
-      personalParts.push(
-        exportHref ? (
-          <Fragment key="personal-spaces">
+      const label = t("web.account.profile.delete.personalSpacesLabel");
+      rows.push({
+        id: "personal-spaces",
+        label: exportHref ? (
+          <span>
             {label}{" "}
             <Link
               href={exportHref}
@@ -186,122 +193,141 @@ export function deletionWhatEndsLine(
             >
               {t("web.account.profile.delete.exportSpaces")}
             </Link>
-          </Fragment>
+          </span>
         ) : (
           label
         ),
-      );
+        value: String(personal.spaces),
+      });
     }
     if (personal.goals > 0) {
-      personalParts.push(
-        t("web.account.profile.delete.personalGoalsCount", {
-          count: personal.goals,
-        }),
-      );
+      rows.push({
+        id: "personal-goals",
+        label: t("web.account.profile.delete.personalGoalsLabel"),
+        value: String(personal.goals),
+      });
     }
     if (personal.files > 0) {
-      personalParts.push(
-        t("web.account.profile.delete.personalFilesCount", {
-          count: personal.files,
-        }),
-      );
+      rows.push({
+        id: "personal-files",
+        label: t("web.account.profile.delete.personalFilesLabel"),
+        value: String(personal.files),
+      });
     }
     if (personal.agents > 0) {
-      personalParts.push(
-        t("web.account.profile.delete.personalAgentsCount", {
-          count: personal.agents,
-        }),
-      );
+      rows.push({
+        id: "personal-agents",
+        label: t("web.account.profile.delete.personalAgentsLabel"),
+        value: String(personal.agents),
+      });
     }
     if (personal.tokens > 0) {
-      personalParts.push(
-        t("web.account.profile.delete.personalTokensCount", {
-          count: personal.tokens,
-        }),
-      );
+      rows.push({
+        id: "personal-tokens",
+        label: t("web.account.profile.delete.personalTokensLabel"),
+        value: String(personal.tokens),
+      });
     }
     if (includeWebhooks && (personal.webhooks ?? 0) > 0) {
-      personalParts.push(
-        t("web.account.profile.delete.personalWebhooksCount", {
-          count: personal.webhooks ?? 0,
-        }),
-      );
+      rows.push({
+        id: "personal-webhooks",
+        label: t("web.account.profile.delete.personalWebhooksLabel"),
+        value: String(personal.webhooks ?? 0),
+      });
     }
   }
-  if (personalParts.length > 0) {
+  if (plannedTasks > 0) {
+    rows.push({
+      id: "planned-tasks",
+      label: t("web.account.profile.delete.plannedTasksLabel"),
+      value: String(plannedTasks),
+    });
+  }
+  if (goalsReleased > 0) {
+    rows.push({
+      id: "goals-released",
+      label: t("web.account.profile.delete.goalsReleasedLabel"),
+      value: String(goalsReleased),
+    });
+  }
+  if (withdrawn > 0) {
+    rows.push({
+      id: "requests-withdrawn",
+      label: t("web.account.profile.delete.requestsWithdrawnLabel"),
+      value: String(withdrawn),
+    });
+  }
+  if (unassigned > 0) {
+    rows.push({
+      id: "unassigned-requests",
+      label: t("web.account.profile.delete.unassignedLabel"),
+      value: String(unassigned),
+    });
+  }
+  if (signIns > 0) {
+    rows.push({
+      id: "tool-sign-ins",
+      label: t("web.account.profile.delete.toolSignInsLabel"),
+      value: String(signIns),
+    });
+  }
+  if (cliSignIns > 0) {
+    rows.push({
+      id: "cli-sign-ins",
+      label: t("web.account.profile.delete.cliSignInsLabel"),
+      value: String(cliSignIns),
+    });
+  }
+  if (tokens > 0) {
+    rows.push({
+      id: "tokens",
+      label: t("web.account.profile.delete.tokensLabel"),
+      value: String(tokens),
+    });
+  }
+  return rows;
+}
+
+export function deletionSummaryLine(
+  t: Translate,
+  deletion: DeleteAccount,
+): ReactNode {
+  let agents = 0;
+  let tasksCanceled = 0;
+  for (const org of deletion.organizations) {
+    agents += org.agents.length;
+    for (const agent of org.agents) tasksCanceled += agent.tasksCanceled;
+    if (org.privateWork && org.privateWork.spaces > 0) {
+      tasksCanceled += org.privateWork.tasksCanceled;
+    }
+  }
+  const parts: string[] = [t("web.account.profile.delete.timingSentence")];
+  const formerOrgs = deletion.organizations.filter(
+    (org) => org.staysAsFormerMember,
+  );
+  if (formerOrgs.length > 0) {
+    const names = formerOrgs.map((org) => `\u2068${org.name}\u2069`).join(", ");
     parts.push(
-      <Fragment key="personal">
-        {" "}
-        {personalParts.map((item, index) => (
-          <Fragment key={index}>
-            {index > 0 && ", "}
-            {item}
-          </Fragment>
-        ))}
-        .
-      </Fragment>,
+      t("web.account.profile.delete.formerMemberSentence", { orgs: names }),
     );
   }
-  if (agents > 0) {
+  if (agents > 0 && tasksCanceled > 0) {
     parts.push(
-      ` ${t("web.account.profile.delete.agentsStop", { count: agents })}`,
+      t("web.account.profile.delete.agentsStopAndTasks", {
+        count: agents,
+        tasks: tasksCanceled,
+      }),
     );
-  }
-  const counts: string[] = [];
-  if (tasksCanceled > 0) {
-    counts.push(
-      t("web.account.profile.delete.tasksCanceledClause", {
+  } else if (agents > 0) {
+    parts.push(t("web.account.profile.delete.agentsStop", { count: agents }));
+  } else if (tasksCanceled > 0) {
+    parts.push(
+      t("web.account.profile.delete.tasksCanceledOnly", {
         count: tasksCanceled,
       }),
     );
   }
-  if (plannedTasks > 0) {
-    counts.push(
-      t("web.account.profile.delete.plannedTasksClause", {
-        count: plannedTasks,
-      }),
-    );
-  }
-  if (goalsReleased > 0) {
-    counts.push(
-      t("web.account.profile.delete.goalsReleasedClause", {
-        count: goalsReleased,
-      }),
-    );
-  }
-  if (withdrawn > 0) {
-    counts.push(
-      t("web.account.profile.delete.requestsWithdrawnClause", {
-        count: withdrawn,
-      }),
-    );
-  }
-  if (unassigned > 0) {
-    counts.push(
-      t("web.account.profile.delete.unassignedClause", { count: unassigned }),
-    );
-  }
-  if (signIns > 0) {
-    counts.push(
-      t("web.account.profile.delete.signInsEndClause", { count: signIns }),
-    );
-  }
-  if (cliSignIns > 0) {
-    counts.push(
-      t("web.account.profile.delete.cliSignInsEndClause", {
-        count: cliSignIns,
-      }),
-    );
-  }
-  if (tokens > 0) {
-    counts.push(
-      t("web.account.profile.delete.tokensEndClause", { count: tokens }),
-    );
-  }
-  if (counts.length > 0) {
-    parts.push(` ${counts.join(", ")}.`);
-  }
-  return parts;
+  return parts.join(" ");
 }
 
 export function deletionConfirmation(t: Translate, deletion: DeleteAccount) {
@@ -316,6 +342,7 @@ export function deletionConfirmation(t: Translate, deletion: DeleteAccount) {
         : "web.account.profile.delete.confirmLabel",
     ),
     required: true,
+    confirmOnEnter: true,
     confirmationDescription: deletion.confirmation,
     mismatchMessage: t(
       byUsername

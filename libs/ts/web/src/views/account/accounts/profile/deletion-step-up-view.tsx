@@ -12,7 +12,7 @@ import { AccountFocused } from "../sign-up/account-parts";
 import {
   deletionAlwaysVisible,
   deletionConfirmation,
-  deletionWhatEndsLine,
+  deletionSummaryLine,
 } from "./deletion-content";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import styles from "./deletion-step-up-view.module.css";
@@ -78,7 +78,7 @@ export function DeletionStepUpView({
       title={t("web.account.profile.delete.stepUpTitle")}
       description={
         deletion
-          ? deletionWhatEndsLine(t, deletion, false, exportHref)
+          ? deletionSummaryLine(t, deletion)
           : t("web.account.profile.delete.timingSentence")
       }
       width="reading"
@@ -119,10 +119,13 @@ export function DeletionStepUpView({
           deletionAlwaysVisible(
             t,
             deletion,
+            false,
+            exportHref,
             () => {},
             webBase,
             deletionRefusal,
             deletionRefusalOrgs,
+            "h2",
           )}
         {error && (
           <Notice role="alert" tone="danger">
