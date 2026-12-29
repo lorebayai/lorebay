@@ -77,7 +77,7 @@ that work made in the org stays marked as from a former member when the server
 says so), and how many agents stop and tasks are canceled. Below that sits the
 shared "Passes on" list (one row per space or goal, lock icon on private
 spaces, "can read it now" only for gaining Owners of that space, one row at
-most for open requests). Server refusals, organization Members links, and
+most for open requests showing its actual recipient(s)). Server refusals, organization Members links, and
 required server lines stay visible above the field. A quiet "Show N more"
 button aligned with the list's start edge opens remaining "Passes on" rows and
 a second "Also ends" list (one row each, label at start, count at end) and

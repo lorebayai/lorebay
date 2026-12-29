@@ -198,14 +198,32 @@ function buildPassesOnRows(
       },
     });
   }
-  const assignedRequests = (impact.requests ?? [])
-    .filter((req) => req.recipient !== null)
-    .reduce((sum, req) => sum + (req.count ?? 1), 0);
+  let assignedRequests = 0;
+  const requestRecipients = new Map<
+    string,
+    { id: string; name: string; username?: string }
+  >();
+  for (const req of impact.requests ?? []) {
+    if (req.recipient === null) continue;
+    assignedRequests += req.count ?? 1;
+    const isYou = Boolean(req.recipientId && req.recipientId === viewerId);
+    const id = req.recipientId ?? `name:${req.recipient}`;
+    if (!requestRecipients.has(id)) {
+      requestRecipients.set(id, {
+        id,
+        name: isYou
+          ? t("web.people.memberEffects.youLabel")
+          : peopleText(t, req.recipient),
+        username: isYou ? undefined : req.recipientUsername,
+      });
+    }
+  }
   if (assignedRequests > 0) {
     rows.push({
       kind: "requests",
       id: "requests",
       count: assignedRequests,
+      recipients: [...requestRecipients.values()],
     });
   }
   const privateYours = impact.privateSpaceOwners?.yours ?? 0;

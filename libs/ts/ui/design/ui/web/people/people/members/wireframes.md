@@ -53,7 +53,8 @@ tasks are canceled, and any pending requests that are withdrawn or left
 unassigned. Below that sits the shared "Passes on" list: newly-read
 private spaces first (lock icon, "can read it now" only for gaining Owners of
 that space), other spaces, goals with their space in gray, at most one open
-requests row, and hidden items ("You" for the viewer, "to an Owner" otherwise).
+requests row showing its actual recipient(s), and hidden items ("You" for
+the viewer, "to an Owner" for spaces and goals, "to someone else" for requests).
 Rows that grant new private-space access (named or "1 private space | You")
 always show. A quiet "Show N more" button aligned with the list's start edge
 reveals remaining "Passes on" rows and a second "Also ends" list (planned tasks

@@ -43,6 +43,7 @@ export type PassesOnRow =
       kind: "requests";
       id: "requests";
       count: number;
+      recipients: readonly PassesOnPerson[];
     }
   | {
       kind: "hidden-space";
@@ -101,6 +102,8 @@ function createNameResolver(rows: readonly PassesOnRow[]) {
       for (const owner of row.owners) track(owner);
     } else if (row.kind === "goal") {
       track(row.recipient);
+    } else if (row.kind === "requests") {
+      for (const recipient of row.recipients) track(recipient);
     }
   }
   return (person: PassesOnPerson) => {
@@ -235,16 +238,15 @@ export function PassesOn({
                 );
               }
               if (row.kind === "requests") {
+                const recipients = row.recipients
+                  .map((person) => isolate(resolveName(person)))
+                  .join(", ");
                 return (
                   <li key={key} className={styles.row} {...rowProps}>
                     <span className={styles.item}>
                       {t("web.shell.passesOn.requests", { count: row.count })}
                     </span>
-                    <span className={styles.target}>
-                      {t("web.shell.passesOn.requestsOwner", {
-                        count: row.count,
-                      })}
-                    </span>
+                    <span className={styles.target}>{recipients}</span>
                   </li>
                 );
               }
@@ -288,7 +290,7 @@ export function PassesOn({
                     })}
                   </span>
                   <span className={styles.target}>
-                    {t("web.shell.passesOn.toAnOwner")}
+                    {t("web.shell.passesOn.toSomeoneElse")}
                   </span>
                 </li>
               );
