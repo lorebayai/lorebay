@@ -231,6 +231,12 @@ function ProfileContent({
       title: t("web.account.profile.downloadRefusals.voidedTitle"),
       detail: t("web.account.profile.downloadRefusals.voidedDetail"),
     },
+    voided_space_deleted: {
+      title: t("web.account.profile.downloadRefusals.voidedTitle"),
+      detail: t(
+        "web.account.profile.downloadRefusals.voidedSpaceDeletedDetail",
+      ),
+    },
   };
   const fieldLabels: Record<ProfileField, string> = {
     name: t("web.account.profile.fields.name"),

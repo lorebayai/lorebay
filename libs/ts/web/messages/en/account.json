@@ -580,7 +580,8 @@
       "refusedTitle": "That download was refused",
       "refusedDetail": "The export doesn’t exist, or it isn’t yours.",
       "voidedTitle": "That export can no longer be downloaded",
-      "voidedDetail": "Content was removed since it was made. Start a new one in the settings of the organization or space it was for."
+      "voidedDetail": "Content was removed since it was made. Start a new one in the settings of the organization or space it was for.",
+      "voidedSpaceDeletedDetail": "This export was voided because its space was deleted."
     },
     "pendingEmail": {
       "expiredBoth": "The links to <current></current> and <next></next> expired. Edit your email to send new ones.",
