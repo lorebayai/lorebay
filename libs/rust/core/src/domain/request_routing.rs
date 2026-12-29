@@ -391,7 +391,7 @@ fn record_passing_row(
     state.changes.push((row.id, waiter));
     state.handoffs.push(handoff_record(&row, waiter, cause));
     if state.org_departure
-        && let Some(recipient) = waiter
+        && let Some(recipient) = to
     {
         *state
             .departure_summary
@@ -1219,4 +1219,100 @@ async fn proposal_goal_owners(
         .into_iter()
         .map(|goal| (goal.id, goal.owner_person_id))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending_join(space_id: Uuid, requested_by: Uuid) -> space_person_request::Model {
+        let now = Utc::now().fixed_offset();
+        space_person_request::Model {
+            id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+            space_id: Some(space_id),
+            number: Some(1),
+            link_token: "token".into(),
+            requested_by,
+            requester_agent_id: None,
+            operation: None,
+            arguments: None,
+            opened_for_join: true,
+            reverses_decision: None,
+            from_task_id: None,
+            from_task_deleted: false,
+            open_task_id: None,
+            goal_id: None,
+            waits_on: None,
+            status: "pending".into(),
+            kind: "agent_join".into(),
+            cause: None,
+            reason: None,
+            reason_code: None,
+            reason_values: None,
+            decided_by: None,
+            decided_at: None,
+            created_at: now,
+            host_kind: None,
+            host_target: None,
+            host_target_kind: None,
+            target_version: 1,
+            blocking: false,
+            if_no_answer_at: None,
+            options: None,
+            values: None,
+            details: None,
+            decision_id: None,
+            resolution_option_id: None,
+            take_option_id: None,
+            take_ended_at: None,
+            picked_up_at: None,
+            reminded_at: None,
+            text_folded: String::new(),
+            prompt: None,
+            why: None,
+            meanwhile: None,
+            if_no_answer_text: None,
+            decided_device: None,
+            decided_tool: None,
+            decided_channel: None,
+            resolution_decision: None,
+            resolution_text: None,
+            opened_by: None,
+            opened_at: None,
+            opening_id: None,
+        }
+    }
+
+    #[test]
+    fn record_passing_row_counts_assignment_recipient_not_waiter() {
+        let (space, from, to, waiter, requester) = (
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        );
+        let mut state = DeparturePass::builder().org_departure(true).build();
+        let row = pending_join(space, requester);
+        record_passing_row(
+            &mut state,
+            row.clone(),
+            (space, Some(from), Some(to), Some(waiter)),
+            "person_removed",
+        )
+        .unwrap();
+        record_passing_row(
+            &mut state,
+            row,
+            (space, Some(from), None, Some(waiter)),
+            "person_removed",
+        )
+        .unwrap();
+        assert_eq!(state.departure_summary.get(&(space, to)), Some(&1));
+        assert_eq!(state.departure_summary.get(&(space, waiter)), None);
+        assert_eq!(state.assignments.len(), 2);
+        assert_eq!(state.changes.len(), 2);
+        assert_eq!(state.changes[0].1, Some(waiter));
+    }
 }
