@@ -11,6 +11,7 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::agent_file_reports::LinkReports;
 use super::agent_files::file_person_names;
 use super::agent_names::agent_names_for_caller;
 use super::decode_task_id;
@@ -318,6 +319,7 @@ async fn candidate_details(
     let names = agent_names_for_caller(tx, &[scope.1], caller).await?;
     let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
     let turned_down = TurnedDown::load(tx, &files).await?;
+    let reports = LinkReports::load(tx, &files).await?;
     let mut candidates = Vec::with_capacity(files.len());
     for file in files {
         let Some(owner) = file.task_id.and_then(|task| owners.get(&task)) else {
@@ -334,6 +336,7 @@ async fn candidate_details(
         )?;
         summary.space = Some(identity.clone());
         turned_down.mark(id, &mut summary.file);
+        reports.mark(id, &mut summary.file);
         let task = FileTaskIdentity::from_model(owner.0.clone(), state.settings());
         let fields = name_fields(&summary, &task, owner.1.as_ref());
         let goal_key = owner.1.as_ref().map(|(key, _)| key.clone());

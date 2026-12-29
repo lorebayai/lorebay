@@ -17,7 +17,10 @@ pub(crate) const TASKS_FINISHED: &str = "tasks.finished";
 
 const TASKS_CANCELED: &str = "tasks.canceled";
 const TASKS_VERDICT: &str = "tasks.verdict";
+const FILES_LINK_REPORTED: &str = "files.link_reported";
 
+const FILE_ID: &str = "file_id";
+const FILE_KEY: &str = "file_key";
 const OWN_PARTY: &str = "own_party";
 const STATE: &str = "state";
 const TAKEN_FROM: &str = "taken_from";
@@ -25,8 +28,16 @@ const TASK_KEY: &str = "task_key";
 const VERDICT: &str = "verdict";
 const VERSION: &str = "version";
 
-pub(super) fn types() -> [NotificationType; 4] {
+pub(super) fn types() -> [NotificationType; 5] {
     [
+        NotificationType::builder()
+            .key(FILES_LINK_REPORTED)
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Task))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([("file.reported".into(), vec![1])]))
+            .handler(Arc::new(TaskNotice::LinkReported))
+            .build(),
         NotificationType::builder()
             .key(TASKS_FINISHED)
             .class(NotificationClass::Activity { category: None })
@@ -76,12 +87,29 @@ pub(crate) fn delivered_result(type_key: &str, fields: &Value) -> bool {
 enum TaskNotice {
     Canceled,
     Finished,
+    LinkReported,
     TakenOver,
     Verdict,
 }
 
 impl TypeHandler for TaskNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
+        if *self == Self::LinkReported {
+            let record = event.refs.record.as_ref().filter(|r| r.kind == "file")?;
+            let file_key = record
+                .key
+                .as_deref()
+                .filter(|key| !key.trim().is_empty())
+                .or_else(|| event.metadata.get(FILE_KEY).and_then(Value::as_str))?;
+            let fields = BTreeMap::from([
+                (SPACE_ID.into(), json!(event.refs.space_id?)),
+                (AGENT_ID.into(), json!(moments::agent(event)?)),
+                (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
+                (FILE_ID.into(), json!(record.id)),
+                (FILE_KEY.into(), json!(file_key)),
+            ]);
+            return Some(Fields(fields));
+        }
         let state = match self {
             Self::Finished => match event.states.as_ref()?.after.as_deref() {
                 Some(state @ (moments::DONE | moments::FAILED)) => Some(state),
@@ -91,7 +119,7 @@ impl TypeHandler for TaskNotice {
                 event.metadata.get(TAKEN_FROM)?.as_str()?;
                 None
             }
-            Self::Canceled | Self::Verdict => None,
+            Self::Canceled | Self::LinkReported | Self::Verdict => None,
         };
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
@@ -117,16 +145,40 @@ impl TypeHandler for TaskNotice {
         moments::agent(event)
     }
 
+    fn record_id(&self, event: &Event) -> Option<Uuid> {
+        if *self == Self::LinkReported {
+            return event
+                .refs
+                .record
+                .as_ref()
+                .filter(|record| record.kind == "file")
+                .map(|record| record.id);
+        }
+        event
+            .refs
+            .record
+            .as_ref()
+            .filter(|record| record.kind == moments::TASK_RECORD)
+            .map(|record| record.id)
+    }
+
     fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
         match self {
             Self::Finished if fields.text(STATE) == Some(moments::DONE) => {
                 Some(super::activity_policy(UpdateKind::Result))
             }
-            Self::Finished | Self::Canceled | Self::TakenOver | Self::Verdict => None,
+            Self::Finished
+            | Self::Canceled
+            | Self::LinkReported
+            | Self::TakenOver
+            | Self::Verdict => None,
         }
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        if *self == Self::LinkReported {
+            return render_link_reported(fields, context);
+        }
         let task = fields.text(TASK_KEY)?;
         let space_id = fields.uuid(SPACE_ID)?;
         let named = context.task_names.name(task)?;
@@ -214,9 +266,41 @@ impl TaskNotice {
                 form = form,
                 space = space,
             ),
+            Self::LinkReported => return None,
             Self::Verdict => verdict_words(fields, context, [agent, task, space], form)?,
         })
     }
+}
+
+fn render_link_reported(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+    let space_id = fields.uuid(SPACE_ID)?;
+    let agent = context.agent_name(fields.uuid(AGENT_ID)?);
+    let space = context.space_name(Some(space_id));
+    let actor = context.name_or(
+        fields.optional_uuid(ACTOR_PERSON_ID)?,
+        message!(messages, "notifications-someone"),
+    );
+    let file_id = fields.uuid(FILE_ID)?;
+    let file_key = fields.text(FILE_KEY)?;
+    let label = context
+        .name_value(Some(file_id))
+        .unwrap_or_else(|| MessageValue::Text(file_key.into()));
+    let words = message!(
+        messages,
+        "notifications-link-cant-open",
+        actor = actor,
+        agent = agent,
+        link = label.clone(),
+        space = space,
+    );
+    let key = MessageValue::Text(file_key.into());
+    let link = context.space_page(
+        space_id,
+        &format!("/files/{file_id}"),
+        open_label(key.clone()),
+    );
+    let action = Action::open_in_lorebay(key, link);
+    Some(RenderedText::sentence(words, Some(action)))
 }
 
 fn verdict_fields(event: &Event) -> Option<[(String, Value); 3]> {

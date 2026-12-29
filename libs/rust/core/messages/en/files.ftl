@@ -97,4 +97,5 @@ file-restored-from = restored by { $name } from v{ $version }
 file-restore-leads = Only an owner or admin of { $space } restores a version. Who can: { $names }.
 file-restore-task-not-done = { $task } isn't Done, so its files can't be restored.
 file-restore-task-file = Choose a stored file on a task.
+file-link-required = Choose a link record.
 file-version-invalid = Choose a version of this file.
