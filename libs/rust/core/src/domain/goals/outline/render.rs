@@ -8,6 +8,7 @@ use super::super::{GoalError, GoalPlanCheckRef, GoalPlanItem, bearings, spend_wo
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
 use crate::domain::notification_reads::format_month_day;
+use crate::domain::person_request_list::RequestWords;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{
     AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line,
@@ -42,6 +43,13 @@ fn health_words(text: &str, data: &Loaded, cuts: &Cuts) -> String {
         .map(|s| (s.as_str(), 100))
         .collect::<Vec<_>>();
     fields.push((&data.header.goal.goal.owner.name, 100));
+    fields.extend(data.header.requests.iter().filter_map(|r| r.details.waits_on.as_ref()).map(|p| (p.name.as_str(), 100)));
+    fields.extend(data.header.requests.iter().filter_map(|r| match r.details.words.as_ref() {
+        Some(RequestWords::BlockedGoal { needs }) => Some((needs.as_str(), usize::MAX)), _ => None,
+    }));
+    fields.extend(data.objects.values().filter_map(|o| match o {
+        Content::Event(e) => Some((e.by.as_str(), 100)), _ => None,
+    }));
     fields.extend(
         data.records
             .updates

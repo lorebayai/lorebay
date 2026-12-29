@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_messages::{Value, message};
 use std::collections::{BTreeSet, HashMap};
 use typed_builder::TypedBuilder;
@@ -8,7 +8,8 @@ use super::records::push;
 use super::{Chapter, GoalOutlineContent as Content, GoalOutlineHeader, Objects, Read, from_task};
 use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
 use crate::domain::agent_waiting::generic_waiting_sentence;
-use crate::domain::goals::{GoalChapterEvent, GoalError};
+use crate::domain::goals::requests::word_blocks;
+use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
 use crate::domain::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, project_requests_at,
 };
@@ -309,7 +310,7 @@ async fn requests(
     )
     .await?
     {
-        redact_header_requests(header, &BTreeSet::new());
+        redact_header_requests(header, &BTreeSet::new(), c.state.read_time());
         return Ok(());
     }
     let rows = request_rows(read, tasks).await?;
@@ -320,7 +321,7 @@ async fn requests(
         .zip(&details)
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
-    redact_header_requests(header.as_deref_mut(), &readable);
+    redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
     let namespace = if shared && read.text {
         Some(
             space_namespace(tx, &c.caller.tenant_id)
@@ -330,6 +331,7 @@ async fn requests(
     } else {
         None
     };
+
     let task_refs = task_refs(tasks);
     for (row, details) in rows.into_iter().zip(details) {
         let mut request = projected_request(&row, details, &task_refs);
@@ -511,7 +513,11 @@ fn outcome_at_close(
     }
 }
 
-fn redact_header_requests(header: Option<&mut GoalOutlineHeader>, readable: &BTreeSet<Uuid>) {
+pub(super) fn redact_header_requests(
+    header: Option<&mut GoalOutlineHeader>,
+    readable: &BTreeSet<Uuid>,
+    now: DateTime<Utc>,
+) {
     if let Some(h) = header {
         h.goal
             .work
@@ -521,6 +527,24 @@ fn redact_header_requests(header: Option<&mut GoalOutlineHeader>, readable: &BTr
             .goal
             .waiting
             .retain(|w| w.full().is_some_and(|w| readable.contains(&w.request.id)));
+        let waits = h
+            .goal
+            .goal
+            .waiting
+            .iter()
+            .filter_map(|w| w.full().cloned())
+            .collect::<Vec<_>>();
+        let health = &mut h.goal.goal.health;
+        if health.health == Some(GoalHealthValue::BlockedGoal) {
+            health.reason.clear();
+        }
+        *health = word_blocks(health.clone(), &waits, now, (None, None));
+        // Historical reasons have no request identity with which to check access.
+        for period in &mut health.history {
+            if period.health == Some(GoalHealthValue::BlockedGoal) {
+                period.reason.clear();
+            }
+        }
         if h.goal
             .goal
             .proposed

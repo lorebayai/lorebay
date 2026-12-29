@@ -157,6 +157,8 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
     }
     let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
     canonical_header(read, &records, &agents, &mut header).await?;
+    let readable = header.requests.iter().filter_map(|r| Uuid::parse_str(&r.details.id).ok()).collect();
+    work::redact_header_requests(Some(&mut header), &readable, c.state.read_time());
     if let Some(chapter) = chapters.values().next_back() {
         header.goal.checks.clone_from(&chapter.checks);
     }

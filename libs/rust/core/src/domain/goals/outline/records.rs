@@ -17,7 +17,7 @@ use crate::repository::{
     GoalCheckRepository, GoalRoundDecisionRepository, GoalRoundFoundRepository,
     GoalTermCheckRepository,
 };
-use crate::{DecisionItem, ServerWordsInput};
+use crate::DecisionItem;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -143,8 +143,6 @@ pub(super) async fn load(
     let names = Names::load(tx, read.goal, (records, chapters)).await?;
     let rounds = rounds(read, records, &names).await?;
     let counts = work_counts(tx, read.goal.id).await?;
-    let words =
-        super::super::read::request_words((read.cursor.state, tx), read.cursor.caller).await?;
     let mut objects = Objects::new();
     let mut headings = BTreeMap::new();
     for chapter in chapters {
@@ -156,7 +154,7 @@ pub(super) async fn load(
             read,
             chapter,
             records,
-            (&names, &rounds, &checks, words.as_ref()),
+            (&names, &rounds, &checks),
             &mut objects,
         )?;
     }
@@ -167,23 +165,18 @@ fn chapter_objects(
     read: &Read<'_>,
     chapter: &Chapter,
     records: &Records,
-    (names, rounds, checks, words): (
-        &Names,
-        &HashMap<Uuid, GoalOutlineRound>,
-        &Checks,
-        Option<&ServerWordsInput>,
-    ),
+    (names, rounds, checks): (&Names, &HashMap<Uuid, GoalOutlineRound>, &Checks),
     objects: &mut Objects,
 ) -> Result<(), GoalError> {
     for event in records.events(
         chapter,
         read.goal,
         names,
-        (&read.cursor.state.settings().catalogs, words),
+        (&read.cursor.state.settings().catalogs, None),
     ) {
         if !matches!(
             event.kind.as_str(),
-            "round" | "plan_revision" | "check_changed" | "update"
+            "round" | "plan_revision" | "check_changed" | "update" | "blocked" | "unblocked"
         ) {
             push(
                 objects,

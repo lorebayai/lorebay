@@ -1,4 +1,5 @@
 use super::Read;
+use crate::domain::person_request_list::RequestWords;
 use super::render::{self, Cuts};
 use super::text::{Loaded, Query};
 use crate::domain::outline_text::fit::{
@@ -104,12 +105,16 @@ fn fit_free(
     mut cuts: Cuts,
     budget: usize,
 ) -> Marked {
+    let needs = data.header.requests.iter().filter_map(|r| match r.details.words.as_ref() {
+        Some(RequestWords::BlockedGoal { needs }) => Some(needs.chars().count()), _ => None,
+    });
     let longest = data
         .periods
         .iter()
         .flat_map(|ch| &ch.periods)
         .filter_map(|p| p.finish_reason.as_ref())
         .map(|s| s.chars().count())
+        .chain(needs)
         .max()
         .unwrap_or(200)
         .max(200);

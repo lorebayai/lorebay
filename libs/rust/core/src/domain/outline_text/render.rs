@@ -90,6 +90,9 @@ pub(in crate::domain) fn format_waiting_request_whole(
             );
             lines.extend(a.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
         }
+        Some(RequestWords::BlockedGoal { needs }) => {
+            lines.push(format!("  Needs: {needs}"));
+        }
         Some(RequestWords::Achievement(a)) => {
             lines.push(format!("  Confirm achievement: {}", a.wordings()));
         }
@@ -119,6 +122,7 @@ pub(in crate::domain) fn format_asked_request_line(
         Some(RequestWords::Question(q)) => format!("Question: {}", q.question),
         Some(RequestWords::Approval(a)) => format!("Approval: {}", a.action),
         Some(RequestWords::Result(r)) => format!("Result review v{}: {}", r.version, r.headline),
+        Some(RequestWords::BlockedGoal { needs }) => format!("Needs: {needs}"),
         _ => req.details.kind.clone(),
     };
     Marked::from(format!("- {key} · {summary} · asked by "))
