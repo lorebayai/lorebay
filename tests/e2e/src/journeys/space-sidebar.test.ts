@@ -56,10 +56,11 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
     .getByRole("button", { name: "Copy the join prompt", exact: true })
     .click();
   const prompt = viewer.page.getByRole("dialog", {
-    name: "Copy the join prompt",
+    name: "Add an agent",
   });
-  await prompt.getByRole("button", { name: "Codex", exact: true }).click();
-  await prompt.getByRole("button", { name: "Copy the message" }).click();
+  await prompt.getByRole("combobox", { name: "Tool" }).click();
+  await viewer.page.getByRole("option", { name: "Codex" }).click();
+  await prompt.getByRole("button", { name: "Copy message" }).click();
   await expect
     .poll(() => viewer.page.evaluate(() => navigator.clipboard.readText()))
     .toContain(`join my space "${space.slug}"`);

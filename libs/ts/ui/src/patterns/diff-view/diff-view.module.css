@@ -413,3 +413,44 @@
   text-decoration-color: var(--color-on-surface-muted);
   text-decoration-thickness: var(--space-border);
 }
+
+.stacked {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.stackedBlock {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  min-inline-size: 0;
+}
+
+.stackedHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.stackedLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.stackedCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.stacked .addition {
+  font-weight: 600;
+}
+
+.stacked .redline::after {
+  content: none;
+}

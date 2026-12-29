@@ -263,7 +263,7 @@
     "keepAsItIs": "Keep it as it is"
   },
   "settingsClient": {
-    "otherCompatibleTool": "Other compatible tool",
+    "otherCompatibleTool": "Another tool",
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "joinPromptReadError": "{brand} couldn’t check that tool right now. Try again.",
     "signInAgainTool": "Sign in again to check this tool.",

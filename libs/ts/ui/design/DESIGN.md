@@ -940,9 +940,11 @@ here.
   title and ⋯. Questions, approvals, role changes and removals use the bottom
   sheet with a handle (no ×), not a full-screen dialog.
 - **StepUpGate.** For signed-in approvals, keep the app frame and use the one
-  560px raised card in [Every screen](#every-screen). After "Approve", the
-  password or confirmation field replaces the buttons in place while the full
-  text stays visible above it.
+  560px raised card in [Every screen](#every-screen). A Rule approval uses a
+  question title and sends "Approve" on the first press; when the server asks
+  for confirmation, the password or confirmation field replaces the buttons in
+  place while the full text stays visible above it. Settings reauthentication
+  keeps the settings page in view with one dialog or sheet.
 - **Icon buttons.** A ghost icon button has a transparent background and a
   muted icon. Hover uses `button-hover` and `on-surface`. A pressed toggle is
   `primary`. A disabled ghost icon button stays transparent and uses
@@ -972,7 +974,9 @@ here.
   copy; long text keeps the main button reading "Read the rest" on a full page
   (or "Show the rest" inside a card) until seen whole. Two buttons share the
   card width equally ("Cancel" or "Decline" first, main last; stacked
-  main-first on phones).
+  main-first on phones). Account deleted uses the scoped `bare` outcome
+  layout with a 30px title, 48px primary link, and an instant language menu at
+  the foot.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
@@ -2727,6 +2731,8 @@ components:
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
+  harness-logo-antigravity: {textColor: "#121317"}
+  harness-logo-antigravity-dark: {textColor: "#ffffff"}
   agent-mark-picker: {width: 320px, rounded: 12px}
   agent-mark-picker-option: {rounded: 8px}
   agent-quote: {backgroundColor: "color-mix(in oklab, var(--color-agent-tint-1) 14%, var(--color-surface-raised))", typography: "400 0.875rem/1.45 var(--font-instrument-sans)", rounded: "{rounded.md}", padding: 10px}
@@ -3053,7 +3059,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 600px}
+  dialog-divided: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3123,7 +3129,10 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
-  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-bare: {width: 412px}
+  focused-page-bare-seal: {height: 184px}
+  focused-page-bare-title: {size: 30px}
+  focused-page-sheet: {width: 560px, padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}

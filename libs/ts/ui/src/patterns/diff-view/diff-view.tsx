@@ -21,7 +21,7 @@ import { cx } from "../../styles/cx";
 import type { MarkdownEntryLink } from "../markdown-view";
 import { diffMarkdown, type DiffRow } from "./diff";
 import { DiffCells } from "./diff-context";
-import { ComparedDiff, DiffMark, InlineDiff } from "./diff-body";
+import { ComparedDiff, DiffMark, InlineDiff, StackedDiff } from "./diff-body";
 import styles from "./diff-view.module.css";
 
 type Revision = { before: string; after: string };
@@ -45,7 +45,7 @@ export interface DiffViewProps {
   labels?: ReactNode;
   notice?: ReactNode;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
-  layout?: "inline" | "side-by-side";
+  layout?: "inline" | "side-by-side" | "stacked";
   context?: "folded" | "full";
   surface?: "card" | "embedded";
   headingLevel?: 1 | 2 | 3;
@@ -222,74 +222,76 @@ export function DiffView({
     headingLevel === 1 ? 2 : headingLevel === 2 ? 3 : 4;
   const content = (
     <div className={styles.content}>
-      <header className={styles.header}>
-        <div className={styles.top} data-variant={header}>
-          {header === "full" && <p className={styles.path}>{path}</p>}
-          <span className={styles.legend} aria-hidden="true">
-            <span className={styles.addition}>
-              {t("ui.diffView.diffView.addedLabel")}
-            </span>
-            <span className={styles.removal}>
-              {t("ui.diffView.diffView.removedLabel")}
-            </span>
-          </span>
-        </div>
-        {header === "full" && (
-          <>
-            <div className={styles.title}>
-              <Heading>{title}</Heading>
-              {labels}
-            </div>
-            <div className={styles.byline}>
-              {change.byline}
-              {changes.length > 1 && (
-                <div
-                  className={styles.stepper}
-                  role="group"
-                  aria-label={t("ui.diffView.diffView.versions")}
-                >
-                  <IconButton
-                    ref={earlier}
-                    className={styles.step}
-                    size="sm"
-                    icon={ChevronLeft}
-                    label={t("ui.diffView.diffView.earlierChange")}
-                    disabled={!canStepEarlier}
-                    onClick={() => {
-                      step(-1);
-                    }}
-                  />
-                  <span>
-                    {version
-                      ? `${version.before} → ${version.after}`
-                      : `${number(index + 1, { useGrouping: false })} / ${number(changes.length, { useGrouping: false })}`}
-                  </span>
-                  <IconButton
-                    ref={later}
-                    className={styles.step}
-                    size="sm"
-                    icon={ChevronRight}
-                    label={t("ui.diffView.diffView.laterChange")}
-                    disabled={!canStepLater}
-                    onClick={() => {
-                      step(1);
-                    }}
-                  />
-                </div>
-              )}
-              <span className={styles.count}>
-                <bdi>{count}</bdi>
+      {layout !== "stacked" && (
+        <header className={styles.header}>
+          <div className={styles.top} data-variant={header}>
+            {header === "full" && <p className={styles.path}>{path}</p>}
+            <span className={styles.legend} aria-hidden="true">
+              <span className={styles.addition}>
+                {t("ui.diffView.diffView.addedLabel")}
               </span>
-            </div>
-          </>
-        )}
-        {notice && (
-          <p className={styles.note}>
-            <Icon icon={BookOpen} className={styles.noteIcon} />
-            <span>{notice}</span>
-          </p>
-        )}
-      </header>
+              <span className={styles.removal}>
+                {t("ui.diffView.diffView.removedLabel")}
+              </span>
+            </span>
+          </div>
+          {header === "full" && (
+            <>
+              <div className={styles.title}>
+                <Heading>{title}</Heading>
+                {labels}
+              </div>
+              <div className={styles.byline}>
+                {change.byline}
+                {changes.length > 1 && (
+                  <div
+                    className={styles.stepper}
+                    role="group"
+                    aria-label={t("ui.diffView.diffView.versions")}
+                  >
+                    <IconButton
+                      ref={earlier}
+                      className={styles.step}
+                      size="sm"
+                      icon={ChevronLeft}
+                      label={t("ui.diffView.diffView.earlierChange")}
+                      disabled={!canStepEarlier}
+                      onClick={() => {
+                        step(-1);
+                      }}
+                    />
+                    <span>
+                      {version
+                        ? `${version.before} → ${version.after}`
+                        : `${number(index + 1, { useGrouping: false })} / ${number(changes.length, { useGrouping: false })}`}
+                    </span>
+                    <IconButton
+                      ref={later}
+                      className={styles.step}
+                      size="sm"
+                      icon={ChevronRight}
+                      label={t("ui.diffView.diffView.laterChange")}
+                      disabled={!canStepLater}
+                      onClick={() => {
+                        step(1);
+                      }}
+                    />
+                  </div>
+                )}
+                <span className={styles.count}>
+                  <bdi>{count}</bdi>
+                </span>
+              </div>
+            </>
+          )}
+          {notice && (
+            <p className={styles.note}>
+              <Icon icon={BookOpen} className={styles.noteIcon} />
+              <span>{notice}</span>
+            </p>
+          )}
+        </header>
+      )}
       {fields.length > 0 && (
         <Fields
           fields={fields}
@@ -305,22 +307,32 @@ export function DiffView({
           data-variant={layout}
           data-prose=""
         >
-          {layout === "side-by-side" && (
-            <ComparedDiff
+          {layout === "stacked" ? (
+            <StackedDiff
               rows={rows}
               entries={entries}
               headingLevel={redlineHeadingLevel}
             />
+          ) : (
+            <>
+              {layout === "side-by-side" && (
+                <ComparedDiff
+                  rows={rows}
+                  entries={entries}
+                  headingLevel={redlineHeadingLevel}
+                />
+              )}
+              <div className={styles.inlineLayout}>
+                <InlineDiff
+                  rows={rows}
+                  entries={entries}
+                  context={context}
+                  onReveal={setAnnouncement}
+                  headingLevel={redlineHeadingLevel}
+                />
+              </div>
+            </>
           )}
-          <div className={styles.inlineLayout}>
-            <InlineDiff
-              rows={rows}
-              entries={entries}
-              context={context}
-              onReveal={setAnnouncement}
-              headingLevel={redlineHeadingLevel}
-            />
-          </div>
         </div>
       )}
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
