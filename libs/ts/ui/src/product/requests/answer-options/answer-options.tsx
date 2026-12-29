@@ -6,17 +6,20 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { MessageSquare, PencilLine } from "lucide-react";
+import { ChevronDown, MessageSquare, PencilLine } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
+import { VendorMark } from "../../../brand/vendor-mark";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
+import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { DialogFooter } from "../../../primitives/dialog";
 import { Input } from "../../../primitives/input";
@@ -98,11 +101,23 @@ export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
   options: readonly AnswerOption[];
   variant?: "inline" | "stacked";
   layout?: "phone" | "compact";
-  asker?: string | { name: string; bareName?: string; tint?: 1 | 2 | 3 };
+  asker?:
+    | string
+    | {
+        name: string;
+        bareName?: string;
+        tint?: 1 | 2 | 3;
+        harness?: string | { harness?: string };
+      };
   disabled?: boolean;
   shortcuts?: boolean;
   canSendWrittenAnswer?: boolean;
   showKeys?: boolean;
+  /** On phones, pin the recommended answer, open More answers in a sheet, and place See details below. */
+  phoneSummary?: boolean;
+  sheetTitle?: string;
+  detailsTrigger?: ReactNode;
+  moreAnswersLabel?: string;
   /** Extend shortcuts to controls in the containing request row or card. */
   scopeRef?: RefObject<HTMLElement | null>;
   /** Read on mount. Key AnswerOptions by request when switching to a different request. */
@@ -163,9 +178,13 @@ export function AnswerOptions({
   layout,
   asker,
   disabled = false,
-  shortcuts = true,
+  shortcuts = false,
   canSendWrittenAnswer = true,
   showKeys = false,
+  phoneSummary = false,
+  sheetTitle,
+  detailsTrigger,
+  moreAnswersLabel,
   scopeRef,
   initialState,
   draft,
@@ -214,7 +233,14 @@ export function AnswerOptions({
   const name = typeof asker === "string" ? asker : asker?.name;
   const bareName =
     typeof asker === "string" ? asker : (asker?.bareName ?? name);
+  const shortName = (bareName ?? name ?? "").trim().split(/\s+/u)[0] || name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
+  const harness =
+    typeof asker === "string"
+      ? undefined
+      : typeof asker?.harness === "string"
+        ? asker.harness
+        : asker?.harness?.harness;
   const recommended = options.find(
     (option) => option.recommended && !option.own,
   );
@@ -241,6 +267,8 @@ export function AnswerOptions({
   }
   const [announcement, setAnnouncement] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -492,17 +520,28 @@ export function AnswerOptions({
             <span className={styles.answerWords} dir="auto">
               {isolateValues(isOwn ? ownLabel : option.label)}
             </span>{" "}
-            {primary && name && (
+            {primary && shortName && (
               <span className={styles.recommends}>
-                <Tile
-                  size="xs"
-                  className={styles.recommendsTile}
-                  letter={Array.from(bareName ?? "")[0] ?? ""}
-                  tone={tones[tint]}
-                />
+                <span className={styles.recommendsMark} aria-hidden="true">
+                  <Tile
+                    size="xs"
+                    className={styles.recommendsTile}
+                    letter={Array.from(shortName)[0] ?? ""}
+                    tone={tones[tint]}
+                  />
+                  {harness && (
+                    <span className={styles.recommendsBadge}>
+                      <VendorMark
+                        vendor={harness}
+                        kind="tool"
+                        className={styles.recommendsGlyph}
+                      />
+                    </span>
+                  )}
+                </span>
                 <span>
                   {t.rich("ui.requests.answerOptions.agentRecommends", {
-                    name,
+                    name: shortName,
                     v: (value) => <bdi>{value}</bdi>,
                     word: (chunks) => (
                       <span className={styles.recommendsWord}>{chunks}</span>
@@ -721,47 +760,200 @@ export function AnswerOptions({
   } else {
     const supplied = choices.filter((option) => !option.own);
     const ownChoice = choices.filter((option) => option.own);
-    const canFold =
-      variant === "stacked" && !expanded && supplied.length > maxVisibleOptions;
-    const shownSupplied = canFold
-      ? supplied.slice(0, maxVisibleOptions)
-      : supplied;
-    const hiddenCount = supplied.length - shownSupplied.length;
-    content = (
-      <div className={styles.choices} data-expanded={expanded || undefined}>
-        {shownSupplied.map(renderOption)}
-        {canFold && hiddenCount > 0 && (
+    const primaryOption = recommended ?? supplied[0];
+    const hasMoreForSheet =
+      phoneSummary && variant === "stacked" && supplied.length > 0;
+    if (hasMoreForSheet && primaryOption) {
+      content = (
+        <div className={styles.phoneSummary}>
+          {recommended && shortName && (
+            <div className={styles.phoneRecommends}>
+              <span className={styles.recommendsMark} aria-hidden="true">
+                <Tile
+                  size="xs"
+                  className={styles.recommendsTile}
+                  letter={Array.from(shortName)[0] ?? ""}
+                  tone={tones[tint]}
+                />
+                {harness && (
+                  <span className={styles.recommendsBadge}>
+                    <VendorMark
+                      vendor={harness}
+                      kind="tool"
+                      className={styles.recommendsGlyph}
+                    />
+                  </span>
+                )}
+              </span>
+              <span>
+                {t.rich("ui.requests.answerOptions.agentRecommends", {
+                  name: shortName,
+                  v: (value) => <bdi>{value}</bdi>,
+                  word: (chunks) => (
+                    <span className={styles.recommendsWord}>{chunks}</span>
+                  ),
+                })}
+              </span>
+            </div>
+          )}
           <Button
-            type="button"
-            variant="ghost"
-            size="md"
-            className={styles.showMore}
+            size="touch"
+            variant="primary"
+            className={styles.phonePrimary}
+            data-answer-option={primaryOption.id}
+            disabled={disabled}
             onClick={(event) => {
-              const keyboard = event.detail === 0;
-              setExpanded(true);
-              if (keyboard) {
-                requestAnimationFrame(() => {
-                  const buttons =
-                    root.current?.querySelectorAll<HTMLButtonElement>(
-                      "[data-answer-option]",
-                    );
-                  Array.from(buttons ?? [])
-                    .at(maxVisibleOptions)
-                    ?.focus();
-                });
-              }
+              openOption(primaryOption, event.detail === 0);
             }}
           >
-            {t("ui.requests.answerOptions.showMoreAnswers", {
-              count: hiddenCount,
-            })}
+            {isolateValues(primaryOption.label)}
           </Button>
-        )}
-        {ownChoice.map((option, index) =>
-          renderOption(option, shownSupplied.length + index),
-        )}
-      </div>
-    );
+          {(supplied.length > 1 || ownChoice.length > 0) && (
+            <Button
+              ref={moreTrigger}
+              size="touch"
+              variant="secondary"
+              className={styles.phoneMore}
+              disabled={disabled}
+              onClick={() => {
+                setSheetOpen(true);
+              }}
+            >
+              {moreAnswersLabel ?? t("ui.requests.requestPane.moreAnswers")}
+            </Button>
+          )}
+          {detailsTrigger && (
+            <div className={styles.phoneDetailsTrigger}>{detailsTrigger}</div>
+          )}
+          <PhoneSheet
+            open={sheetOpen}
+            onOpenChange={(next) => {
+              setSheetOpen(next);
+            }}
+          >
+            <PhoneSheetContent
+              title={sheetTitle ?? t("ui.requests.requestPane.moreAnswers")}
+              finalFocus={() => moreTrigger.current}
+            >
+              <div className={styles.sheetOptions}>
+                {supplied.map((option) => {
+                  const isRec = option === recommended;
+                  return (
+                    <Button
+                      key={option.id}
+                      size="md"
+                      variant={isRec ? "primary" : "secondary"}
+                      className={styles.option}
+                      data-answer-option={option.id}
+                      disabled={disabled}
+                      onClick={(event) => {
+                        setSheetOpen(false);
+                        openOption(option, event.detail === 0);
+                      }}
+                    >
+                      <span className={styles.answerRow}>
+                        <span className={styles.answerWords} dir="auto">
+                          {isolateValues(option.label)}
+                        </span>
+                        {isRec && shortName && (
+                          <span className={styles.recommends}>
+                            <Tile
+                              size="xs"
+                              className={styles.recommendsTile}
+                              letter={Array.from(shortName)[0] ?? ""}
+                              tone={tones[tint]}
+                            />
+                            <span>
+                              {t.rich(
+                                "ui.requests.answerOptions.agentRecommends",
+                                {
+                                  name: shortName,
+                                  v: (value) => <bdi>{value}</bdi>,
+                                  word: (chunks) => (
+                                    <span className={styles.recommendsWord}>
+                                      {chunks}
+                                    </span>
+                                  ),
+                                },
+                              )}
+                            </span>
+                          </span>
+                        )}
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
+              {ownChoice.length > 0 && (
+                <div className={styles.sheetFooter}>
+                  {ownChoice.map((option) => (
+                    <Button
+                      key={option.id}
+                      size="touch"
+                      variant="ghost"
+                      className={styles.sheetOwn}
+                      leadingIcon={PencilLine}
+                      disabled={disabled}
+                      onClick={(event) => {
+                        setSheetOpen(false);
+                        openOption(option, event.detail === 0);
+                      }}
+                    >
+                      {ownLabel}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </PhoneSheetContent>
+          </PhoneSheet>
+        </div>
+      );
+    } else {
+      const canFold =
+        variant === "stacked" &&
+        !expanded &&
+        supplied.length > maxVisibleOptions;
+      const shownSupplied = canFold
+        ? supplied.slice(0, maxVisibleOptions)
+        : supplied;
+      const hiddenCount = supplied.length - shownSupplied.length;
+      content = (
+        <div className={styles.choices} data-expanded={expanded || undefined}>
+          {shownSupplied.map(renderOption)}
+          {canFold && hiddenCount > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
+              trailingIcon={ChevronDown}
+              className={styles.showMore}
+              onClick={(event) => {
+                const keyboard = event.detail === 0;
+                setExpanded(true);
+                if (keyboard) {
+                  requestAnimationFrame(() => {
+                    const buttons =
+                      root.current?.querySelectorAll<HTMLButtonElement>(
+                        "[data-answer-option]",
+                      );
+                    Array.from(buttons ?? [])
+                      .at(maxVisibleOptions)
+                      ?.focus();
+                  });
+                }
+              }}
+            >
+              {t("ui.requests.answerOptions.showMoreAnswers", {
+                count: hiddenCount,
+              })}
+            </Button>
+          )}
+          {ownChoice.map((option, index) =>
+            renderOption(option, shownSupplied.length + index),
+          )}
+        </div>
+      );
+    }
   }
 
   return renderElement(

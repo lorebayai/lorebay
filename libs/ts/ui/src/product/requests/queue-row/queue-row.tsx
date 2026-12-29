@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
+import { VendorMark } from "../../../brand/vendor-mark";
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
@@ -62,6 +64,8 @@ const activityKindKeys = {
   Security: "ui.requests.activityKind.security",
 } as const satisfies Record<ActivityKind, string>;
 
+const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
 export function QueueRow({
   id,
   kind,
@@ -90,6 +94,7 @@ export function QueueRow({
   ...props
 }: QueueRowProps) {
   const t = useTranslations();
+  const fmt = useFormats();
   const original = useRef<HTMLSpanElement>(null);
   const preview = useQueuePreview(
     original,
@@ -100,22 +105,38 @@ export function QueueRow({
     variant === "compact"
       ? Boolean(showAge) || (minutes !== undefined && minutes >= 1440)
       : true;
+  const shownWhen =
+    variant === "compact" && minutes !== undefined && minutes >= 1440
+      ? fmt.age(minutes, "words")
+      : when;
+  const tileLetter = actor.initial ?? Array.from(actor.name.trim())[0] ?? "";
   const content =
     variant === "compact" ? (
       <>
         {unread && <span className={css.unreadDot} aria-hidden="true" />}
-        {actor.type === "person" ? (
-          <Avatar size="sm" aria-hidden="true">
-            <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
-          </Avatar>
-        ) : (
-          <Tile
-            size="sm"
-            tone="tint-1"
-            letter={Array.from(actor.name)[0] ?? ""}
-            aria-hidden="true"
-          />
-        )}
+        <span className={css.compactMark} aria-hidden="true">
+          {actor.type === "person" ? (
+            <Avatar size="md" className={css.compactTile}>
+              <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+            </Avatar>
+          ) : (
+            <Tile
+              size="md"
+              tone={tones[actor.tint ?? 1]}
+              letter={tileLetter}
+              className={css.compactTile}
+            />
+          )}
+          {actor.type !== "person" && actor.harness && (
+            <span className={css.compactToolBadge}>
+              <VendorMark
+                vendor={actor.harness}
+                kind="tool"
+                className={css.compactToolGlyph}
+              />
+            </span>
+          )}
+        </span>
         <span className={css.indexInside}>
           <span
             className={css.wordPreview}
@@ -155,9 +176,9 @@ export function QueueRow({
           {showKind && (
             <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
           )}
-          {showWait && when && (
+          {showWait && shownWhen && (
             <span className={css.indexAge}>
-              <bdi>{when}</bdi>
+              <bdi>{shownWhen}</bdi>
             </span>
           )}
           {phone && (

@@ -44,15 +44,25 @@
 }
 
 .showAll {
-  display: grid;
-  justify-items: center;
-  padding-block: var(--space-sm);
+  display: flex;
+  justify-content: flex-start;
+  padding-block: var(--space-2xs);
+  padding-inline-start: calc(
+    var(--queue-row-dot-size) + var(--space-xs) + var(--queue-row-tile-size) +
+      var(--space-sm)
+  );
 }
 
-@media (width <= 640px) {
-  .showAll {
-    justify-items: stretch;
-  }
+.showAll[data-phone] {
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + 4px
+  );
+}
+
+.showAllButton {
+  color: var(--color-on-surface-muted);
+  font-weight: 500;
+  padding-inline: 0;
 }
 
 .activityRows {
@@ -286,21 +296,36 @@
   background: var(--color-surface-hover);
 }
 
+.activityChevron {
+  color: var(--color-on-surface-subtle);
+  flex: none;
+}
+
 [data-phone] .activityList .activityRow {
+  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
+  grid-template-areas: "actor sentence time";
+  grid-template-rows: auto;
   block-size: auto;
-  min-block-size: max(60px, 2.5rem);
-  padding-block: var(--space-sm);
+  min-block-size: var(--queue-row-compact-height);
+  padding: var(--queue-row-compact-padding) var(--space-xs);
+}
+
+[data-phone] .activityList .activityRow > .activityDot {
+  display: none;
 }
 
 [data-phone]
   .activityList
   .activityRow
-  > :is(.activityDot, .activityMark, .activitySentence, .activityWhen) {
-  align-self: start;
+  > :is(.activityMark, .activitySentence, .activityEnd) {
+  grid-row: 1;
+  align-self: center;
 }
 
-[data-phone] .activityList .activityDot {
-  margin-block-start: calc((1lh - 6px) / 2);
+[data-phone] .activityList .activityRow .activitySentence {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .activityList .activityRow[data-task-request] .activitySpace,
@@ -397,15 +422,14 @@
 
 [data-phone] .activityRow {
   block-size: auto;
-  padding-block: var(--space-xs);
-  padding-inline: var(--space-2xs);
+  padding-block: var(--queue-row-compact-padding);
+  padding-inline: var(--space-xs);
 }
 
 [data-phone] .activityRow .activitySentence {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 [data-phone] .activityRow .activityContext {

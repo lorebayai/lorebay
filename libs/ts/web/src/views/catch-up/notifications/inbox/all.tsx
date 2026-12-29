@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
@@ -8,7 +9,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { BellRing, CircleAlert, MailOpen } from "lucide-react";
+import { BellRing, ChevronRight, CircleAlert, MailOpen } from "lucide-react";
 import { useContext, type RefObject, type ReactNode } from "react";
 import { RequestPane } from "@lorebay/ui/request-pane";
 import {
@@ -297,6 +298,7 @@ export function ActivityRow({
   display?: InboxDisplayChoice;
 }) {
   const t = useTranslations();
+  const fmt = useFormats();
   const time = readTime(item.minutes);
   const spaceName = (item.space && spaces[item.space]?.name) || item.spaceName;
   const taskRequest = titleTask && item.taskRequest;
@@ -441,7 +443,8 @@ export function ActivityRow({
           </span>
         </span>
       ) : (
-        hasContext && (
+        hasContext &&
+        !phone && (
           <span className={css.activityContext} aria-hidden="true">
             {context.length > 0 && (
               <span
@@ -462,9 +465,12 @@ export function ActivityRow({
           </span>
         )
       )}
-      {(display.age || item.minutes >= 1440 || (display.kind && item.kind)) && (
+      {(display.age ||
+        item.minutes >= 1440 ||
+        (display.kind && item.kind) ||
+        phone) && (
         <span className={css.activityEnd}>
-          {display.kind && item.kind && (
+          {!phone && display.kind && item.kind && (
             <span className={css.activityKindTag}>
               {kindLabel(t, item.kind)}
             </span>
@@ -475,8 +481,17 @@ export function ActivityRow({
               dateTime={time.dateTime}
               aria-hidden="true"
             >
-              {time.label}
+              {item.minutes >= 1440
+                ? fmt.age(item.minutes, "words")
+                : time.label}
             </time>
+          )}
+          {phone && (
+            <Icon
+              icon={ChevronRight}
+              size="sm"
+              className={css.activityChevron}
+            />
           )}
         </span>
       )}

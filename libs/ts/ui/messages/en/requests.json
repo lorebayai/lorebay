@@ -114,7 +114,8 @@
   },
   "requestPane": {
     "selectedRecord": "Selected record",
-    "backToList": "Back to list"
+    "backToList": "Back to list",
+    "moreAnswers": "More answers"
   },
   "requestRow": {
     "open": "Open",

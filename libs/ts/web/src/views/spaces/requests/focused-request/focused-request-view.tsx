@@ -16,7 +16,8 @@ import { Notice } from "@lorebay/ui/notice";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import { PhonePane } from "@lorebay/ui/request-pane";
 import { ArrowLeft, X } from "lucide-react";
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import { useContext, useRef, useState, type ReactNode, type Ref } from "react";
+import { FrameSingleKeys } from "../../../../shell/app-frame";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -267,12 +268,13 @@ export function FocusedRequestView({
   recovery,
   back,
   readOnlyHint,
-  shortcutsEnabled = false,
+  shortcutsEnabled,
   knowledgeReview,
   settled = emptySettled,
   finalFocus,
 }: FocusedRequestViewProps) {
   const t = useTranslations();
+  const singleKeys = useContext(FrameSingleKeys);
   const answerScope = useRef<HTMLDivElement>(null);
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
@@ -289,7 +291,7 @@ export function FocusedRequestView({
     <RequestDetail
       key={detailRequest.id}
       request={detailRequest}
-      shortcuts={shortcutsEnabled}
+      shortcuts={shortcutsEnabled ?? singleKeys}
       answerScope={answerScope}
       actor={actor}
       space={detailSpace}

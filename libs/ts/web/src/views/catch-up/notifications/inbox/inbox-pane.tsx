@@ -7,6 +7,8 @@ export function InboxPane({
   open,
   detail,
   status,
+  positionLabel,
+  moreActions,
   initialFocus,
   title,
   onClose,
@@ -16,6 +18,8 @@ export function InboxPane({
   open: boolean;
   detail: RefObject<HTMLDivElement | null>;
   status?: string;
+  positionLabel?: string;
+  moreActions?: ReactNode;
   initialFocus?: string;
   title: string;
   onClose: () => void;
@@ -48,6 +52,8 @@ export function InboxPane({
   return (
     <PhonePane
       title={title}
+      positionLabel={positionLabel}
+      moreActions={moreActions}
       headerStatus={status}
       close={onClose}
       bodyRef={detail}

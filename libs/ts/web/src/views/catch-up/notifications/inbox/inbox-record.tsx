@@ -149,6 +149,8 @@ export function InboxRecord({
   next,
   decide,
   showEffects,
+  cardPosition,
+  inSplit = false,
 }: {
   view: InboxViewProps;
   request?: Request;
@@ -183,6 +185,13 @@ export function InboxRecord({
     pointer?: boolean,
     details?: DecisionDetails,
   ) => Promise<boolean>;
+  cardPosition?: {
+    index: number;
+    total: number;
+    onPrevious?: () => void;
+    onNext?: () => void;
+  };
+  inSplit?: boolean;
 }) {
   const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
@@ -532,7 +541,9 @@ export function InboxRecord({
         key={id}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
-        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
+        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? false}
+        cardPosition={cardPosition}
+        inSplit={inSplit}
         answerScope={answerScope}
         actor={requestActor(current, actors)}
         space={space}
@@ -540,7 +551,6 @@ export function InboxRecord({
         outcome={outcome}
         receipt={receipt}
         notice={notice}
-        chatHint={view.chatHints?.[id]}
         readOnlyHint={
           view.joinWaitsOn?.id === id
             ? t.rich("web.catchUp.inbox.waitingOnName", {

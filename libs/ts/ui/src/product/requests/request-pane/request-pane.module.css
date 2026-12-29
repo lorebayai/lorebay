@@ -11,6 +11,21 @@
   background: var(--color-surface-raised);
 }
 
+.paneCard[data-has-top-bar] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md) 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .paneBody,
 .decisionFoot {
   min-width: 0;
@@ -18,20 +33,25 @@
 }
 
 .paneBody {
-  padding-block: 36px var(--space-lg);
+  padding-block: var(--request-pane-top-padding) var(--space-lg);
 }
 
 .paneBody > *,
 .decisionFoot > * {
-  inline-size: min(520px, 100%);
+  inline-size: min(var(--request-pane-column-width), 100%);
   margin-inline: auto;
 }
 
 .decisionFoot {
   padding-block: var(--space-md);
-  max-block-size: min(45dvh, 24rem);
+  max-block-size: min(45dvh, var(--request-pane-foot-height));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.paneCard[data-unified] .decisionFoot {
+  border-block-start: 0;
+  padding-block-start: 0;
 }
 
 @media (width <= 640px) {
@@ -115,6 +135,20 @@
   justify-content: space-between;
   gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.phonePaneStart {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.phonePanePosition {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .phonePaneKey {
@@ -221,6 +255,10 @@
   padding: var(--space-md);
   border-radius: var(--radius-lg);
   background: var(--color-surface-sunken);
+}
+
+[data-outcome][data-tone="success"].outcome {
+  background: var(--color-success-subtle);
 }
 
 @media (prefers-reduced-motion: no-preference) {

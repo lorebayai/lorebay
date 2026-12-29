@@ -147,3 +147,212 @@
   color: var(--color-on-surface-muted);
   font-variant-numeric: tabular-nums;
 }
+
+.cardPosition {
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cardTopActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+
+.questionCenter {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.questionCenter[data-phone] {
+  min-block-size: 100%;
+  align-content: center;
+  padding-block: var(--space-lg);
+}
+
+.askerHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.askerMark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.askerTile {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.askerToolBadge {
+  position: absolute;
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.askerToolGlyph {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.askerCopy {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 0;
+}
+
+.askerName {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+}
+
+.askerSpace {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.detailsDisclosure {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.detailsSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.detailsSummary::-webkit-details-marker {
+  display: none;
+}
+
+.detailsSummary > svg {
+  transition: transform var(--duration-fast) var(--easing-out);
+}
+
+.detailsDisclosure[open] .detailsSummary > svg {
+  transform: rotate(180deg);
+}
+
+.detailsBody {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.detailsPhoneButton {
+  color: var(--color-on-surface-muted);
+}
+
+.inlineQuestionActions {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block-start: var(--space-xs);
+}
+
+.answeredStack {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.answeredBand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-success-subtle);
+}
+
+.answeredCheck {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: var(--radius-full);
+  color: var(--color-success);
+}
+
+.answeredWords {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 0%;
+  min-inline-size: 0;
+  max-block-size: min(28dvh, 10rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.answeredWords strong {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 600;
+}
+
+.answeredWords span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.answeredUndo {
+  flex: none;
+}
+
+.nextButton {
+  inline-size: 100%;
+  min-block-size: var(--answer-options-row-phone-height);
+  border-radius: var(--radius-lg);
+}
+
+.phoneAnsweredCenter {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  gap: var(--space-xs);
+  min-block-size: 100%;
+  padding-block: var(--space-xl);
+}
+
+.phoneAnsweredIcon {
+  inline-size: 48px;
+  block-size: 48px;
+  color: var(--color-on-surface);
+}
+
+.phoneAnsweredFoot {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.phoneUndo {
+  inline-size: 100%;
+  color: var(--color-on-surface-muted);
+}

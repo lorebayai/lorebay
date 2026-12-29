@@ -10,6 +10,7 @@ import { allowedRouteHref } from "../../../../shell/route-navigation";
 import type { Activity } from "./activity";
 import { ActivityRow } from "./all";
 import css from "./all.module.css";
+import { type InboxDisplayChoice } from "./inbox-controls";
 import { type InboxViewProps, pagingStates } from "./inbox-model";
 
 const desktopLimit = 3;
@@ -18,12 +19,14 @@ const phoneLimit = 2;
 /** Finished results the reader hasn't opened; each row opens its task. */
 export function NewForYou({
   view,
+  display,
   readPending,
   mark,
   all,
   onShowAll,
 }: {
   view: InboxViewProps;
+  display?: InboxDisplayChoice;
   readPending: ReadonlySet<string>;
   mark: (item: Activity, read: boolean) => void;
   /** Every loaded result shows, not only the newest. */
@@ -92,14 +95,16 @@ export function NewForYou({
             )}
             onNavigate={view.navigation.onNavigate}
             phone={view.phone}
+            display={display}
           />
         ))}
       </ul>
       {folded && (
-        <div className={css.showAll}>
+        <div className={css.showAll} data-phone={view.phone || undefined}>
           <Button
-            variant="secondary"
-            size="page-action"
+            variant="ghost"
+            size="sm"
+            className={css.showAllButton}
             onClick={(event) => {
               showAll(event.detail === 0);
             }}

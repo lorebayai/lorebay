@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { DisplayMenu } from "@lorebay/ui/display-menu";
-import { CircleX } from "lucide-react";
+import { CircleX, MoreHorizontal } from "lucide-react";
 import type { InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
 
@@ -130,6 +130,8 @@ export function InboxControls({
       {retry}
       <DisplayMenu
         presentation={phone ? "sheet" : "popover"}
+        iconOnly={phone}
+        triggerIcon={phone ? MoreHorizontal : undefined}
         filters={menuFilters}
         sort={{
           value: order,

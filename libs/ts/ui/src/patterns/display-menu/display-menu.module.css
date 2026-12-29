@@ -23,7 +23,10 @@
 }
 
 .popover {
-  inline-size: min(310px, calc(100vw - 2 * var(--space-md)));
+  inline-size: min(
+    var(--display-menu-popover-width),
+    calc(100vw - 2 * var(--space-md))
+  );
   padding: var(--space-sm);
   overscroll-behavior: contain;
 }

@@ -326,9 +326,7 @@ export function requestWords(
       count: request.changes.length,
       viewed,
     });
-  return t("web.catchUp.inbox.quoted", {
-    text: `\u2068${request.question}\u2069`,
-  });
+  return request.question;
 }
 
 export const verbMessageKeys = {

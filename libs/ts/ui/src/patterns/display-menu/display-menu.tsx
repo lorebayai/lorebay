@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../primitives/button";
 import {
@@ -66,6 +66,7 @@ export type DisplayMenuProps = {
   presentation?: "popover" | "sheet";
   className?: string;
   triggerLabel?: string;
+  triggerIcon?: LucideIcon;
   /** Shows an icon-only button on compact headers. */
   iconOnly?: boolean;
 };
@@ -83,6 +84,7 @@ export function DisplayMenu({
   presentation = "popover",
   className,
   triggerLabel,
+  triggerIcon = SlidersHorizontal,
   iconOnly = false,
 }: DisplayMenuProps) {
   const t = useTranslations();
@@ -95,9 +97,9 @@ export function DisplayMenu({
   const trigger = (
     <Button
       type="button"
-      variant="ghost"
+      variant={iconOnly ? "ghost" : "secondary"}
       size="sm"
-      leadingIcon={SlidersHorizontal}
+      leadingIcon={triggerIcon}
       className={cx(styles.trigger, className)}
       aria-label={ariaLabel}
       data-changed={changed || undefined}
@@ -279,7 +281,7 @@ export function DisplayMenu({
   return (
     <Popover open={open} onOpenChange={setOpen} presentation="popover">
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" className={styles.popover}>
+      <PopoverContent align="end" className={styles.popover}>
         {controls}
       </PopoverContent>
     </Popover>

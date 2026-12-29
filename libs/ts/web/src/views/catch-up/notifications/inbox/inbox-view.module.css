@@ -1,10 +1,35 @@
+.headerRow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.headerRow > :has(> [role="tablist"]) {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  border-block-end: 0;
+}
+
+.page[data-phone] .headerRow {
+  gap: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.headerControls {
+  margin-inline-start: auto;
+  flex: none;
+}
+
 .page .tabList {
   padding-inline: 0;
+  border-block-end: 0;
+  min-inline-size: 0;
 }
 
 .page[data-empty] .tabList {
   min-inline-size: 0;
-  margin-inline: auto;
 }
 
 .page[data-empty] .split {

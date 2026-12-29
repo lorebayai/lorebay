@@ -25,7 +25,80 @@
 
 .showMore {
   justify-self: stretch;
+  justify-content: space-between;
   min-block-size: var(--space-target-touch);
+  color: var(--color-on-surface-muted);
+}
+
+.recommendsMark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.recommendsBadge {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -3px;
+  display: grid;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.recommendsGlyph {
+  inline-size: 8px;
+  block-size: 8px;
+}
+
+.phoneSummary {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.phoneRecommends {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.phonePrimary,
+.phoneMore {
+  inline-size: 100%;
+  min-block-size: var(--answer-options-row-phone-height);
+  border-radius: var(--radius-lg);
+}
+
+.phoneDetailsTrigger {
+  display: flex;
+  justify-content: center;
+}
+
+.sheetOptions {
+  display: grid;
+  gap: 10px;
+}
+
+.sheetFooter {
+  position: sticky;
+  inset-block-end: 0;
+  margin-block-start: var(--space-sm);
+  padding-block-start: var(--space-xs);
+  padding-block-end: env(safe-area-inset-bottom);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.sheetOwn {
+  inline-size: 100%;
+  color: var(--color-on-surface-muted);
 }
 
 .root[data-variant="inline"] .option[data-size] {

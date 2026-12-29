@@ -117,40 +117,57 @@ export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
       });
 }
 
-// One page of requests needs no filter or sort controls.
-const onePage = 25;
-
 function InboxTabs({
   allTab,
   tab,
   count,
+  title,
+  controls,
   onChange,
   children,
 }: {
   allTab: boolean;
   tab: InboxViewProps["tab"];
   count?: number;
+  title?: ReactNode;
+  controls?: ReactNode;
   onChange: (value: InboxViewProps["tab"] | null) => void;
   children: ReactNode;
 }) {
   const t = useTranslations();
   const fmt = useFormats();
-  if (!allTab) return children;
+  if (!allTab) {
+    return (
+      <>
+        {(title || controls) && (
+          <div className={css.headerRow}>
+            {title}
+            {controls && <div className={css.headerControls}>{controls}</div>}
+          </div>
+        )}
+        {children}
+      </>
+    );
+  }
   return (
     <Tabs value={tab} onValueChange={onChange}>
-      <TabsList
-        aria-label={t("web.catchUp.inbox.viewsAria")}
-        className={css.tabList}
-      >
-        <TabsTab value="waiting">
-          {t("web.catchUp.inbox.waitingTab")}
-          {count !== undefined && (
-            <span className={css.tabCount}>{countLabel(t, fmt, count)}</span>
-          )}
-        </TabsTab>
-        <TabsTab value="all">{t("web.catchUp.inbox.allTab")}</TabsTab>
-        <TabsIndicator />
-      </TabsList>
+      <div className={css.headerRow}>
+        {title}
+        <TabsList
+          aria-label={t("web.catchUp.inbox.viewsAria")}
+          className={css.tabList}
+        >
+          <TabsTab value="waiting">
+            {t("web.catchUp.inbox.waitingTab")}
+            {count !== undefined && (
+              <span className={css.tabCount}>{countLabel(t, fmt, count)}</span>
+            )}
+          </TabsTab>
+          <TabsTab value="all">{t("web.catchUp.inbox.allTab")}</TabsTab>
+          <TabsIndicator />
+        </TabsList>
+        {controls && <div className={css.headerControls}>{controls}</div>}
+      </div>
       {children}
     </Tabs>
   );
@@ -1340,9 +1357,49 @@ function InboxContent(projection: InboxViewProps) {
       ? activity
       : undefined);
 
+  const navIndex =
+    currentId !== undefined
+      ? rowNavigation.findIndex(({ id }) => id === currentId)
+      : -1;
+  const navTotal =
+    tab === "waiting" && view.count > 0 ? view.count : rowNavigation.length;
+  const cardTotal =
+    current && navIndex >= 0 && navTotal > 0
+      ? Math.max(navTotal, navIndex + 1)
+      : undefined;
+  const cardPosition =
+    cardTotal !== undefined
+      ? {
+          index: navIndex,
+          total: cardTotal,
+          onPrevious:
+            navIndex > 0
+              ? () => {
+                  const prev = rowNavigation[navIndex - 1];
+                  if (prev) pick(prev.id, prev.section, false);
+                }
+              : undefined,
+          onNext:
+            navIndex + 1 < rowNavigation.length
+              ? () => {
+                  const nextRow = rowNavigation[navIndex + 1];
+                  if (nextRow) pick(nextRow.id, nextRow.section, false);
+                }
+              : undefined,
+        }
+      : undefined;
+  const positionLabel =
+    cardTotal !== undefined
+      ? t("web.catchUp.inbox.position", {
+          index: navIndex + 1,
+          total: cardTotal,
+        })
+      : undefined;
   const content = (current || activity) && (
     <InboxRecord
       key={paneKey}
+      cardPosition={cardPosition}
+      inSplit={!phone}
       view={{
         ...view,
         initiallyManage: initialRecord ? view.initiallyManage : undefined,
@@ -1518,6 +1575,7 @@ function InboxContent(projection: InboxViewProps) {
       phone={phone}
       open={phonePane}
       detail={detail}
+      positionLabel={positionLabel}
       status={view.destinationStatus}
       initialFocus={paneFocus}
       title={
@@ -1656,10 +1714,15 @@ function InboxContent(projection: InboxViewProps) {
       </InboxFrame>
     );
 
+  const showControls =
+    !problem &&
+    (tab === "all"
+      ? activities.length > 0 || hasFilters || loading
+      : rows.length > 0 || view.count > 0 || hasFilters);
   return (
     <InboxFrame
       view={view}
-      title={phone ? undefined : title}
+      title={undefined}
       onInboxKey={onInboxKey}
       onInboxNavigate={() => {
         setOpen(false);
@@ -1702,7 +1765,7 @@ function InboxContent(projection: InboxViewProps) {
         data-page-column={emptyPage ? "reading" : "record"}
         data-empty={emptyPage || undefined}
       >
-        {(phone || !view.frame) && title}
+        {phone && title}
         {view.offline ? (
           <OfflineNotice
             onRetry={() => {
@@ -1760,6 +1823,8 @@ function InboxContent(projection: InboxViewProps) {
         <InboxTabs
           allTab={allTab}
           tab={tab}
+          title={phone ? undefined : title}
+          controls={showControls ? controls : undefined}
           count={
             !loading && !problem && view.count > 0 ? view.count : undefined
           }
@@ -1774,6 +1839,7 @@ function InboxContent(projection: InboxViewProps) {
               {!problem && (
                 <NewForYou
                   view={view}
+                  display={displayChoice}
                   readPending={busy}
                   mark={readChange}
                   all={allNew}
@@ -1782,9 +1848,6 @@ function InboxContent(projection: InboxViewProps) {
                   }}
                 />
               )}
-              {!problem &&
-                (rows.length > 0 || view.count > onePage || hasFilters) &&
-                controls}
               {problem ??
                 (loading ? (
                   skeleton
@@ -1877,9 +1940,6 @@ function InboxContent(projection: InboxViewProps) {
           )}
           {tab === "all" && (
             <TabsPanel value="all" className={css.tabPanel}>
-              {!problem && (activities.length > 0 || hasFilters || loading) && (
-                <div className={css.allTools}>{controls}</div>
-              )}
               {markAllError && (
                 <Notice tone="danger" role="alert">
                   {markAllError}

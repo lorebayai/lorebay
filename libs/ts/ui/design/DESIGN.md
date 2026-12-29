@@ -1961,6 +1961,14 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
+  display-menu-popover: {width: 310px}
+  queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-tile: {size: 32px}
+  queue-row-badge: {size: 16px}
+  queue-row-dot: {size: 7px}
+  request-pane-column: {width: 520px}
+  request-pane-top: {padding: 36px}
+  request-pane-foot: {height: 24rem}
   request-pane-phone: {width: 390px}
   request-pane-action-phone: {height: 48px}
   queue-row-undo: {width: 48px}

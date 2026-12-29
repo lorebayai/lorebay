@@ -13,10 +13,7 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import type { Receipt, Request } from "../../../spaces/requests/request";
-import {
-  AskerLine,
-  RequestByline,
-} from "../../../spaces/requests/request-byline";
+import { AskerLine } from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
@@ -31,13 +28,26 @@ import {
 import { ReceiptGapMotion } from "./row-motion";
 import css from "./inbox-view.module.css";
 
+function agentTint(name: string): 1 | 2 | 3 {
+  let sum = 0;
+  for (const ch of name) sum += ch.codePointAt(0) ?? 0;
+  const pick = sum % 3;
+  return pick === 0 ? 1 : pick === 1 ? 2 : 3;
+}
+
 export function requestActor(
   request: Request,
   actors: Readonly<Record<string, KindActor>>,
-) {
+): KindActor {
+  const known = actors[request.asker];
+  const isAgent =
+    known?.type === "agent" || Boolean(request.askerId || request.askerHarness);
   return {
-    ...actors[request.asker],
-    name: request.who ?? actors[request.asker]?.name ?? request.asker,
+    ...known,
+    name: request.who ?? known?.name ?? request.asker,
+    type: known?.type ?? (isAgent ? "agent" : undefined),
+    tint: known?.tint ?? (isAgent ? agentTint(request.asker) : undefined),
+    harness: known?.harness ?? request.askerHarness,
   };
 }
 
@@ -80,8 +90,7 @@ export function WaitingList({
 }) {
   const t = useTranslations();
   const fmt = useFormats();
-  const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
-    view;
+  const { phone, actors, outcomes, unavailable, takenBack, errors } = view;
 
   const shownWords = new Map(
     [...rows, ...also].map((row) => [
@@ -183,25 +192,15 @@ export function WaitingList({
                   {group.map((row) =>
                     queueRow(
                       row,
-                      <RequestByline
-                        request={row}
-                        wrap={phone}
-                        note={
-                          [
-                            phone &&
-                              row.changes &&
-                              t("web.catchUp.inbox.changesViewed", {
-                                count: row.changes.length,
-                                viewed: viewed[row.id]?.length ?? 0,
-                              }),
-                            row.taskFinished &&
-                              t("web.catchUp.inbox.taskFinished"),
-                            notes?.[row.id] ?? row.note,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ") || undefined
-                        }
-                      />,
+                      row.taskFinished ? (
+                        <>
+                          <bdi>{requestActor(row, actors).name}</bdi>
+                          {" · "}
+                          {t("web.catchUp.inbox.taskFinished")}
+                        </>
+                      ) : (
+                        <bdi>{requestActor(row, actors).name}</bdi>
+                      ),
                     ),
                   )}
                 </div>
@@ -259,9 +258,15 @@ export function WaitingList({
                     key={item.id}
                     id={item.id}
                     kind={request.kind}
+                    variant="compact"
                     phone={phone}
                     actor={requestActor(request, actors)}
                     when={snapshot.when}
+                    minutes={item.minutes}
+                    space={view.spaces[request.target.spaceId]?.name}
+                    showSpace={display.space}
+                    showKind={display.kind}
+                    showAge={display.age}
                     words={requestWords(
                       t,
                       request,

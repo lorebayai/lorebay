@@ -1,21 +1,35 @@
 "use client";
 
 import { AnswerOptions } from "@lorebay/ui/answer-options";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
 import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import {
   ProvenanceLine,
   type ProvenanceSegment,
 } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
+import { Tile } from "@lorebay/ui/tile";
+import { VendorMark } from "@lorebay/ui/vendor-mark";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+} from "lucide-react";
+import { personInitials } from "@lorebay/ui/person-initials";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
@@ -30,10 +44,8 @@ import {
 import { needsStepUp, requestHref, shownTarget } from "../request";
 import { requestTargetHref } from "../request-target";
 import type { RequestReviewDecisions } from "./request-review";
-import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
-import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
   useRef,
@@ -120,13 +132,14 @@ export function RequestDetail({
   notice,
   management,
   actionOverride,
-  chatHint,
   error,
   back,
   afterActions,
   recovery,
   details,
   readOnlyHint,
+  cardPosition,
+  inSplit = false,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -172,14 +185,22 @@ export function RequestDetail({
   notice?: Receipt;
   management?: ReactNode;
   actionOverride?: ReactNode;
-  chatHint?: string;
   error?: string;
   back?: ReactNode;
   afterActions?: ReactNode;
   recovery?: ReactNode;
   details?: ReactNode;
   readOnlyHint?: ReactNode;
+  cardPosition?: {
+    index: number;
+    total: number;
+    onPrevious?: () => void;
+    onNext?: () => void;
+  };
+  /** Set when shown beside the Inbox list so the group already indicates blocking. */
+  inSplit?: boolean;
 }) {
+  const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
   const ownAnswer = {
@@ -327,6 +348,12 @@ export function RequestDetail({
         ]),
       )
     : undefined;
+  const isQuestionCard =
+    request.kind === "Question" && !stepUp && !currentReceipt;
+  const isAnsweredHeld = Boolean(outcome && held && onUndo);
+  const shortAsker =
+    (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
+  const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
     <OutcomeLine
@@ -335,32 +362,98 @@ export function RequestDetail({
       action={currentReceipt.action}
     />
   ) : outcome && held && onUndo ? (
-    <RequestRowHeld
-      verb={outcome.verb}
-      detail={outcome.answer}
-      variant="line"
-      until={held.until}
-      paused={offline}
-      onUndo={onUndo}
-    />
+    phone && request.kind === "Question" ? (
+      <div className={css.phoneAnsweredFoot}>
+        {cardPosition?.onNext && (
+          <Button
+            variant="primary"
+            size="touch"
+            className={css.nextButton}
+            onClick={cardPosition.onNext}
+          >
+            {t("web.requests.requestDetail.nextQuestion")}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="touch"
+          className={css.phoneUndo}
+          onClick={onUndo}
+        >
+          {t("web.requests.inlineDecision.undo")}
+        </Button>
+      </div>
+    ) : (
+      <div className={css.answeredStack}>
+        <div className={css.answeredBand} data-request-held="">
+          <span className={css.answeredCheck} aria-hidden="true">
+            <Icon icon={Check} size="sm" />
+          </span>
+          <span className={css.answeredWords} role="status">
+            <strong>{outcome.answer}</strong>
+            <span>{t("web.requests.requestDetail.youAnswered")}</span>
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={css.answeredUndo}
+            onClick={onUndo}
+          >
+            {t("web.requests.inlineDecision.undo")}
+          </Button>
+        </div>
+        {cardPosition?.onNext && (
+          <Button
+            variant="primary"
+            size="md"
+            leadingIcon={ArrowRight}
+            className={css.nextButton}
+            onClick={cardPosition.onNext}
+          >
+            {t("web.requests.requestDetail.next")}
+          </Button>
+        )}
+      </div>
+    )
   ) : outcome ? (
-    <OutcomeLine
-      words={
-        outcome.closingKnowledgeDecision ??
-        outcome.rich ??
-        outcome.message ??
-        t.rich("web.requests.decisionView.receiptLine", {
-          verb: receiptVerbKey(outcome.verb),
-          fallback: outcome.verb,
-          hasAnswer: outcome.answer ? "yes" : "no",
-          answer: outcome.answer,
-          v: (chunks) => <bdi>{chunks}</bdi>,
-        })
-      }
-      action={
-        onUndo && { label: t("web.requests.inlineDecision.undo"), run: onUndo }
-      }
-    />
+    <div className={css.answeredStack}>
+      <OutcomeLine
+        tone="success"
+        words={
+          outcome.closingKnowledgeDecision ??
+          outcome.rich ??
+          outcome.message ??
+          t.rich("web.requests.decisionView.receiptLine", {
+            verb: receiptVerbKey(outcome.verb),
+            fallback: outcome.verb,
+            hasAnswer: outcome.answer ? "yes" : "no",
+            answer: outcome.answer,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })
+        }
+        action={
+          onUndo && {
+            label: t("web.requests.inlineDecision.undo"),
+            run: onUndo,
+          }
+        }
+      />
+      {cardPosition?.onNext && (
+        <Button
+          variant="primary"
+          size={phone ? "touch" : "md"}
+          leadingIcon={phone ? undefined : ArrowRight}
+          className={css.nextButton}
+          onClick={cardPosition.onNext}
+        >
+          {t(
+            phone
+              ? "web.requests.requestDetail.nextQuestion"
+              : "web.requests.requestDetail.next",
+          )}
+        </Button>
+      )}
+    </div>
   ) : undefined;
   if (request.ownAgentApproval)
     return (
@@ -391,11 +484,6 @@ export function RequestDetail({
           <>
             {recovered}
             {afterActions}
-            {!resolved && chatHint && (
-              <div className={css.chat}>
-                <WaitingHint>{chatHint}</WaitingHint>
-              </div>
-            )}
           </>
         }
         onApprove={
@@ -451,12 +539,36 @@ export function RequestDetail({
                   : [...(request.options ?? []), ownAnswer]
               }
               asker={{
-                name: request.askerLabel ?? actor.name,
-                bareName: request.asker,
+                name: shortAsker,
+                bareName: shortAsker,
                 tint: actor.tint,
+                harness: actor.harness,
               }}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
+              phoneSummary={
+                phone &&
+                !outcome &&
+                !currentReceipt &&
+                !draft &&
+                !initialWriteAnswer
+              }
+              sheetTitle={request.question}
+              detailsTrigger={
+                phone ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={css.detailsPhoneButton}
+                    onClick={() => {
+                      setPhoneDetailsOpen(true);
+                    }}
+                  >
+                    {t("web.requests.requestDetail.seeDetails")}
+                  </Button>
+                ) : undefined
+              }
               canSendWrittenAnswer={
                 !writesClosed && !request.optionOnly && !offline
               }
@@ -584,9 +696,45 @@ export function RequestDetail({
       {isolateValues(request.why)}
     </p>
   );
-  const chat = !actionOverride && !currentReceipt && !outcome && chatHint && (
-    <div className={css.chat}>
-      <WaitingHint>{chatHint}</WaitingHint>
+  const secondaryDetails = (
+    <div className={css.detailsBody}>
+      <div className={css.metaChips}>
+        <RequestChip
+          kind={request.kind}
+          blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
+        />
+        {request.taskFinished && (
+          <StateChip tone="neutral">{t("web.requests.taskFinished")}</StateChip>
+        )}
+      </div>
+      <RequestReference
+        request={request}
+        space={space}
+        navigation={navigation}
+      />
+      <ProvenanceLine segments={provenance} />
+      {why}
+      {!receipt && request.ifNoAnswer && (
+        <p className={css.subdued} dir="auto">
+          {request.ifNoAnswerBy
+            ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                when: request.ifNoAnswerBy,
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })
+            : t.rich("web.requests.requestDetail.ifNoAnswer", {
+                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
+              })}
+        </p>
+      )}
+      {!receipt && request.meanwhile && (
+        <p className={css.subdued} dir="auto">
+          {t.rich("web.requests.requestDetail.meanwhile", {
+            quote: (chunks) => <bdi>{chunks}</bdi>,
+            v: () => <bdi>{isolateValues(request.meanwhile ?? "")}</bdi>,
+          })}
+        </p>
+      )}
+      {details}
     </div>
   );
   const shownActions =
@@ -598,7 +746,10 @@ export function RequestDetail({
     ) : (
       actions
     );
+  const inlineDesktopQuestionActions =
+    isQuestionCard && !phone && !isAnsweredHeld && !outcome;
   const footer =
+    !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error || blocked || shownActions || declineRemaining || afterActions) ? (
       <>
@@ -621,11 +772,50 @@ export function RequestDetail({
         {shownActions}
         {declineRemaining}
         {afterActions}
-        {chat}
       </>
     ) : undefined;
+  const topBar =
+    !phone && (cardPosition || (!receipt && !outcome && management)) ? (
+      <>
+        <span className={css.cardPosition}>
+          {cardPosition &&
+            t("web.requests.requestDetail.position", {
+              index: cardPosition.index + 1,
+              total: cardPosition.total,
+            })}
+        </span>
+        <span className={css.cardTopActions}>
+          {cardPosition && (
+            <>
+              <IconButton
+                icon={ChevronUp}
+                label={t("web.requests.requestDetail.previousRequest")}
+                size="sm"
+                disabled={!cardPosition.onPrevious}
+                onClick={cardPosition.onPrevious}
+              />
+              <IconButton
+                icon={ChevronDown}
+                label={t("web.requests.requestDetail.nextRequest")}
+                size="sm"
+                disabled={!cardPosition.onNext}
+                onClick={cardPosition.onNext}
+              />
+            </>
+          )}
+          {!receipt && !outcome && management}
+        </span>
+      </>
+    ) : undefined;
+  const askerSubline = space
+    ? request.blocking && !inSplit && !receipt && !outcome
+      ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
+      : space.label
+    : undefined;
   return (
     <RequestPane
+      topBar={topBar}
+      unified={isQuestionCard && !phone}
       footer={
         recovery ? (
           <>
@@ -641,41 +831,156 @@ export function RequestDetail({
         !held &&
         !currentReceipt &&
         !actionOverride &&
+        !isQuestionCard &&
         (request.options?.length ?? 0) >= 3
       }
     >
       {back}
-      <div className={css.requestMeta}>
-        <span className={css.metaChips}>
-          <RequestChip
-            kind={request.kind}
-            blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
-          />
-          {request.taskFinished && (
-            <StateChip tone="neutral">
-              {t("web.requests.taskFinished")}
-            </StateChip>
+      {isQuestionCard && phone && outcome ? null : isQuestionCard ? (
+        <div className={css.questionCenter} data-phone={phone || undefined}>
+          <div className={css.askerHead}>
+            <span className={css.askerMark} aria-hidden="true">
+              {actor.type === "person" ? (
+                <Avatar size="lg" className={css.askerTile}>
+                  <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+                </Avatar>
+              ) : (
+                <Tile
+                  size="lg"
+                  tone={tones[actor.tint ?? 1]}
+                  letter={
+                    actor.initial ?? Array.from(shortAsker.trim())[0] ?? ""
+                  }
+                  className={css.askerTile}
+                />
+              )}
+              {actor.type !== "person" && actor.harness && (
+                <span className={css.askerToolBadge}>
+                  <VendorMark
+                    vendor={actor.harness}
+                    kind="tool"
+                    className={css.askerToolGlyph}
+                  />
+                </span>
+              )}
+            </span>
+            <div className={css.askerCopy}>
+              <strong className={css.askerName}>
+                {t(
+                  outcome
+                    ? "web.requests.requestDetail.asked"
+                    : "web.requests.requestDetail.asks",
+                  { name: shortAsker },
+                )}
+              </strong>
+              {askerSubline && (
+                <span className={css.askerSpace}>
+                  <bdi>{askerSubline}</bdi>
+                </span>
+              )}
+            </div>
+          </div>
+          <h2
+            data-pane-heading
+            tabIndex={-1}
+            className={
+              request.question.length > 80 ? css.longWords : css.question
+            }
+            dir="auto"
+          >
+            <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
+          </h2>
+          {!phone && (
+            <details className={css.detailsDisclosure}>
+              <summary className={css.detailsSummary}>
+                <span>{t("web.requests.requestDetail.seeDetails")}</span>
+                <Icon icon={ChevronDown} size="sm" />
+              </summary>
+              {secondaryDetails}
+            </details>
           )}
-        </span>
-        <span className={css.paneMetaEnd}>
-          <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
-          {!receipt && !outcome && management}
-        </span>
-      </div>
-      <RequestReference
-        request={request}
-        space={space}
-        navigation={navigation}
-      />
-      <ProvenanceLine segments={provenance} />
-      <h2
-        data-pane-heading
-        tabIndex={-1}
-        className={request.question.length > 80 ? css.longWords : css.question}
-        dir="auto"
-      >
-        <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-      </h2>
+          {inlineDesktopQuestionActions && (
+            <div className={css.inlineQuestionActions}>
+              {error && (
+                <Notice tone="danger" role="alert">
+                  {error}
+                </Notice>
+              )}
+              {blocked && (
+                <CapabilityLine cause="unsupported" className={css.blocked}>
+                  {t(
+                    isReleased("goal_check_forms", navigation.released) &&
+                      routeIsVisible(navigation, "goal")
+                      ? "web.requests.stepUp.claimedRecordPass"
+                      : "web.requests.stepUp.claimedNotHere",
+                  )}
+                </CapabilityLine>
+              )}
+              {shownActions}
+              {afterActions}
+            </div>
+          )}
+          {phone && (
+            <PhoneSheet
+              open={phoneDetailsOpen}
+              onOpenChange={setPhoneDetailsOpen}
+            >
+              <PhoneSheetContent
+                title={t("web.requests.requestDetail.seeDetails")}
+              >
+                {secondaryDetails}
+              </PhoneSheetContent>
+            </PhoneSheet>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className={css.requestMeta}>
+            <span className={css.metaChips}>
+              <RequestChip
+                kind={request.kind}
+                blocking={
+                  !receipt && (!outcome || !!onUndo) && request.blocking
+                }
+              />
+              {request.taskFinished && (
+                <StateChip tone="neutral">
+                  {t("web.requests.taskFinished")}
+                </StateChip>
+              )}
+            </span>
+            <span className={css.paneMetaEnd}>
+              <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
+              {!topBar && !receipt && !outcome && management}
+            </span>
+          </div>
+          <RequestReference
+            request={request}
+            space={space}
+            navigation={navigation}
+          />
+          <ProvenanceLine segments={provenance} />
+          <h2
+            data-pane-heading
+            tabIndex={-1}
+            className={
+              request.question.length > 80 ? css.longWords : css.question
+            }
+            dir="auto"
+          >
+            <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
+          </h2>
+        </>
+      )}
+      {isQuestionCard && phone && outcome && (
+        <div className={css.phoneAnsweredCenter}>
+          <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
+          <h2 data-pane-heading tabIndex={-1} className={css.question}>
+            {t("web.requests.requestDetail.youAnswered")}
+          </h2>
+          <p className={css.subdued}>{outcome.answer}</p>
+        </div>
+      )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.takenBackDecisions?.map(({ id, words }) => (
         <Notice key={id}>{words}</Notice>
@@ -888,7 +1193,7 @@ export function RequestDetail({
       {!receipt && !outcome && !currentReceipt && readOnlyHint && (
         <p className={css.subdued}>{readOnlyHint}</p>
       )}
-      {!receipt && request.ifNoAnswer && (
+      {!isQuestionCard && !receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
             ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
@@ -900,7 +1205,7 @@ export function RequestDetail({
               })}
         </p>
       )}
-      {!receipt && request.meanwhile && (
+      {!isQuestionCard && !receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
           {t.rich("web.requests.requestDetail.meanwhile", {
             quote: (chunks) => <bdi>{chunks}</bdi>,
@@ -926,7 +1231,6 @@ export function RequestDetail({
           presentation: proposal ? "proposal" : undefined,
           base,
         }) && <TextEnd textKey={readKey} />}
-      {!footer && !declining && chat}
     </RequestPane>
   );
 }
