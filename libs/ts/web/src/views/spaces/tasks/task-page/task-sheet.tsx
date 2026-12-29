@@ -24,7 +24,6 @@ export function TaskFolds({
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
-  const [dismissedVersionsReq, setDismissedVersionsReq] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activityChapter, setActivityChapter] = useState<number | undefined>(
     () => view.content.history?.at(-1)?.number,
@@ -49,8 +48,7 @@ export function TaskFolds({
       : undefined;
   const effectiveActivityChapter =
     loadedChapter ?? activityChapter ?? latestChapterNumber;
-  const effectiveVersionsOpen =
-    versionsOpen || view.earlierVersionsRequest > dismissedVersionsReq;
+  const { registerEarlierVersions } = view;
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
@@ -70,10 +68,19 @@ export function TaskFolds({
   }, [view.detailsOpen, view.phone]);
 
   useEffect(() => {
-    if (view.earlierVersionsRequest <= 0) return;
-    versionsRef.current?.scrollIntoView({ block: "nearest" });
-    versionsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, [view.earlierVersionsRequest]);
+    registerEarlierVersions(() => {
+      setVersionsOpen(true);
+      requestAnimationFrame(() => {
+        versionsRef.current?.scrollIntoView({ block: "nearest" });
+        versionsRef.current
+          ?.querySelector<HTMLButtonElement>("button")
+          ?.focus();
+      });
+    });
+    return () => {
+      registerEarlierVersions(null);
+    };
+  }, [registerEarlierVersions]);
 
   if (view.historyRequest) return null;
 
@@ -122,11 +129,8 @@ export function TaskFolds({
           <TaskFold
             label={t("web.tasks.taskPage.earlierVersionsTitle")}
             count={choices.length - 1}
-            open={effectiveVersionsOpen}
-            onOpenChange={(next) => {
-              setVersionsOpen(next);
-              if (!next) setDismissedVersionsReq(view.earlierVersionsRequest);
-            }}
+            open={versionsOpen}
+            onOpenChange={setVersionsOpen}
           >
             <div className={css.foldBody}>
               <VersionSwitcher view={view} />

@@ -186,7 +186,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       <div className={css.titleRow}>
         {view.onCloseFocus ? (
           <>
-            <Title>{scene.title}</Title>
+            <Title data-task-heading="" tabIndex={-1}>
+              {scene.title}
+            </Title>
             <IconButton
               icon={X}
               label={t("web.tasks.taskPage.closeAction")}
@@ -195,7 +197,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             />
           </>
         ) : (
-          <Title>{scene.title}</Title>
+          <Title data-task-heading="" tabIndex={-1}>
+            {scene.title}
+          </Title>
         )}
         {!phone && <TitleTools view={view} />}
       </div>

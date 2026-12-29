@@ -1,6 +1,7 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  cliItems,
   cliRecord,
   joinSpace,
   needsWithRefusals,
@@ -133,10 +134,15 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
       }),
     );
   }
-  const reviewerSession = await signIn(org, reviewer);
-  const { caller_person_id: reviewerId } = cliRecord<{
-    caller_person_id: string;
-  }>(await reviewerSession.cli.run("space", "show", space.slug));
+  const roster = cliItems<{ person: { id: string; username: string } }>(
+    await session.cli.run("member", "list", "--space", space.slug),
+  );
+  const reviewerId = roster.find(
+    (item) => item.person.username === reviewer.username,
+  )?.person.id;
+  if (!reviewerId) {
+    throw new Error("Expected reviewer in member list.");
+  }
   toolRecord(
     await toolWrite(agent, "finish_task", {
       task_id,
@@ -145,6 +151,12 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
       result: { headline: "Two documents are ready." },
     }),
   );
+  const assigned = cliRecord<{
+    review_request: { waits_on: { id: string } | null } | null;
+  }>(await session.cli.run("task", "show", key, "--space", space.slug));
+  expect(assigned.review_request?.waits_on?.id).toBe(reviewerId);
+
+  const reviewerSession = await signIn(org, reviewer);
 
   const view = new TaskPage(
     reviewerSession.page,

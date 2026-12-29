@@ -19,6 +19,7 @@ import type {
   ReviewReading,
 } from "@lorebay/ui/result-reader";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -580,10 +581,23 @@ export function useTask(
   const [animateVerdict, setAnimateVerdict] = useState(false);
   const [chapterToken, setChapterToken] = useState(0);
   const [readingRequest, setReadingRequest] = useState<ReadingRequest>();
-  const [earlierVersionsRequest, setEarlierVersionsRequest] = useState(0);
-  const [focusReviewToken, setFocusReviewToken] = useState(0);
   const rootRef = useRef<HTMLElement | null>(null);
+  const versionsHandler = useRef<(() => void) | null>(null);
+  const pendingVersionsJump = useRef(false);
   const resultCommentsHeading = useId();
+  useEffect(() => {
+    return () => {
+      pendingVersionsJump.current = false;
+      versionsHandler.current = null;
+    };
+  }, []);
+  const registerEarlierVersions = useCallback((fn: (() => void) | null) => {
+    versionsHandler.current = fn;
+    if (fn && pendingVersionsJump.current) {
+      pendingVersionsJump.current = false;
+      fn();
+    }
+  }, []);
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
@@ -1847,15 +1861,27 @@ export function useTask(
     bindRoot: (node: HTMLElement | null) => {
       rootRef.current = node;
     },
-    earlierVersionsRequest,
+    registerEarlierVersions,
     openEarlierVersions: () => {
-      setEarlierVersionsRequest((count) => count + 1);
+      const handler = versionsHandler.current;
+      if (handler) {
+        pendingVersionsJump.current = false;
+        handler();
+        return;
+      }
+      pendingVersionsJump.current = true;
       if (phone) showDetails(true);
     },
-    focusReviewToken,
     focusReview: () => {
       showDetails(false);
-      setFocusReviewToken((count) => count + 1);
+      requestAnimationFrame(() => {
+        const heading = rootRef.current?.querySelector<HTMLElement>(
+          "[data-task-heading]",
+        );
+        if (!heading) return;
+        heading.scrollIntoView({ block: "start" });
+        heading.focus({ preventScroll: true });
+      });
     },
     openResultFile,
     revealInReader,
