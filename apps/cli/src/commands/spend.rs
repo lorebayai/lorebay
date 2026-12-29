@@ -50,7 +50,7 @@ pub(super) async fn send(
     let write = WriteKey::begin(&session.store, &session.sign_in, digest).await?;
     let report = if request.get("spend").is_some() {
         request.get_mut("spend").and_then(Value::as_object_mut)
-    } else if request.get("amount").is_some() || request.get("period").is_some() {
+    } else if request.get("amount").is_some() {
         request.as_object_mut()
     } else {
         None

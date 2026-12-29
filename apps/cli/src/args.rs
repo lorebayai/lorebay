@@ -389,9 +389,9 @@ pub(crate) enum GoalCommand {
     Standing {
         #[command(flatten)]
         target: GoalReference,
-        #[arg(long, value_parser = ["day", "week", "two_weeks", "month"])]
+        #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], help = "Repeating period")]
         period: String,
-        #[arg(long)]
+        #[arg(long, help = "Per-period budget, such as 400 usd or $400")]
         budget: Option<String>,
     },
     /// Post a periodic update as the goal's pursuing agent
@@ -647,7 +647,7 @@ pub(crate) struct GoalSet {
         help = "Deadline in YYYY-MM-DD"
     )]
     pub due: Option<String>,
-    #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], conflicts_with = "cadence")]
+    #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], conflicts_with = "cadence", help = "Repeat the goal with this period")]
     pub period: Option<String>,
     #[arg(long, help = "Title; defaults to the outcome at a word boundary")]
     pub title: Option<String>,
@@ -2402,11 +2402,11 @@ impl PersonRequestStatus {
 #[derive(Clone, Debug, Default, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into), default = None))]
 pub(crate) struct SpendOptions {
-    #[arg(long)]
+    #[arg(long, help = "Standing period number, counted from the first repeating period")]
     pub spend_period: Option<i64>,
-    #[arg(long, conflicts_with = "spend_unsplit")]
+    #[arg(long, conflicts_with = "spend_unsplit", help = "Spending attributed to this period")]
     pub spend_period_amount: Option<f64>,
-    #[arg(long)]
+    #[arg(long, help = "Spending across periods that cannot be split")]
     pub spend_unsplit: Option<f64>,
     #[arg(long, help = "Your cumulative spend on the goal so far")]
     pub spend_amount: Option<f64>,
@@ -2421,11 +2421,11 @@ pub(crate) struct SpendOptions {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSpendOptions {
-    #[arg(long)]
+    #[arg(long, help = "Standing period number, counted from the first repeating period")]
     pub spend_period: Option<i64>,
-    #[arg(long, conflicts_with = "spend_unsplit")]
+    #[arg(long, conflicts_with = "spend_unsplit", help = "Spending attributed to this period")]
     pub spend_period_amount: Option<f64>,
-    #[arg(long)]
+    #[arg(long, help = "Spending across periods that cannot be split")]
     pub spend_unsplit: Option<f64>,
     #[command(flatten)]
     pub target: GoalReference,
