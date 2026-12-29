@@ -285,6 +285,8 @@ macro_rules! isolation_sweep {
             ProposeGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/propose"),
             ProposeGoalChange => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes"),
             ConfirmGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/confirm"),
+            BlockGoal => $crate::IsolationWriteDriver::Tool("block_goal"),
+            AnswerGoal => $crate::IsolationWriteDriver::Tool("answer_goal"),
             NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
             AddRound => $crate::IsolationWriteDriver::Tool("add_round"),

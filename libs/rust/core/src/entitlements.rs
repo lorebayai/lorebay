@@ -525,6 +525,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound

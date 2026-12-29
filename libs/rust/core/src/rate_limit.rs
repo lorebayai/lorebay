@@ -91,6 +91,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal

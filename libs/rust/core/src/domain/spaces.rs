@@ -2176,8 +2176,10 @@ fn repeat_roles(
         WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
         | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
+        | WriteOperation::BlockGoal
         | WriteOperation::AddRound
         | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport

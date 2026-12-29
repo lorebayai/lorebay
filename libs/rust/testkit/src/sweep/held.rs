@@ -183,16 +183,17 @@ async fn refused_person_writes(
                 | "DropGoal"
                 | "ConfirmGoal"
                 | "NotYetGoal"
+                | "BlockGoal"
+                | "AnswerGoal"
                 | "ReopenGoal"
         ) {
             continue;
         }
-        let path = target.path(&format!("{SPACE}{suffix}"))?;
         refused_http(
             server,
             &target.owner.browser,
             Method::from_bytes(method.as_bytes())?,
-            &path,
+            &target.path(&format!("{SPACE}{suffix}"))?,
             person_body(operation, fixture, target),
         )
         .await?;
@@ -261,6 +262,8 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("confirm_goal", "ConfirmGoal"),
     ("join_goal", "JoinGoal"),
     ("not_yet_goal", "NotYetGoal"),
+    ("block_goal", "BlockGoal"),
+    ("answer_goal", "AnswerGoal"),
     ("pursue_goal", "PursueGoal"),
     ("release_goal", "ReleaseGoal"),
     ("bind_goal", "BindGoal"),
