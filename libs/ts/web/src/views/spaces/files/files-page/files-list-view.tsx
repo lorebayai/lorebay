@@ -13,6 +13,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import {
   Menu,
   MenuContent,
+  MenuItem,
   MenuRadioGroup,
   MenuRadioItem,
   MenuTrigger,
@@ -23,7 +24,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tag } from "@lorebay/ui/tag";
 import {
   ChevronDown,
-  Clock,
+  Ellipsis,
   ListFilter,
   Search,
   ShieldAlert,
@@ -32,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PhoneBarActions } from "../../../../shell/app-frame";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { filesTitle } from "./files-loading";
 import css from "./files-list-view.module.css";
@@ -167,25 +169,12 @@ function PhoneStatusMarks({
   const toReviewLabel = t("web.files.filesPage.toReview");
   const notScannedLabel = t("web.files.filesClient.notScanned");
   if (!toReview && warnings.length === 0) return null;
-  if (toReview && warnings.length === 0) {
-    return (
-      <span className={css.phoneStatusShort} data-tone="to-review">
-        <span className={css.dot} aria-hidden="true" />
-        <span className={css.phoneStatusText}>{toReviewLabel}</span>
-      </span>
-    );
-  }
   return (
     <span className={css.phoneMarksInline}>
       {toReview && (
-        <span
-          className={css.phoneMark}
-          data-tone="to-review"
-          role="img"
-          aria-label={toReviewLabel}
-          title={toReviewLabel}
-        >
-          <Clock size={14} aria-hidden="true" />
+        <span className={css.phoneStatusShort} data-tone="to-review">
+          <span className={css.dot} aria-hidden="true" />
+          <span className={css.phoneStatusText}>{toReviewLabel}</span>
         </span>
       )}
       {warnings.map((warning) => (
@@ -528,9 +517,12 @@ export function FilesListView(props: FilesListViewProps) {
   const t = useTranslations();
   const title = filesTitle(t);
   const [searchOpened, setSearchOpened] = useState(false);
+  const [phoneDisplayOpen, setPhoneDisplayOpen] = useState(false);
+  const [phoneFilterOpen, setPhoneFilterOpen] = useState(false);
   const [expandedHit, setExpandedHit] = useState<string | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
   const searchIconRef = useRef<HTMLButtonElement>(null);
+  const phoneMenuRef = useRef<HTMLButtonElement>(null);
   const restoreIconFocus = useRef(false);
 
   const searchExpanded =
@@ -591,9 +583,99 @@ export function FilesListView(props: FilesListViewProps) {
 
   return (
     <div className={css.page}>
-      {!hideHeading && (!props.phone || !searchExpanded) && (
+      {props.phone &&
+        !hideHeading &&
+        (props.display ||
+          props.showSearchControl ||
+          (props.showFilterControl &&
+            props.taskChoices &&
+            props.onSelectTask)) && (
+          <>
+            <PhoneBarActions>
+              <Menu presentation="sheet">
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      ref={phoneMenuRef}
+                      icon={Ellipsis}
+                      label={t("web.files.filesPage.listOptions")}
+                    />
+                  }
+                />
+                <MenuContent aria-label={t("web.files.filesPage.listOptions")}>
+                  {props.showSearchControl && (
+                    <MenuItem
+                      onSelect={() => {
+                        setSearchOpened(true);
+                      }}
+                    >
+                      {t("web.files.filesPage.searchFiles")}
+                    </MenuItem>
+                  )}
+                  {props.showFilterControl &&
+                    props.taskChoices &&
+                    props.onSelectTask && (
+                      <MenuItem
+                        onSelect={() => {
+                          setPhoneFilterOpen(true);
+                        }}
+                      >
+                        {t("web.files.filesPage.filter")}
+                      </MenuItem>
+                    )}
+                  {props.display && (
+                    <MenuItem
+                      onSelect={() => {
+                        setPhoneDisplayOpen(true);
+                      }}
+                    >
+                      {t("web.files.filesPage.display")}
+                    </MenuItem>
+                  )}
+                </MenuContent>
+              </Menu>
+            </PhoneBarActions>
+            {props.display && (
+              <DisplayMenu
+                {...props.display}
+                presentation="sheet"
+                open={phoneDisplayOpen}
+                onOpenChange={setPhoneDisplayOpen}
+                finalFocus={() => phoneMenuRef.current}
+              />
+            )}
+            {props.showFilterControl &&
+              props.taskChoices &&
+              props.onSelectTask && (
+                <Menu
+                  presentation="sheet"
+                  open={phoneFilterOpen}
+                  onOpenChange={setPhoneFilterOpen}
+                >
+                  <MenuContent align="end">
+                    <MenuRadioGroup
+                      value={props.activeTask ?? ""}
+                      onValueChange={(value) => {
+                        props.onSelectTask?.(value || undefined);
+                      }}
+                    >
+                      <MenuRadioItem value="">
+                        {t("web.files.filesClient.presetAll")}
+                      </MenuRadioItem>
+                      {props.taskChoices.map((choice) => (
+                        <MenuRadioItem key={choice.value} value={choice.value}>
+                          {choice.label}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuContent>
+                </Menu>
+              )}
+          </>
+        )}
+      {!hideHeading && !props.phone && (
         <div className={css.topBar}>
-          {!props.phone && <h1 className={css.title}>{title}</h1>}
+          <h1 className={css.title}>{title}</h1>
           {!searchExpanded && (
             <div className={css.controls}>
               {props.showSearchControl && (
@@ -625,19 +707,20 @@ export function FilesListView(props: FilesListViewProps) {
             onSearchFocusChange={props.onSearchFocusChange}
             onClose={closeSearch}
           />
-          {props.showFilterControl &&
+          {!props.phone &&
+            props.showFilterControl &&
             props.taskChoices &&
             props.onSelectTask && (
               <TaskFilterMenu
                 choices={props.taskChoices}
                 activeTask={props.activeTask}
                 onSelect={props.onSelectTask}
-                phone={props.phone}
+                phone={false}
               />
             )}
-          {props.display && (
+          {!props.phone && props.display && (
             <div className={css.toolbarEnd}>
-              <DisplayControl display={props.display} phone={props.phone} />
+              <DisplayControl display={props.display} phone={false} />
             </div>
           )}
         </div>

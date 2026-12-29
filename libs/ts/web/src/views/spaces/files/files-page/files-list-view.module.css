@@ -179,7 +179,7 @@ button.phoneRow:focus-visible {
   inline-size: 0.5rem;
   block-size: 0.5rem;
   border-radius: var(--radius-full);
-  background: var(--color-dot-warning);
+  background: var(--color-accent);
 }
 
 .dot[data-tone="warning"] {
