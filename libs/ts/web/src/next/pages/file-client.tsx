@@ -671,6 +671,11 @@ function FileDetailView({
     (space.role === "owner" || space.role === "admin");
   const currentPair =
     comparison && ([comparison.from.number, comparison.to.number] as const);
+  // A refresh can advance the latest version under the same file address.
+  const currentDialog =
+    dialog?.action.kind === "restore"
+      ? { ...dialog, selectedVersion: file.version ?? dialog.selectedVersion }
+      : dialog;
 
   return (
     <>
@@ -767,7 +772,7 @@ function FileDetailView({
           if (inPanel) router.replace(target, { scroll: false });
           else window.location.assign(target);
         }}
-        dialog={dialog}
+        dialog={currentDialog}
         onDialog={changeDialog}
         onRetry={refresh}
         onBack={() => {

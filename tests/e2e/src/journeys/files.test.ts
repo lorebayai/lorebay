@@ -350,11 +350,13 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
   await confirm.click();
   await expect(dialog.getByText(/No answer came back/u)).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
   await restore.click();
   const [retry] = await Promise.all([
     page.waitForRequest(
       (request) =>
         request.url() === address.href && request.method() === "POST",
+      { timeout: 15_000 },
     ),
     confirm.click(),
   ]);
@@ -448,7 +450,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await readPublishedComparison(reader, address);
   if (test.needs("surface.short_links")) {
     if (!file.short_link) throw new Error("The upload returned no short link");
-    await reader.goto(`${file.short_link}?compare=2..2`);
+    await reader.goto(`${file.short_link}?compare=2..2&r=1`);
     await expect(
       reader.getByText("Published weekly counts", { exact: true }),
     ).toBeVisible();
