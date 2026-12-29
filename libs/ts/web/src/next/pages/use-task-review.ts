@@ -76,6 +76,7 @@ export type VerdictConflict = {
   kind: "already_decided" | "version_changed";
   message: string;
   fromVersion?: number;
+  direct?: boolean;
 };
 
 type ScopedVerdictState = {
@@ -107,7 +108,7 @@ export function useTaskReview(
       verifiedCount: string,
     ) => void;
     onVerdictApplied?: (verdict: VerdictTaskResult) => void;
-    onVersionChanged?: (fromVersion: number) => void;
+    onVersionChanged?: (fromVersion: number, direct?: boolean) => void;
     onRefresh: () => void;
   },
 ) {
@@ -271,6 +272,7 @@ export function useTaskReview(
     note?: string,
     details?: DecisionDetails,
     submittedRevision?: number,
+    direct?: boolean,
   ): Promise<TaskRequestOutcome> {
     const binding = callbacks.liveResult;
     if (
@@ -401,6 +403,7 @@ export function useTaskReview(
               kind: "already_decided",
               message,
               fromVersion: submittedVersion,
+              direct,
             },
           });
           setDecidedNow(true);
@@ -418,9 +421,10 @@ export function useTaskReview(
               kind: "version_changed",
               message,
               fromVersion: submittedVersion,
+              direct,
             },
           });
-          callbacks.onVersionChanged?.(submittedVersion);
+          callbacks.onVersionChanged?.(submittedVersion, direct);
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "version_changed" };
         }
@@ -490,7 +494,8 @@ export function useTaskReview(
   const currentRevision = callbacks.liveResult?.reviewRevision;
   const activeConflict =
     verdictState?.taskId === source.task &&
-    verdictState.version === viewedVersion
+    (verdictState.version === viewedVersion ||
+      Boolean(verdictState.conflict?.direct))
       ? verdictState.conflict
       : undefined;
   const activeError =

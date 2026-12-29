@@ -409,6 +409,7 @@ export interface TaskFileOptions {
     version?: number;
   }) => string | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
+  hiddenRuns?: ReadonlyMap<string, number>;
   t?: Translate;
   clock?: TaskClock;
 }
@@ -1210,6 +1211,7 @@ export function projectTask(
     placedNotes,
     documents = [],
     files = task.files,
+    hiddenRuns,
   }: {
     t: Translate;
     /** The reader's person ID, when the server gives it. */
@@ -1232,6 +1234,7 @@ export function projectTask(
     /** The files the reader opens in tabs of their own. */
     documents?: readonly { id: string }[];
     files?: readonly TaskFile[];
+    hiddenRuns?: ReadonlyMap<string, number>;
   } & TaskFileOptions,
 ) {
   const isSponsor = isTaskSponsor(task, reader);
@@ -1240,6 +1243,7 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     downloadUrl,
+    hiddenRuns,
   };
 
   if (completed) {
@@ -1643,6 +1647,10 @@ export function deliverableFiles(
       version: item.version,
       summary: item.summary ?? "",
       extracted: item.scanned,
+      hiddenRuns:
+        item.version !== undefined
+          ? options.hiddenRuns?.get(`${item.id}:${String(item.version)}`)
+          : undefined,
       download:
         item.version === undefined
           ? undefined

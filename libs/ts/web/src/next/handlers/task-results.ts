@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { getSpaceFile } from "../../api/files";
 import { readTask, type TaskResult } from "../../api/tasks";
 import { call } from "../../server/caller";
 import { getConfig } from "../../server/config";
@@ -20,6 +21,37 @@ function fileSections(result: TaskResult | null | undefined) {
   return result && { deliverables: result.deliverables, open: result.open };
 }
 
+async function readHiddenRuns(
+  query: Omit<z.output<typeof taskQuery>, "cursor">,
+  result: TaskResult | null | undefined,
+): Promise<Record<string, number>> {
+  const hiddenRuns: Record<string, number> = {};
+  if (!result) return hiddenRuns;
+  const files = result.deliverables.flatMap((item) =>
+    "id" in item && item.version !== undefined
+      ? [{ id: item.id, version: item.version }]
+      : [],
+  );
+  await Promise.all(
+    files.map(async ({ id, version }) => {
+      try {
+        const detail = await call(getSpaceFile, {
+          namespace: query.namespace,
+          space: query.space,
+          file: id,
+          v: String(version),
+        });
+        if (!("tombstone" in detail) && detail.hidden_runs !== undefined) {
+          hiddenRuns[`${id}:${String(version)}`] = detail.hidden_runs;
+        }
+      } catch {
+        // Leave unavailable metadata absent so the UI never treats it as zero.
+      }
+    }),
+  );
+  return hiddenRuns;
+}
+
 async function readTaskFiles(
   query: Omit<z.output<typeof taskQuery>, "cursor">,
   version: number | undefined,
@@ -31,21 +63,26 @@ async function readTaskFiles(
     limit,
   });
   if (version === undefined) {
+    const hidden_runs = await readHiddenRuns(query, task.result);
     return {
       task_id: task.task_id,
       files: task.files,
       result: fileSections(task.result),
+      hidden_runs,
     };
   }
   let page = task.results;
   while (page) {
     const saved = page.items.find((row) => row.version === version);
-    if (saved)
+    if (saved) {
+      const hidden_runs = await readHiddenRuns(query, saved.result);
       return {
         task_id: task.task_id,
         files: task.files,
         result: fileSections(saved.result),
+        hidden_runs,
       };
+    }
     if (!page.next_cursor || page.items.some((row) => row.version < version))
       break;
     ({ results: page } = await call(readTask, {
@@ -55,7 +92,12 @@ async function readTaskFiles(
       cursor: page.next_cursor,
     }));
   }
-  return { task_id: task.task_id, files: task.files, result: null };
+  return {
+    task_id: task.task_id,
+    files: task.files,
+    result: null,
+    hidden_runs: {} as Record<string, number>,
+  };
 }
 
 export type TaskFilesRead = Awaited<ReturnType<typeof readTaskFiles>>;

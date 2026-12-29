@@ -26,7 +26,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useDraftMoveHold } from "../../../../shell/hold-move";
+import {
+  isTextRead,
+} from "@lorebay/ui/read-first";
+import { resultPartReadKey } from "../../requests/read-first-keys";
+import {
+  useDraftMoveHold,
+} from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
   useForgetOnLeave,
@@ -267,7 +273,15 @@ export interface TaskPageViewProps extends SceneNavigation {
     kind: "already_decided" | "version_changed";
     message: string;
     fromVersion?: number;
+    direct?: boolean;
   };
+  failedDocuments?: readonly {
+    id: string;
+    key: string;
+    name: string;
+    version: number;
+    status?: number;
+  }[];
   stale: boolean;
   staleFromVersion?: number;
   taskHref?: string;
@@ -397,6 +411,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     reason?: string,
     details?: DecisionDetails,
     reviewRevision?: number,
+    direct?: boolean,
   ) => boolean | TaskRequestOutcome | Promise<boolean | TaskRequestOutcome>;
   onAnswer: TaskRequestAction<[ask: Ask, answer: TaskAnswer, channel: string]>;
   onApproval?: TaskRequestAction<[ask: Ask, decision: TaskApproval]>;
@@ -1264,6 +1279,7 @@ export function useTask(
     reason?: string,
     _pointer?: boolean,
     details?: DecisionDetails,
+    direct?: boolean,
   ) {
     const decline =
       next === "declined"
@@ -1277,15 +1293,46 @@ export function useTask(
       });
       return;
     }
+    const isDirect = Boolean(direct);
+    const hasFailedDocs = Boolean(props.failedDocuments?.length);
+    const requiredPartIds = (() => {
+      const hasBody =
+        scene.kind === "delivered" &&
+        Boolean(
+          props.content.delivered?.markdown ||
+          props.content.delivered?.document ||
+          props.content.delivered?.notices?.length,
+        );
+      const ids = new Set<string>();
+      for (const doc of props.documents) ids.add(doc.id);
+      for (const file of props.files) {
+        if (file.group === "review") ids.add(file.id);
+      }
+      for (const failed of props.failedDocuments ?? []) ids.add(failed.id);
+      const list = [...ids];
+      if (hasBody && list.length > 0) return [":summary", ...list];
+      if (list.length > 0) return list;
+      if (hasBody) return [":summary"];
+      return [""];
+    })();
+    const hasUnread =
+      next === "accepted" &&
+      requiredPartIds.some(
+        (partId) =>
+          !isTextRead(
+            resultPartReadKey(scene.spaceId, scene.id, version, partId),
+          ),
+      );
     if (
       props.pendingVerdict ||
       !canDecideResult ||
       stale ||
-      reviewConflict ||
-      reviewChanged ||
-      (reviewRequested && !reviewBinding) ||
+      (!isDirect && reviewConflict) ||
+      (!isDirect && reviewChanged) ||
+      (!isDirect && reviewRequested && !reviewBinding) ||
       version !== latestVersion ||
-      (next === "accepted" && !canAccept) ||
+      (next === "accepted" &&
+        (!canAccept || compareOpen || hasFailedDocs || hasUnread)) ||
       (next === "changes" && (!canRequestChanges || !reason?.trim())) ||
       attempted.current === resultEditorKey
     )
@@ -1306,6 +1353,7 @@ export function useTask(
       next === "declined" ? undefined : reason,
       decline ?? details,
       reviewBinding ? reviewBinding.revision : liveRevision,
+      isDirect,
     );
     if (typeof outcome === "boolean") {
       if (!outcome) {
@@ -1335,7 +1383,7 @@ export function useTask(
         }
         if (answer.conflict === "version_changed") {
           setMode("ask");
-          setReviewConflict(answer.error);
+          if (!isDirect) setReviewConflict(answer.error);
           setDecisionErrorState({
             key: resultEditorKey,
             message: answer.error,
@@ -1704,9 +1752,10 @@ export function useTask(
     reviewChanged,
     reviewLatest,
     currentVerdict,
-    openReview: () => {
-      openReview(null);
+    openReview: (initial?: Verdict | null) => {
+      openReview(initial ?? null);
     },
+    failedDocuments: props.failedDocuments ?? [],
     previewFile,
     resultFile,
     adding: props.adding,

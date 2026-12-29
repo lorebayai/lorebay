@@ -200,7 +200,13 @@ export function showRest(textKey: string): boolean {
   return true;
 }
 
-export function TextEnd({ textKey }: { textKey: string }) {
+export function TextEnd({
+  textKey,
+  clipped = false,
+}: {
+  textKey: string;
+  clipped?: boolean;
+}) {
   const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
   const read = useTextRead(textKey) === true;
@@ -277,11 +283,11 @@ export function TextEnd({ textKey }: { textKey: string }) {
       ref={ref}
       className={css.end}
       role="note"
-      tabIndex={read ? -1 : 0}
+      tabIndex={read || clipped ? -1 : 0}
       data-text-end=""
       onFocus={() => {
         const el = ref.current;
-        if (!el || el.closest(HIDDEN_SELECTOR)) return;
+        if (!el || clipped || visibilityState(el) !== "visible") return;
         setState(textKey, true);
       }}
     >
@@ -317,12 +323,18 @@ export function ReadFirstButton({
   const holdKey =
     textKey === undefined && !needsRest ? "" : `${textKey ?? ""}:${readToken}`;
   const shownAt = useRef(0);
+  const hadGuard = useRef(false);
 
   useLayoutEffect(() => {
-    shownAt.current = performance.now();
-  }, [holdKey]);
+    if (unread || (textKey !== undefined && read !== true)) {
+      hadGuard.current = true;
+      shownAt.current = performance.now();
+    } else if (hadGuard.current) {
+      shownAt.current = performance.now();
+    }
+  }, [holdKey, unread, textKey, read]);
 
-  if (textKey === undefined && !needsRest) {
+  if (textKey === undefined && !needsRest && !hadGuard.current) {
     return (
       <Button
         {...props}

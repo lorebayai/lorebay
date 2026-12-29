@@ -509,6 +509,7 @@ export function TaskClient({
     downloadUrl,
     placedNotes: read?.placed,
     documents: read?.documents,
+    hiddenRuns: fileData?.hiddenRuns,
   });
   const visibleFileIds = new Set(projected.files.map(({ id }) => id));
   const retireUploads = uploads.retire;
@@ -549,8 +550,9 @@ export function TaskClient({
       onVerdictApplied: (applied) => {
         setVerdictOverride(applied);
       },
-      onVersionChanged: (fromVersion) => {
-        if (fromVersion > 0) pinVersion(fromVersion);
+      onVersionChanged: (fromVersion, direct) => {
+        if (direct) selectLatest();
+        else if (fromVersion > 0) pinVersion(fromVersion);
       },
       onRefresh: refresh,
     },
@@ -944,6 +946,7 @@ export function TaskClient({
         onRetry={refresh}
         stale={Boolean(staleVersion)}
         staleFromVersion={staleVersion?.fromVersion}
+        failedDocuments={fileData?.failedFiles}
         reviewers={[]}
         documents={read?.documents ?? []}
         reading={read?.reading}

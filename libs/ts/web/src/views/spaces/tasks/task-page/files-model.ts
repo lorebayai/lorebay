@@ -49,6 +49,8 @@ export type FileRecord = {
   place?: string;
   mark?: FileMark;
   hiddenRun?: { label: string; words: string };
+  /** Count from file detail; undefined means unavailable, not zero. */
+  hiddenRuns?: number;
   host?: string;
   sourceMark?: string;
   url?: string;
