@@ -69,7 +69,11 @@ const selector = z.union([
     })
     .strict(),
   entry
-    .extend({ mark: z.string(), confirm: z.literal(true).optional() })
+    .extend({
+      mark: z.string(),
+      confirm: z.literal(true).optional(),
+      preview: z.array(z.string()).optional(),
+    })
     .strict(),
 ]);
 

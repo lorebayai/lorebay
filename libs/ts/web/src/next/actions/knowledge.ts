@@ -17,6 +17,8 @@ import {
   readKnowledge,
   removeKnowledge,
   restoreKnowledge,
+  reviewDateKnowledge,
+  upToDateKnowledge,
   writeKnowledge,
   type KnowledgeWriteResult,
 } from "../../api/knowledge";
@@ -91,13 +93,17 @@ const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
+const notMeTarget = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("version"), version: positive }),
+  z.strictObject({ kind: z.literal("mark"), mark: z.string().min(1) }),
+]);
 const notMeKnowledgeSchema = z
   .strictObject({
     namespace: z.uuidv7(),
     space: z.uuidv7(),
     entry: z.uuidv7(),
     reader,
-    version: positive,
+    target: notMeTarget,
     phase: z.enum(["preview", "confirm"]),
     preview: z
       .array(z.string().refine((item) => item.trim().length > 0))
@@ -109,6 +115,27 @@ const notMeKnowledgeSchema = z
     ({ phase, preview }) => phase !== "confirm" || preview !== undefined,
     { error: "Preview is required before confirming." },
   );
+const upToDateSchema = z.strictObject({
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
+  reader,
+  entries: z
+    .array(z.strictObject({ entry: z.uuidv7(), version: positive }))
+    .min(1)
+    .max(100),
+  idempotencyKey: z.uuidv7(),
+});
+const reviewDateSchema = z.strictObject({
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
+  entry: z.uuidv7(),
+  reader,
+  on: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/u)
+    .nullable(),
+  idempotencyKey: z.uuidv7(),
+});
 const declineSchema = z.strictObject({
   ...proposalTarget,
   // The request page declines without one.
@@ -645,7 +672,7 @@ function isPreviewLines(items: unknown): items is string[] {
   );
 }
 
-/** Previews or confirms taking back a relayed Knowledge approval. */
+/** Previews or confirms taking back a relayed Knowledge approval or mark. */
 export async function notMeKnowledgeAction(
   input: z.input<typeof notMeKnowledgeSchema>,
 ) {
@@ -661,16 +688,20 @@ export async function notMeKnowledgeAction(
       namespace,
       space,
       entry,
-      version,
+      target,
       phase,
       preview,
     }): Promise<NotMeKnowledgeAnswer> => {
+      const selector =
+        target.kind === "version"
+          ? { version: target.version }
+          : { mark: target.mark };
       try {
         const answer = await call(
           notMeKnowledge,
           phase === "confirm"
-            ? { namespace, space, entry, version, confirm: true, preview }
-            : { namespace, space, entry, version },
+            ? { namespace, space, entry, ...selector, confirm: true, preview }
+            : { namespace, space, entry, ...selector },
           { idempotencyKey },
         );
         if (phase === "preview") {
@@ -715,6 +746,92 @@ export async function notMeKnowledgeAction(
         }
         throw error;
       }
+    },
+  );
+}
+
+export type UpToDateActionAnswer = {
+  outcome: "done" | "partly_done";
+  marked: { id: string; path: string; version: number; cleared: string[] }[];
+  refused: {
+    index: number;
+    entryId?: string;
+    code: string;
+    message: string;
+  }[];
+};
+
+export async function upToDateKnowledgeAction(
+  input: z.input<typeof upToDateSchema>,
+) {
+  return runWritableAction(
+    upToDateSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t mark these entries up to date. Try again.",
+      messageKey: "web.knowledge.refusal.upToDate",
+    },
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      entries,
+    }): Promise<UpToDateActionAnswer> => {
+      const [first, ...rest] = entries;
+      if (!first) {
+        throw new WebApiError(422, "validation.failed", "problem");
+      }
+      const answer = await call(
+        upToDateKnowledge,
+        {
+          namespace,
+          space,
+          entry: first.entry,
+          version: first.version,
+          ...(rest.length > 0 ? { entries: rest } : {}),
+        },
+        { idempotencyKey },
+      );
+      return {
+        outcome: answer.outcome,
+        marked: answer.entries.map((item) => ({
+          id: item.id,
+          path: item.path,
+          version: item.version ?? 1,
+          cleared: item.cleared,
+        })),
+        refused: answer.refused.map((item) => ({
+          index: item.index,
+          entryId: item.entry_id,
+          code: item.code,
+          message: item.message,
+        })),
+      };
+    },
+  );
+}
+
+export async function reviewDateKnowledgeAction(
+  input: z.input<typeof reviewDateSchema>,
+) {
+  return runWritableAction(
+    reviewDateSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t save the review date. Try again.",
+      messageKey: "web.knowledge.refusal.reviewDate",
+    },
+    async ({ idempotencyKey, namespace, space, entry, on }) => {
+      const answer = await call(
+        reviewDateKnowledge,
+        { namespace, space, entry, on },
+        { idempotencyKey },
+      );
+      return {
+        id: answer.id,
+        path: answer.path,
+        reviewDate: answer.review_date ?? null,
+      };
     },
   );
 }
