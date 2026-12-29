@@ -71,7 +71,7 @@
 
 .trail {
   display: flex;
-  min-block-size: max(560px, calc(100dvh - 184px));
+  min-block-size: 480px;
   overflow: clip;
 }
 
@@ -101,7 +101,7 @@
   gap: var(--space-lg);
   max-inline-size: var(--knowledge-pane-width);
   margin-inline: auto;
-  padding: var(--space-lg) var(--space-xl);
+  padding: var(--space-lg) var(--space-xl) var(--space-2xl);
   box-sizing: border-box;
 }
 
@@ -266,11 +266,6 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   overflow-wrap: anywhere;
-}
-
-.folderFacts {
-  padding: var(--space-sm) var(--space-md);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .limit[data-phone] {

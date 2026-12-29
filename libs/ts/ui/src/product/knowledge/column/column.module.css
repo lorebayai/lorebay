@@ -3,7 +3,7 @@
   flex: 0 0 276px;
   min-inline-size: 0;
   box-sizing: border-box;
-  padding: var(--space-sm) var(--space-xs);
+  padding: var(--space-sm) var(--space-xs) var(--space-2xl);
   border-inline-end: var(--space-border) solid var(--color-outline-subtle);
   transform-origin: calc(50% - 50% * var(--inline-direction-sign)) center;
 }

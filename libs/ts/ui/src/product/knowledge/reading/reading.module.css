@@ -9,7 +9,7 @@
 .reading {
   --reading-gutter: var(--knowledge-pane-gutter, var(--space-xl));
 
-  padding: var(--space-lg) var(--reading-gutter);
+  padding: var(--space-lg) var(--reading-gutter) var(--space-2xl);
   max-inline-size: var(--knowledge-pane-width);
   margin-inline: auto;
   overflow-wrap: anywhere;

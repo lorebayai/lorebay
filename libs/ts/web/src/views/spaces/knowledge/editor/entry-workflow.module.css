@@ -6,6 +6,10 @@
   gap: var(--space-lg);
 }
 
+.page[data-workflow="editor"] {
+  padding-block-end: var(--space-2xl);
+}
+
 .editorControls {
   display: flex;
   flex-wrap: wrap;

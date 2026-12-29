@@ -1228,7 +1228,9 @@ here.
   inline). CSV previews keep heading and row numbers in view. Image zoom stays
   over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
-  radius, `shadow-sheet`), colored head and folder strips. Show Knowledge,
+  radius, `shadow-sheet`), colored head and folder strips. On desktop, the
+  browsing, reading, and editing sheet ends 48px below its longest column,
+  is at least 480px tall, and scrolls with the page as it grows. Show Knowledge,
   the immediate parent, and up to two preceding 24px edges with names on
   hover and focus. Home and folders show one
   waiting line, then "Agents read most" (five bars) and 14-day reads in folder
@@ -1250,7 +1252,8 @@ here.
   changes ask for a fresh sign-in.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
-  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
+  "Versions", "Details"). Versions shows a count when the history total is
+  available. At a pane width of 1000px, the prose grows to
   18px with a 1.65 line height and a 740px measure. The sections move beside
   it, with Contents first. Contents and Links stay open in that column.
   The editor writes on the reading column.
