@@ -14,6 +14,7 @@ pub struct Model {
     #[sea_orm(unique_key = "export_tenant_id_running_scope_key")]
     pub tenant_id: Uuid,
     pub space_id: Option<Uuid>,
+    pub space_deleted: bool,
     #[sea_orm(
         column_type = "Text",
         nullable,

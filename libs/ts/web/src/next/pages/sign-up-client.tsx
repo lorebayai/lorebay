@@ -150,6 +150,7 @@ export function SignUpClient({
               challenge={challenge}
               challengeField={result.resend !== "sent" && challengeField}
               notice={refused ? refusalNotice(result, outdated) : undefined}
+              signInHref={signInHref}
             />
           ) : (
             <SignUpEmailSentView
@@ -162,6 +163,7 @@ export function SignUpClient({
                 providers: props.providers.map(({ name }) => name),
               })}
               changeEmailForm={result.signUp ? changeEmailForm : undefined}
+              signInHref={signInHref}
             />
           )}
         </>

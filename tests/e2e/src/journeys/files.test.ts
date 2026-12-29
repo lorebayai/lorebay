@@ -194,10 +194,10 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       ).toBeVisible();
       if (spacePagesReleased) {
         await expect(
-          session.page.getByText(/Write the bug report/),
+          session.page.getByText(fileName, { exact: true }),
         ).toBeVisible();
         await expect(
-          session.page.getByText(fileName, { exact: true }),
+          session.page.getByRole("button", { name: "Display", exact: true }),
         ).toBeVisible();
         await expect(
           session.page.getByRole("button", { name: "All files", exact: true }),
@@ -205,6 +205,19 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
         await expect(
           session.page.getByRole("list", { name: "Latest results" }),
         ).toBeHidden();
+        const searchReleased = test.needs("surface.file_search");
+        if (!searchReleased) {
+          const badSearch = new URL(filesAddress.href);
+          badSearch.searchParams.set("q", "week");
+          await session.page.goto(badSearch.href);
+          await expect(
+            session.page.getByText("Files didn’t load", { exact: true }),
+          ).toBeVisible();
+          await expect(
+            session.page.getByRole("searchbox", { name: "Search files" }),
+          ).toHaveValue("week");
+          await session.page.goto(filesAddress.href);
+        }
       }
     }
 
@@ -212,30 +225,16 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await session.page.goto(fileAddress.href);
       await expectLinkNotice(session.page);
     } else {
-      const filePanel = session.page.getByRole("complementary", {
-        name: `File \u2068${fileName}\u2069`,
-        exact: true,
-      });
       if (filesReleased) {
         await session.page
           .getByRole("button", {
             name: new RegExp(`^${fileName.replace(".", "\\.")}\\b`),
           })
           .click();
-        await expect(filePanel).toBeVisible();
-        await expect(
-          filePanel.getByRole("heading", {
-            level: 2,
-            name: fileName,
-            exact: true,
-          }),
-        ).toBeVisible();
-        await filePanel.press("Escape");
-        await expect(filePanel).toBeHidden();
         await expect(
           session.page.getByRole("heading", {
             level: 1,
-            name: "Files",
+            name: fileName,
             exact: true,
           }),
         ).toBeVisible();

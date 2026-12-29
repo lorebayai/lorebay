@@ -18,7 +18,10 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(
+    1,
+    discovery.capabilities.org_join_prompt ? { own: true } : undefined,
+  );
   if (
     !(await needsWithRefusals(
       { discovery, page, org },

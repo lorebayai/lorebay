@@ -371,6 +371,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   undoable?: boolean;
   /** Open Question IDs that can still be answered from this task page. */
   openRequestIds?: readonly string[];
+  /** Open Approval IDs that can still be declined from this task page. */
+  openDeclineIds?: readonly string[];
   /** Leaves closed drafts to a host that keeps them while switching requests. */
   keepClosedDrafts?: boolean;
   requestPager?: RequestPager;
@@ -1005,6 +1007,11 @@ export function useTask(
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
+  const openDeclineIds =
+    props.openDeclineIds ??
+    (ask?.kind === "approval" && (canDeclinePayment || paymentAccepted)
+      ? [ask.id]
+      : []);
   const [draftScope, setDraftScope] = useState(
     `${props.spaceId}:${props.taskId}`,
   );
@@ -1016,10 +1023,12 @@ export function useTask(
   const readOnlyRequestDrafts = Object.entries(requestDrafts).flatMap(
     ([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" ||
+        draft.wasReadOnly ||
+        !openDeclineIds.includes(id)) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || props.lostReplies?.has(id)
-        : ask?.id === id)
+        : openDeclineIds.includes(id) || (ask?.id === id && paymentAccepted))
         ? [{ id, ...draft }]
         : [],
   );

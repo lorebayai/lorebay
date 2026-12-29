@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{BYTES, LOCATION, database_error, database_time};
 use crate::entity::purge_rows::{ActiveModel, Column, Entity};
-use crate::{Location, PurgeClass, StorageError};
+use crate::{Location, PurgeClass, StorageError, restore_keep_until};
 
 /// Commit before writing bytes; a save locks its scopes and calls `take_bytes` in one write.
 /// `due_at` is compared with the database's clock.
@@ -55,7 +55,12 @@ async fn queue_bytes<C: ConnectionTrait>(
         return Ok(());
     }
     let mut seen = HashSet::new();
-    let due_at = DateTimeUtc::from(due_at).into();
+    let keep_until = restore_keep_until(tx).await.map_err(database_error)?;
+    let due_at: DateTimeWithTimeZone = DateTimeUtc::from(due_at).into();
+    // Keep any active restore retention deadline across re-queues and expedite updates.
+    let due_at = keep_until
+        .filter(|until| *until > now && *until > due_at)
+        .unwrap_or(due_at);
     let rows = locations
         .iter()
         .map(Location::as_str)

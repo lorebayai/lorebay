@@ -624,3 +624,26 @@ export async function readNamespacePermissions(
   expect(response.status).toBe(200);
   return new Set(getNamespace.answer.parse(await response.json()).permissions);
 }
+
+/** Creates a fresh database-account person with `admin` and sets their password from the setup link. */
+export async function addDatabasePerson(
+  admin: Session,
+  page: Page,
+  org: Org,
+  prefix = "lee",
+): Promise<Person> {
+  const username = `${prefix}-${randomUUID().slice(0, 8)}`;
+  const added = cliRecord<{ setup_link: { url: string } }>(
+    await admin.cli.run("person", "add", "Lee Park", "--username", username),
+  );
+  const person = { username, password: personAt(org, 0).password };
+  await page.goto(added.setup_link.url);
+  await page.getByLabel("New password", { exact: true }).fill(person.password);
+  await page
+    .getByRole("button", { name: "Save password", exact: true })
+    .click();
+  await page.waitForURL(
+    (url) => url.pathname !== new URL(added.setup_link.url).pathname,
+  );
+  return person;
+}

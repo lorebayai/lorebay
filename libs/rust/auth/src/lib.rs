@@ -48,6 +48,7 @@ pub use domain::{
     person_sign_in::Identity,
     plugin_offer::{plugin_suggested, plugin_suggestion_due},
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
+    restore::release_credentials,
     server_admins::{give_server_admin_link, join_server_admins},
     session::parse_client_agent,
     tenant_deletion::{
