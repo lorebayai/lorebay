@@ -233,7 +233,7 @@ export function SpaceMembersClient({
   }
 
   async function openRemoveDialog(person: RosterPerson) {
-    if (!person.username || inFlightRef.current) return;
+    if (inFlightRef.current) return;
     inFlightRef.current = true;
     confirmKeyRef.current = undefined;
     setConfirmPending(false);
@@ -244,7 +244,7 @@ export function SpaceMembersClient({
       const answer = await removeMemberAction({
         namespace: namespace.id,
         space: space.id,
-        member: person.username,
+        member: person.id,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
