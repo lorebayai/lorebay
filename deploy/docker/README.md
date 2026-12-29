@@ -94,7 +94,7 @@ All supplied paths are absolute; every bind refuses a missing source.
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-nginx forwards IPs and limits callers; one app budget is raised. Custom API prefixes
-update the upload location and device map. Change the
-subnet in `compose.yml` and `lorebayd.json` together. nginx allows 9 MiB upload parts and 11 MiB other bodies; raise the latter when raising
-text lengths or inline uploads; run `nginx -t`, reload, then `moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).
+nginx forwards IPs and raises one app budget. Custom API paths update uploads
+and the device map. Keep subnets aligned. Allow 9 MiB upload parts, 11 MiB other
+bodies; raise with texts/uploads. Run `nginx -t`, reload, then
+`moon run deploy:check`. [Keys](../../services/daemon/README.md#configuration).

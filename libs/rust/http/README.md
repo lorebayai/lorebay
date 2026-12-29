@@ -1,12 +1,14 @@
 # lorebay-http
 
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
-Its Web API contract layer provides Hosts with list pages, `ApiJson`, `ApiQuery`, `present`, problem responses in
-the request's `Accept-Language`, route limits, listener layers, and OpenAPI filtering.
-`apply_body_limit` sets a route's size; `LargeBodies` in `ProblemSettings` shares
-bytes above the ordinary body limit across listeners, at most one share per account
-and four in all. Caller extraction sets `BodyRoom::for_account` before reading. `filter_openapi` selects
-operations by path and method, repairs local references, and drops unreachable
+Its Web API contract layer provides Hosts with list pages, `ApiJson`,
+`ApiQuery`, `present`, problem responses in the request's `Accept-Language`,
+route limits, listener layers, and OpenAPI filtering. `apply_body_limit` sets a
+route's size; `LargeBodies` in `ProblemSettings` shares bytes above the ordinary
+body limit across listeners, at most one share per account and four in all.
+Caller extraction sets `BodyRoom::for_account` before reading. `filter_openapi`
+selects operations by path and method, repairs local references, and drops
+unreachable
 components. `without_exit_codes`, or `omit_exit_codes` on one method, leaves
 `exit_code` out of the problems of routes only the web calls. Hosts use
 `idempotency_layer` to read idempotency headers and `claim_write` to record or
