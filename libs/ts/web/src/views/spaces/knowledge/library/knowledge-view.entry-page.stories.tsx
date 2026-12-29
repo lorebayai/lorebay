@@ -212,8 +212,8 @@ const baseSample = knowledgeSample("reference");
 const baseEntry = requiredFixture(
   baseSample.root.folders
     .flatMap((folder) => folder.entries)
-    .find((entry) => entry.id === "annual-billing"),
-  "Annual billing entry",
+    .find((entry) => entry.id === "invoice-fields"),
+  "Invoice fields entry",
 );
 const relayedAgent = requiredFixture(world.agents[0], "A sample agent");
 const leadPerson = requiredFixture(world.people[0], "A sample person");

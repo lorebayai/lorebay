@@ -74,9 +74,9 @@ export function sampleHealthItems(variant: string): KnowledgeHealthItem[] {
     {
       id: "01950000-0000-7000-8000-000000000103",
       key: "K-24",
-      path: "pricing/annual-billing",
-      name: "Annual billing",
-      short_link: "9wx5hs3b",
+      path: "support/invoice-fields",
+      name: "Invoice fields",
+      short_link: "6qt4vm8d",
       rule: true,
       version: 6,
       changed_at: now,

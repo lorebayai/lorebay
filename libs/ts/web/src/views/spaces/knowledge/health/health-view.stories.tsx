@@ -89,7 +89,7 @@ const filteredEmptySample = buildSampleHealth(
   "health",
   sampleHealthItems("health"),
   "unused",
-  "pricing",
+  "guides",
 );
 
 export const HealthFilteredEmpty: Story = {
@@ -101,7 +101,7 @@ export const HealthFilteredEmpty: Story = {
       health={filteredEmptySample.health}
       waits={filteredEmptySample.waits}
       activeFlag="unused"
-      activeFolder="pricing"
+      activeFolder="guides"
       navigation={sampleNavigation(sharedFrame, undefined, true)}
       namespace={world.org.slug}
       namespaceId="01950000-0000-7000-8000-000000000001"
