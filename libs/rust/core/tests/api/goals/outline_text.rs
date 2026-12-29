@@ -87,45 +87,46 @@ async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
     .await;
 }
 
+async fn seed_closed_chapter_parts(t: &super::findings::Team) {
+    revise(
+        &t.state,
+        &t.quill,
+        "G-1",
+        NewPlanRevision::builder()
+            .base(0)
+            .reason("Plan delivery")
+            .items(vec![NewPlanItem {
+                title: Some("Draft email".into()),
+                brief: Some("Draft the launch email".into()),
+                ..NewPlanItem::default()
+            }])
+            .build(),
+    )
+    .await
+    .unwrap();
+    let mut round = round_input("Long account");
+    round.decisions = vec![
+        DecisionInput::builder()
+            .choice("\u{754c}".repeat(10_000))
+            .build(),
+    ];
+    send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+    let as_of = chrono::DateTime::<chrono::Utc>::from(lorebay_types::Clock::now(t.clock.as_ref()))
+        .to_rfc3339();
+    let mut update = report(GoalHealthValue::OnTrack);
+    update.spend = Some(
+        serde_json::from_value(json!({"amount":12,"unit":"USD","basis":"metered","as_of":as_of}))
+            .unwrap(),
+    );
+    send(&t.state, &t.quill, update).await.unwrap();
+}
+
 #[tokio::test]
 async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
-        revise(
-            &t.state,
-            &t.quill,
-            "G-1",
-            NewPlanRevision::builder()
-                .base(0)
-                .reason("Plan delivery")
-                .items(vec![NewPlanItem {
-                    title: Some("Draft email".into()),
-                    brief: Some("Draft the launch email".into()),
-                    ..NewPlanItem::default()
-                }])
-                .build(),
-        )
-        .await
-        .unwrap();
-        let mut round = round_input("Long account");
-        round.decisions = vec![
-            DecisionInput::builder()
-                .choice("\u{754c}".repeat(10_000))
-                .build(),
-        ];
-        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
-        let as_of =
-            chrono::DateTime::<chrono::Utc>::from(lorebay_types::Clock::now(t.clock.as_ref()))
-                .to_rfc3339();
-        let mut update = report(GoalHealthValue::OnTrack);
-        update.spend = Some(
-            serde_json::from_value(
-                json!({"amount":12,"unit":"USD","basis":"metered","as_of":as_of}),
-            )
-            .unwrap(),
-        );
-        send(&t.state, &t.quill, update).await.unwrap();
+        seed_closed_chapter_parts(&t).await;
         let input = Input::builder().chapter(Some(Json(json!(1)))).build();
         let first = outline(&t.state, &t.ana, at("G-1"), input.clone())
             .await
@@ -146,13 +147,8 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
         t.clock.advance(24 * 3600);
         let after = outline(&t.state, &t.ana, at("G-1"), later).await.unwrap();
         assert_eq!(before.text, after.text);
-        assert_eq!(
-            first.text,
-            outline(&t.state, &t.ana, at("G-1"), input)
-                .await
-                .unwrap()
-                .text
-        );
+        let reread = outline(&t.state, &t.ana, at("G-1"), input).await.unwrap();
+        assert_eq!(first.text, reread.text);
     })
     .await;
 }
