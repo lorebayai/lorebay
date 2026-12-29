@@ -682,16 +682,25 @@ async fn agent_shell_refuses_person_only_command() {
     assert_success(&after);
     assert_eq!(body(&after), before);
 
+    assert_person_only_commands(&server, &env).await;
+}
+
+async fn assert_person_only_commands(server: &Server, env: &[(String, String)]) {
+    let task_id = "00000000-0000-4000-8000-000000000001";
     for (args, command) in [
-        (vec!["namespace", "list"], "namespace list"),
-        (vec!["request", "not-me", "R-1"], "request not-me"),
+        (&["namespace", "list"][..], "namespace list"),
+        (&["request", "not-me", "R-1"], "request not-me"),
         (
-            vec!["knowledge", "not-me", "K-1", "--version", "1"],
+            &["knowledge", "not-me", "K-1", "--version", "1"],
             "knowledge not-me",
         ),
+        (
+            &["task", "not-me", "T-1", "--decision", task_id],
+            "task not-me",
+        ),
     ] {
-        let args = [&args[..], &["--json"]].concat();
-        let refused = run_shell(&server, &env, &args).await;
+        let args = [args, &["--json"]].concat();
+        let refused = run_shell(server, env, &args).await;
         assert_eq!(
             assert_json_error(&refused, 1, "caller.person_only")["detail"],
             format!("lorebay {command} runs only as a person.")
