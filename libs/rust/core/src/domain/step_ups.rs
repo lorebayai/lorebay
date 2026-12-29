@@ -723,10 +723,10 @@ async fn carried_edit(
             version: approval.version,
             edit: approval.edit.clone(),
         };
-        if let Ok(review) =
-            super::goals::review_goal_edits(state, caller, &space.id, &target.id, input).await
-        {
-            return Ok(Some(StepUpEdit { approval, review }));
+        match super::goals::review_goal_edits(state, caller, &space.id, &target.id, input).await {
+            Ok(review) => return Ok(Some(StepUpEdit { approval, review })),
+            Err(error) if error.problem().is_some() => {}
+            Err(error) => return Err(anyhow::Error::from(error).into()),
         }
     }
     Ok(None)
