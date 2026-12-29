@@ -7,7 +7,7 @@ from pathlib import Path
 
 def snapshot(*flags):
     exclude_db = "--exclude-db" in flags
-    marks = Path("/srv/data/blobs/lorebay/marks")
+    blobs = Path("/srv/data/blobs/lorebay")
     items = {}
     paths = (
         "/etc/lorebay",
@@ -22,7 +22,11 @@ def snapshot(*flags):
         path = Path(name)
         children = sorted(path.rglob("*")) if path.is_dir() else []
         for entry in [path, *children]:
-            if exclude_db and entry.is_relative_to(marks):
+            # A running mark write stages a temporary file before linking it under marks.
+            if exclude_db and (
+                entry.is_relative_to(blobs / "marks")
+                or (entry.parent == blobs / ".writes" and entry.name.startswith(".tmp"))
+            ):
                 continue
             if exclude_db and entry.parent == Path("/srv/data"):
                 if entry.name.startswith("lorebay.sqlite3-"):
