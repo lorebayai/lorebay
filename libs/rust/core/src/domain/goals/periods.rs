@@ -598,6 +598,13 @@ pub(super) async fn finish_result(
     if row.kind != "standing" || period.result.is_some() || period.due_at > health::now(write)? {
         return Ok(());
     }
+    let clocks = standing_clocks(write.transaction(), &[row.id], health::now(write)?).await?;
+    let Some(clock) = clocks
+        .get(&row.id)
+        .filter(|c| period.number >= c.first_number)
+    else {
+        return Ok(());
+    };
     let Some(result) = period_result(write, row, period).await? else {
         return Ok(());
     };
@@ -608,10 +615,7 @@ pub(super) async fn finish_result(
         .build()
         .update(active)
         .await?;
-    let clocks = standing_clocks(write.transaction(), &[row.id], health::now(write)?).await?;
-    let number = clocks
-        .get(&row.id)
-        .map_or(period.number, |c| c.number(period));
+    let number = clock.number(period);
     write.record_kind_metadata(
         crate::WriteOperation::AddGoalPeriods,
         crate::GOAL_PERIOD_ENDED,

@@ -421,6 +421,16 @@ async fn converting_keeps_finite_health_history_and_captures_the_conversion_peri
                 .iter()
                 .all(|p| p.health == Some(GoalHealthValue::OffTrack))
         );
+        drop_key(&state, &f.person, "G-1").await;
+        let history = super::history::history(&state, &f.person, None).await;
+        assert!(
+            history
+                .items
+                .iter()
+                .filter(|c| c.heading.number <= 2)
+                .flat_map(|c| &c.events)
+                .all(|e| e.kind != "period_ended")
+        );
     })
     .await;
 }
