@@ -15,6 +15,22 @@
   font: var(--type-headline-sm);
 }
 
+.batchHead {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.batchFollows {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.confirmTitle {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
 .confirmForm {
   display: flex;
   flex-direction: column;
@@ -37,7 +53,7 @@
     flex: 1 0 auto;
   }
 
-  .change:last-child > [data-decision-reason] {
+  .change:last-child > .confirmForm > [data-decision-reason] {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;

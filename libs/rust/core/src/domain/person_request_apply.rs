@@ -2163,6 +2163,7 @@ async fn persist_approval(
             caller,
             WriteOperation::AttachKnowledge,
             (entry, &version),
+            None,
         );
     }
     let removed = model.action == "delete" && model.base_version != entry.latest_version;

@@ -233,7 +233,7 @@ pub async fn resolve_verified_item_id(
             target.into(),
             async |handle| {
                 let task = check_task(
-                    OperationAccess::Read(handle),
+                    OperationAccess::TaskRead(state, handle),
                     caller,
                     target.check(TaskAction::Verify),
                 )

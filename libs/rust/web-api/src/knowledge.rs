@@ -280,6 +280,9 @@ pub(crate) struct KnowledgeEntryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     moved_notice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    effect: Option<String>,
     id: String,
     key: String,
     #[schema(required = true)]
@@ -479,6 +482,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .rule_notice(entry.rule_notice)
             .not_kept_notice(entry.not_kept_notice.map(|notice| notice.english()))
             .moved_notice(entry.moved_notice.map(|notice| notice.english()))
+            .effect(entry.effect.map(|notice| notice.english()))
             .id(entry.id)
             .key(entry.key)
             .short_link(entry.short_link)

@@ -8,6 +8,7 @@ use crate::requests::person_requests::helpers as request_helpers;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::task::yield_now;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
@@ -1197,6 +1198,67 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
     .await;
     assert_eq!(prior["rule"], true);
     assert!(prior.get("rule_notice").is_none());
+}
+
+#[tokio::test]
+async fn move_knowledge_reports_redirecting_entries_and_distinct_event() {
+    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    grant_org_admin(&server, &owner, "alice").await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    let moved = change(&server, &owner, &path, json!({"path":"docs/guide"})).await;
+    assert!(moved.get("effect").is_none());
+    create(&server, &owner, "index", "Index", "[Guide](entry:Guide)").await;
+    let source = create(
+        &server,
+        &owner,
+        "start",
+        "Start",
+        "[Guide](entry:docs/guide)",
+    )
+    .await;
+    let moved = change(&server, &owner, &path, json!({"path":"docs/start"})).await;
+    assert_eq!(
+        moved["effect"],
+        "2 entries link here; their links redirect to the new path."
+    );
+    delete(&server, &owner, &by_key(source["key"].as_str().unwrap())).await;
+    let moved = change(&server, &owner, &path, json!({"path":"docs/current"})).await;
+    assert_eq!(
+        moved["effect"],
+        "1 entry links here; its links redirect to the new path."
+    );
+    change(&server, &owner, &path, json!({"content":"Revised guide"})).await;
+    let audit = timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = list_page(&server, &owner, "/v1/namespaces/team/audit-events", &[]).await;
+            let items = page["items"].as_array().unwrap();
+            if items.iter().any(|item| item["kind"] == "knowledge.edited") {
+                break page;
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let items = audit["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item["kind"] == "knowledge.moved")
+            .count(),
+        3
+    );
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item["kind"] == "knowledge.edited")
+            .count(),
+        1
+    );
+    server.stop().await;
 }
 
 #[tokio::test]
