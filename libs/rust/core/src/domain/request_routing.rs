@@ -636,12 +636,12 @@ pub(crate) async fn preview_passing_requests(
         PlannedRoster<'_>,
         &[crate::PassingGoalPreview],
     ),
-) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+) -> anyhow::Result<(Vec<crate::PassingRequestsPreview>, u64)> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
     let pending = previewed_requests(write.state(), transaction, &[space], departed).await?;
     if pending.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut roster = MemberRepository::builder()
         .connection(transaction)
@@ -666,20 +666,33 @@ pub(crate) async fn preview_passing_requests(
         }
     }
     let people = preview_recipients(transaction, tenant, counts.assigned.keys().copied()).await?;
-    Ok(passing_request_groups(counts.assigned, &people))
+    Ok((
+        passing_request_groups(counts.assigned, &people),
+        counts.withdrawn,
+    ))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PlannedHandoff {
+    Pass(Option<Uuid>),
+    Withdraw,
 }
 
 #[derive(Default)]
 pub(crate) struct SpacePassingCounts {
     pub(crate) assigned: BTreeMap<Uuid, u64>,
     pub(crate) unassigned: u64,
+    pub(crate) withdrawn: u64,
 }
 
 impl SpacePassingCounts {
-    fn record(&mut self, pass: Option<Uuid>) {
-        match pass {
-            Some(recipient) => *self.assigned.entry(recipient).or_default() += 1,
-            None => self.unassigned += 1,
+    fn record(&mut self, handoff: PlannedHandoff) {
+        match handoff {
+            PlannedHandoff::Pass(Some(recipient)) => {
+                *self.assigned.entry(recipient).or_default() += 1;
+            }
+            PlannedHandoff::Pass(None) => self.unassigned += 1,
+            PlannedHandoff::Withdraw => self.withdrawn += 1,
         }
     }
 }
@@ -707,7 +720,7 @@ impl PreviewRouting {
         row: &space_person_request::Model,
         roster: &[member::Model],
         departing: (Uuid, Option<Uuid>),
-    ) -> Option<Option<Uuid>> {
+    ) -> Option<PlannedHandoff> {
         let pass = planned_pass(
             row,
             roster,
@@ -721,9 +734,9 @@ impl PreviewRouting {
         )?;
         // An offer that would pass back to its maker is withdrawn instead of handed over.
         if row.take_option_id.is_some() && pass == Some(row.requested_by) {
-            return None;
+            return Some(PlannedHandoff::Withdraw);
         }
-        Some(pass)
+        Some(PlannedHandoff::Pass(pass))
     }
 }
 
