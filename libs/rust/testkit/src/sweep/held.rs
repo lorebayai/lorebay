@@ -158,35 +158,7 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(
-            operation,
-            "ChangeSpace"
-                | "AttachKnowledge"
-                | "AskSponsor"
-                | "RotateJoinCode"
-                | "AddPin"
-                | "MovePin"
-                | "RemovePin"
-                | "ChangeSpaceLayout"
-                | "ChangeSpaceTemplate"
-                | "RestoreSpaceLayout"
-                | "HideSetupCard"
-                | "DismissSetupCard"
-                | "NotMeKnowledge"
-                | "UpToDateKnowledge"
-                | "DismissKnowledge"
-                | "ApproveGoal"
-                | "DeclineGoal"
-                | "SetGoal"
-                | "ChangeGoal"
-                | "ChangeGoalGates"
-                | "DropGoal"
-                | "ConfirmGoal"
-                | "NotYetGoal"
-                | "BlockGoal"
-                | "AnswerGoal"
-                | "ReopenGoal"
-        ) {
+        if !is_held_person_write(operation) {
             continue;
         }
         refused_http(
@@ -216,6 +188,38 @@ async fn refused_person_writes(
         json!({"confirm":true}),
     )
     .await
+}
+
+fn is_held_person_write(operation: &str) -> bool {
+    matches!(
+        operation,
+        "ChangeSpace"
+            | "AttachKnowledge"
+            | "AskSponsor"
+            | "RotateJoinCode"
+            | "AddPin"
+            | "MovePin"
+            | "RemovePin"
+            | "ChangeSpaceLayout"
+            | "ChangeSpaceTemplate"
+            | "RestoreSpaceLayout"
+            | "HideSetupCard"
+            | "DismissSetupCard"
+            | "NotMeKnowledge"
+            | "UpToDateKnowledge"
+            | "DismissKnowledge"
+            | "ApproveGoal"
+            | "DeclineGoal"
+            | "SetGoal"
+            | "ChangeGoal"
+            | "ChangeGoalGates"
+            | "DropGoal"
+            | "ConfirmGoal"
+            | "NotYetGoal"
+            | "BlockGoal"
+            | "AnswerGoal"
+            | "ReopenGoal"
+    )
 }
 
 async fn refused_http(
