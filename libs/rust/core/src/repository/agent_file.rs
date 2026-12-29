@@ -73,11 +73,12 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     fn resolved_space_files(
         &self,
-        space: Uuid,
+        (tenant, space): (Uuid, Uuid),
         task: Option<Uuid>,
         files: Option<&[Uuid]>,
     ) -> sea_orm::Select<Entity> {
         let mut query = visible_files_query()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
             .filter(Column::TaskId.is_not_null());
         if let Some(task) = task {
@@ -94,7 +95,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         request: SpaceFileListRequest<'_>,
     ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
         let mut query = self
-            .resolved_space_files(request.space, request.task, request.files)
+            .resolved_space_files((request.tenant, request.space), request.task, request.files)
             .select_only()
             .column(Column::TaskId)
             .column_as(Column::CompletedAt.max(), "latest")
@@ -122,48 +123,59 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn files_in_tasks(
         &self,
-        space: Uuid,
+        (tenant, space): (Uuid, Uuid),
         files_filter: Option<&[Uuid]>,
         tasks: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        self.resolved_space_files(space, None, files_filter)
+        self.resolved_space_files((tenant, space), None, files_filter)
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
             .order_by_asc(Column::Number)
             .all(self.connection)
             .await
     }
 
-    pub async fn ranked_space_files(
+    pub async fn recent_space_files(
         &self,
         request: RankedFileListRequest<'_>,
     ) -> Result<Vec<Model>, DbErr> {
-        let priority = waiting_priority_expr(request.waiting);
-        let mut query = self.resolved_space_files(request.space, request.task, request.files);
-        if let Some(after) = request.after {
-            let time = stored_time(after.completed_at)?;
+        let mut query =
+            self.resolved_space_files((request.tenant, request.space), request.task, request.files);
+        if let Some((completed_at, file)) = request.after {
+            let time = stored_time(completed_at)?;
             query = query.filter(
-                Condition::any()
-                    .add(priority.clone().lt(after.priority))
-                    .add(
-                        Condition::all()
-                            .add(priority.clone().eq(after.priority))
-                            .add(Column::CompletedAt.lt(time)),
-                    )
-                    .add(
-                        Condition::all()
-                            .add(priority.clone().eq(after.priority))
-                            .add(Column::CompletedAt.eq(time))
-                            .add(Column::Id.lt(after.file)),
-                    ),
+                Condition::any().add(Column::CompletedAt.lt(time)).add(
+                    Condition::all()
+                        .add(Column::CompletedAt.eq(time))
+                        .add(Column::Id.lt(file)),
+                ),
             );
         }
         query
-            .order_by(priority, Order::Desc)
             .order_by_desc(Column::CompletedAt)
             .order_by_desc(Column::Id)
             .limit(request.limit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn space_files_by_ids(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        task: Option<Uuid>,
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(RESULT_BATCH) {
+            rows.extend(
+                self.resolved_space_files((tenant, space), task, Some(chunk))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     pub async fn ranged_files(
@@ -516,6 +528,7 @@ pub(crate) struct SpaceFileAfter {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceFileListRequest<'a> {
+    pub tenant: Uuid,
     pub space: Uuid,
     pub task: Option<Uuid>,
     pub files: Option<&'a [Uuid]>,
@@ -523,34 +536,15 @@ pub(crate) struct SpaceFileListRequest<'a> {
     pub limit: u64,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct RankedFileAfter {
-    pub priority: i32,
-    pub completed_at: i64,
-    pub file: Uuid,
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RankedFileListRequest<'a> {
+    pub tenant: Uuid,
     pub space: Uuid,
     pub task: Option<Uuid>,
     pub files: Option<&'a [Uuid]>,
-    pub waiting: &'a [Uuid],
-    pub after: Option<RankedFileAfter>,
+    pub after: Option<(i64, Uuid)>,
     pub limit: u64,
-}
-
-fn waiting_priority_expr(waiting: &[Uuid]) -> SimpleExpr {
-    if waiting.is_empty() {
-        return Expr::val(0).into();
-    }
-    let mut cond = Condition::any();
-    for chunk in waiting.chunks(RESULT_BATCH) {
-        cond = cond.add(Column::Id.is_in(chunk.iter().copied()));
-    }
-    CaseStatement::new().case(cond, 1).finally(0).into()
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

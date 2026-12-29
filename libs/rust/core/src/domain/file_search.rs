@@ -13,15 +13,14 @@ use uuid::Uuid;
 
 use super::agent_files::file_person_names;
 use super::agent_names::agent_names_for_caller;
-use super::decode_task_id;
 use super::file_text_index::{FILE_SEARCH_SURFACE, file_text_limit};
-use super::key::{ItemRef, KeyKind, format_key, parse_key};
+use super::key::{KeyKind, format_key, parse_key};
 use super::knowledge_snippet::matching_snippet;
 use super::live::{ReadRecord, readable_live_goals, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::search::{QUERY_MAX_CHARS, QUERY_MAX_WORDS, SLOT_WAIT, typos::Typed};
 use super::space_access::{READ_ROLES, check_space};
-use super::space_files::{FileVisibility, file_summary};
+use super::space_files::{FileVisibility, FilterResolution, file_summary, resolve_file_filters};
 use super::stored::wire_time;
 use super::task_marks::{add_agent_marks, file_slot};
 use super::turned_down::TurnedDown;
@@ -33,9 +32,9 @@ use crate::repository::{
 };
 use crate::search_text::{fold, fold_letters, folded_words};
 use crate::{
-    AgentFileError, CallTarget, Caller, CallerError, FileTaskIdentity, LibraryState,
-    OperationHandle, PageOptions, SearchError, SpaceFileFilters, SpaceFileSummary, SpaceIdentity,
-    TargetKind,
+    AgentFileError, CallTarget, Caller, CallerError, FileTaskIdentity, FileVersionState,
+    LibraryState, OperationHandle, PageOptions, SearchError, SpaceFileFilters, SpaceFileSummary,
+    SpaceIdentity, TargetKind,
 };
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
@@ -77,6 +76,12 @@ pub struct FileMatch {
     pub by: Option<String>,
     pub snippet: String,
     pub searched_bytes: Option<u64>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanned: Option<bool>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<FileVersionState>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -365,60 +370,18 @@ async fn resolve_filters(
     scope: Scope,
     filters: &SpaceFileFilters,
 ) -> Result<Option<FilterIds>, AgentFileError> {
-    let space = scope.1.to_string();
-    let tasks = TaskRepository::builder().connection(tx).build();
-    let resolve_task = async |selector: &str, field| {
-        let found = match ItemRef::parse(KeyKind::Task, selector) {
-            ItemRef::Key(number) => tasks.by_number(&space, number).await?,
-            ItemRef::Id(id) if decode_task_id(id).is_some() => tasks.by_random_id(id).await?,
-            _ => return Err(AgentFileError::InvalidFilter(field)),
-        };
-        Ok(found
-            .filter(|row| row.tenant_id == scope.0 && row.space_id == scope.1)
-            .map(|row| row.id))
-    };
-    let mut task = None;
-    if let Some(selector) = &filters.task {
-        task = resolve_task(selector, "task").await?;
-        if task.is_none() {
-            return Ok(None);
+    match resolve_file_filters(tx, scope, filters).await? {
+        FilterResolution::Matched(task, files) => Ok(Some((task, files))),
+        FilterResolution::Empty => Ok(None),
+        FilterResolution::Mismatch(ids) => {
+            let readable =
+                readable_candidates(state, tx, caller, scope, (None, Some(&ids))).await?;
+            if readable.is_empty() {
+                return Ok(None);
+            }
+            Err(AgentFileError::InvalidFilter("name"))
         }
     }
-    let Some(selector) = &filters.name else {
-        return Ok(Some((task, None)));
-    };
-    let repo = AgentFileRepository::builder().connection(tx).build();
-    let files = if let Some((owner, name)) = selector.split_once('/') {
-        if name.is_empty() || name.contains('\0') {
-            return Err(AgentFileError::InvalidFilter("name"));
-        }
-        let Some(owner) = resolve_task(owner, "name").await? else {
-            return Ok(None);
-        };
-        repo.search_files_named(scope, owner, name).await?
-    } else if Uuid::try_parse(selector).is_ok() || parse_key(KeyKind::File, selector).is_some() {
-        repo.in_space(&space, ItemRef::parse(KeyKind::File, selector))
-            .await?
-            .into_iter()
-            .collect()
-    } else {
-        return Err(AgentFileError::InvalidFilter("name"));
-    };
-    let scoped = files
-        .iter()
-        .filter(|row| row.tenant_id == scope.0 && row.task_id.is_some());
-    let Some(owner) = scoped.clone().next().and_then(|file| file.task_id) else {
-        return Ok(None);
-    };
-    let ids = scoped.map(|file| file.id).collect::<Vec<_>>();
-    if task.is_some_and(|task| task != owner) {
-        let readable = readable_candidates(state, tx, caller, scope, (None, Some(&ids))).await?;
-        if readable.is_empty() {
-            return Ok(None);
-        }
-        return Err(AgentFileError::InvalidFilter("name"));
-    }
-    Ok(Some((Some(owner), Some(ids))))
 }
 
 type Owner = (space_task::Model, Option<(String, String)>);
@@ -618,6 +581,8 @@ fn score(
         by,
         snippet,
         searched_bytes: None,
+        scanned: file.scanned,
+        state: file.state,
     };
     Some(RankedHit {
         priority,
@@ -654,6 +619,8 @@ fn score_content(candidate: Candidate) -> Option<RankedHit> {
         by: None,
         version: u64::try_from(content.version).ok(),
         searched_bytes: content.searched_bytes,
+        scanned: None,
+        state: None,
     };
     Some(RankedHit {
         priority: 3,
@@ -860,6 +827,36 @@ fn group_rank(group: Uuid, hits: &[RankedHit], sort: FileSearchSort) -> Rank {
     }
 }
 
+struct SnippetFill {
+    snippets: HashMap<Uuid, String>,
+    limits: HashMap<Uuid, i64>,
+    renditions: HashMap<Uuid, String>,
+    older_scanned: HashMap<Uuid, bool>,
+}
+
+fn apply_hit_text(hit: &mut FileHit, text: &HitText, fill: &mut SnippetFill) {
+    if let Some(id) = text.latest {
+        hit.file.file.text = fill.renditions.remove(&id);
+    }
+    if let Some(snippet) = text.matched.and_then(|id| fill.snippets.get(&id)) {
+        hit.found.snippet.clone_from(snippet);
+    }
+    hit.found.searched_bytes = text
+        .matched
+        .and_then(|id| fill.limits.get(&id))
+        .and_then(|limit| u64::try_from(*limit).ok())
+        .or(hit.found.searched_bytes);
+    if let Some(id) = text.matched {
+        if Some(id) == text.latest {
+            hit.found.scanned = hit.file.file.scanned;
+            hit.found.state = hit.file.file.state;
+        } else {
+            hit.found.scanned = fill.older_scanned.get(&id).copied();
+            hit.found.state = Some(FileVersionState::Superseded);
+        }
+    }
+}
+
 async fn fill_snippets(
     state: &LibraryState,
     tx: &DatabaseTransaction,
@@ -880,35 +877,28 @@ async fn fill_snippets(
         .values()
         .filter_map(|text| text.latest)
         .collect::<Vec<_>>();
+    let older_ids = texts
+        .values()
+        .filter_map(|text| text.matched.filter(|id| Some(*id) != text.latest))
+        .collect::<Vec<_>>();
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
     let characters = state.settings().core.knowledge_snippet_characters.get();
     let repo = FileTextRepository(tx);
-    let snippets = repo
-        .snippets(scope, &ids, limit, |text| {
-            file_snippet(text, &words.text[0], characters)
-        })
-        .await?;
-    let limits = repo.cut_limits(scope, &versions, limit).await?;
-    let mut renditions = AgentFileVersionRepository::builder()
-        .connection(tx)
-        .build()
-        .rendition_texts(scope, &latest)
-        .await?;
+    let version_repo = AgentFileVersionRepository::builder().connection(tx).build();
+    let mut fill = SnippetFill {
+        snippets: repo
+            .snippets(scope, &ids, limit, |text| {
+                file_snippet(text, &words.text[0], characters)
+            })
+            .await?,
+        limits: repo.cut_limits(scope, &versions, limit).await?,
+        renditions: version_repo.rendition_texts(scope, &latest).await?,
+        older_scanned: version_repo.scanned_by_ids(&older_ids).await?,
+    };
     for hit in page.items.iter_mut().flat_map(|group| &mut group.files) {
-        let Some(text) = texts.get(&hit.file.file.id) else {
-            continue;
-        };
-        if let Some(id) = text.latest {
-            hit.file.file.text = renditions.remove(&id);
+        if let Some(text) = texts.get(&hit.file.file.id) {
+            apply_hit_text(hit, text, &mut fill);
         }
-        if let Some(snippet) = text.matched.and_then(|id| snippets.get(&id)) {
-            hit.found.snippet.clone_from(snippet);
-        }
-        hit.found.searched_bytes = text
-            .matched
-            .and_then(|id| limits.get(&id))
-            .and_then(|limit| u64::try_from(*limit).ok())
-            .or(hit.found.searched_bytes);
     }
     Ok(())
 }

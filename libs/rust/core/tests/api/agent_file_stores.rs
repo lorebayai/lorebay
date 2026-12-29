@@ -2061,6 +2061,99 @@ async fn ranked_space_files_puts_waiting_old_task_file_first() {
 }
 
 #[tokio::test]
+async fn ranked_space_files_skips_host_refused_file() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Mixed access").await;
+        let refused = uploaded_named(store, &task, "secret.txt", b"Secret").await;
+        super::helpers::wait_until_after(fixture.read(&task).await.files[0].completed_at).await;
+        let allowed = uploaded_named(store, &task, "public.txt", b"Public").await;
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_file",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let page = list_space_files_ranked(
+            &state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert!(page.items.is_empty());
+        assert!(page.next_cursor.is_none());
+        let open = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            open.items
+                .iter()
+                .map(|item| item.file.file.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![allowed.file_id.as_str(), refused.file_id.as_str()]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Deleted v2").await;
+        let v1 = uploaded_named(store, &task, "report.txt", b"Version 1").await;
+        super::helpers::wait_until_after(fixture.read(&task).await.files[0].completed_at).await;
+        let _v2 = uploaded_named(store, &task, "report.txt", b"Version 2").await;
+        finish_for_review(fixture, &task).await;
+        fixture
+            .state
+            .run_write(async |write| {
+                lorebay_core::delete_file_version(
+                    write,
+                    &fixture.person,
+                    lorebay_core::FileAt {
+                        space: SPACE,
+                        file: &v1.key,
+                    },
+                    lorebay_core::FileVersionDeletion {
+                        version: 2,
+                        reason: "Outdated".into(),
+                        confirm: true,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let page = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].file.file.id, v1.file_id);
+        assert!(!page.items[0].to_review);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn put_agent_file_part_refuses_other_store() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;

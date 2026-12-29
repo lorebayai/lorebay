@@ -77,6 +77,20 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub(crate) async fn scanned_by_ids(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, bool>, DbErr> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Scanned])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple::<(Uuid, bool)>()
+            .all(self.connection)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
     pub(crate) async fn text_index_page(
         &self,
         after: Option<Uuid>,

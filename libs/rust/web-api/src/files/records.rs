@@ -32,13 +32,16 @@ use crate::times::api_time;
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FileFilters {
+    /// File name selector: `<task-key-or-id>/<name>`, file UUID, or file key.
     pub(super) name: Option<String>,
+    /// Task key or random ID.
     pub(super) task: Option<String>,
     /// Search the task files and links the reader can open.
     pub(super) q: Option<String>,
     /// For search, `best` (the default) or `newest`.
     pub(super) sort: Option<String>,
-    /// Search groups by task.
+    /// Without `q`, `task` (default) returns task groups and `none` returns a ranked flat list
+    /// (`to_review` first, then newest, then stable ID). Search supports `task`.
     pub(super) group: Option<String>,
     #[param(ignore)]
     #[serde(flatten)]
@@ -451,6 +454,9 @@ impl From<Limit> for LimitResponse {
     }
 }
 
+/// Lists a space's files. Without `q`, `group=task` (default) groups files by task and
+/// `group=none` returns a ranked flat list (`to_review` first, then newest, then stable ID).
+/// With `q`, searches readable files and links and returns task-grouped matches.
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files",
