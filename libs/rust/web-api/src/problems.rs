@@ -819,6 +819,7 @@ impl From<PersonRequestError> for ApiProblem {
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),
             PersonRequestError::Access(error) => error.into(),
+            PersonRequestError::AgentFile(error) => error.into(),
             PersonRequestError::StalePlan => Self(server_timeout().into(), true, None),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),

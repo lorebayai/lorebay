@@ -555,7 +555,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateTenant
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredDeviceSignInRequests

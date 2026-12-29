@@ -85,7 +85,6 @@ async fn seed_filtered_world(world: &AuditedWorld) -> ExpectedEvents {
         shared_slug,
         shared_knowledge_key,
         alice_task,
-        direct_file_task,
         uploaded_file,
         direct_file,
         created_request,
