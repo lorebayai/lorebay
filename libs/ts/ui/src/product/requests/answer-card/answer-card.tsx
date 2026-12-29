@@ -34,7 +34,10 @@ type RequestAsker = Extract<ProvenanceSegment, { kind: "agent" }>;
 
 type RequestContext = {
   id: string;
-  asker: Omit<RequestAsker, "kind"> & { tint?: 1 | 2 | 3 };
+  asker: Omit<RequestAsker, "kind"> & {
+    kind?: "agent" | "person";
+    tint?: 1 | 2 | 3;
+  };
   question: string;
   age: string;
   space: string;
@@ -360,11 +363,11 @@ export function AnswerCardContent({
   const question = (
     <h2
       className={styles.question}
-      data-long={request.question.length > 140 || undefined}
+      data-long={request.question.length > 80 || undefined}
       id={heading}
       dir="auto"
     >
-      “<bdi>{isolateValues(request.question)}</bdi>”
+      <bdi>{isolateValues(request.question)}</bdi>
     </h2>
   );
   const actionContent = actions != null && (
@@ -388,7 +391,18 @@ export function AnswerCardContent({
             <div className={styles.attribution}>
               {target}
               <ProvenanceLine
-                segments={[{ ...request.asker, kind: "agent" }]}
+                segments={[
+                  request.asker.kind === "person"
+                    ? {
+                        kind: "text",
+                        text: (
+                          <strong>
+                            <bdi>{request.asker.name}</bdi>
+                          </strong>
+                        ),
+                      }
+                    : { ...request.asker, kind: "agent" },
+                ]}
               />
             </div>
             {question}

@@ -31,6 +31,7 @@ import { RequestRowHeld } from "../request-row/request-row-held";
 import styles from "./answer-options.module.css";
 
 const holdMilliseconds = 10_000;
+const maxVisibleOptions = 4;
 const answered = { object: "request", state: "answered" } as const;
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -239,6 +240,7 @@ export function AnswerOptions({
     onDraftChange?.(next);
   }
   const [announcement, setAnnouncement] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -681,19 +683,19 @@ export function AnswerOptions({
                 data-ends-as-dialog=""
               >
                 <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={disabled || !canSendWrittenAnswer}
-                >
-                  {editor.submitLabel}
-                </Button>
-                <Button
                   variant="ghost"
                   onClick={() => {
                     restoreOptions(option);
                   }}
                 >
                   {t("ui.requests.answerOptions.cancel")}
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={disabled || !canSendWrittenAnswer}
+                >
+                  {editor.submitLabel}
                 </Button>
               </DialogFooter>
             </div>
@@ -712,7 +714,37 @@ export function AnswerOptions({
       );
     }
   } else {
-    content = <div className={styles.choices}>{choices.map(renderOption)}</div>;
+    const supplied = choices.filter((option) => !option.own);
+    const ownChoice = choices.filter((option) => option.own);
+    const canFold =
+      variant === "stacked" && !expanded && supplied.length > maxVisibleOptions;
+    const shownSupplied = canFold
+      ? supplied.slice(0, maxVisibleOptions)
+      : supplied;
+    const hiddenCount = supplied.length - shownSupplied.length;
+    content = (
+      <div className={styles.choices} data-expanded={expanded || undefined}>
+        {shownSupplied.map(renderOption)}
+        {canFold && hiddenCount > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="md"
+            className={styles.showMore}
+            onClick={() => {
+              setExpanded(true);
+            }}
+          >
+            {t("ui.requests.answerOptions.showMoreAnswers", {
+              count: hiddenCount,
+            })}
+          </Button>
+        )}
+        {ownChoice.map((option, index) =>
+          renderOption(option, shownSupplied.length + index),
+        )}
+      </div>
+    );
   }
 
   return renderElement(

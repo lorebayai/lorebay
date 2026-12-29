@@ -98,7 +98,8 @@ export function RelayedDecision({
     <Button
       ref={triggerRef}
       type="button"
-      size="sm"
+      size="md"
+      className={styles.triggerFull}
       onClick={effect ? undefined : takeBack}
     >
       {t("ui.shared.relayedDecision.notMe")}

@@ -51,13 +51,16 @@
 
 .question {
   margin: 0;
-  font: var(--answer-card-question-typography);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  font-size: 26px;
+  line-height: 1.22;
   text-wrap: pretty;
 }
 
 .question[data-long] {
-  font: var(--type-label-button-touch);
-  line-height: 1.45;
+  font-size: 22px;
+  line-height: 1.3;
 }
 
 .facts {

@@ -15,7 +15,7 @@ import {
 import { partClassName } from "../../../styles/part-class-name";
 import { KindMark, type ActivityKind, type KindActor } from "../kind-mark";
 import { personInitials } from "../../shared/person-initials";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, ChevronRight } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { useQueuePreview } from "./queue-preview";
 import css from "./queue-row.module.css";
@@ -37,6 +37,13 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
+  unread?: boolean;
+  /** Numeric wait age in minutes; waits under 24h hide unless showAge is on. */
+  minutes?: number;
+  space?: string;
+  showSpace?: boolean;
+  showKind?: boolean;
+  showAge?: boolean;
 };
 
 const activityKindKeys = {
@@ -72,6 +79,12 @@ export function QueueRow({
   actor,
   phone,
   variant,
+  unread,
+  minutes,
+  space,
+  showSpace,
+  showKind,
+  showAge,
   className,
   render,
   ...props
@@ -81,11 +94,16 @@ export function QueueRow({
   const preview = useQueuePreview(
     original,
     words,
-    phone || variant ? undefined : waitingWords,
+    variant === "compact" ? undefined : waitingWords,
   );
+  const showWait =
+    variant === "compact"
+      ? Boolean(showAge) || (minutes !== undefined && minutes >= 1440)
+      : true;
   const content =
     variant === "compact" ? (
       <>
+        {unread && <span className={css.unreadDot} aria-hidden="true" />}
         {actor.type === "person" ? (
           <Avatar size="sm" aria-hidden="true">
             <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
@@ -99,13 +117,51 @@ export function QueueRow({
           />
         )}
         <span className={css.indexInside}>
-          <strong className={css.indexWords} dir="auto">
-            {isolateValues(words)}
-          </strong>
-          <span className={css.indexAttribution}>{detail}</span>
+          <span
+            className={css.wordPreview}
+            data-shortened={preview ? "" : undefined}
+          >
+            <strong className={css.indexWords} dir="auto" ref={original}>
+              {isolateValues(words)}
+            </strong>
+            {preview && (
+              <strong
+                className={css.shortenedWords}
+                dir="auto"
+                aria-hidden="true"
+              >
+                {isolateValues(preview)}
+              </strong>
+            )}
+          </span>
+          {!phone && (
+            <span className={css.indexAttribution}>
+              <span>{detail}</span>
+              {showSpace && space && (
+                <span className={css.quietSuffix}>
+                  {" · "}
+                  <bdi>{space}</bdi>
+                </span>
+              )}
+            </span>
+          )}
         </span>
-        <span className={css.indexAge}>
-          <bdi>{when}</bdi>
+        <span className={css.compactEnd}>
+          {showKind && !phone && (
+            <span className={css.compactKind}>{t(activityKindKeys[kind])}</span>
+          )}
+          {showWait && when && (
+            <span className={css.indexAge}>
+              <bdi>{when}</bdi>
+            </span>
+          )}
+          {phone && (
+            <Icon
+              icon={ChevronRight}
+              size="sm"
+              className={css.compactChevron}
+            />
+          )}
         </span>
       </>
     ) : (
@@ -170,6 +226,7 @@ export function QueueRow({
         "data-queue-entry": "",
         "data-has-undo": onUndo ? "" : undefined,
         "data-phone": phone || undefined,
+        "data-unread": unread || undefined,
         "data-variant": variant,
         children: (
           <>

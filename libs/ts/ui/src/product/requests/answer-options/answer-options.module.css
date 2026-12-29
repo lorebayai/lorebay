@@ -14,7 +14,18 @@
 .root[data-variant="stacked"] .choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-xs);
+  gap: 10px;
+}
+
+.root[data-variant="stacked"] .choices[data-expanded] {
+  max-block-size: min(50dvh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.showMore {
+  justify-self: stretch;
+  min-block-size: var(--space-target-touch);
 }
 
 .root[data-variant="inline"] .option[data-size] {
@@ -27,10 +38,8 @@
 .root[data-variant="stacked"] .submit[data-size] {
   inline-size: 100%;
   justify-items: stretch;
-  min-block-size: var(
-    --answer-options-active-height,
-    var(--answer-options-row-height)
-  );
+  min-block-size: 48px;
+  border-radius: var(--radius-lg);
   padding: var(--answer-options-active-padding, var(--space-xs))
     calc(var(--button-padding) + var(--space-border));
   text-align: start;

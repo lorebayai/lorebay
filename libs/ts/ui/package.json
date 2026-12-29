@@ -126,6 +126,7 @@
     "./breadcrumb": "./src/patterns/breadcrumb/index.ts",
     "./list-page": "./src/patterns/list-page/index.ts",
     "./detail-page": "./src/patterns/detail-page/index.ts",
+    "./display-menu": "./src/patterns/display-menu/index.ts",
     "./filter-bar": "./src/patterns/filter-bar/index.ts",
     "./grouped-list": "./src/patterns/grouped-list/index.ts",
     "./new-items-pill": "./src/patterns/new-items-pill/index.ts",

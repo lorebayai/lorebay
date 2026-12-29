@@ -193,38 +193,97 @@
 }
 
 .indexEntry[data-variant="compact"] {
+  position: relative;
   border-block-end: 0;
 }
 
-.indexEntry[data-variant="compact"]:has(+ .indexEntry[data-variant="compact"]) {
+.indexEntry[data-variant="compact"]:has(
+    + .indexEntry[data-variant="compact"]
+  )::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 60px;
+  inset-inline-end: 0;
+  inset-block-end: 0;
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  pointer-events: none;
+}
+
+.indexEntry[data-variant="compact"][data-phone]:has(
+    + .indexEntry[data-variant="compact"]
+  )::after {
+  inset-inline-start: 0;
 }
 
 .indexEntry[data-variant="compact"] .indexItem {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-  min-block-size: var(--space-target-touch);
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  min-block-size: 56px;
+  padding: 11px 14px;
+  border-radius: var(--radius-lg);
+  font: var(--type-body-md);
+}
+
+.indexEntry[data-variant="compact"][data-unread] .indexItem {
+  grid-template-columns: 7px 32px minmax(0, 1fr) auto;
+  gap: var(--space-sm);
+}
+
+.unreadDot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  flex: none;
 }
 
 .indexEntry[data-variant="compact"] .indexItem[aria-pressed="true"] {
+  background: var(--color-primary-subtle);
   color: var(--color-on-primary-subtle);
 }
 
-.indexEntry[data-variant="compact"] .indexWords {
+.indexEntry[data-variant="compact"] .indexWords,
+.indexEntry[data-variant="compact"] .shortenedWords {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-body-md);
+  font-weight: 600;
 }
 
 .indexAttribution,
-.indexAge {
+.indexAge,
+.compactKind {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  font: var(--type-body-md);
 }
 
 .indexAttribution {
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: none;
+}
+
+.compactKind {
+  font: var(--type-body-xs);
+  white-space: nowrap;
+}
+
+.compactChevron {
+  color: var(--color-on-surface-subtle);
+  flex: none;
 }
 
 .indexAge {
+  font: var(--type-body-xs);
   white-space: nowrap;
 }
 

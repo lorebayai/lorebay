@@ -199,5 +199,16 @@
   "unsentWords": {
     "notSent": "Not sent from this page",
     "dismiss": "Dismiss"
+  },
+  "displayMenu": {
+    "trigger": "Display",
+    "triggerChanged": "Display (filters or options on)",
+    "sort": "Order",
+    "show": "Show",
+    "reset": "Reset",
+    "done": "Done",
+    "unreadOnly": "Unread only",
+    "markAllRead": "Mark all as read",
+    "all": "All"
   }
 }

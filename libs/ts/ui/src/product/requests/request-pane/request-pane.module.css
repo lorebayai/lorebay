@@ -14,11 +14,24 @@
 .paneBody,
 .decisionFoot {
   min-width: 0;
-  padding: var(--space-lg) var(--sheet-pad);
+  padding-inline: var(--sheet-pad);
+}
+
+.paneBody {
+  padding-block: 36px var(--space-lg);
+}
+
+.paneBody > *,
+.decisionFoot > * {
+  inline-size: min(520px, 100%);
+  margin-inline: auto;
 }
 
 .decisionFoot {
   padding-block: var(--space-md);
+  max-block-size: min(45dvh, 24rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @media (width <= 640px) {
@@ -176,6 +189,8 @@
 .phonePaneBody .paneCard[data-flow] .decisionFoot {
   border-block-start: 0;
   padding-block-start: 0;
+  max-block-size: none;
+  overflow-y: visible;
 }
 
 .phonePaneBody .paneCard {
@@ -203,6 +218,26 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-success-subtle);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .paneCard {
+    animation: pane-fade var(--duration-fast) var(--easing-out);
+  }
+}
+
+:global(:root[data-motion="reduce"]) .paneCard {
+  animation: none;
+}
+
+@keyframes pane-fade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .outcome button {

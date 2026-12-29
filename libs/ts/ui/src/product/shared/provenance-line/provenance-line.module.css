@@ -113,6 +113,10 @@
   align-items: center;
 }
 
+.triggerFull {
+  inline-size: 100%;
+}
+
 .confirmActions {
   display: flex;
   flex-wrap: wrap;

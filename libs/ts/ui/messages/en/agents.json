@@ -29,7 +29,7 @@
     "promptToCopyByHand": "Prompt to copy by hand",
     "undo": "Undo",
     "send": "Send",
-    "writeMyOwnAnswer": "Write my own answer",
+    "writeMyOwnAnswer": "Write another answer",
     "copiedAnnouncement": "Copied.",
     "copyFailed": "Could not copy the prompt.",
     "answered": "{custom, select, yes {You told {name}: {answer}} other {Answered {answer}}}",
