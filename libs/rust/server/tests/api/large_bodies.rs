@@ -24,7 +24,7 @@ async fn web_api_and_mcp_share_persons_large_body_room() {
     let entered = Arc::new(Notify::new());
     let done = Arc::new(Notify::new());
     let (seen, finish) = (entered.clone(), done.clone());
-    let bytes = stream::once(async { Ok::<_, Infallible>(Bytes::from(vec![b' '; 10_400_000])) })
+    let bytes = stream::once(async { Ok::<_, Infallible>(Bytes::from(vec![b' '; 11_200_000])) })
         .chain(stream::once(async move {
             seen.notify_one();
             finish.notified().await;
