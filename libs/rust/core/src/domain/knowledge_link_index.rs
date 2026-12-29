@@ -14,6 +14,13 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceSl
 use crate::{Caller, LibraryState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RefMatch {
+    Found(Uuid),
+    Missing,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TargetResolution {
     Broken,
     Ignored,
@@ -24,11 +31,14 @@ pub(super) struct SpaceEntryIndex {
     pub by_id: HashMap<Uuid, entry::Model>,
     by_number: HashMap<i64, Uuid>,
     by_path_key: HashMap<String, Uuid>,
-    left_paths: HashMap<String, Uuid>,
+    left_paths: HashMap<String, Option<Uuid>>,
 }
 
 impl SpaceEntryIndex {
-    pub fn from_entries(entries: &[entry::Model], left_paths: HashMap<String, Uuid>) -> Self {
+    pub fn from_entries(
+        entries: &[entry::Model],
+        left_paths: HashMap<String, Option<Uuid>>,
+    ) -> Self {
         let mut index = Self {
             by_id: HashMap::with_capacity(entries.len()),
             by_number: HashMap::with_capacity(entries.len()),
@@ -45,24 +55,36 @@ impl SpaceEntryIndex {
         index
     }
 
-    pub fn resolve_ref(&self, reference: &str) -> Option<Uuid> {
+    pub fn resolve_ref(&self, reference: &str) -> RefMatch {
         if let Reference::Id(id) = Reference::parse(reference) {
-            return self.by_id.contains_key(&id).then_some(id);
+            return if self.by_id.contains_key(&id) {
+                RefMatch::Found(id)
+            } else {
+                RefMatch::Missing
+            };
         }
         if is_key_shaped(KeyKind::Knowledge, reference) {
             return match ItemRef::parse(KeyKind::Knowledge, reference) {
-                ItemRef::Key(number) => self.by_number.get(&number).copied(),
+                ItemRef::Key(number) => self
+                    .by_number
+                    .get(&number)
+                    .copied()
+                    .map_or(RefMatch::Missing, RefMatch::Found),
                 ItemRef::Id(id) => match Reference::parse(id) {
-                    Reference::Id(uuid) => self.by_id.contains_key(&uuid).then_some(uuid),
-                    Reference::Name(_) => None,
+                    Reference::Id(uuid) if self.by_id.contains_key(&uuid) => RefMatch::Found(uuid),
+                    _ => RefMatch::Missing,
                 },
             };
         }
         let key = reference.to_lowercase();
-        self.by_path_key
-            .get(&key)
-            .or_else(|| self.left_paths.get(&key))
-            .copied()
+        if let Some(&id) = self.by_path_key.get(&key) {
+            return RefMatch::Found(id);
+        }
+        match self.left_paths.get(&key) {
+            Some(Some(id)) => RefMatch::Found(*id),
+            Some(None) => RefMatch::Unavailable,
+            None => RefMatch::Missing,
+        }
     }
 }
 
@@ -112,10 +134,16 @@ impl ExternalLinkResolver {
 
     pub fn resolve(&self, target: &LinkTarget, local: &SpaceEntryIndex) -> TargetResolution {
         match target {
-            LinkTarget::Entry(raw) => entry_candidates(raw)
-                .into_iter()
-                .find_map(|c| local.resolve_ref(&c))
-                .map_or(TargetResolution::Broken, TargetResolution::SameSpace),
+            LinkTarget::Entry(raw) => {
+                for candidate in entry_candidates(raw) {
+                    match local.resolve_ref(&candidate) {
+                        RefMatch::Found(id) => return TargetResolution::SameSpace(id),
+                        RefMatch::Unavailable => return TargetResolution::Broken,
+                        RefMatch::Missing => {}
+                    }
+                }
+                TargetResolution::Broken
+            }
             LinkTarget::Short(token) => self.resolve_short(token, Some(local)),
             LinkTarget::Page {
                 namespace,
@@ -156,9 +184,10 @@ impl ExternalLinkResolver {
         {
             return TargetResolution::Ignored;
         }
-        local
-            .resolve_ref(path)
-            .map_or(TargetResolution::Ignored, TargetResolution::SameSpace)
+        match local.resolve_ref(path) {
+            RefMatch::Found(id) => TargetResolution::SameSpace(id),
+            RefMatch::Missing | RefMatch::Unavailable => TargetResolution::Ignored,
+        }
     }
 }
 

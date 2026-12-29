@@ -11,7 +11,10 @@ import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
-import { redirectWithPageQuery } from "../../server/page-routes";
+import {
+  readPageRoutes,
+  redirectWithPageQuery,
+} from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -30,6 +33,7 @@ import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
+import { MovedAddress } from "../layouts/moved-address";
 import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
@@ -131,6 +135,9 @@ async function readKnowledgePage(params: Params, search: Search) {
     requestedVersion,
     timeZone,
   });
+  if (resolvedBase?.mode === "redirect") {
+    return { kind: "redirect", ...page, redirect: resolvedBase } as const;
+  }
   if (!resolvedBase && requestKey) {
     await redirectUnpublishedProposal(
       scope,
@@ -270,6 +277,26 @@ async function KnowledgePage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "redirect") {
+    const path = [
+      ...result.value.redirect.path,
+      ...(result.value.redirect.history ? ["history"] : []),
+    ].join("/");
+    const target = webAddress(
+      host.bases,
+      routePath(
+        "knowledge",
+        {
+          namespace: result.value.namespace.slug,
+          space: result.value.space.slug,
+          path,
+        },
+        readPageRoutes(),
+      ),
+    );
+    noteMovedSpace(target, resolvedParams.space, result.value.space);
+    redirectWithPageQuery(host.bases.web, target.href, address);
+  }
 
   const {
     namespace,
@@ -344,6 +371,9 @@ async function KnowledgePage({
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
+      <MovedAddress
+        moved={Boolean(resolved && "moved" in resolved && resolved.moved)}
+      />
       <PinUndoScope>
         <KnowledgeClient
           key={viewStateKey(reader, namespace.id, space.id)}

@@ -1772,6 +1772,7 @@ pub(super) async fn lock_request_with(
             .build()
             .lock_by_ids(&[goal])
             .await?;
+        super::goals::hold_after_close(write, &[goal]).await?;
     }
     if let Some(task) = discovered.from_task_id {
         TaskRepository::builder()

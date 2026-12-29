@@ -55,7 +55,7 @@ pub(super) async fn request(
 pub(super) async fn knowledge(
     store: &Store,
     (supplied, entry): (Option<String>, String),
-    version: i64,
+    (version, mark): (Option<i64>, Option<String>),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
@@ -67,17 +67,51 @@ pub(super) async fn knowledge(
     if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
         return deliver(&session, bound).await;
     }
-    let choice = named_approval(space, &entry, version).await?;
+    let choice = named_knowledge(space, &entry, (version, mark)).await?;
     agreed(&session, choice, (yes, mode)).await
 }
 
-async fn named_approval(space: Space, entry: &str, version: i64) -> Result<Choice> {
+async fn named_knowledge(
+    space: Space,
+    entry: &str,
+    (version, mark): (Option<i64>, Option<String>),
+) -> Result<Choice> {
     let path = space.knowledge_path(entry, None)?;
     let current = Http::new()?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let key = required_text(&current, "key")?;
-    approval(space, &current, (&current["id"], key), version)
+    match (version, mark) {
+        (Some(version), None) => approval(space, &current, (&current["id"], key), version).await,
+        (None, Some(mark)) => knowledge_mark(space, &current, (&current["id"], key), mark).await,
+        _ => Err(invalid_response()),
+    }
+}
+
+async fn knowledge_mark(
+    space: Space,
+    current: &Value,
+    (id, key): (&Value, &str),
+    mark: String,
+) -> Result<Choice> {
+    let id = id
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let path = by_id(space, current)
+        .await?
+        .knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let target = WriteTarget::builder()
+        .id(id)
+        .mark(Some(mark))
+        .path(Some(path))
+        .label(Some(key.to_owned()))
+        .build();
+    Ok(Choice::builder()
+        .target(target)
+        .named(format!("the mark on {key}"))
+        .confirmation(Confirmation::Preview)
+        .build())
 }
 
 /// The decision the request's read offers, or the one `--decision` names.
@@ -107,7 +141,7 @@ async fn offered(
         let entry = &not_me["entry"];
         let version = not_me["version"].as_i64().ok_or_else(invalid_response)?;
         let entry = (&entry["id"], required_text(entry, "key")?);
-        return approval(space, &current, entry, version);
+        return approval(space, &current, entry, version).await;
     }
     let offered = not_me["decision"]
         .as_str()
@@ -120,7 +154,7 @@ async fn offered(
     } else {
         format!("Decision {decision}")
     };
-    let space = by_id(space, &current)?;
+    let space = by_id(space, &current).await?;
     let id = required_text(&current, "id")?;
     let path = space.path(&[REQUESTS, id, NOT_ME])?;
     let target = WriteTarget::builder()
@@ -142,7 +176,7 @@ async fn offered(
 }
 
 /// The relayed approval of one version, which always lists what it undoes first.
-fn approval(
+async fn approval(
     space: Space,
     current: &Value,
     (id, key): (&Value, &str),
@@ -152,7 +186,9 @@ fn approval(
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
-    let path = by_id(space, current)?.knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let path = by_id(space, current)
+        .await?
+        .knowledge_path(&id.to_string(), Some(NOT_ME))?;
     let target = WriteTarget::builder()
         .id(id)
         .version(Some(version))
@@ -166,10 +202,10 @@ fn approval(
         .build())
 }
 
-/// The space by its ID, so a resend keeps its path after another space claims the slug.
-fn by_id(mut space: Space, record: &Value) -> Result<Space> {
-    space.id = Some(required_text(&record["space"], "id")?.to_owned());
-    Ok(space)
+/// The namespace and space by their IDs, so a resend keeps its path after a slug changes.
+async fn by_id(space: Space, record: &Value) -> Result<Space> {
+    let space_id = required_text(&record["space"], "id")?;
+    super::knowledge_health::space_by_ids(&Http::new()?, &space, space_id).await
 }
 
 fn noun(request: &Value) -> &'static str {
@@ -217,8 +253,8 @@ async fn agreed(
             answered => return Ok(receipt(answered?, &target)),
         };
         confirm_list(preview.clone(), (mode, yes), "", ("Take back", &named))?;
-        // A Knowledge approval is confirmed without its preview.
-        if target.version.is_none() {
+        // A Knowledge approval or mark is confirmed without its preview.
+        if target.version.is_none() && target.mark.is_none() {
             target.preview = Some(serde_json::from_value(preview).map_err(|_| invalid_response())?);
         }
     }
@@ -232,12 +268,13 @@ async fn send(
     confirmed: bool,
 ) -> Result<Value> {
     let path = target.path.as_deref().ok_or_else(invalid_response)?;
-    let input = match (target.version, &target.preview) {
-        (Some(version), _) => json!({"version": version, "confirm": confirmed}),
-        (None, Some(preview)) => {
+    let input = match (target.version, &target.mark, &target.preview) {
+        (Some(version), _, _) => json!({"version": version, "confirm": confirmed}),
+        (None, Some(mark), _) => json!({"mark": mark, "confirm": confirmed}),
+        (None, None, Some(preview)) => {
             json!({"decision": target.id, "confirm": true, "preview": preview})
         }
-        (None, None) => json!({"decision": target.id}),
+        (None, None, None) => json!({"decision": target.id}),
     };
     let http = Http::new()?;
     match write {
@@ -259,6 +296,7 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
     if bound.id != target.id
         || bound.path != target.path
         || bound.version != target.version
+        || bound.mark != target.mark
         || bound.preview != target.preview
     {
         return Err(bound_elsewhere());
@@ -289,6 +327,8 @@ fn receipt(body: Value, target: &WriteTarget) -> Outcome {
             lines.extend(standing(request));
         }
         lines
+    } else if target.mark.is_some() {
+        vec![format!("The mark on {label} was taken back.")]
     } else {
         let mut lines = vec![format!("{label} was taken back.")];
         lines.extend(standing(&body));

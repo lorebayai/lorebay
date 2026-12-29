@@ -3,6 +3,7 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
@@ -10,13 +11,14 @@ use lorebay_core::{
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    AccountStop, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryIntent,
-    DeliveryState, DigestFrequency, DigestSetting, EmailClass, EmailSettings, NotificationFacts,
-    QuietDays, RenderedEmail, TypeRegistry, core_types, list_inbox, set_digest_setting,
+    AccountStop, Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY,
+    DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestSections,
+    DigestSetting, DigestSpace, EmailClass, EmailSettings, Link, NotificationFacts, QuietDays,
+    RenderedEmail, RenderedText, TypeRegistry, core_types, list_inbox, set_digest_setting,
 };
 use uuid::Uuid;
 
-use super::{add_member, run_digest};
+use super::{add_member, run_digest, seed_schedule};
 use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail, queue_through};
 use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, run_worker, seed_directory,
@@ -30,6 +32,128 @@ use crate::unsubscribe::keys;
 const ACCOUNT: Uuid = Uuid::from_u128(1);
 const FLOOR: &str = "2026-12-04T06:00:00Z";
 const FIRST: &str = "2026-12-04T07:00:00Z";
+
+#[tokio::test]
+async fn digest_counts_work_outside_goals_as_news() -> Result<()> {
+    for with_goals in [false, true] {
+        with_database(async |db| {
+            let clock = Arc::new(TestClock::new(FLOOR.parse()?));
+            let (event, mut directory) = fan_out(1)?;
+            let tenant = event.tenant_id.context("tenant")?;
+            add_member(
+                &mut directory,
+                ACCOUNT,
+                tenant,
+                event.recipients[0],
+                "Europe/Berlin",
+            );
+            directory
+                .digest_scopes
+                .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+            directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+            seed_directory(db, Some(tenant), &directory).await?;
+            seed_schedule(
+                db,
+                &clock,
+                ACCOUNT,
+                (8, "Europe/Berlin"),
+                DEFAULT_DIGEST_TIMER,
+            )
+            .await?;
+            clock.set(FIRST.parse()?);
+            run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+            let notifier = Arc::new(CapturingNotifier::default());
+            let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+            settings.sections = Arc::new(OutsideSections { with_goals });
+            let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+            let delivery =
+                delivery_when(db, ACCOUNT, |row| row.state != DeliveryState::Pending).await;
+            jobs.stop().await;
+            let delivery = delivery?;
+            assert_eq!(delivery.state, DeliveryState::Sent, "{delivery:?}");
+            let emails = notifier.emails();
+            assert_goal_digest(
+                emails.first().context("digest with outside work")?,
+                with_goals,
+            )
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+fn assert_goal_digest(email: &RenderedEmail, with_goals: bool) -> Result<()> {
+    let updates = if with_goals { 2 } else { 1 };
+    assert!(
+        email
+            .subject
+            .starts_with(&format!("Acme: {updates} update")),
+        "{}",
+        email.subject
+    );
+    for part in [&email.text, &email.html] {
+        assert!(part.contains("Ops: 4 tasks done, 1 failed"));
+    }
+    let preview = email.html.split("</div>").next().unwrap_or_default();
+    if with_goals {
+        let goal = email.text.find("A goal changed").context("goal row")?;
+        let more = email
+            .text
+            .find("+2 more in Ops")
+            .context("remaining goals")?;
+        let outside = email
+            .text
+            .find("Ops: 4 tasks done, 1 failed")
+            .context("outside work")?;
+        assert!(goal < more && more < outside);
+        assert!(preview.contains("A goal changed"), "{preview}");
+    } else {
+        assert!(preview.contains("Ops: 4 tasks done, 1 failed"), "{preview}");
+    }
+    Ok(())
+}
+
+struct OutsideSections {
+    with_goals: bool,
+}
+
+impl DigestSections for OutsideSections {
+    fn sections<'a>(&'a self, _ask: &'a DigestAsk) -> BoxFuture<'a, Result<DigestContributions>> {
+        Box::pin(async {
+            Ok(DigestContributions {
+                requests: Vec::new(),
+                goals: vec![DigestSpace {
+                    name: "Ops".into(),
+                    goals: self
+                        .with_goals
+                        .then(|| digest_section("A goal changed"))
+                        .into_iter()
+                        .collect::<Result<_>>()?,
+                    more: self
+                        .with_goals
+                        .then(|| digest_section("+2 more in Ops"))
+                        .transpose()?,
+                    outside: Some(digest_section("Ops: 4 tasks done, 1 failed")?),
+                }],
+            })
+        })
+    }
+}
+
+fn digest_section(subject: &str) -> Result<RenderedText> {
+    Ok(RenderedText {
+        subject: subject.into(),
+        preheader: None,
+        lines: Vec::new(),
+        action: Some(Action {
+            sentence: Some("Open the target.".into()),
+            link: Some(Link {
+                label: "Open".into(),
+                url: "https://lorebay.example.com/team/feed".parse()?,
+            }),
+        }),
+    })
+}
 
 async fn namespace_digest(db: &TestDatabase, tenant: Uuid) -> Result<DeliveryIntent> {
     let prefix = format!("digest:{ACCOUNT}:{tenant}:");

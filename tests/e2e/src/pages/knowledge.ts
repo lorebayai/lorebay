@@ -169,7 +169,11 @@ export class KnowledgePage {
       .click();
   }
 
-  async moveToNewFolder(entryName: string, folderName: string): Promise<void> {
+  async moveToNewFolder(
+    entryName: string,
+    folderName: string,
+    fromFolder?: string,
+  ): Promise<void> {
     await this.openEntryAction(entryName, "Edit entry");
     await this.page.getByRole("combobox", { name: /^Folder\b/ }).click();
     await this.page
@@ -192,6 +196,13 @@ export class KnowledgePage {
           exact: true,
         }),
       );
+    if (fromFolder) {
+      await expect(
+        confirm.getByText(`Moves from ${fromFolder} to ${folderName}`, {
+          exact: true,
+        }),
+      ).toBeVisible();
+    }
     await confirm.getByRole("button", { name: "Publish", exact: true }).click();
   }
 

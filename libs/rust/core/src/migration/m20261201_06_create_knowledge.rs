@@ -1,7 +1,7 @@
 use lorebay_types::{INDEXED_LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, date_null, integer, text, text_null, text_uniq,
+    big_integer, big_integer_null, boolean, date, date_null, integer, text, text_null, text_uniq,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 use sea_orm_migration::sea_orm::DbBackend;
@@ -22,6 +22,8 @@ impl MigrationTrait for Migration {
         manager.create_index(knowledge_mark_index()).await?;
         manager.create_table(knowledge_mark_outcome()).await?;
         manager.create_index(knowledge_mark_outcome_index()).await?;
+        manager.create_table(knowledge_read()).await?;
+        manager.create_index(knowledge_read_space_index()).await?;
         manager.create_table(task_knowledge()).await?;
         manager.create_table(personal_context()).await?;
         for definition in personal_context_indexes() {
@@ -214,6 +216,50 @@ fn knowledge_mark_outcome_index() -> IndexCreateStatement {
     )
 }
 
+fn knowledge_read() -> TableCreateStatement {
+    use SpaceKnowledgeRead as R;
+    Table::create()
+        .table(R::Table)
+        .col(uuid(R::TenantId))
+        .col(uuid(R::SpaceId))
+        .col(uuid(R::KnowledgeId))
+        .col(date(R::Day))
+        .col(uuid(R::ReaderId))
+        .col(uuid(R::TaskKey))
+        .col(boolean(R::ByAgent).default(false))
+        .col(timestamp_with_time_zone(R::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_knowledge_read_pkey")
+                .col(R::TenantId)
+                .col(R::KnowledgeId)
+                .col(R::Day)
+                .col(R::ReaderId)
+                .col(R::TaskKey),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_read_tenant_id_space_id_knowledge_id_fkey",
+            R::Table,
+            (R::TenantId, R::SpaceId, R::KnowledgeId),
+            SpaceKnowledge::Table,
+            (
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Id,
+            ),
+        ))
+        .to_owned()
+}
+
+fn knowledge_read_space_index() -> IndexCreateStatement {
+    use SpaceKnowledgeRead as R;
+    index(
+        "space_knowledge_read_tenant_id_space_id_idx",
+        R::Table,
+        [R::TenantId, R::SpaceId],
+    )
+}
+
 fn task_knowledge() -> TableCreateStatement {
     use SpaceTaskKnowledge as L;
     Table::create()
@@ -283,6 +329,7 @@ fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpaceKnowledge::ReviewDate).is_not_null())
+                        .add(Expr::col(SpaceKnowledge::ReviewDateVersion).is_not_null())
                         .add(Expr::col(SpaceKnowledge::ReviewDateVersion).gte(1))
                         .add(Expr::col(SpaceKnowledge::ReviewDateId).is_not_null()),
                 ),

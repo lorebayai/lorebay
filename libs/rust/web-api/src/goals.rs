@@ -1,5 +1,6 @@
 pub(crate) mod bearings;
 pub(crate) mod findings;
+pub(crate) mod history;
 pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod spend;
@@ -64,6 +65,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         )
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+            get(history::history::<S>),
+        )
         .merge(goal_action_routes())
 }
 
