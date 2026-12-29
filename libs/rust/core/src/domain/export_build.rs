@@ -69,8 +69,8 @@ use crate::repository::{
     TenantRepository, contents_match, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
-    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
-    DeclineReason, EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
+    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, CommentRecordKind, DeclineReason,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
     ResultDeliverable, Task, TaskResultVersion, TaskState, TenantError, Write, WriteOperation,
     display_name_or_derived, lock_tenant_for_write, require_live_tenant,
 };
@@ -983,8 +983,7 @@ async fn populate(
         attempt,
         progress,
         paths: Paths::default(),
-        file_paths: HashMap::new(),
-        task_files: HashMap::new(),
+        space_files: SpaceFiles::default(),
     };
     writer.paths.used.insert("manifest.json".to_owned());
     let requests = if row.space_id.is_none() {
@@ -1020,13 +1019,35 @@ async fn populate(
         .await
 }
 
+#[derive(Default)]
+struct SpaceFiles {
+    paths: HashMap<(Uuid, u64), String>,
+    by_task: HashMap<Uuid, Vec<(String, String)>>,
+}
+
+impl SpaceFiles {
+    fn clear(&mut self) {
+        self.paths.clear();
+        self.by_task.clear();
+    }
+
+    fn record(&mut self, task_id: Option<Uuid>, (id, number): (Uuid, u64), entry: (&str, &str)) {
+        self.paths.insert((id, number), entry.1.to_owned());
+        if let Some(task_id) = task_id {
+            self.by_task
+                .entry(task_id)
+                .or_default()
+                .push((format!("{} (v{number})", entry.0), entry.1.to_owned()));
+        }
+    }
+}
+
 struct ExportWriter<'a> {
     state: &'a LibraryState,
     attempt: &'a BuildAttempt<'a>,
     progress: Progress,
     paths: Paths,
-    file_paths: HashMap<(String, u64), String>,
-    task_files: HashMap<Uuid, Vec<(String, String)>>,
+    space_files: SpaceFiles,
 }
 
 impl ExportWriter<'_> {
@@ -1035,8 +1056,7 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
-        self.file_paths.clear();
-        self.task_files.clear();
+        self.space_files.clear();
         self.index(archive.context, &[(ScopeKind::Space, id).into()])
             .await?;
         let root = if self.attempt.row.space_id.is_none() {
@@ -1140,7 +1160,7 @@ impl ExportWriter<'_> {
                         self.state,
                         (id, self.attempt.row.started_by),
                         (contents, after),
-                        (&self.file_paths, &self.task_files),
+                        &self.space_files,
                     )
                     .await
                 }))
@@ -1271,14 +1291,11 @@ impl ExportWriter<'_> {
                 .filter(|clean| !matches!(clean.trim(), "" | "." | ".."))
                 .unwrap_or_else(|| name.clone()),
         );
-        self.file_paths
-            .insert((item.key.clone(), u64::try_from(number)?), path.clone());
-        if let Some(task_id) = file.version.task_id {
-            self.task_files
-                .entry(task_id)
-                .or_default()
-                .push((format!("{} (v{number})", item.title), path.clone()));
-        }
+        self.space_files.record(
+            file.version.task_id,
+            (item.id, u64::try_from(number)?),
+            (&item.title, &path),
+        );
         item.path = path;
         Ok(Some(item))
     }
@@ -1317,10 +1334,7 @@ async fn read_batch(
     state: &LibraryState,
     (scope, starter): (Uuid, Uuid),
     (contents, after): (Contents, Option<Uuid>),
-    (file_paths, task_files): (
-        &HashMap<(String, u64), String>,
-        &HashMap<Uuid, Vec<(String, String)>>,
-    ),
+    space_files: &SpaceFiles,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let tx = handle.transaction();
     match contents {
@@ -1338,10 +1352,7 @@ async fn read_batch(
             .await?;
             let entries = rows
                 .into_iter()
-                .map(|t| {
-                    let files = task_files.get(&t.db_id).map_or(&[][..], Vec::as_slice);
-                    task_entry(t, file_paths, files)
-                })
+                .map(|task| task_entry(task, space_files))
                 .collect::<Result<_>>()?;
             Ok((entries, next))
         }
@@ -1684,8 +1695,9 @@ fn strip_task_reason_codes(task: &mut serde_json::Value) {
     }
 }
 
-fn task_entry(
-    ExportTask {
+fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
+    let markdown = task_markdown(&entry, space_files)?;
+    let ExportTask {
         db_id,
         deliverable_scopes,
         id,
@@ -1694,19 +1706,8 @@ fn task_entry(
         task,
         checkpoints,
         results,
-        open_questions,
-        links,
-    }: ExportTask,
-    file_paths: &HashMap<(String, u64), String>,
-    task_files: &[(String, String)],
-) -> Result<Entry> {
-    let markdown = task_markdown(
-        &task,
-        &checkpoints,
-        &results,
-        (file_paths, task_files),
-        (&open_questions, &links),
-    )?;
+        ..
+    } = entry;
     let mut exported = json!({
         "task": task,
         "checkpoints": checkpoints,
@@ -1762,13 +1763,34 @@ fn task_state_label(task: &Task) -> &'static str {
     }
 }
 
-fn task_markdown(
-    task: &Task,
-    history: &[Checkpoint],
-    results: &[TaskResultVersion],
-    (file_paths, task_files): (&HashMap<(String, u64), String>, &[(String, String)]),
-    (open_questions, links): (&[String], &[(String, String)]),
-) -> Result<String> {
+fn md_code(text: &str) -> String {
+    let (mut ticks, mut run) = (1, 0);
+    for ch in text.chars() {
+        run = if ch == '`' { run + 1 } else { 0 };
+        ticks = ticks.max(run + 1);
+    }
+    let fence = "`".repeat(ticks);
+    if text.starts_with('`') || text.ends_with('`') {
+        format!("{fence} {text} {fence}")
+    } else {
+        format!("{fence}{text}{fence}")
+    }
+}
+
+fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String> {
+    let ExportTask {
+        db_id,
+        task,
+        checkpoints,
+        results,
+        open_questions,
+        links,
+        ..
+    } = entry;
+    let task_files = space_files
+        .by_task
+        .get(db_id)
+        .map_or(&[][..], Vec::as_slice);
     let mut md = format!(
         "# {} · {}\n\nState: {}\n",
         task.key,
@@ -1783,17 +1805,20 @@ fn task_markdown(
             .try_for_each(|q| writeln!(md, "- {q}"))?;
         writeln!(md)?;
     }
-    if results.is_empty() && (!task_files.is_empty() || !links.is_empty()) {
+    let show_files = (results.is_empty()
+        || matches!(task.state, TaskState::Working | TaskState::Waiting))
+        && (!task_files.is_empty() || !links.is_empty());
+    if show_files {
         writeln!(md, "## Files\n")?;
         task_files
             .iter()
-            .try_for_each(|(label, path)| writeln!(md, "- {label} ({path})"))?;
+            .try_for_each(|(label, path)| writeln!(md, "- {label} ({})", md_code(path)))?;
         links
             .iter()
             .try_for_each(|(label, url)| writeln!(md, "- Link: {label} ({url})"))?;
         writeln!(md)?;
     }
-    for checkpoint in history {
+    for checkpoint in checkpoints {
         writeln!(
             md,
             "## {}\n\n{}\n",
@@ -1802,32 +1827,42 @@ fn task_markdown(
         )?;
     }
     for result in results {
-        write_task_result(&mut md, result, file_paths)?;
+        write_task_result(&mut md, result, &space_files.paths)?;
     }
     Ok(md)
 }
 
 fn write_task_header(md: &mut String, task: &Task) -> Result<()> {
-    let actor = task.agent_name.as_deref().unwrap_or(&task.person);
-    writeln!(
-        md,
-        "Created: {} (for {})",
-        format_ms(task.created_at),
-        task.person
-    )?;
+    if let Some(agent) = &task.agent_name {
+        writeln!(md, "Agent: {agent} (for {})", task.person)?;
+    } else {
+        writeln!(md, "Person: {}", task.person)?;
+    }
+    writeln!(md, "Created: {}", format_ms(task.created_at))?;
     if let Some(started) = task.started_at {
-        writeln!(md, "Started: {} by {actor}", format_ms(started))?;
+        writeln!(md, "Started: {}", format_ms(started))?;
     }
     if let Some(ended) = task.ended_at {
-        let by = task
+        match task
             .state_changed_agent_name
             .as_deref()
             .or(task.state_changed_by.as_deref())
-            .unwrap_or(actor);
-        writeln!(md, "Ended: {} by {by}", format_ms(ended))?;
+        {
+            Some(by) => writeln!(md, "Ended: {} by {by}", format_ms(ended))?,
+            None => writeln!(md, "Ended: {}", format_ms(ended))?,
+        }
     }
-    if let Some(cancel) = &task.cancel_reason {
-        writeln!(md, "Canceled: {}", cancel.words)?;
+    let cancel = task
+        .cancel_reason
+        .as_ref()
+        .map(|c| c.words.as_str())
+        .or_else(|| {
+            (task.state == TaskState::Canceled)
+                .then_some(task.state_reason.as_deref())
+                .flatten()
+        });
+    if let Some(words) = cancel {
+        writeln!(md, "Canceled: {words}")?;
     }
     if let Some(reason) = &task.return_reason {
         writeln!(md, "Returned reason: {reason}")?;
@@ -1852,7 +1887,7 @@ fn write_task_header(md: &mut String, task: &Task) -> Result<()> {
 fn write_deliverables(
     md: &mut String,
     deliverables: &[ResultDeliverable],
-    file_paths: &HashMap<(String, u64), String>,
+    file_paths: &HashMap<(Uuid, u64), String>,
 ) -> Result<()> {
     for deliverable in deliverables {
         match deliverable {
@@ -1860,11 +1895,14 @@ fn write_deliverables(
                 (Some(link), _) => {
                     writeln!(md, "- Deliverable link: {} ({})", f.name, link.address)?
                 }
-                (None, Some(v)) => match file_paths.get(&(f.file.key.clone(), v)) {
-                    Some(p) => writeln!(md, "- Deliverable: {} ({p})", f.name)?,
-                    None => writeln!(md, "- Deliverable: {}", f.name)?,
+                (None, Some(v)) => match Uuid::parse_str(&f.file.id)
+                    .ok()
+                    .and_then(|id| file_paths.get(&(id, v)))
+                {
+                    Some(p) => writeln!(md, "- Deliverable: {} ({})", f.name, md_code(p))?,
+                    None => writeln!(md, "- Deliverable: {} (not in archive)", f.name)?,
                 },
-                (None, None) => writeln!(md, "- Deliverable: {}", f.name)?,
+                (None, None) => writeln!(md, "- Deliverable: {} (not in archive)", f.name)?,
             },
             ResultDeliverable::Tombstone(f) => {
                 writeln!(md, "- Deliverable: {} ({})", f.name, f.tombstone)?
@@ -1877,7 +1915,7 @@ fn write_deliverables(
 fn write_task_result(
     md: &mut String,
     result: &TaskResultVersion,
-    file_paths: &HashMap<(String, u64), String>,
+    file_paths: &HashMap<(Uuid, u64), String>,
 ) -> Result<()> {
     writeln!(
         md,
@@ -1910,9 +1948,7 @@ fn write_task_result(
     for verdict in &result.verdicts {
         writeln!(md, "- {}: {}", verdict.by.name, verdict.words)?;
         writeln!(md, "  - Decided at {}", format_ms(verdict.at))?;
-        if let Some(reason) = &verdict.reason
-            && !verdict.words.contains(reason.as_str())
-        {
+        if let Some(reason) = &verdict.reason {
             writeln!(md, "  - Reason: {reason}")?;
         }
     }

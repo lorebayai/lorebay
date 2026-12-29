@@ -13,6 +13,7 @@ use super::export_build::exportable;
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
 use super::people::people_names;
+use super::person_request_list::effective_requests;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
@@ -91,7 +92,7 @@ async fn project_tasks(
     let tx = handle.transaction();
     let now = state.now_millis()?;
     let agents = agent_names(tx, &[space]).await?;
-    let mut results = TaskResults::load(tx, state, (tenant, space), &rows, &agents).await?;
+    let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
     let people = load_people(tx, tenant, &rows, &results).await?;
     let mut names = people.clone();
     names.extend(
@@ -242,14 +243,23 @@ async fn open_review_requests(
         .collect())
 }
 
+struct OpenExtras {
+    requests: HashMap<Uuid, Vec<request::Model>>,
+    links: HashMap<Uuid, Vec<(Uuid, String, String)>>,
+}
+
+struct TaskExtras {
+    deliverable_scopes: Vec<(ScopeKind, Uuid)>,
+    open_questions: Vec<String>,
+    links: Vec<(String, String)>,
+}
+
 async fn load_open_extras(
     tx: &DatabaseTransaction,
     tasks: &[task::Model],
-) -> Result<(
-    HashMap<Uuid, Vec<request::Model>>,
-    HashMap<Uuid, Vec<(Uuid, String, String)>>,
-)> {
-    let mut open_requests = HashMap::<_, Vec<_>>::new();
+    db_now: DateTime<Utc>,
+) -> Result<OpenExtras> {
+    let mut requests = HashMap::<_, Vec<_>>::new();
     let mut links = HashMap::<_, Vec<_>>::new();
     let open_ids: Vec<_> = tasks
         .iter()
@@ -257,11 +267,11 @@ async fn load_open_extras(
         .map(|r| r.id)
         .collect();
     if open_ids.is_empty() {
-        return Ok((open_requests, links));
+        return Ok(OpenExtras { requests, links });
     }
-    let rows = request::Entity::find()
+    let candidates = request::Entity::find()
         .filter(request::Column::FromTaskId.is_in(open_ids.clone()))
-        .filter(request::Column::Status.eq("pending"))
+        .filter(request::Column::Status.is_in(["pending", "resolved"]))
         .filter(request::Column::Kind.is_in(["question", "approval"]))
         .filter(exportable(
             ScopeKind::Record,
@@ -270,9 +280,12 @@ async fn load_open_extras(
         .order_by_asc(request::Column::CreatedAt)
         .all(tx)
         .await?;
-    rows.into_iter()
+    effective_requests(tx, &candidates, db_now)
+        .await?
+        .into_iter()
+        .filter(|r| r.status == "pending")
         .filter_map(|r| Some((r.from_task_id?, r)))
-        .for_each(|(id, r)| open_requests.entry(id).or_default().push(r));
+        .for_each(|(id, r)| requests.entry(id).or_default().push(r));
     let file_rows = visible_files_query()
         .filter(file::Column::TaskId.is_in(open_ids))
         .filter(file::Column::LinkAddress.is_not_null())
@@ -288,14 +301,14 @@ async fn load_open_extras(
             links.entry(id).or_default().push((row.id, label, url));
         }
     }
-    Ok((open_requests, links))
+    Ok(OpenExtras { requests, links })
 }
 
 impl TaskResults {
     async fn load(
         tx: &DatabaseTransaction,
         state: &LibraryState,
-        (tenant, space): (Uuid, Uuid),
+        (tenant, space, db_now): (Uuid, Uuid, DateTime<Utc>),
         tasks: &[task::Model],
         agents: &HashMap<Uuid, String>,
     ) -> Result<Self> {
@@ -333,7 +346,7 @@ impl TaskResults {
             grouped.entry(row.task_id).or_default().push(row);
         }
         let requests = open_review_requests(tx, tasks).await?;
-        let (open_requests, links) = load_open_extras(tx, tasks).await?;
+        let extras = load_open_extras(tx, tasks, db_now).await?;
         Ok(Self {
             rows: grouped,
             hydrated,
@@ -341,8 +354,8 @@ impl TaskResults {
             verdicts,
             latest_verdicts,
             requests,
-            open_requests,
-            links,
+            open_requests: extras.requests,
+            links: extras.links,
         })
     }
 
@@ -390,8 +403,7 @@ impl TaskResults {
             open_result: open_result.as_ref(),
             last_accepted,
         };
-        let (deliverable_scopes, open_questions, links) =
-            self.take_task_extras(row.id, &rows, people);
+        let extras = self.take_task_extras(row.id, &rows, people);
         let result_ids = rows.iter().map(|row| row.id).collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
@@ -399,12 +411,12 @@ impl TaskResults {
             id,
             link_token,
             result_ids,
-            deliverable_scopes,
+            deliverable_scopes: extras.deliverable_scopes,
             task,
             checkpoints,
             results,
-            open_questions,
-            links,
+            open_questions: extras.open_questions,
+            links: extras.links,
         })
     }
 
@@ -434,7 +446,7 @@ impl TaskResults {
         task_id: Uuid,
         rows: &[result::Model],
         people: &HashMap<String, String>,
-    ) -> (Vec<(ScopeKind, Uuid)>, Vec<String>, Vec<(String, String)>) {
+    ) -> TaskExtras {
         let mut deliverable_scopes = self.take_deliverable_scopes(rows);
         let links = self
             .links
@@ -453,7 +465,11 @@ impl TaskResults {
             .into_iter()
             .map(|req| format_open_question(req, people))
             .collect();
-        (deliverable_scopes, open_questions, links)
+        TaskExtras {
+            deliverable_scopes,
+            open_questions,
+            links,
+        }
     }
 
     fn take_deliverable_scopes(&mut self, rows: &[result::Model]) -> Vec<(ScopeKind, Uuid)> {

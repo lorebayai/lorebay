@@ -12,15 +12,15 @@ use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, CreatedTask, DeclineReason, DeclineTaskInput, Export, ExportError, ExportRead,
     ExportScope, ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
-    RequestWords, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote,
-    TaskReason, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput,
-    VersionedKnowledgeTarget, accept_task, answer_request, approve_person_request, ask_question,
-    create_export_in, create_knowledge_entry, decline_task, delete_knowledge_entry,
-    export_location_owners, export_purge_functions, finish_task, get_export, link_agent_file,
-    read_export_content, read_task, reject_person_request, savable_exports_in,
-    submit_person_requests,
+    LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole,
+    PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
+    RequestAnswer, RequestRead, RequestWords, TaskDeclineReason, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, answer_request,
+    approve_person_request, ask_question, create_export_in, create_knowledge_entry, decline_task,
+    decode_task_id, delete_knowledge_entry, export_location_owners, export_purge_functions,
+    finish_task, get_export, link_agent_file, read_export_content, read_task,
+    reject_person_request, savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -52,10 +52,11 @@ use crate::helpers::delete;
 use super::agent_file_stores::run_jobs;
 use super::agent_file_stores::support::{StoreFixture, bytes, listing};
 use super::helpers::{
-    Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid, target, uid,
-    with_blob_stores, with_local_blob_stores,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, org_member, space_uuid,
+    target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
+use super::person_requests::backdate;
 
 struct FreshResolver;
 
@@ -147,7 +148,17 @@ async fn space_export_names_the_verdict_on_a_review_request() {
             export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
         assert!(before_md.contains("State: waiting for review\n"));
         assert!(!before_md.contains("State: done\n"));
-        assert!(before_md.contains("Created: "));
+        assert!(before_md.contains("Agent: "));
+        let created_line = before_md
+            .lines()
+            .find(|line| line.starts_with("Created: "))
+            .unwrap();
+        assert!(!created_line.contains("(for "));
+        let started_line = before_md
+            .lines()
+            .find(|line| line.starts_with("Started: "))
+            .unwrap();
+        assert!(!started_line.contains(" by "));
         state
             .run_write(async |write| {
                 accept_task(
@@ -215,7 +226,10 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
         assert!(!declined_md.contains("State: done\n"));
         assert!(declined_md.contains("- Not checked: Ran lint ("));
         assert!(!declined_md.contains("Verified:"));
-        assert!(declined_md.contains("- Deliverable link: ") && declined_md.contains(url));
+        assert!(declined_md.contains(&format!(
+            "- Deliverable link: {}/Deliverable doc (https://example.com/deliverable)\n",
+            claimed_task.key
+        )));
         assert!(declined_md.contains("  - Decided at "));
 
         let failed_md = export_task_markdown(
@@ -227,6 +241,11 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
         )
         .await;
         assert!(failed_md.contains("State: failed\n"));
+        let ended_line = failed_md
+            .lines()
+            .find(|line| line.starts_with("Ended: "))
+            .unwrap();
+        assert!(!ended_line.contains(" by "));
         assert!(failed_md.contains("Failure: Missing key\n"));
         assert!(failed_md.contains("- Tried: Retried twice\n"));
         assert!(failed_md.contains("- Needed: API key\n"));
@@ -244,6 +263,9 @@ async fn seed_declined_claim_task(
     let task = fixture.task("Deliverable check").await;
     let link = NewAgentFileLink::builder()
         .address(LinkAddress::try_from(url.to_owned()).unwrap())
+        .title(Some(
+            LinkText::try_from("Deliverable doc".to_owned()).unwrap(),
+        ))
         .build();
     state
         .run_write(async |write| link_agent_file(write, &fixture.agent, target(&task), link).await)
@@ -295,6 +317,22 @@ async fn seed_failed_task(state: &LibraryState, fixture: &Fixture) -> CreatedTas
         .run_write(async |write| finish_task(write, &fixture.agent, target(&task), ending).await)
         .await
         .unwrap();
+    // Simulate a server-ended failure (no recorded state-change actor).
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("state_changed_by"), None::<Uuid>)
+                .value(Alias::new("state_changed_agent_id"), None::<Uuid>)
+                .and_where(
+                    Expr::col(Alias::new("random_id"))
+                        .eq(decode_task_id(task.task_id.expose()).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
     task
 }
 
@@ -308,6 +346,7 @@ async fn space_export_working_task_lists_links_and_open_question() {
         let url = "https://example.com/draft-doc";
         let link = NewAgentFileLink::builder()
             .address(LinkAddress::try_from(url.to_owned()).unwrap())
+            .title(Some(LinkText::try_from("Draft doc".to_owned()).unwrap()))
             .build();
         state
             .run_write(async |write| {
@@ -315,27 +354,64 @@ async fn space_export_working_task_lists_links_and_open_question() {
             })
             .await
             .unwrap();
-        let question = AskQuestion::builder()
-            .to(owner.person_id.clone())
-            .question("Include Q4 numbers?")
-            .task_id(Some(task.task_id.clone()))
-            .build();
-        state
-            .run_write(async |write| {
-                ask_question(write, &store.fixture.agent, SPACE, question).await
-            })
-            .await
-            .unwrap();
+        let asked = ask_and_backdate_check(&state, &store.fixture, &owner, &task, None).await;
 
         let md =
             export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
-        assert!(md.contains("State: working\n"));
+        assert!(md.contains("State: waiting\n"));
         assert!(md.contains("## Open questions\n"));
         assert!(md.contains("Include Q4 numbers?"));
         assert!(md.contains("## Files\n"));
-        assert!(md.contains("- Link: ") && md.contains(url));
+        assert!(md.contains("- Link: Draft doc (https://example.com/draft-doc)\n"));
+
+        ask_and_backdate_check(&state, &store.fixture, &owner, &task, Some(asked)).await;
+        let after =
+            export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
+        assert!(!after.contains("## Open questions\n"));
+        assert!(after.contains("State: working\n"));
     })
     .await;
+}
+
+async fn ask_and_backdate_check(
+    state: &LibraryState,
+    fixture: &Fixture,
+    owner: &Caller,
+    task: &CreatedTask,
+    existing: Option<PersonRequest>,
+) -> PersonRequest {
+    let Some(asked) = existing else {
+        let question = AskQuestion::builder()
+            .to(owner.person_id.clone())
+            .question("Include Q4 numbers?")
+            .options(vec![
+                AskQuestionOption::builder().label("Yes").build(),
+                AskQuestionOption::builder().label("No").build(),
+            ])
+            .task_id(Some(task.task_id.clone()))
+            .wait(true)
+            .build();
+        return state
+            .run_write(async |write| ask_question(write, &fixture.agent, SPACE, question).await)
+            .await
+            .unwrap()
+            .request;
+    };
+    let Some(RequestWords::Question(words)) = &asked.details.words else {
+        panic!("expected question options");
+    };
+    let answer = RequestAnswer::builder()
+        .option(Some(words.options[0].id.clone()))
+        .hold(Some(true))
+        .build();
+    state
+        .run_write(async |write| {
+            answer_request(write, owner, SPACE, &asked.details.id, answer).await
+        })
+        .await
+        .unwrap();
+    backdate(fixture, &asked.details.id).await.unwrap();
+    asked
 }
 
 pub(super) async fn export_request_markdown(
