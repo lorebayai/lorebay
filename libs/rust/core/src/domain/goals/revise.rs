@@ -247,7 +247,7 @@ async fn revision_draft(
         &space_goal::Model,
         &space_person_request::Model,
     ),
-    revision: PersonRequestRevision,
+    mut revision: PersonRequestRevision,
 ) -> Result<(super::ProposedGoalChange, Draft), GoalError> {
     let fields = revision.goal.ok_or_else(no_fields)?;
     if revision.changes.is_some() || !revision.proposal_id.is_empty() {
@@ -257,6 +257,13 @@ async fn revision_draft(
         return Err(no_fields());
     }
     let current = super::change_proposal::version(write.transaction(), request).await?;
+    if let Some(rationale) = &mut revision.rationale {
+        super::input::clean(
+            rationale,
+            "rationale",
+            write.state().settings().core.texts.reason,
+        )?;
+    }
     let mut input = super::ProposedGoalChange {
         version: current.base_terms_version,
         rationale: revision

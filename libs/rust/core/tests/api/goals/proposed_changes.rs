@@ -1110,6 +1110,16 @@ async fn revised_change_uses_new_version_and_stale_change_cannot_be_revised() {
         )
         .await;
         let key = request(&goal);
+        let mut invalid = super::proposing::revision(json!({"title":"Small launch"}));
+        invalid.rationale = Some("x".repeat(f.state.settings().core.texts.reason + 1));
+        let error = f
+            .state
+            .run_write(async |w| {
+                lorebay_core::revise_person_request(w, &f.agent, SPACE, &key, invalid).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
         super::proposing::revise(&f.state, &f.agent, &key, json!({"due":"2099-12-30"}))
             .await
             .unwrap();
