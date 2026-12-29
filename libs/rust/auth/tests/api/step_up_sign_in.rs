@@ -250,3 +250,61 @@ async fn create_step_up_asks_again_when_token_has_no_auth_time() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn restore_release_refuses_hosted_session_for_missing_account() -> Result<()> {
+    use chrono::Utc;
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    with_database(async |db| {
+        let (harness, issuer, guard, key, store) = start_hosted(db, string_claims()).await?;
+        let subject = create_passwordless_identity(&store).await?;
+        let now = harness.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
+        harness.clock.set(UNIX_EPOCH + Duration::from_secs(now));
+        let released = chrono::DateTime::<Utc>::from(harness.clock.now()).fixed_offset();
+        db.database
+            .connection()
+            .execute(
+                Query::update()
+                    .table(Alias::new("restore_state"))
+                    .value(Alias::new("released_at"), released),
+            )
+            .await?;
+        let claims = json!({
+            "iss": issuer.url,
+            "aud": "identity-conformance",
+            "sub": subject,
+            "sid": Uuid::now_v7().to_string(),
+            "iat": now,
+            "exp": now + 3600,
+            "amr": ["social"],
+            "auth_time": now,
+            "email": "carol@example.com",
+            "email_verified": true,
+            "preferred_username": "carol",
+            "name": "Carol",
+        });
+        let bearer = issuer.issue(&key, &claims).await?;
+        let body = auth_json(
+            &harness.state,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted"}),
+            Some(bearer.expose()),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(body["code"], "session.ended");
+        let accounts = db
+            .database
+            .connection()
+            .query_all(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("account")),
+            )
+            .await?;
+        assert!(accounts.is_empty());
+        guard.finish().await
+    })
+    .await
+}

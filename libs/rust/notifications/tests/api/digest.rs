@@ -293,3 +293,145 @@ pub(super) fn interrupted_intents(
 pub(super) fn member_person(account: Uuid, tenant: Uuid) -> Uuid {
     Uuid::from_u128(account.as_u128() ^ tenant.as_u128().wrapping_mul(0x9e37_79b9_7f4a_7c15))
 }
+
+#[tokio::test]
+async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> {
+    use lorebay_notifications::{DeliveryState, close_waiting_deliveries};
+    use sea_orm::{ConnectionTrait, ExprTrait};
+    with_database(async |db| {
+        let released: DateTime<Utc> = "2026-12-04T09:00:00Z".parse()?;
+        let slot: DateTime<Utc> = "2026-12-04T07:00:00Z".parse()?;
+        let floor = slot - TimeDelta::days(1);
+        let clock = Arc::new(TestClock::new(slot));
+        let mut directory = Directory::default();
+        let account = Uuid::from_u128(11);
+        let tenant = Uuid::from_u128(101);
+        let person = member_person(account, tenant);
+        add_member(&mut directory, account, tenant, person, "UTC");
+        seed_directory(db, None, &directory).await?;
+        seed_tenant_people(db, tenant, &[person]).await?;
+        seed_schedule(db, &clock, account, (8, "UTC"), DEFAULT_DIGEST_TIMER).await?;
+        db.database
+            .connection()
+            .execute(&interrupted_intents(account, slot, floor, ":daily:calendar:2026-12-04"))
+            .await?;
+        db.database
+            .connection()
+            .execute(
+                Query::update()
+                    .table(Alias::new("digest_setting"))
+                    .value(Alias::new("next_slot_at"), slot.fixed_offset())
+                    .value(
+                        Alias::new("fanout"),
+                        json!({"at": slot, "period_key": ":daily:calendar:2026-12-04", "cap_floor": floor}),
+                    )
+                    .and_where(sea_orm::sea_query::Expr::col(Alias::new("account_id")).eq(account)),
+            )
+            .await?;
+        db.database
+            .connection()
+            .execute(
+                Query::insert()
+                    .into_table(Alias::new("notification_relay_item"))
+                    .columns([
+                        "id",
+                        "person_id",
+                        "tenant_id",
+                        "account_id",
+                        "event_id",
+                        "decided_at",
+                        "held",
+                    ]
+                    .map(Alias::new))
+                    .values_panic([
+                        Uuid::now_v7().into(),
+                        person.into(),
+                        tenant.into(),
+                        account.into(),
+                        Uuid::now_v7().into(),
+                        slot.fixed_offset().into(),
+                        false.into(),
+                    ]),
+            )
+            .await?;
+
+        let closed = close_waiting_deliveries(&db.database, released.into(), 25).await?;
+        assert_eq!(closed, 100);
+        db.database
+            .connection()
+            .execute(
+                Query::update()
+                    .table(Alias::new("restore_state"))
+                    .value(Alias::new("released_at"), released.fixed_offset()),
+            )
+            .await?;
+        let rows = list_deliveries(db.database.connection(), account).await?;
+        assert!(
+            rows.iter()
+                .all(|row| row.state == DeliveryState::Skipped
+                    && row.reason.as_deref() == Some("restored")
+                    && row.address.is_none())
+        );
+        let unassigned = db
+            .database
+            .connection()
+            .query_all(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("notification_relay_item")),
+            )
+            .await?;
+        assert!(unassigned.is_empty());
+        let fanout = db
+            .database
+            .connection()
+            .query_one(
+                Query::select()
+                    .column(Alias::new("fanout"))
+                    .from(Alias::new("digest_setting"))
+                    .and_where(sea_orm::sea_query::Expr::col(Alias::new("account_id")).eq(account)),
+            )
+            .await?
+            .context("missing digest_setting")?;
+        assert!(fanout.try_get::<Option<serde_json::Value>>("", "fanout")?.is_none());
+
+        clock.set(released + TimeDelta::minutes(10));
+        let job = Arc::new(DigestJob::new(
+            Arc::new(directory),
+            clock,
+            EmailSettings::default(),
+            NotifierCapabilities::builder()
+                .channels(vec![Channel::Email])
+                .classes(vec![EmailClass::Activity])
+                .build(),
+        ));
+        let jobs = JobRunner::start(db.runner_settings(), vec![job]).await?;
+        timeout(WAIT, async {
+            loop {
+                let next: Option<DateTime<chrono::FixedOffset>> = db
+                    .database
+                    .connection()
+                    .query_one(
+                        Query::select()
+                            .column(Alias::new("next_slot_at"))
+                            .from(Alias::new("digest_setting"))
+                            .and_where(
+                                sea_orm::sea_query::Expr::col(Alias::new("account_id")).eq(account),
+                            ),
+                    )
+                    .await?
+                    .context("missing digest_setting")?
+                    .try_get_by_index(0)?;
+                if next.is_some_and(|at| at.to_utc() > released) {
+                    break Ok::<_, anyhow::Error>(());
+                }
+                yield_now().await;
+            }
+        })
+        .await??;
+        jobs.stop().await;
+        assert_eq!(list_deliveries(db.database.connection(), account).await?.len(), 100);
+        Ok(())
+    })
+    .await
+}

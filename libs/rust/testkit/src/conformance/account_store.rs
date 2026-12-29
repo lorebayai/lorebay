@@ -2209,6 +2209,7 @@ macro_rules! __identity_account_support {
                             CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
                             CliSignInEndReason::Removed => "ended because you were removed from this org",
                             CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                            CliSignInEndReason::Restored => "was put back to an earlier time",
                             CliSignInEndReason::SignedOut => "was signed out",
                             CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
                             CliSignInEndReason::Unused => &unused,

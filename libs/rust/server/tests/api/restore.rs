@@ -251,3 +251,187 @@ async fn connect(fixture: &Fixture) -> Database {
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     Database::connect(&options).await.unwrap()
 }
+
+#[tokio::test]
+async fn restore_release_rejects_wrong_hold_id_and_finishes_after_interruption() {
+    use chrono::Utc;
+    use lorebay_auth::release_credentials;
+    use lorebay_storage::{begin_release, restore_released_at};
+    use std::time::{Duration, SystemTime};
+    use uuid::Uuid;
+
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let marks = fixture.directory.path().join("blobs/lorebay/marks");
+    fs::create_dir_all(&marks).unwrap();
+    advance_sequence(&fixture).await;
+    fs::write(marks.join("00000000000000000001"), []).unwrap();
+
+    let hold_cmd = ServerCommand::try_parse_from(["lorebayd", "restore", "hold"]).unwrap();
+    Server::builder(fixture.config.clone())
+        .command(hold_cmd)
+        .run()
+        .await
+        .unwrap();
+    let database = connect(&fixture).await;
+    let hold_id = current_restore(&database).await.unwrap().unwrap().id;
+    let now = Utc::now().fixed_offset();
+    let account = Uuid::now_v7();
+    let tenant = Uuid::now_v7();
+    let session_id = Uuid::now_v7();
+    database
+        .connection()
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("space_tenant"))
+                .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+                .values_panic([
+                    tenant.into(),
+                    "Restore".into(),
+                    "restore".into(),
+                    now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+    database
+        .connection()
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("account"))
+                .columns(
+                    [
+                        "id",
+                        "namespace_tenant_id",
+                        "name",
+                        "time_zone",
+                        "signed_in_before",
+                        "display_revision",
+                        "created_at",
+                        "updated_at",
+                    ]
+                    .map(Alias::new),
+                )
+                .values_panic([
+                    account.into(),
+                    tenant.into(),
+                    "Alice".into(),
+                    "UTC".into(),
+                    true.into(),
+                    0_i64.into(),
+                    now.into(),
+                    now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+    database
+        .connection()
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("session"))
+                .columns(
+                    [
+                        "id",
+                        "account_id",
+                        "method",
+                        "device_hash",
+                        "new_device",
+                        "signed_in_at",
+                        "last_used_at",
+                    ]
+                    .map(Alias::new),
+                )
+                .values_panic([
+                    session_id.into(),
+                    account.into(),
+                    "password".into(),
+                    "dev".into(),
+                    false.into(),
+                    now.into(),
+                    now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+
+    let wrong = ServerCommand::try_parse_from([
+        "lorebayd",
+        "restore",
+        "release",
+        &Uuid::now_v7().to_string(),
+    ])
+    .unwrap();
+    assert!(
+        Server::builder(fixture.config.clone())
+            .command(wrong)
+            .run()
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        current_restore(&database).await.unwrap().unwrap().id,
+        hold_id
+    );
+
+    begin_release(
+        &database,
+        hold_id,
+        SystemTime::now(),
+        Duration::from_secs(35 * 86_400),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    release_credentials(&database, SystemTime::now(), 100)
+        .await
+        .unwrap();
+    assert!(current_restore(&database).await.unwrap().is_some());
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(
+        router.oneshot(discovery()).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let release_cmd =
+        ServerCommand::try_parse_from(["lorebayd", "restore", "release", &hold_id.to_string()])
+            .unwrap();
+    Server::builder(fixture.config.clone())
+        .command(release_cmd.clone())
+        .run()
+        .await
+        .unwrap();
+    assert!(current_restore(&database).await.unwrap().is_none());
+    let released_at = restore_released_at(database.connection()).await.unwrap();
+    assert!(released_at.is_some());
+    let reason: Option<String> = database
+        .connection()
+        .query_one(
+            Query::select()
+                .column(Alias::new("end_reason"))
+                .from(Alias::new("session"))
+                .and_where(Expr::col(Alias::new("id")).eq(session_id)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(reason.as_deref(), Some("restored"));
+
+    Server::builder(fixture.config.clone())
+        .command(release_cmd)
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(
+        restore_released_at(database.connection()).await.unwrap(),
+        released_at
+    );
+    assert_accepting_requests(&fixture).await;
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
+}
