@@ -110,20 +110,20 @@ function ownerLines(
 function hasPreviewEffects(impact: RemovalImpact) {
   return Boolean(
     impact.access !== undefined ||
-      impact.agents?.length ||
-      impact.tokens ||
-      impact.cliSignIns ||
-      impact.webhooks ||
-      impact.goals?.length ||
-      impact.requests?.length ||
-      impact.withdrawnRequests?.length ||
-      impact.privateTasks ||
-      impact.privateGoals?.goals ||
-      impact.privateRequests?.requests ||
-      impact.privateRequests?.unassigned ||
-      impact.spaceOwners?.length ||
-      impact.privateSpaceOwners?.spaces ||
-      impact.hostLines?.length,
+    impact.agents?.length ||
+    impact.tokens ||
+    impact.cliSignIns ||
+    impact.webhooks ||
+    impact.goals?.length ||
+    impact.requests?.length ||
+    impact.withdrawnRequests?.length ||
+    impact.privateTasks ||
+    impact.privateGoals?.goals ||
+    impact.privateRequests?.requests ||
+    impact.privateRequests?.unassigned ||
+    impact.spaceOwners?.length ||
+    impact.privateSpaceOwners?.spaces ||
+    impact.hostLines?.length,
   );
 }
 
@@ -719,7 +719,7 @@ export function MemberEffects({
     : buildDetailSections(t, format, name, impact, viewerId);
   const showFooterNotice = Boolean(
     previewChanged ||
-      (outcome && (outcome.kind !== "pending" || outcome.message)),
+    (outcome && (outcome.kind !== "pending" || outcome.message)),
   );
   const hostLines =
     impact.hostLines && impact.hostLines.length > 0 ? (

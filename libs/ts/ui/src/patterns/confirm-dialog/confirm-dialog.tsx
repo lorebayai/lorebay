@@ -383,10 +383,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {triggerRender && (
           <DrawerTrigger ref={bindTrigger} render={triggerRender} />
         )}
-        <PointerSheetSurface
-          {...contentProps}
-          render={<div role={role} />}
-        >
+        <PointerSheetSurface {...contentProps} render={<div role={role} />}>
           <ConfirmDialogBody
             {...props}
             sheet
