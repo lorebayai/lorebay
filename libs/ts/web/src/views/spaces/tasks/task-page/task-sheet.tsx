@@ -22,11 +22,14 @@ export function TaskFolds({ view }: { view: TaskView }) {
   const choices = resultChoices(view, t);
   const history = view.content.history;
   const historyCount = view.historyPage?.total ?? history?.length ?? 0;
+  const latestChapterNumber = history?.at(-1)?.number;
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
-  const hasEarlier = view.earlierVerdicts.length > 0 || choices.length > 1;
+  const hasEarlierVerdicts = view.earlierVerdicts.length > 0;
+  const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
+  const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
 
   useEffect(() => {
     if (view.detailsOpen && !view.phone) {
@@ -49,8 +52,12 @@ export function TaskFolds({ view }: { view: TaskView }) {
       )}
       {subtaskCount > 0 && (
         <TaskFold
-          label={t("web.tasks.taskPage.subtasksLabel")}
-          count={subtaskCount}
+          label={
+            hasMoreSubtasks
+              ? `${t("web.tasks.taskPage.subtasksLabel")} ${String(subtaskCount)}+`
+              : t("web.tasks.taskPage.subtasksLabel")
+          }
+          count={hasMoreSubtasks ? undefined : subtaskCount}
         >
           <Subtasks view={view} />
         </TaskFold>
@@ -65,13 +72,22 @@ export function TaskFolds({ view }: { view: TaskView }) {
           <TaskFilesTab view={view} active={filesOpen} adding={view.adding} />
         </TaskFold>
       )}
-      {hasEarlier && (
+      {hasEarlierVersions && (
         <TaskFold
-          label={t("web.tasks.taskReview.earlierVerdicts")}
-          count={view.earlierVerdicts.length || choices.length}
+          label={t("web.tasks.taskPage.versionsTitle")}
+          count={choices.length}
         >
           <div className={css.foldBody}>
-            {choices.length > 1 && <VersionSwitcher view={view} />}
+            <VersionSwitcher view={view} />
+          </div>
+        </TaskFold>
+      )}
+      {hasEarlierVerdicts && (
+        <TaskFold
+          label={t("web.tasks.taskReview.earlierVerdicts")}
+          count={view.earlierVerdicts.length}
+        >
+          <div className={css.foldBody}>
             {view.earlierVerdicts.map((record) => (
               <PriorVerdict
                 key={
@@ -83,7 +99,7 @@ export function TaskFolds({ view }: { view: TaskView }) {
           </div>
         </TaskFold>
       )}
-      {historyCount > 0 && history && (
+      {historyCount > 0 && history && latestChapterNumber !== undefined && (
         <TaskFold
           label={t("web.tasks.taskPage.activityLabel")}
           count={historyCount}
@@ -96,7 +112,11 @@ export function TaskFolds({ view }: { view: TaskView }) {
                 <q dir="auto">{view.scene.headline}</q>
               </p>
             )}
-            <History view={view} chapters={history} />
+            <History
+              view={view}
+              chapters={history}
+              request={{ chapter: latestChapterNumber, token: 0 }}
+            />
           </div>
         </TaskFold>
       )}

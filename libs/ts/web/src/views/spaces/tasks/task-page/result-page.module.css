@@ -173,7 +173,7 @@
   max-block-size: 46dvh;
 }
 
-.previewClip::after {
+.previewClip[data-overflowing]::after {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -181,6 +181,10 @@
   block-size: var(--space-2xl);
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--color-surface));
+}
+
+.expandPreview {
+  justify-self: start;
 }
 
 .pinnedFooter {
@@ -206,39 +210,16 @@
 }
 
 .checksTrigger {
-  display: flex;
-  gap: var(--space-xs);
-  align-items: center;
   inline-size: 100%;
   min-block-size: var(--space-control-md);
-  padding: 0;
+  padding-inline: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-label-button);
   text-align: start;
-  background: none;
-  border: 0;
-  cursor: pointer;
 }
 
 .checksTrigger:hover {
   color: var(--color-on-surface);
-}
-
-.checksTrigger:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-focus-offset);
-  border-radius: var(--radius-sm);
-}
-
-.checksArrow {
-  inline-size: 16px;
-  block-size: 16px;
-  margin-inline-start: auto;
-  transition: transform var(--disclosure-chevron-motion-size) var(--easing-out);
-}
-
-.checksTrigger[aria-expanded="true"] .checksArrow {
-  transform: rotate(180deg);
 }
 
 .checksPlain {

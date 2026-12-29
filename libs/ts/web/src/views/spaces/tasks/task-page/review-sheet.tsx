@@ -347,6 +347,17 @@ export function ReviewSheetBody({
     </div>
   );
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    if (!focusedChanges || picked !== "changes") return;
+    const frame = requestAnimationFrame(() => {
+      formRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [focusedChanges, picked]);
+
   const footer =
     !phone || picked || accepted ? (
       <div className={css.footer} data-phone={phone || undefined}>
@@ -446,15 +457,20 @@ export function ReviewSheetBody({
             onDismiss={onDiscardCheckDraft}
           />
         )}
-        {summary}
-        {checksLine}
-        {!mayAccept && !isAccepted && (
+        {!focusedChanges && summary}
+        {!focusedChanges && checksLine}
+        {!focusedChanges && !mayAccept && !isAccepted && (
           <p className={css.authority}>
             {authority || t("web.tasks.taskReview.spaceAcceptanceAuthority")}
           </p>
         )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
-        <form id={formId} className={css.choices} onSubmit={submit}>
+        <form
+          ref={formRef}
+          id={formId}
+          className={css.choices}
+          onSubmit={submit}
+        >
           {focusedChanges && picked === "changes" ? (
             <div className={css.reasonFields}>
               <p className={css.authority}>

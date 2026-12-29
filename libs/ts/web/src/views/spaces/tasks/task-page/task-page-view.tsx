@@ -68,7 +68,7 @@ import { ReviewSheet } from "./review-sheet";
 import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
-import { hasDetails, isResultPage, showsReviewDock } from "./review-bar";
+import { isResultPage, showsReviewDock } from "./review-bar";
 import {
   useTask,
   useTaskRequestDrafts,
@@ -403,7 +403,6 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
-  const detailed = hasDetails(view);
   const urgentFacts = !view.historyRequest
     ? view.scene.facts.filter(
         ({ id, figure }) => id.startsWith("wait-") || figure === "off",
@@ -426,14 +425,14 @@ function TaskPage({
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       {urgentFacts.length > 0 && (
-        <FactList
-          phone
-          facts={urgentFacts.map((fact) => ({
-            id: fact.id,
-            label: fact.label,
-            value: fact.value,
-            detail: fact.sub,
-          }))}
+        <Facts
+          view={{
+            ...view,
+            scene: {
+              ...view.scene,
+              facts: urgentFacts,
+            },
+          }}
         />
       )}
       {offerFollowup}
@@ -885,7 +884,8 @@ function TaskPage({
           <WaitingCard action={waiting} receipt={receipt} pager={pager} />
         </div>
       )}
-      {view.tight &&
+      {phone &&
+        view.tight &&
         !resultPage &&
         (action ||
           receipt ||

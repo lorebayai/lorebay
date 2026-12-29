@@ -39,6 +39,11 @@ export function TitleTools({
   const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
   const choices = resultChoices(view, t);
   const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
+  const showReviewMenu =
+    view.supplementVerdicts ||
+    (view.canDecideResult &&
+      !view.historyRequest &&
+      scene.status !== "accepted");
   const showTools =
     !view.historyRequest &&
     Boolean(
@@ -47,7 +52,7 @@ export function TitleTools({
       link ||
       canCancelTask ||
       canOffer ||
-      view.supplementVerdicts,
+      showReviewMenu,
     );
   const stop =
     showTools &&
@@ -131,16 +136,7 @@ export function TitleTools({
                 {commentLauncher(t, view.resultComments, " ")}
               </MenuItem>
             )}
-            {view.phone && view.canDecideResult && !view.supplementVerdicts && (
-              <MenuItem
-                onSelect={() => {
-                  view.openReview();
-                }}
-              >
-                {t("web.tasks.taskReview.reviewAct")}
-              </MenuItem>
-            )}
-            {view.supplementVerdicts && (
+            {showReviewMenu && (
               <>
                 <MenuItem
                   onSelect={() => {
@@ -149,7 +145,8 @@ export function TitleTools({
                 >
                   {t("web.tasks.taskReview.reviewAct")}
                 </MenuItem>
-                {view.canAccept &&
+                {view.supplementVerdicts &&
+                  view.canAccept &&
                   scene.status !== "accepted" &&
                   (scene.status === "returned" ||
                     (!view.decisionAsk &&
@@ -166,10 +163,10 @@ export function TitleTools({
                       {t("web.tasks.taskReview.acceptResultEllipsis")}
                     </MenuItem>
                   )}
-                {scene.status !== "returned" && (
+                {scene.status !== "returned" && view.canRequestChanges && (
                   <MenuItem
                     onSelect={() => {
-                      view.showVerdictDialog("changes");
+                      view.openReview("changes");
                     }}
                   >
                     {t("web.tasks.taskReview.requestChangesEllipsis")}
@@ -177,7 +174,7 @@ export function TitleTools({
                 )}
                 <MenuItem
                   onSelect={() => {
-                    view.showVerdictDialog("declined");
+                    view.openReview("declined");
                   }}
                 >
                   {t("web.tasks.taskReview.declineEllipsis")}

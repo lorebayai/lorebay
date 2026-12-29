@@ -3,7 +3,11 @@
 import { useTranslations } from "#translator";
 import { Badge } from "@lorebay/ui/badge";
 import { Button } from "@lorebay/ui/button";
-import { Disclosure, DisclosurePanel } from "@lorebay/ui/disclosure";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
@@ -25,9 +29,9 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
-import { ChevronDown, ChevronsDown, EyeOff } from "lucide-react";
+import { ChevronsDown, EyeOff } from "lucide-react";
 import {
-  useId,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -40,8 +44,10 @@ import { CompareView } from "./compare-view";
 import { FileCard, FileWarning } from "./file-card";
 import type { FileRecord } from "./files-model";
 import { Mark, Pips } from "./frame";
+import { isUnrequestedDelivery } from "./model";
 import {
   canAcceptResultNow,
+  hasUnavailableHiddenRuns,
   hiddenTextFilesCount,
   isResultSummaryPart,
   resultHasBody,
@@ -303,13 +309,26 @@ function ResultDecisionBar({
 }) {
   const t = useTranslations();
   useReadFirstVersion();
-  const hasFailed = view.tested.some(({ state }) => state === "failed");
-  const [checksOpen, setChecksOpen] = useState(hasFailed);
-  const panelId = useId();
+  const failedIds = view.tested
+    .filter(({ state }) => state === "failed")
+    .map(({ id }) => id);
+  const failedKey = `${String(view.version)}:${failedIds.join(",")}`;
+  const [checksOpen, setChecksOpen] = useState(failedIds.length > 0);
+  const seenFailed = useRef({ version: view.version, ids: new Set(failedIds) });
+  useEffect(() => {
+    const previous = seenFailed.current;
+    const versionChanged = previous.version !== view.version;
+    const hasNewFailure = failedIds.some(
+      (id) => versionChanged || !previous.ids.has(id),
+    );
+    seenFailed.current = { version: view.version, ids: new Set(failedIds) };
+    if (hasNewFailure) setChecksOpen(true);
+  }, [failedKey, failedIds, view.version]);
   const shownAt = useRef(0);
   const hadUnread = useRef(false);
   const unread = unreadResultPart(view, view.version);
   const isUnread = Boolean(unread);
+  const unavailableHidden = hasUnavailableHiddenRuns(view);
   const failedDocs = view.failedDocuments;
   const hiddenCount = hiddenTextFilesCount(view);
   const canAcceptNow = canAcceptResultNow(view, view.version);
@@ -356,22 +375,18 @@ function ResultDecisionBar({
           </span>
         </p>
       )}
+      {unavailableHidden && hiddenCount === 0 && (
+        <p className={css.checksPlain}>
+          {t("web.tasks.taskPage.notScannedForSecrets")}
+        </p>
+      )}
       {view.tested.length > 0 ? (
         <Disclosure open={checksOpen} onOpenChange={setChecksOpen}>
-          <button
-            type="button"
-            className={css.checksTrigger}
-            aria-expanded={checksOpen}
-            aria-controls={panelId}
-            onClick={() => {
-              setChecksOpen((open) => !open);
-            }}
-          >
+          <DisclosureTrigger variant="row" className={css.checksTrigger}>
             <Pips items={view.tested} />
             <span>{checksSummary}</span>
-            <Icon icon={ChevronDown} className={css.checksArrow} />
-          </button>
-          <DisclosurePanel id={panelId}>
+          </DisclosureTrigger>
+          <DisclosurePanel>
             <TestedContent
               view={view}
               onOpenEvidence={(file) => {
@@ -450,6 +465,8 @@ function ResultDecisionBar({
 export function ResultPage({ view }: { view: TaskView }) {
   const t = useTranslations();
   const [phoneExpanded, setPhoneExpanded] = useState(false);
+  const [previewOverflow, setPreviewOverflow] = useState(false);
+  const previewRef = useRef<HTMLDivElement>(null);
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
   const hasBody = resultHasBody(view);
@@ -458,10 +475,32 @@ export function ResultPage({ view }: { view: TaskView }) {
   const selectedFailed = failedDocs.some(
     ({ id }) => id === (view.previewFile ?? view.resultFile),
   );
+  const unrequested =
+    isUnrequestedDelivery(view.scene) &&
+    !view.verdict &&
+    !view.reviewer &&
+    (view.canAccept || view.canRequestChanges);
   const waitingReview =
-    view.decisionAsk?.kind === "verdict" &&
     view.canDecideResult &&
-    !view.compareOpen;
+    !view.compareOpen &&
+    (view.decisionAsk?.kind === "verdict" || unrequested);
+  const clipPhone = view.phone && waitingReview && !phoneExpanded;
+  useLayoutEffect(() => {
+    const box = previewRef.current;
+    if (!clipPhone || !box) {
+      setPreviewOverflow(false);
+      return;
+    }
+    const measure = () => {
+      setPreviewOverflow(box.scrollHeight > box.clientHeight + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+    };
+  }, [clipPhone, view.version, view.resultFile, view.previewFile]);
   // A finished result's supporting files share one list with the added ones, under one heading.
   const attachments = view.files.filter(
     ({ id, group, addedBy }) =>
@@ -576,18 +615,18 @@ export function ResultPage({ view }: { view: TaskView }) {
         phone={view.phone}
         onSelect={select}
       >
+        <AsksCount view={view} />
         {controls}
       </FilesRow>
     ) : null;
   const selectedIndex = items.findIndex(({ id }) => id === selected);
-  const clipPhone = view.phone && waitingReview && !phoneExpanded;
   const textEnd =
     !view.compareOpen &&
     view.canDecideResult &&
     !selectedFailed &&
     failedDocs.length === 0 ? (
       <TextEnd
-        clipped={clipPhone}
+        clipped={clipPhone && previewOverflow}
         textKey={resultPartReadKey(
           view.spaceId,
           view.scene.id,
@@ -597,10 +636,30 @@ export function ResultPage({ view }: { view: TaskView }) {
       />
     ) : null;
   const wrappedContent = clipPhone ? (
-    <div className={css.previewClip} data-phone-preview-clip="">
-      {content}
-      {textEnd}
-    </div>
+    <>
+      <div
+        ref={previewRef}
+        className={css.previewClip}
+        data-phone-preview-clip=""
+        data-overflowing={previewOverflow || undefined}
+      >
+        {content}
+        {textEnd}
+      </div>
+      {previewOverflow && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="touch"
+          className={css.expandPreview}
+          onClick={() => {
+            setPhoneExpanded(true);
+          }}
+        >
+          {t("web.tasks.taskReview.readTheRest")}
+        </Button>
+      )}
+    </>
   ) : (
     content
   );

@@ -173,7 +173,7 @@ export function DeliveredActs({ view }: { view: TaskView }) {
         <p>{view.acceptanceAuthority}</p>
       )}
       <div className={css.acts} data-phone={view.phone || undefined}>
-        {view.canAccept && (
+        {view.canAccept && !isUnrequestedDelivery(view.scene) && (
           <Button
             size={view.buttonSize}
             data-delivered-accept=""
@@ -741,7 +741,7 @@ export function Side({
       className={css.side}
       aria-label={t("web.tasks.taskPage.taskFactsAndDecisionsLabel")}
     >
-      {!view.tight && view.taskConflictNotice && (
+      {view.taskConflictNotice && (
         <WaitingNotice
           heading={t(
             view.requestOutcomeKind === "pending"
@@ -757,7 +757,7 @@ export function Side({
           />
         </WaitingNotice>
       )}
-      {!view.tight && (action || receipt) && (
+      {(action || receipt) && (
         <div className={css.decisionSlot} ref={rail}>
           <WaitingCard
             action={action}
