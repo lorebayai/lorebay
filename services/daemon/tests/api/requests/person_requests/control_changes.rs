@@ -259,14 +259,18 @@ fn approve_path(id: &str) -> String {
 async fn erase_knowledge_waits_for_owner_browser_approval() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    for selector in ["id", "key", "path"] {
+    for (selector, suffix) in [
+        ("id", "history"),
+        ("key", "versions/1"),
+        ("path", "history"),
+    ] {
         let name = format!("Discounts-{selector}");
         let mut entry = knowledge::seed(&server, &owner, &name).await;
         let path = knowledge::by_key(entry[selector].as_str().unwrap());
         if selector == "path" {
             entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
         }
-        let erase = format!("{path}/history");
+        let erase = format!("{path}/{suffix}");
         let key = Uuid::now_v7().to_string();
         let body = json!({"confirm":true,"name":entry["name"]});
         let asked = waiting(

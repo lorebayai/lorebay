@@ -44,9 +44,12 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         Command::Erase {
             space,
             entry,
+            version,
             name,
             yes,
-        } => super::knowledge_erase::erase(store, (space, entry), name, (yes, mode)).await,
+        } => {
+            super::knowledge_erase::erase(store, (space, entry), (version, name), (yes, mode)).await
+        }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
         Command::Health { .. }
         | Command::NotMe { .. }
@@ -525,6 +528,18 @@ fn push_outcome_extras(body: &Value, removed: bool, values: &mut Vec<Field>) {
 
 /// Reads a field of an entry or a History version, whose writer and approver sit in `provenance`.
 fn version_field(body: &Value, field: &str) -> String {
+    if body["erased"].is_object() {
+        return match field {
+            "change" => format!(
+                "v{} erased by {} · {}",
+                display_value(&body["version"]),
+                display_value(&body["erased"]["by"]["name"]),
+                display_time(&body["erased"]["at"])
+            ),
+            "version" => display_field(body, field),
+            _ => String::new(),
+        };
+    }
     let provenance = &body["provenance"];
     match field {
         "written_by" => {

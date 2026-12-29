@@ -61,17 +61,19 @@ export async function readKnowledgeBatch(
         Array.isArray(difference) &&
         proposal.change.text_changed &&
         foldedDifference.test(difference.at(-1) ?? "");
-      const previousBody =
+      const previous =
         (folded && proposal.before !== null) ||
         (!Array.isArray(difference) && proposal.written_for !== null)
-          ? ((
-              await call(readKnowledge, {
-                ...scope,
-                entry: proposal.entry.id,
-                // Core compares an open proposal with the latest version, whatever it was written for.
-                r: folded ? undefined : (proposal.written_for ?? undefined),
-              })
-            ).content ?? "")
+          ? await call(readKnowledge, {
+              ...scope,
+              entry: proposal.entry.id,
+              // Core compares an open proposal with the latest version, whatever it was written for.
+              r: folded ? undefined : (proposal.written_for ?? undefined),
+            })
+          : undefined;
+      const previousBody =
+        previous && !previous.not_kept_notice
+          ? (previous.content ?? "")
           : undefined;
       const complete =
         (proposal.change.entry === null ||

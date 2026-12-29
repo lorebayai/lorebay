@@ -32,6 +32,8 @@ pub(crate) struct KnowledgeVersionRow {
     pub path_key: String,
     pub display_name: Option<String>,
     pub content: Option<String>,
+    pub erased_by: Option<Uuid>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
     pub applied_by: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub person_request_id: Option<Uuid>,
@@ -63,6 +65,7 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
                 .from(Entity)
                 .and_where(Expr::col(Column::KnowledgeId).eq(*id))
                 .and_where(Expr::col(Column::Kind).eq("content"))
+                .and_where(Expr::col(Column::ErasedAt).is_null())
                 .and_where(Expr::col(Column::Version).lte(*version))
                 .to_owned();
             condition = condition.add(
@@ -125,10 +128,33 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         Entity::find()
             .filter(Column::KnowledgeId.eq(stored_id(entry)))
             .filter(Column::Kind.eq("content"))
+            .filter(Column::ErasedAt.is_null())
             .order_by_desc(Column::Version)
             .one(self.connection)
             .await?
             .ok_or_else(|| DbErr::Type("Knowledge content version is missing".to_owned()))
+    }
+
+    pub async fn highest_number(&self, entry: Uuid) -> Result<Option<i64>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column_as(Expr::col(Column::Version).max(), "version")
+            .filter(Column::KnowledgeId.eq(entry))
+            .into_tuple::<Option<i64>>()
+            .one(self.connection)
+            .await
+            .map(Option::flatten)
+    }
+
+    pub async fn content_before(&self, entry: Uuid, number: i64) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::Version.lt(number))
+            .filter(Column::Kind.eq("content"))
+            .filter(Column::ErasedAt.is_null())
+            .order_by_desc(Column::Version)
+            .one(self.connection)
+            .await
     }
 
     pub async fn by_number(&self, entry: &str, version: i64) -> Result<Model, DbErr> {
@@ -182,6 +208,7 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .select_only()
             .columns([Column::Id, Column::Version])
             .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::ErasedAt.is_null())
             .order_by_desc(Column::Version)
             .into_tuple()
             .all(self.connection)
@@ -209,6 +236,8 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
                 Column::AppliedBy,
                 Column::CreatedAt,
                 Column::PersonRequestId,
+                Column::ErasedAt,
+                Column::ErasedBy,
             ])
             .column_as(PersonRequestColumn::Number, "person_request_number")
             .join(JoinType::LeftJoin, Relation::SpacePersonRequest.def())

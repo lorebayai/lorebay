@@ -929,7 +929,7 @@ async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, Pers
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry)
+            .held_void_parent_ids_for_entry(entry, None)
             .await?,
     );
     Ok(batches)
@@ -1310,7 +1310,7 @@ async fn lock_create_slot(
             });
         }
     }
-    let number = next_version(entry.latest_version)?;
+    let number = next_version(transaction, entry.id).await?;
     Ok((entry, number))
 }
 

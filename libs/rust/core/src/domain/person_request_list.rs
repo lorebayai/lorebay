@@ -2608,9 +2608,18 @@ impl RequestProjection<'_> {
                 v.knowledge_id == child.knowledge_id
                     && Some(v.version) <= child.base_version
                     && v.kind == "content"
+                    && v.erased_at.is_none()
             })
             .max_by_key(|v| v.version);
-        let hash = super::knowledge_hash::proposal_hash(child, entry, base_version)?;
+        let hash = if base_version.is_none()
+            && child.base_version.is_some()
+            && child.status != "pending"
+            && child.action == "change"
+        {
+            String::new()
+        } else {
+            super::knowledge_hash::proposal_hash(child, entry, base_version)?
+        };
         let proposed_title =
             super::knowledge_hash::resolved_proposal_title(child, entry, base_version);
         let reason = child

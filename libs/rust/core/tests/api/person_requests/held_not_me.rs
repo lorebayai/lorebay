@@ -724,3 +724,62 @@ async fn run_job_past_sentinel(
     .unwrap();
     jobs.stop().await;
 }
+
+#[tokio::test]
+async fn erased_base_version_takes_back_held_decline_without_reopening() {
+    with_sqlite(async |f, _| erased_decline(f).await).await;
+    with_postgres(erased_decline).await;
+}
+
+async fn erased_decline(f: &Fixture) {
+    let relayed = relayed_answer(f, false).await;
+    let owner = member(f, "dana", SpaceRole::Owner).await;
+    let target = guide(f, "Guide").await;
+    let proposal = propose(&relayed.state, &relayed.agent, change_of(target)).await;
+    let declined = declined(f, &relayed, &proposal).await;
+    hold(&declined).await;
+    let target = KnowledgeTarget::from_reference("Guide".into()).unwrap();
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some("Current".into()),
+        None,
+    )
+    .unwrap();
+    declined
+        .state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &owner,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                changes,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    declined
+        .state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &owner,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    questions::backdate(f, &declined.id).await.unwrap();
+    let kept = read(&declined.state, &declined.web, &declined.id).await;
+    assert_eq!(statuses(&kept), ["rejected"]);
+}

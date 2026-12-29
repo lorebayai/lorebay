@@ -552,9 +552,12 @@ async fn take_back_context(
     };
     check_take_back_waiter(write, caller, &locked, path).await?;
     let previous = if number > 1 {
-        versions
-            .find_by_number(&entry.id.to_string(), number - 1)
-            .await?
+        Some(
+            versions
+                .content_before(entry.id, number)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?,
+        )
     } else {
         None
     };
@@ -1038,6 +1041,7 @@ async fn observed_approval(
     let version = versions
         .find_by_number(&entry.id.to_string(), number)
         .await?
+        .filter(|version| version.erased_at.is_none())
         .ok_or(PersonRequestError::NotFound)?;
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())

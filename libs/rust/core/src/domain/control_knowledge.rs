@@ -29,6 +29,9 @@ pub(super) struct EraseKnowledge;
 struct EraseArguments {
     entry: String,
     name: String,
+    #[serde(default)]
+    #[builder(default = None)]
+    version: Option<i64>,
 }
 
 impl ControlOperation for EraseKnowledge {
@@ -46,7 +49,10 @@ impl ControlOperation for EraseKnowledge {
     ) -> String {
         format!(
             "erasing {} for good",
-            arguments["name"].as_str().unwrap_or_default()
+            erasure_subject(
+                arguments["name"].as_str().unwrap_or_default(),
+                arguments["version"].as_i64()
+            )
         )
     }
     fn rights<'a>(
@@ -86,10 +92,13 @@ impl ControlOperation for EraseKnowledge {
                 ask.approver,
             )
             .await?
-            .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+            .filter(|entry| {
+                (entry.deleted_at.is_none() || args.version.is_some())
+                    && entry.latest_version.is_some()
+            })
             .ok_or(KnowledgeError::NotFound)?;
             confirm_name(&entry, Some(&args.name))?;
-            let preview = erase_preview(write.transaction(), &entry).await?;
+            let preview = erase_preview(write.transaction(), &entry, args.version).await?;
             let values: Vec<_> = preview
                 .words()
                 .into_iter()
@@ -101,8 +110,11 @@ impl ControlOperation for EraseKnowledge {
                 })
                 .collect();
             Ok(ResolvedAsk::builder()
-                .arguments(json!({"entry":entry.id,"name":args.name}))
-                .prompt(format!("Erase {} for good", args.name))
+                .arguments(json!({"entry":entry.id,"name":args.name,"version":args.version}))
+                .prompt(format!(
+                    "Erase {} for good",
+                    erasure_subject(&args.name, args.version)
+                ))
                 .values(values)
                 .subject(None)
                 .removed(TextSanitizer::new())
@@ -142,7 +154,7 @@ impl ControlOperation for EraseKnowledge {
             let target =
                 KnowledgeTarget::from_reference(args.entry).map_err(KnowledgeError::from)?;
             Ok(
-                if find_entry(tx, &row_space(row)?.to_string(), &target)
+                if find_entry(tx, &row_space(row)?.to_string(), &target, args.version)
                     .await?
                     .is_some()
                 {
@@ -170,6 +182,7 @@ impl ControlOperation for EraseKnowledge {
                 approver,
                 &row_space(row)?.to_string(),
                 EraseKnowledgeInput {
+                    version: args.version,
                     target: KnowledgeTarget::from_reference(args.entry)
                         .map_err(KnowledgeError::from)?,
                     confirm: true,
@@ -193,11 +206,27 @@ async fn find_entry(
     tx: &DatabaseTransaction,
     space: &str,
     target: &KnowledgeTarget,
+    number: Option<i64>,
 ) -> Result<Option<space_knowledge::Model>, PersonRequestError> {
-    Ok(KnowledgeRepository::builder()
+    let entry = KnowledgeRepository::builder()
         .connection(tx)
         .build()
         .target(space, target, false)
         .await?
-        .filter(|entry| entry.latest_version.is_some()))
+        .filter(|entry| entry.latest_version.is_some());
+    if let (Some(entry), Some(number)) = (&entry, number) {
+        let version = crate::repository::KnowledgeVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .find_by_number(&entry.id.to_string(), number)
+            .await?;
+        if version.is_none_or(|version| version.erased_at.is_some()) {
+            return Ok(None);
+        }
+    }
+    Ok(entry)
+}
+
+fn erasure_subject(name: &str, version: Option<i64>) -> String {
+    version.map_or_else(|| name.to_owned(), |number| format!("v{number} of {name}"))
 }

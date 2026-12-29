@@ -454,7 +454,7 @@ async fn rollback_changes(
         .build()
         .find_by_number(&entry_id.to_string(), version)
         .await?
-        .filter(|source| source.kind == "content")
+        .filter(|source| source.kind == "content" && source.erased_at.is_none())
         .ok_or(KnowledgeInputError::RollbackVersion)?;
     Ok(KnowledgeChanges::new(
         None,
@@ -689,7 +689,7 @@ fn assemble_named_entry(
     };
     Ok(KnowledgeEntry {
         space: Some(space.clone()),
-        rule: version.rule,
+        rule: effective_rule(&entry, &version),
         rule_notice,
         not_kept_notice: None,
         moved_notice: None,
@@ -754,7 +754,7 @@ pub(super) async fn named_entry(
         .and_then(removal_from_provenance);
     Ok(KnowledgeEntry {
         space: Some(space),
-        rule: version.rule,
+        rule: effective_rule(&entry, &version),
         rule_notice,
         not_kept_notice: None,
         moved_notice: None,
@@ -1016,7 +1016,7 @@ pub(super) async fn apply_changes(
         model.derived_display_name = Set(derived);
     }
     if content.is_some() {
-        model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+        model.latest_version = Set(Some(next_version(transaction, *model.id.as_ref()).await?));
         model.deleted_at = Set(None);
     }
     model.updated_at = Set(stored_time(now_millis()?)?);
@@ -1091,6 +1091,8 @@ pub(super) async fn append_version(
                 .map(require_stored_id)
                 .transpose()?),
             created_at: Set(entry.updated_at),
+            erased_by: Set(None),
+            erased_at: Set(None),
         })
         .await?)
 }
@@ -1104,8 +1106,15 @@ pub(super) fn check_version(entry: &entry::Model, version: i64) -> Result<(), Kn
     Ok(())
 }
 
-pub(super) fn next_version(version: Option<i64>) -> Result<i64, KnowledgeError> {
-    version
+pub(super) async fn next_version(
+    transaction: &DatabaseTransaction,
+    entry: Uuid,
+) -> Result<i64, KnowledgeError> {
+    KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .highest_number(entry)
+        .await?
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("Knowledge version exhausted").into())
@@ -1171,7 +1180,9 @@ async fn delete_direct_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let now = now_millis()?;
     let mut model = entry.into_active_model();
-    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+    model.latest_version = Set(Some(
+        next_version(write.transaction(), *model.id.as_ref()).await?,
+    ));
     model.deleted_at = Set(Some(stored_time(now)?));
     model.updated_at = Set(stored_time(now)?);
     let entry = KnowledgeRepository::builder()
@@ -1292,6 +1303,7 @@ pub(super) enum BatchTasks {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SpaceWriteLock {
     Exclusive,
+    ExclusivePins,
     Share,
     SharePins,
 }
@@ -1399,7 +1411,10 @@ pub(super) async fn lock_knowledge_space(
         .await
         .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
-    if matches!(lock, SpaceWriteLock::SharePins) {
+    if matches!(
+        lock,
+        SpaceWriteLock::ExclusivePins | SpaceWriteLock::SharePins
+    ) {
         PinLockRepository(transaction)
             .lock(space.tenant_id, space.id)
             .await?;
@@ -1407,7 +1422,9 @@ pub(super) async fn lock_knowledge_space(
     let id = space.id.to_string();
     let members = MemberRepository::builder().connection(transaction).build();
     match lock {
-        SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
+        SpaceWriteLock::Exclusive | SpaceWriteLock::ExclusivePins => {
+            members.lock_space(&id).await?
+        }
         SpaceWriteLock::Share | SpaceWriteLock::SharePins => members.share_space(&id).await?,
     }
     let role = super::space_access::role_in_space(write.handle(), caller, &id)
@@ -1480,7 +1497,7 @@ pub(super) async fn lock_swept_entry(
     let holds = RequestHoldRepository::builder()
         .connection(transaction)
         .build();
-    let mut batches = holds.held_void_parent_ids_for_entry(found.id).await?;
+    let mut batches = holds.held_void_parent_ids_for_entry(found.id, None).await?;
     let pending = KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
@@ -2026,7 +2043,7 @@ pub(super) async fn append_removal(
     entry: entry::Model,
     source: (Option<&str>, Option<VersionCopy>),
 ) -> Result<entry::Model, KnowledgeError> {
-    let number = next_version(entry.latest_version)?;
+    let number = next_version(transaction, entry.id).await?;
     let at = stored_time(now_millis()?)?;
     let mut model = entry.into_active_model();
     model.latest_version = Set(Some(number));
@@ -2039,4 +2056,12 @@ pub(super) async fn append_removal(
         .await?;
     append_version(transaction, caller, &entry, None, source).await?;
     Ok(entry)
+}
+
+fn effective_rule(entry: &entry::Model, version: &version::Model) -> bool {
+    if entry.latest_version == Some(version.version) {
+        entry.rule
+    } else {
+        version.rule
+    }
 }

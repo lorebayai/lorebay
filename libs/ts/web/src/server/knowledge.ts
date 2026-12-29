@@ -447,6 +447,14 @@ function mapHistoryVersion(
   reads: ReadonlyMap<number, VersionRead>,
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
+  if (item.erased) {
+    return {
+      n: item.version,
+      person: item.erased.by.name,
+      date: formats(locale, timeZone).date(item.erased.at, Date.now()),
+      kind: "erased",
+    };
+  }
   const fetched = reads.get(item.version);
   const { at, approved_by, put_back, written_by } = item.provenance;
   const takenBack = item.taken_back
@@ -603,16 +611,22 @@ async function resolveEntryAddress(
       const chosenItem =
         (requestedVersion !== undefined
           ? sorted.find((item) => item.version === requestedVersion)
-          : undefined) ?? sorted[0];
+          : undefined) ??
+        sorted.find((item) => !item.erased) ??
+        sorted[0];
       const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
       const priorItem =
         chosenIdx >= 0
-          ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
+          ? sorted
+              .slice(chosenIdx + 1)
+              .find((item) => item.kind !== "deletion" && !item.erased)
           : undefined;
 
       const toFetch = [
-        chosenItem?.kind === "content" ? chosenItem.version : undefined,
-        priorItem?.version,
+        chosenItem?.kind === "content" && !chosenItem.erased
+          ? chosenItem.version
+          : undefined,
+        !chosenItem?.erased ? priorItem?.version : undefined,
       ].filter((version): version is number => version !== undefined);
       const uniqueVersions = [...new Set(toFetch)];
       const readEntries = await Promise.all(

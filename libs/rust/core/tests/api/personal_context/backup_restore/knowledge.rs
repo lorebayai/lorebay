@@ -365,6 +365,7 @@ async fn erase_entry(fix: &Fixture, id: String) {
                 &fix.person,
                 SPACE,
                 EraseKnowledgeInput {
+                    version: None,
                     target: KnowledgeTarget::from_reference(id).unwrap(),
                     confirm: true,
                     name: Some("Guide".into()),
@@ -374,4 +375,92 @@ async fn erase_entry(fix: &Fixture, id: String) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn backup_restore_erased_version_restores_current_and_withdraws_proposal() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (_, mut snaps) = Snaps::setup(f);
+        let target = revised_guide(f).await;
+        let mut content = change("K-1");
+        if let PersonRequestContent::Change { target, .. } = &mut content {
+            *target = VersionedKnowledgeTarget::new(
+                KnowledgeTarget::from_reference("K-1".into()).unwrap(),
+                2,
+            )
+            .unwrap();
+        }
+        let pending = submit(f, vec![content]).await;
+        let (restored, state) = snaps.take(&f.database).await;
+        f.state
+            .run_write(async |w| {
+                erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    EraseKnowledgeInput {
+                        target: target.clone(),
+                        version: Some(2),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(snaps.replay(&restored).await, 1);
+        let current = lorebay_core::read_knowledge_version(&state, &f.person, SPACE, target, 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            (current.version, current.content.as_deref()),
+            (Some(1), Some("Original"))
+        );
+        assert!(current.not_kept_notice.is_some());
+        let after =
+            read_person_request(&state, &f.person, SPACE, &pending.person_request.details.id)
+                .await
+                .unwrap();
+        assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+        assert_eq!(
+            after.details.proposals[0].status,
+            PersonRequestStatus::Withdrawn
+        );
+        assert_eq!(snaps.replay(&restored).await, 0);
+    })
+    .await;
+}
+
+async fn revised_guide(f: &Fixture) -> KnowledgeTarget {
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    let target = KnowledgeTarget::from_reference(entry.id).unwrap();
+    let edits = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        None,
+        Some("Revised".into()),
+        None,
+    )
+    .unwrap();
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target.clone(), 1).unwrap(),
+                edits,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    target
 }

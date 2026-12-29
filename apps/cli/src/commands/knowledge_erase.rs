@@ -15,12 +15,13 @@ use crate::output::Outcome;
 pub(super) async fn erase(
     store: &Store,
     (supplied, entry): (Option<String>, String),
-    name: Option<String>,
+    (version, name): (Option<i64>, Option<String>),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     let (space, entry, _) =
         super::knowledge::entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
-    let path = space.knowledge_path(&entry, Some("history"))?;
+    let suffix = version.map_or_else(|| "history".to_owned(), |n| format!("versions/{n}"));
+    let path = space.knowledge_path(&entry, Some(&suffix))?;
     let http = Http::new()?;
     let name = if store.agent.is_some() {
         match name {

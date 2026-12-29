@@ -27,6 +27,9 @@ use super::{
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeVersion {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased: Option<super::KnowledgeRemoval>,
     pub rule: bool,
     pub version: i64,
     pub kind: KnowledgeVersionKind,
@@ -100,9 +103,16 @@ pub async fn list_knowledge_versions(
                     &sources,
                 )
                 .await?;
+                let erased = erased_versions(handle, caller, &rows).await?;
                 let not_me = history_not_me((handle, state), caller, entry.id, &rows).await?;
                 Ok(Page {
-                    items: named_versions(entry.id, (rows, provenance), changes, audience, not_me)?,
+                    items: named_versions(
+                        entry.id,
+                        (rows, provenance, erased),
+                        changes,
+                        audience,
+                        not_me,
+                    )?,
                     next_cursor,
                 })
             },
@@ -135,7 +145,7 @@ pub async fn read_knowledge_version(
                     .build()
                     .find_by_number(&entry.id.to_string(), version)
                     .await?;
-                if let Some(kept) = kept {
+                if let Some(kept) = kept.filter(|row| row.erased_at.is_none()) {
                     return Ok(with_moved_notice(
                         named_entry((state, caller), handle, entry, kept).await?,
                         &target,
@@ -246,9 +256,11 @@ fn named_version(
     change: VersionChange,
     audience: RequestAudience,
     not_me: Option<NotMe>,
+    erased: Option<super::KnowledgeRemoval>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     let taken_back = provenance.taken_back.take();
     Ok(KnowledgeVersion {
+        erased,
         rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
@@ -274,7 +286,11 @@ async fn history_not_me(
         return Ok(HashMap::new());
     }
     let reader = super::stored::require_stored_id(caller.person_id())?;
-    let pairs: Vec<_> = rows.iter().map(|row| (entry, row.version)).collect();
+    let pairs: Vec<_> = rows
+        .iter()
+        .filter(|row| row.erased_at.is_none())
+        .map(|row| (entry, row.version))
+        .collect();
     let relays = crate::repository::RequestRelayRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -303,7 +319,11 @@ async fn history_not_me(
 
 fn named_versions(
     entry_id: Uuid,
-    (rows, provenance): (Vec<KnowledgeVersionRow>, Vec<KnowledgeProvenance>),
+    (rows, provenance, mut erased): (
+        Vec<KnowledgeVersionRow>,
+        Vec<KnowledgeProvenance>,
+        HashMap<i64, super::KnowledgeRemoval>,
+    ),
     changes: Vec<VersionChange>,
     audience: RequestAudience,
     mut not_me: HashMap<DecisionTarget, NotMeRead>,
@@ -316,6 +336,7 @@ fn named_versions(
                 entry_id,
                 version: row.version,
             });
+            let erased = erased.remove(&row.version);
             named_version(
                 (row, provenance),
                 change,
@@ -327,7 +348,41 @@ fn named_versions(
                         None
                     }
                 }),
+                erased,
             )
         })
         .collect::<Result<_, _>>()
+}
+
+async fn erased_versions(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    rows: &[KnowledgeVersionRow],
+) -> Result<HashMap<i64, super::KnowledgeRemoval>, KnowledgeError> {
+    let ids = rows
+        .iter()
+        .filter_map(|row| row.erased_by.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    let people =
+        super::people::people_with_former(handle.transaction(), &caller.tenant_id, &ids).await?;
+    rows.iter()
+        .filter_map(|row| Some((row.version, row.erased_by?, row.erased_at?)))
+        .map(|(number, id, at)| {
+            let (name, former) = people
+                .get(&id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Eraser name is missing"))?;
+            Ok((
+                number,
+                super::KnowledgeRemoval {
+                    by: PersonRequestPerson {
+                        id: id.to_string(),
+                        name,
+                        former,
+                    },
+                    at: super::stored::wire_time(at),
+                },
+            ))
+        })
+        .collect()
 }

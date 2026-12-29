@@ -516,7 +516,8 @@ task: keep yours open or end it by the normal rules, and don't cancel it
 because the Approval waits.
 
 A space's Knowledge is the person's to erase, never yours: for
-`erase_knowledge` pass `entry` with `name`, the entry's name exactly.
+`erase_knowledge` pass `entry`, with `version` for one version, and `name`,
+the entry's name exactly.
 Only an Owner of the space can approve it, and nothing is erased until they do.
 
 An Approval counts only when its person clicks Approve in their browser. Give

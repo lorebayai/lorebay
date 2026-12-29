@@ -1,0 +1,289 @@
+use lorebay_core::{
+    Caller, DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges,
+    KnowledgeError, KnowledgeInputError, KnowledgeTarget, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, VersionedKnowledgeTarget, delete_knowledge_entry,
+    erase_knowledge, knowledge_version_kept, list_knowledge_rules, list_knowledge_versions,
+    read_knowledge_entry, read_knowledge_version, read_person_request, roll_back_knowledge_entry,
+    rule_knowledge, submit_person_request,
+};
+
+use super::{change, create, target};
+use crate::helpers::{Fixture, SPACE, page, with_postgres, with_sqlite};
+
+#[tokio::test]
+async fn erase_version_keeps_history_and_opens_current_text() {
+    with_sqlite(async |f, _| keeps_history(f).await).await;
+    with_postgres(keeps_history).await;
+}
+
+async fn keeps_history(f: &Fixture) {
+    seed(f).await;
+    erase(f, 2).await.unwrap();
+    let history = list_knowledge_versions(&f.state, &f.person, SPACE, target().unwrap(), page())
+        .await
+        .unwrap();
+    let erased = history.items.iter().find(|row| row.version == 2).unwrap();
+    assert_eq!(erased.erased.as_ref().unwrap().by.id, f.person.person_id);
+    assert!(erased.not_me.is_none());
+    let current = read_knowledge_version(&f.state, &f.person, SPACE, target().unwrap(), 2)
+        .await
+        .unwrap();
+    assert_eq!(current.content.as_deref(), Some("Third"));
+    assert!(current.not_kept_notice.is_some());
+    assert!(
+        !knowledge_version_kept(&f.state, &f.person, &current, Some(2))
+            .await
+            .unwrap()
+    );
+    assert!(matches!(erase(f, 2).await, Err(KnowledgeError::NotFound)));
+    let rollback = f
+        .state
+        .run_write(async |w| {
+            roll_back_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target().unwrap(), 3).unwrap(),
+                2,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        rollback,
+        KnowledgeError::Input(KnowledgeInputError::RollbackVersion)
+    ));
+}
+
+#[tokio::test]
+async fn erase_current_version_restores_text_and_keeps_version_numbers() {
+    with_sqlite(async |f, _| restores_current(f).await).await;
+    with_postgres(restores_current).await;
+}
+
+async fn restores_current(f: &Fixture) {
+    seed(f).await;
+    erase(f, 3).await.unwrap();
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        (current.version, current.content.as_deref()),
+        (Some(2), Some("Second"))
+    );
+    let next = change(&f.state, &f.person, Some("Fourth"), None, 2)
+        .await
+        .unwrap();
+    assert_eq!(next.version, Some(4));
+    assert_eq!(next.summary.as_deref(), Some("Second summary"));
+}
+
+#[tokio::test]
+async fn erase_only_content_version_erases_live_and_removed_entries() {
+    for removed in [false, true] {
+        with_sqlite(async |f, _| erases_only(f, removed).await).await;
+        with_postgres(async |f| erases_only(f, removed).await).await;
+    }
+}
+
+async fn erases_only(f: &Fixture, removed: bool) {
+    f.space().await;
+    create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    if removed {
+        change(&f.state, &f.person, Some("Second"), None, 1)
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| {
+                delete_knowledge_entry(
+                    w,
+                    &f.person,
+                    SPACE,
+                    VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let error = erase(f, 3).await.unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+        erase(f, 2).await.unwrap();
+    }
+    let preview = f
+        .state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: target().unwrap(),
+                    version: Some(1),
+                    confirm: false,
+                    name: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(preview, KnowledgeError::EraseConfirm(preview) if preview.erases_entry));
+    erase(f, 1).await.unwrap();
+    assert!(matches!(
+        list_knowledge_versions(&f.state, &f.person, SPACE, target().unwrap(), page()).await,
+        Err(KnowledgeError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn erase_version_keeps_rules_within_limit_as_plain_entry() {
+    for current_rule in [false, true] {
+        with_sqlite(async |f, _| rules_fallback(f, current_rule).await).await;
+        with_postgres(async |f| rules_fallback(f, current_rule).await).await;
+    }
+}
+
+async fn rules_fallback(f: &Fixture, current_rule: bool) {
+    f.space().await;
+    create(&f.state, &f.person, "Guide", "Summary", &"x".repeat(6000))
+        .await
+        .unwrap();
+    set_rule(f, &f.person, "K-1", 1, true).await;
+    change(&f.state, &f.person, Some("Short"), None, 2)
+        .await
+        .unwrap();
+    let number = if current_rule {
+        3
+    } else {
+        set_rule(f, &f.person, "K-1", 3, false).await;
+        4
+    };
+    create(&f.state, &f.person, "Other", "Summary", &"x".repeat(5000))
+        .await
+        .unwrap();
+    set_rule(f, &f.person, "K-2", 1, true).await;
+    if !current_rule {
+        erase(f, 3).await.unwrap();
+    }
+    let result = erase(f, number).await.unwrap();
+    assert!(result.notice.unwrap().english().contains("plain entry"));
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(2));
+    assert!(!current.rule);
+    let rules = list_knowledge_rules(&f.state, &f.person, SPACE, page())
+        .await
+        .unwrap();
+    assert!(rules.page.items.iter().all(|row| row.key != "K-1"));
+}
+
+#[tokio::test]
+async fn erase_version_withdraws_proposals_based_on_erased_text() {
+    with_sqlite(async |f, _| withdraws_proposals(f).await).await;
+    with_postgres(withdraws_proposals).await;
+}
+
+async fn withdraws_proposals(f: &Fixture) {
+    seed(f).await;
+    let pending = f
+        .state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                &f.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(target().unwrap(), 3).unwrap(),
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        Some("Proposed".into()),
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    erase(f, 3).await.unwrap();
+    let request = read_person_request(
+        &f.state,
+        &f.person,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(request.details.cause.as_deref(), Some("knowledge_erased"));
+    assert_eq!(
+        request.details.proposals[0].status,
+        PersonRequestStatus::Withdrawn
+    );
+}
+
+async fn seed(f: &Fixture) {
+    f.space().await;
+    create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    change(
+        &f.state,
+        &f.person,
+        Some("Second"),
+        Some("Second summary"),
+        1,
+    )
+    .await
+    .unwrap();
+    change(&f.state, &f.person, Some("Third"), Some("Third summary"), 2)
+        .await
+        .unwrap();
+}
+
+async fn erase(f: &Fixture, version: i64) -> Result<EraseKnowledgeResult, KnowledgeError> {
+    f.state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: target().unwrap(),
+                    version: Some(version),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+}
+
+async fn set_rule(f: &Fixture, caller: &Caller, key: &str, version: i64, rule: bool) {
+    f.state
+        .run_write(async |w| {
+            rule_knowledge(
+                w,
+                caller,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::from_reference(key.into()).unwrap(),
+                    version,
+                )
+                .unwrap(),
+                rule,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}

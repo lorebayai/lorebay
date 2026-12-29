@@ -306,6 +306,7 @@ pub(super) fn find_content_version(
             version.knowledge_id == knowledge_id
                 && version.version <= max_version
                 && version.kind == "content"
+                && version.erased_at.is_none()
         })
         .max_by_key(|version| version.version)
 }

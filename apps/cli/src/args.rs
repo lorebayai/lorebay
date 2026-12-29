@@ -993,12 +993,14 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         changes: KnowledgeEdits,
     },
-    /// Erase an entry and every version for good, as the space's Owner.
+    /// Erase an entry or one version for good, as the space's Owner.
     Erase {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
         #[arg(help = "Entry path, key, ID, text reference, address or short link")]
         entry: String,
+        #[arg(long, help = "Version to erase")]
+        version: Option<i64>,
         #[arg(long, help = "Entry's exact name")]
         name: Option<String>,
         #[arg(long, help = "Erase without prompting")]

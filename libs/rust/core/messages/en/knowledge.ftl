@@ -137,3 +137,9 @@ knowledge-erase-pins = Pins: { $count }
 knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 
 core-feed-approval-relay = { $approval }, relayed by { $agent }
+
+knowledge-erase-version-copies = This version loses its text and comments. History keeps the erased line. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-only-version = This is the entry's only remaining version, so the entry is erased.
+knowledge-erase-removal-version = v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
+knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
+knowledge-erase-version = Version: v{ $version }

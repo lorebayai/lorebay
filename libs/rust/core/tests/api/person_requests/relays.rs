@@ -23,6 +23,7 @@ use super::super::helpers::{
     with_postgres, with_sqlite,
 };
 use super::{questions, writes};
+use crate::knowledge::create;
 
 const WORDS: &str = "Please decline this change.";
 
@@ -1612,4 +1613,86 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
+}
+
+#[tokio::test]
+async fn not_me_knowledge_skips_erased_previous_version() {
+    with_sqlite(async |f, _| takes_back_around_erasure(f).await).await;
+    with_postgres(takes_back_around_erasure).await;
+}
+
+async fn takes_back_around_erasure(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let entry = relayed_versions(f, &state, &agent).await;
+    state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: KnowledgeTarget::from_reference(entry.clone()).unwrap(),
+                    version: Some(2),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let target = DecisionTarget::Knowledge {
+        entry_id: Uuid::parse_str(&entry).unwrap(),
+        version: 2,
+    };
+    let states = read_not_me_states(
+        &f.database,
+        Uuid::parse_str(&f.person.tenant_id).unwrap(),
+        Uuid::parse_str(f.person.person_id()).unwrap(),
+        &[target],
+        state.settings(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(states[&target], NotMeRead::NotFound));
+    let result = take_back_approval(&state, &f.person, &entry, 3).await;
+    assert_eq!(result.entry.content.as_deref(), Some("Original"));
+}
+
+async fn relayed_versions(f: &Fixture, state: &LibraryState, agent: &Caller) -> String {
+    let entry = create(state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    for number in 1..=2 {
+        let changes = KnowledgeChanges::new(
+            None,
+            lorebay_core::DisplayNameChange::Keep,
+            None,
+            Some(format!("Revision {number}")),
+            None,
+        )
+        .unwrap();
+        let pending = state
+            .run_write(async |w| {
+                submit_person_request(
+                    w,
+                    &f.person,
+                    PersonRequestSource::Space(SPACE),
+                    PersonRequestContent::Change {
+                        target: VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::from_reference(entry.id.clone()).unwrap(),
+                            number,
+                        )
+                        .unwrap(),
+                        changes,
+                        rationale: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        relay_approval(state, agent, &pending.person_request, 0).await;
+    }
+    entry.id
 }

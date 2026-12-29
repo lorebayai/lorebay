@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
@@ -39,6 +39,21 @@ pub(super) struct KnowledgeErasure {
     proposals: Vec<Uuid>,
     versions: Vec<Uuid>,
     requests: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct KnowledgeVersionErasure {
+    version: Uuid,
+    pub(super) by: Uuid,
+    pub(super) at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SourceErasure {
+    Entry(KnowledgeErasure),
+    Version(KnowledgeVersionErasure),
 }
 
 impl KnowledgeErasure {
@@ -342,14 +357,134 @@ impl PurgeFunction for KnowledgeErasureReplay {
         part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
-            let rows: KnowledgeErasure =
+            let rows: SourceErasure =
                 serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-            rows.settle_requests(tx)
-                .await
-                .map_err(anyhow::Error::from)?;
-            rows.remove(tx).await.map_err(anyhow::Error::from)?;
+            match rows {
+                SourceErasure::Entry(rows) => {
+                    rows.settle_requests(tx)
+                        .await
+                        .map_err(anyhow::Error::from)?;
+                    rows.remove(tx).await.map_err(anyhow::Error::from)?;
+                }
+                SourceErasure::Version(row) => row.replay(tx).await?,
+            }
             Ok(())
         }
         .boxed()
     }
+}
+
+impl KnowledgeVersionErasure {
+    pub(super) fn new(version: &version::Model, by: Uuid) -> Self {
+        Self {
+            version: version.id,
+            by,
+            at: Utc::now(),
+        }
+    }
+
+    pub(super) async fn record(
+        &self,
+        write: &mut Write<'_>,
+        entry: &entry::Model,
+    ) -> anyhow::Result<Uuid> {
+        let journal = write.personal_context_erasure()?;
+        let erasure = Erasure::builder()
+            .scope(Scope {
+                kind: ScopeKind::Version,
+                id: self.version,
+            })
+            .tenant_id(Some(entry.tenant_id))
+            .space_id(Some(entry.space_id))
+            .cause(ErasureCause::Erasure)
+            .class(PurgeClass::Hour)
+            .build();
+        let parts = ErasureParts::from([(PART.into(), serde_json::to_value(self)?)]);
+        let record = erase(write.transaction(), journal.registry(), &[erasure], &parts).await?;
+        let id = record.entry_id;
+        write.record_erasure(record);
+        Ok(id)
+    }
+
+    async fn replay(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
+        let Some(version) = version::Entity::find_by_id(self.version).one(tx).await? else {
+            return Ok(());
+        };
+        let Some(entry) = entry::Entity::find_by_id(version.knowledge_id)
+            .one(tx)
+            .await?
+        else {
+            return Ok(());
+        };
+        replay_version_proposals(tx, &version, self.at).await?;
+        match super::knowledge_erase_version::erase_version_rows(
+            tx,
+            &version,
+            &entry,
+            (self.by, self.at),
+        )
+        .await
+        {
+            Ok(_) => {}
+            Err(crate::KnowledgeError::NotFound) => {
+                let rows = KnowledgeErasure::read(tx, &entry).await?;
+                rows.settle_requests(tx).await?;
+                rows.remove(tx).await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+}
+
+async fn replay_version_proposals(
+    tx: &DatabaseTransaction,
+    version: &version::Model,
+    at: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let children = proposal::Entity::find()
+        .filter(proposal::Column::KnowledgeId.eq(version.knowledge_id))
+        .filter(proposal::Column::BaseVersion.eq(version.version))
+        .all(tx)
+        .await?;
+    let ids = children.iter().map(|child| child.id).collect::<Vec<_>>();
+    let relays = relay::Entity::find()
+        .select_only()
+        .column(relay::Column::Id)
+        .filter(relay::Column::ProposalId.is_in(ids.iter().copied()))
+        .into_query();
+    hold::Entity::update_many()
+        .col_expr(hold::Column::State, Expr::value("taken_back"))
+        .col_expr(hold::Column::UpdatedAt, Expr::value(at.fixed_offset()))
+        .filter(hold::Column::State.eq("held"))
+        .filter(hold::Column::Kind.eq("not_me"))
+        .filter(hold::Column::DecisionId.in_subquery(relays))
+        .exec(tx)
+        .await?;
+    proposal::Entity::update_many()
+        .col_expr(proposal::Column::Status, Expr::value("withdrawn"))
+        .col_expr(
+            proposal::Column::DecidedAt,
+            Expr::value(at.timestamp_millis()),
+        )
+        .filter(proposal::Column::Id.is_in(ids))
+        .filter(proposal::Column::Status.eq("pending"))
+        .exec(tx)
+        .await?;
+    let parents = children
+        .iter()
+        .map(|child| child.request_id)
+        .collect::<BTreeSet<_>>();
+    let repository = PersonRequestRepository::builder().connection(tx).build();
+    for id in parents {
+        let parent = repository.by_ids(&[id]).await?.into_iter().next();
+        let siblings = proposal::Entity::find()
+            .filter(proposal::Column::RequestId.eq(id))
+            .all(tx)
+            .await?;
+        if let Some(model) = parent.and_then(|parent| replayed_request(parent, &siblings)) {
+            repository.update(model).await?;
+        }
+    }
+    Ok(())
 }

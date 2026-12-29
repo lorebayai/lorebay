@@ -531,7 +531,11 @@ async fn existing_versions(
         .build();
     for chunk in pairs.chunks(RESULT_BATCH) {
         let rows = repository.by_pairs(chunk).await?;
-        versions.extend(rows.into_iter().map(|row| (row.knowledge_id, row.version)));
+        versions.extend(
+            rows.into_iter()
+                .filter(|row| row.erased_at.is_none())
+                .map(|row| (row.knowledge_id, row.version)),
+        );
     }
     Ok(versions)
 }

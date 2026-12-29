@@ -43,7 +43,7 @@ use crate::times::api_time;
 
 mod erase;
 use erase::EraseKnowledgeRequest;
-pub(crate) use erase::{__path_erase, erase};
+pub(crate) use erase::{__path_erase, __path_erase_version, erase, erase_version};
 mod health;
 mod marks;
 mod not_me;
@@ -309,6 +309,9 @@ pub(crate) struct KnowledgeEntryResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    erased: Option<KnowledgeRemovalResponse>,
     rule: bool,
     version: i64,
     kind: ApiKnowledgeVersionKind,
@@ -513,6 +516,12 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
             .rule(version.rule)
             .version(version.version)
             .kind(version.kind)
+            .erased(
+                version
+                    .erased
+                    .map(KnowledgeRemovalResponse::try_from)
+                    .transpose()?,
+            )
             .provenance(KnowledgeProvenanceResponse::try_from(version.provenance)?)
             .not_me(version.not_me)
             .taken_back(version.taken_back)
@@ -1216,12 +1225,14 @@ enum EntryOperation {
     ReviewDate,
     Rule,
     UpToDate,
+    Version(i64),
 }
 
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
     Change,
     EraseEntry,
+    EraseVersion(i64),
     History,
     Move,
     NotMe,
@@ -1238,6 +1249,7 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD, DELETE",
+            Self::Version(_) => "DELETE",
             Self::Move
             | Self::NotMe
             | Self::Restore
@@ -1265,6 +1277,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
+            (EntryOperation::Version(number), Method::DELETE) => Some(Self::EraseVersion(number)),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
@@ -1298,6 +1311,12 @@ enum PreparedInput {
 }
 
 fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
+    if let Some((prefix, number)) = entry.rsplit_once("/versions/")
+        && let Ok(number) = number.parse::<i64>()
+        && number > 0
+    {
+        return Some((prefix, EntryOperation::Version(number)));
+    }
     entry
         .rsplit_once('/')
         .and_then(|(prefix, suffix)| match suffix {
@@ -1318,11 +1337,13 @@ fn call_operation(
     caller: &lorebay_core::Caller,
 ) -> CallOperation {
     match action {
-        EntryAction::EraseEntry => CallOperation::Write(if caller.is_agent() {
-            WriteOperation::AskApproval
-        } else {
-            WriteOperation::EraseKnowledge
-        }),
+        EntryAction::EraseEntry | EntryAction::EraseVersion(_) => {
+            CallOperation::Write(if caller.is_agent() {
+                WriteOperation::AskApproval
+            } else {
+                WriteOperation::EraseKnowledge
+            })
+        }
         EntryAction::Read if has_version => CallOperation::Read("get_knowledge_history"),
         EntryAction::Read => CallOperation::Read("get_knowledge"),
         EntryAction::History => CallOperation::Read("get_knowledge_history"),
@@ -1346,7 +1367,10 @@ async fn prepare_input<S: WebApiState>(
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     if matches!(
         (primary_action, secondary_action),
-        (Some(EntryAction::Remove), Some(EntryAction::EraseEntry))
+        (
+            Some(EntryAction::Remove),
+            Some(EntryAction::EraseEntry | EntryAction::EraseVersion(_))
+        )
     ) {
         let (mut parts, body) = request.into_parts();
         let remove = ApiQuery::<RemoveQuery>::from_request_parts(&mut parts, state)
@@ -1390,7 +1414,7 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
-        EntryAction::EraseEntry => Ok((
+        EntryAction::EraseEntry | EntryAction::EraseVersion(_) => Ok((
             PreparedInput::Erase(ApiJson::from_request(request, state).await?),
             false,
         )),
@@ -1527,7 +1551,7 @@ fn direct_entry_action(
     secondary_action: Option<EntryAction>,
 ) -> Option<(EntryPath, EntryAction)> {
     repeat_path
-        .map(|path| (path, EntryAction::EraseEntry))
+        .map(|path| (path, secondary_action.unwrap_or(EntryAction::EraseEntry)))
         .or_else(|| {
             if !matches!(secondary_action, Some(EntryAction::UpToDate)) {
                 return None;
@@ -1604,7 +1628,7 @@ async fn execute_write_action<S: WebApiState>(
     let prepared = match prepared {
         PreparedInput::RemoveOrErase { remove, erase } => match action {
             EntryAction::Remove => PreparedInput::Remove(remove?),
-            EntryAction::EraseEntry => PreparedInput::Erase(erase?),
+            EntryAction::EraseEntry | EntryAction::EraseVersion(_) => PreparedInput::Erase(erase?),
             _ => return Err(ApiProblem::not_found()),
         },
         prepared => prepared,
@@ -1612,6 +1636,9 @@ async fn execute_write_action<S: WebApiState>(
     match (action, prepared) {
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
             erase(state_extract, caller, path, key, body).await
+        }
+        (EntryAction::EraseVersion(number), PreparedInput::Erase(body)) => {
+            erase_version(state_extract, caller, (path, number), key, body).await
         }
         (EntryAction::Change, PreparedInput::Change(body)) => {
             Ok(change(state_extract, caller, path, key, body)
@@ -1699,7 +1726,10 @@ async fn resolve_operation<S: WebApiState>(
         return Err(refusal.into());
     }
     if keyed
-        && matches!(secondary_action, Some(EntryAction::EraseEntry))
+        && matches!(
+            secondary_action,
+            Some(EntryAction::EraseEntry | EntryAction::EraseVersion(_))
+        )
         && let Some((prefix, operation)) = suffix
         && secondary.is_some()
     {
@@ -1764,7 +1794,11 @@ async fn resolve_live_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if (keyed || !action.is_read()) && !matches!(action, EntryAction::EraseEntry) {
+        path.entry = if (keyed || !action.is_read())
+            && !matches!(
+                action,
+                EntryAction::EraseEntry | EntryAction::EraseVersion(_)
+            ) {
             id.to_string()
         } else {
             prefix.clone()
@@ -1817,7 +1851,11 @@ async fn resolve_left_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = if is_read || matches!(action, EntryAction::EraseEntry) {
+        path.entry = if is_read
+            || matches!(
+                action,
+                EntryAction::EraseEntry | EntryAction::EraseVersion(_)
+            ) {
             prefix
         } else {
             id.to_string()

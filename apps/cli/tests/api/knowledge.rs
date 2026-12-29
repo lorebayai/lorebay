@@ -742,3 +742,45 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
         .await;
     assert_json_error(&missing, 4, "not_found.generic");
 }
+
+#[tokio::test]
+async fn knowledge_erase_version_prints_erased_history_line() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let entry = create_entry(&server, &space, "Guide", "Summary", "Original").await;
+    let key = entry["key"].as_str().unwrap();
+    let edit = server
+        .run(&[
+            "knowledge",
+            "edit",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--content",
+            "Revised",
+        ])
+        .await;
+    assert_success(&edit);
+    let erase = server
+        .run(&[
+            "knowledge",
+            "erase",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "2",
+            "--name",
+            "Guide",
+            "--yes",
+        ])
+        .await;
+    assert_success(&erase);
+    let history = server
+        .run(&["knowledge", "history", key, "--space", &space])
+        .await;
+    assert_success(&history);
+    assert!(String::from_utf8_lossy(&history.stdout).contains("v2 erased by"));
+}
