@@ -6,8 +6,12 @@ optional OTLP/HTTP export.
 ## Check health and status
 
 ```bash
-# Readiness CLI probe (exits 0 on HTTP 200, 1 otherwise)
-lorebayd readiness --config /etc/lorebay/lorebayd.json
+# Native readiness CLI probe (exits 0 on HTTP 200, 1 otherwise)
+runuser -u lorebay -- /opt/lorebay/lorebayd readiness --config /etc/lorebay/lorebayd.json
+
+# Docker Compose readiness CLI probe (from the extracted bundle directory)
+docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+  /usr/local/bin/lorebayd readiness --config /etc/lorebay/lorebayd.json
 
 # Public HTTPS readiness check
 curl https://lorebay.example.com/readyz
@@ -16,7 +20,7 @@ curl https://lorebay.example.com/readyz
 systemctl status lorebay lorebay-web nginx
 journalctl -u lorebay -u lorebay-web
 
-# Docker Compose services and logs
+# Docker Compose services and logs (from the extracted bundle directory)
 docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml ps
 docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
 ```
@@ -26,24 +30,31 @@ docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml logs
 - Health routes bypass ordinary connection and request admission layers and use
   the reserved sixteenth of `capacity.connections_at_once` on Public and
   Internal listeners.
-- `lorebayd readiness` probes `http://<internal_listen_address>/readyz` and
-  waits up to `capacity.advanced.readiness_timeout` (default `3s`, `500ms`–`30s`).
-  Above `4s`, raise the container health check timeout too.
+- `readiness` probes `http://<internal_listen_address>/readyz` and waits up to
+  `capacity.advanced.readiness_timeout` (default `3s`, `500ms`–`30s`). Above
+  `4s`, raise the container health check timeout too.
 - On a held database after restore, health probes pass while application
   requests return `503 server.restored`. See [Backup and restore](backup.md).
 
 ## Logs
 
-Configure stdout logs in `telemetry.*` (see
+Configure structured logs in `telemetry.*` (see
 [libs/rust/telemetry/README.md](../libs/rust/telemetry/README.md#configuration)):
 
 - `telemetry.log_filter` (default `info`): tracing filter for logs and spans.
 - `telemetry.log_format` (default `json`): `json` or `text`.
 
-Logs omit secrets, passwords, tokens and raw configs. Startup logs the numbers
-configured. `rmcp` payload fields (`result`, `request`, `message`,
-`notification`, `evt`) are filtered out of logs and exported spans. Shipped
-nginx logs omit query strings, preview tokens and loopback `GET /readyz`.
+Structured telemetry omits secrets, passwords, tokens and raw configs, and
+filters out `rmcp` payload fields (`result`, `request`, `message`,
+`notification`, `evt`). However, **raw stdout is not always secret-free**: on
+database-account admin setup or reset, `lorebayd` prints the live setup URL
+directly to stdout (captured in `journalctl` or container logs). Restrict access
+to service output and redact it before sharing.
+
+On nginx, the shipped `lorebay_redacted` format omits query strings and preview
+tokens under `/previews/`; custom `bases.previews` prefixes need matching
+redaction rules in [nginx.conf.in](../deploy/common/nginx.conf.in). Only Docker
+Compose suppresses loopback `GET /readyz` from nginx access logs.
 
 ## OpenTelemetry
 
@@ -80,18 +91,24 @@ runs at startup and then every `capacity.advanced.orphans.scan_every` (default
 
 ## Shutdown and operator commands
 
+Maintenance commands open the database, so run them as the service user (or
+inside the Compose container from the extracted bundle directory):
+
 - On `SIGINT` or `SIGTERM`, `/readyz` turns `503` for
   `capacity.advanced.shutdown.drain` (default `1s`), then connections and jobs
   drain within `capacity.advanced.shutdown.time` (default `10s`, `1s`–`5m`).
   `lorebay-web` exits `143` on clean `SIGTERM`.
-- Manage the sign-up allowlist (when `identity.sign_up = "allowlist"`):
+- Manage the sign-up allowlist (database accounts with `identity.sign_up = "allowlist"`):
 
   ```bash
-  lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
-  lorebayd allowlist remove you@example.com --config /etc/lorebay/lorebayd.json
+  # Native
+  runuser -u lorebay -- /opt/lorebay/lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
+  runuser -u lorebay -- /opt/lorebay/lorebayd allowlist remove you@example.com --config /etc/lorebay/lorebayd.json
+
+  # Docker Compose (from the extracted bundle directory)
+  docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
+    /usr/local/bin/lorebayd allowlist add you@example.com --config /etc/lorebay/lorebayd.json
   ```
 
-- Rotate signing keys and TLS certificates as described in
-  [Security hardening](security.md).
-- Inspect a restore hold with `lorebayd restore status --config ...` (see
-  [Backup and restore](backup.md)).
+- Rotate signing keys and TLS certificates: [Security hardening](security.md).
+- Hold or inspect a restored database: [Backup and restore](backup.md).

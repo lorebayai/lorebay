@@ -1,8 +1,8 @@
 # Security hardening
 
 Keep TLS termination at nginx, restrict Internal and Render listeners to
-private networks or loopback, lock down key file modes, and rotate keys on
-schedule.
+private networks or loopback, lock down key file modes, and rotate replaceable
+keys while preserving `identity.hash_key`.
 
 ## Replace TLS certificates
 
@@ -12,7 +12,8 @@ python3 -B /opt/lorebay/deploy/common/replace-certificate.py \
   --domain lorebay.example.com \
   --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem
 
-# Docker Compose
+# Docker Compose (from the extracted bundle directory)
+set -a; . /srv/lorebay.env; set +a
 python3 -B deploy/common/replace-certificate.py \
   --domain "$DOMAIN" \
   --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem \
@@ -22,7 +23,8 @@ python3 -B deploy/common/replace-certificate.py \
 
 The script validates the staged pair and `nginx -t`, reloads nginx, checks the
 served certificate, and deletes the old pair; failure restores the previous
-pair. Use `--connect` for a nonstandard host HTTPS port.
+pair. It always checks port `443`, so when publishing a nonstandard `HTTPS_PORT`
+pass `--connect` with a reachable address that serves nginx on port `443`.
 
 Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
 (`444`), and configures a rejecting `default_server` with
@@ -33,15 +35,15 @@ Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
 
 | Listener | Config key | Expose | Purpose |
 | --- | --- | --- | --- |
-| Public | `listen_address` | Behind nginx only | Web API `/v1`, OAuth, `/mcp`, `/previews/...`, health, proxied web pages. Returns `404` for Internal-only and preview read/grant routes. |
-| Internal | `internal_listen_address` | Never public | Browser session routes, `/inbox/counts`, `/inbox/mark-read`, `/changes` SSE, health, Internal `/openapi.json`. |
-| Render | `render_listen_address` | Renderer sidecar only | `/render-sources/stores/{store}` for the renderer sidecar (required when `roles` includes `work`). Set `previews.render_source_url` if the sidecar runs in a separate container. |
+| Public | `listen_address` | Behind nginx only | Default API prefix `/api/v1`, OAuth, `/mcp`, `/previews/...`, health and proxied web pages. Returns `404` for Internal-only and preview read/grant routes. |
+| Internal | `internal_listen_address` | Never public | Browser session routes, `/v1/namespaces/{namespace}/inbox/counts`, `/v1/namespaces/{namespace}/inbox/mark-read`, `/v1/namespaces/{namespace}/changes` and `/v1/namespaces/{namespace}/spaces/{space}/changes` SSE, health and Internal `/openapi.json`. On a `work`-only process, serves health only. |
+| Render | `render_listen_address` | Renderer sidecar only | `/render-sources/{attempt_id}` and `/render-sources/stores/{store}` (required when `roles` includes `work`). For a sidecar in another container, bind `render_listen_address` to a privately reachable address (not container `127.0.0.1`) and set `previews.render_source_url`. |
 
 - `bases.*` requires `https://` everywhere except loopback HTTP (`localhost`,
   `127.0.0.0/8`, `::1`).
-- Native hosts bind `lorebayd` on loopback (`127.0.0.1:8080`–`8082`) and
-  `lorebay-web` on `127.0.0.1:8083`: use dedicated trusted-user hosts only,
-  because any local process can reach loopback without nginx caller limits.
+- Native hosts bind `lorebayd` on `127.0.0.1:8080`–`8082` and `lorebay-web` on
+  `127.0.0.1:8083`: use dedicated trusted-user hosts only, because any local
+  process can reach loopback without nginx caller limits.
 - If running `lorebay-renderer`, keep its sandbox networkless with the default
   `sandbox.runtime = "runsc"`; `runc` requires `sandbox.compose_stack = true`.
   See [libs/rust/renderer/README.md](../libs/rust/renderer/README.md#configuration).
@@ -75,43 +77,60 @@ Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
    # Native
    runuser -u lorebay -- /opt/lorebay/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
 
-   # Docker Compose
+   # Docker Compose (from the extracted bundle directory)
    docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml exec lorebayd \
      /usr/local/bin/lorebayd rotate-signing-key --config /etc/lorebay/lorebayd.json
    ```
 
    Running servers reload signing keys via `signing_keys` every 5 seconds.
 
-3. **Other keys:**
+3. **Other rotatable keys:**
    - `previews.grant_key` and `previews.grant_key_previous`: 64 lowercase hex
      chars each, for rotating grant keys without immediately breaking active
      preview links.
    - `notifications.unsubscribe_keys`: IDs `0`–`255`, base64url of at least 32
      bytes; the highest ID signs new links while all listed keys verify.
-   - `identity.hash_key`: 64 lowercase hex chars, shared across processes.
-   - **Users file passwords:** changing a hash does not end existing sign-ins
-     or agent sign-ins; remove the username, restart, add it back, and restart.
+
+**Persistent identity key (`identity.hash_key`):** 64 lowercase hex chars. Do
+not rotate it: generate it once, back it up, and restore it unchanged with its
+database. Replacing it breaks matching against existing email sign-in and
+allowlist records.
+
+**Users file passwords:** change a user's `password_hash` in place and restart;
+existing sign-ins and agent sign-ins persist. Reserve removing a username for
+deprovisioning: startup calls `remove_member`, which ends space memberships and
+can erase Personal context (removing a username listed in `server_admins`
+prevents startup). Never reassign a removed username to a new person, because
+it selects the previous account ID.
 
 ## Limits, proxies, audit and log redaction
 
-- Set `http.trusted_proxies` (and `WEB__PROXY__TRUSTED_HOPS`) only to proxies
-  you control. Untrusted proxies share a rate limit; trusted proxies without
-  `Lorebay-Client-Address` share no per-client cap.
+- **Public proxy headers:** Public walks `X-Forwarded-For` back through
+  `http.trusted_proxies` (nginx sends `X-Forwarded-For $remote_addr`). If the
+  resolved client falls inside `http.trusted_proxies`, requests share a bucket
+  without a per-client cap.
+- **Internal proxy headers:** Internal reads `Lorebay-Client-Address`; when
+  missing (or inside `http.trusted_proxies`), requests share a bucket without a
+  per-client cap.
+- **Web hop count:** `WEB__PROXY__TRUSTED_HOPS` tells the web process how many
+  proxy hops to trust and is separate from `lorebayd`'s `http.trusted_proxies`.
 - `capacity.connections_at_once` (default `2048`) and `requests_at_once`
   (default `512`) give one client address one quarter each, grouping IPv6 by
   `capacity.advanced.ipv6_group` (default `/64`). Native nginx sets
-  `limit_conn lorebay_connections 640;` and `limit_req zone=lorebay_device burst=9 nodelay;`
-  (10r/m on `POST /api/oauth/device`). Compose sets no nginx per-source
-  `limit_conn`.
+  `limit_conn lorebay_connections 640;` and
+  `limit_req zone=lorebay_device burst=9 nodelay;` (10r/m on
+  `POST /api/oauth/device`). Compose sets no nginx per-source `limit_conn`.
 - [nginx.conf.in](../deploy/common/nginx.conf.in) caps uploads at `9m` and
-  general bodies at `7m`, redacts preview tokens in `lorebay_redacted`, and
-  sets `error_log /dev/null emerg;` on upload, `/previews/`, and
-  auth/unsubscribe page locations so URL tokens and codes are not logged.
-- Optional controls: set `bot_check.provider` (`turnstile` or `hcaptcha`) with
-  site and secret keys; set `identity.client_metadata_documents = false` where
-  outbound HTTPS is blocked; set `audit = true` for org audit logs (Personal
-  namespaces keep none).
-- If using S3 erasure journaling (`storage.s3.journal_bucket`), enable Object
-  Lock in compliance mode with at least 42 days default retention and grant
+  general bodies at `7m`, redacts preview tokens under `/previews/` (custom
+  `bases.previews` prefixes need matching rules), and sets
+  `error_log /dev/null emerg;` on upload, `/previews/`, and auth/unsubscribe
+  page locations. Only Compose adds the loopback `GET /readyz` access-log
+  filter.
+- Optional controls: `bot_check.provider` (`turnstile` or `hcaptcha`) with site
+  and secret keys; `identity.client_metadata_documents = false` where outbound
+  HTTPS is blocked; `audit = true` for org audit logs (Personal namespaces keep
+  none).
+- With S3 erasure journaling (`storage.s3.journal_bucket`), enable Object Lock
+  in compliance mode with at least 42 days default retention and grant
   `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions`
   and `s3:GetObjectVersion`.

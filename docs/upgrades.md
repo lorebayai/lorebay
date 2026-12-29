@@ -1,77 +1,82 @@
 # Upgrades
 
-This build refuses to start against a database written by an earlier schema or
-a newer build. Moving to a new release requires a fresh empty database.
+Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
+migrations under one lock and transaction. If the database's migration versions
+are still supported, startup applies pending migrations in place. If startup
+refuses with an incompatible-schema error, preserve the old data and move to a
+fresh empty database, empty data directory and unused storage root.
 
-## Steps (fresh database)
+## Upgrade steps (compatible schema)
 
-1. Stop all Lorebay processes:
+1. Stop all Lorebay processes and keep them stopped until the new release is
+   installed:
 
    ```bash
    # Native
    systemctl stop lorebay-web lorebay
 
-   # Docker Compose
+   # Docker Compose (from the current extracted bundle directory)
    docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml stop
    ```
 
-2. Back up the current data directory, database, blob storage and key files.
-   See [Backup and restore](backup.md).
+2. Back up the current database, configured storage root, key file, config and
+   users file while services remain stopped. See [Backup and restore](backup.md)
+   for what to copy. Do not restart the old services after backing up.
 
-3. Provide an empty database (and a new empty local data directory on native
-   installs; `deploy/native/install.py` refuses a non-empty directory and does
-   not modify an existing install).
+3. Download and verify the new release bundle and archives (`SHA256SUMS`;
+   optional `gh attestation verify` requires GitHub CLI):
 
-4. Download and verify the new release files or container image:
+   - **Native:** save `/etc/lorebay/lorebayd.json`, `/etc/lorebay/web.env`,
+     `/etc/nginx/lorebay-tls/`, and your supplied inputs before uninstalling
+     (`deploy/native/install.py` refuses to overwrite an installed different
+     version). Run `python3 -B deploy/native/install.py uninstall`, extract the
+     new release bundle, and install the new version using
+     [deploy/native/README.md](../deploy/native/README.md) with the target
+     `--version` and matching release archives (`lorebayd` and `lorebay-web`).
+     Explicitly start `lorebay` and `lorebay-web` if installing manually.
+   - **Docker Compose:** extract the new release bundle so you get its
+     `deploy/docker/compose.yml` and matching `deploy/common/` nginx files.
+     Check that both `lorebayd` and `web` service entries in `compose.yml`
+     reference the target image tag, then validate and start:
+
+     ```bash
+     docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml config --quiet
+     docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml up -d --wait
+     ```
+
+4. Verify both readiness and API discovery:
 
    ```bash
-   VERSION=v0.1.4
-   RELEASE="https://github.com/lorebayai/lorebay/releases/download/$VERSION"
-   curl -fLO "$RELEASE/lorebay-deploy.tar.gz"
-   curl -fLO "$RELEASE/SHA256SUMS"
-   grep '  lorebay-deploy.tar.gz$' SHA256SUMS | sha256sum -c -
-   gh attestation verify lorebay-deploy.tar.gz --repo lorebayai/lorebay
-   ```
-
-   On Docker Compose, update the image tag in `compose.yml` or pull the
-   verified image, then verify with:
-
-   ```bash
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml config --quiet
-   ```
-
-5. Start the new release and verify readiness:
-
-   ```bash
-   # Native
-   systemctl status lorebay lorebay-web nginx
    curl https://lorebay.example.com/readyz
-
-   # Docker Compose
-   docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml up -d --wait
-   curl https://lorebay.example.com/readyz
+   curl https://lorebay.example.com/api/v1/discovery
    ```
 
-## Schema checks at startup
+   If `/readyz` returns `200` but `/api/v1/discovery` returns
+   `503 server.restored`, the database is held after matching old store marks;
+   see [Backup and restore](backup.md).
 
-Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
-migrations under one lock and transaction:
+## Incompatible schema refusal
 
-- **Earlier schema (`MigrationRefusal::EarlierSchema`):** refused when the
-  database contains `space_migration`, `seaql_migrations`, `space_artifact`,
+Startup refuses before running migrations in two cases:
+
+- **Earlier schema (`MigrationRefusal::EarlierSchema`):** the database holds
+  `space_migration`, `seaql_migrations`, `space_artifact`,
   `m20261201_01_create_tenancy`, or `lorebay_migration` without `space_tenant`.
-  `lorebayd` prints an error instructing you to start with an empty SQLite or
-  Postgres database.
-- **Newer build (`MigrationRefusal::NewerBuild`):** refused when
-  `lorebay_migration` contains a migration version unknown to this binary.
+- **Newer build (`MigrationRefusal::NewerBuild`):** `lorebay_migration` lists a
+  migration version unknown to this binary.
 
-## Accounts after recreating the database
+When starting fresh after an earlier-schema refusal:
 
-- With `users_file` set, startup recreates accounts from the file and ensures
-  every username in `server_admins` is an org admin.
-- Without `users_file`, accounts live in the database. On an empty database,
-  startup creates missing `server_admins` accounts and prints setup links on
-  stdout for each admin without a password or live link.
+1. Preserve the old database, data directory, storage root and key file intact.
+2. Select a **new empty data directory** and an **unused storage root**
+   (`storage.root` / S3 prefix or bucket). Replacing only the SQLite file
+   inside an existing data directory keeps old restore marks under the same
+   storage root and puts the new database into a persistent
+   `503 server.restored` hold (this build has no release command).
+3. Start the new release and verify `GET /api/v1/discovery` returns `200`.
+4. Recreate accounts: with `users_file` set, startup recreates them and ensures
+   `server_admins` are org admins; without `users_file`, startup creates missing
+   `server_admins` accounts and prints setup links on stdout.
 
 ## Native nginx and Node.js maintenance
 
@@ -93,5 +98,5 @@ migrations under one lock and transaction:
 
 Check [configuration.md](configuration.md) (web settings) and
 [services/daemon/README.md](../services/daemon/README.md#configuration) (server
-settings). Unknown configuration keys refuse startup together; unknown
-`release.<surface>` keys log a warning and still start.
+settings). Unknown keys refuse startup together; unknown `release.<surface>`
+keys log a warning and start.
