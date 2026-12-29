@@ -2263,12 +2263,24 @@ pub(crate) struct KnowledgeChanges {
     pub content: ContentOptions,
 }
 
-#[derive(Args, Clone, Debug)]
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeApprovalChanges {
     #[command(flatten)]
     pub fields: KnowledgeChanges,
     #[arg(long, value_name = "PATH|-", conflicts_with_all = ["content", "content_file"], help = "Read approval content from a file or standard input")]
     pub body_file: Option<PathBuf>,
+}
+
+impl KnowledgeApprovalChanges {
+    pub fn has_edits(&self) -> bool {
+        self.fields.path.is_some()
+            || self.fields.name.is_some()
+            || self.fields.summary.is_some()
+            || self.fields.content.content.is_some()
+            || self.fields.content.content_file.is_some()
+            || self.body_file.is_some()
+    }
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]

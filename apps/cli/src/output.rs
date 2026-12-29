@@ -564,7 +564,7 @@ fn receipt_value(value: &Value) -> String {
     )
 }
 
-fn write_removed_hints(body: &Value) -> Result<()> {
+pub(crate) fn write_removed_hints(body: &Value) -> Result<()> {
     let removed = body
         .get("removed_text")
         .and_then(Value::as_array)

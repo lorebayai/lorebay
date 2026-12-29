@@ -29,7 +29,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
             hash,
             no_wait,
             changes,
-        } => approve_proposal(store, (space, proposal), (hash, no_wait), changes).await,
+        } => approve_proposal(store, (space, proposal), (hash, no_wait, mode), changes).await,
         Command::Decline {
             space,
             proposal,
@@ -580,7 +580,7 @@ fn version_change(body: &Value) -> String {
 async fn approve_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
-    (hash, no_wait): (String, bool),
+    (hash, no_wait, mode): (String, bool, OutputMode),
     changes: KnowledgeApprovalChanges,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
@@ -599,7 +599,8 @@ async fn approve_proposal(
     if response[DESTINATION].is_string() {
         let id = Uuid::parse_str(&key).map_err(|_| invalid_response())?;
         let session = &space.session;
-        return super::person_requests::hand_off_step_up(session, response, id, no_wait).await;
+        return super::person_requests::hand_off_step_up(session, response, id, (no_wait, mode))
+            .await;
     }
     Ok(super::person_requests::request_outcome(response))
 }

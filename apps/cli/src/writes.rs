@@ -127,6 +127,30 @@ impl WriteKey {
         })
     }
 
+    /// Resumes a bound write only for the same command and input.
+    pub async fn resume_bound(
+        store: &Store,
+        sign_in: &SignIn,
+        input_digest: &str,
+    ) -> Result<Option<(Self, WriteTarget)>> {
+        let _lock = store.lock().await?;
+        store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
+            let command = command_arguments();
+            let bound = state.and_then(|state| {
+                let pending = state.pending.iter().find(|pending| {
+                    pending.command == command
+                        && pending.kept_space == sign_in.kept_space
+                        && pending.input_digest.as_deref() == Some(input_digest)
+                        && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                })?;
+                let target = pending.write_target.clone()?;
+                let write = Self::builder().sign_in(sign_in.id).key(pending.key).build();
+                Some((write, target))
+            });
+            Ok((false, bound))
+        })
+    }
+
     pub async fn begin_private(
         store: &Store,
         sign_in: &SignIn,

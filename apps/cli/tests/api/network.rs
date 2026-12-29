@@ -16,8 +16,9 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create, create_task,
-    knowledge_json, list_items, next_command, oauth, output_args, path_commands, run_list_hint,
+    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create,
+    create_person_request, create_task, done_body, knowledge_json, list_items, next_command, oauth,
+    output_args, path_commands, run_list_hint, show_entry, show_person_request,
 };
 
 #[tokio::test]
@@ -320,6 +321,7 @@ const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+const LOSE_PROPOSAL_APPROVAL: u8 = 75;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -552,8 +554,11 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
             || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))))
         || (headers.starts_with("POST ")
-            && headers.contains("/personal-context")
-            && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+            && ((headers.contains("/personal-context")
+                && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+                || (path.contains("/knowledge/proposals/")
+                    && path.contains("/approve ")
+                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))))
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -1150,6 +1155,42 @@ async fn space_member_writes_send_keys_and_replay_lost_removal() {
             .await,
     );
     assert_space_write_keys(&proxy).await;
+}
+
+#[tokio::test]
+async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Release team").await;
+    let request = create_person_request(server, &space, "guide.md", "Guide", "First draft").await;
+    let key = request["key"].as_str().unwrap();
+    let reviewed = show_person_request(server, &space, key).await;
+    let file = server.home().join("guide.md");
+    fs::write(&file, "Final draft").unwrap();
+    let command = [
+        "request",
+        "approve",
+        key,
+        "--space",
+        &space,
+        "--hash",
+        reviewed["proposals"][0]["hash"].as_str().unwrap(),
+        "--content-file",
+        file.to_str().unwrap(),
+        "--json",
+    ];
+    proxy.fault.store(LOSE_PROPOSAL_APPROVAL, Ordering::SeqCst);
+    let lost = server.run(&command).await;
+    assert_eq!(lost.status.code(), Some(8));
+
+    let replay = server.run(&command).await;
+    assert_success(&replay);
+    let applied = done_body(&replay);
+    assert_eq!(applied["applied"]["edited_by"]["name"], server.username);
+    let entry = show_entry(server, &space, "guide.md").await;
+    assert_eq!(entry["content"], "Final draft");
+    assert_eq!(entry["version"], 1);
 }
 
 #[expect(
