@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { useDisplayChoice } from "@lorebay/ui/display-menu";
 import type { FileCoverPreview } from "@lorebay/ui/file-thumbnail";
-import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -12,7 +12,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   FileMatch,
   FileVersionState,
-  RankedSpaceFile,
   SpaceFileSummary,
 } from "../../api/files";
 import { isReleased } from "../../capabilities";
@@ -126,18 +125,6 @@ function fileCover(
   };
 }
 
-function legacyMatch(item: RankedSpaceFile, query: string): boolean {
-  if (!query.trim()) return true;
-  return (
-    matchesFoldedText(item.task.title, query) ||
-    matchesFoldedText(item.task.key, query) ||
-    matchesFoldedText(item.title, query) ||
-    matchesFoldedText(item.name, query) ||
-    (item.summary !== undefined && matchesFoldedText(item.summary, query)) ||
-    (item.link !== undefined && matchesFoldedText(item.link.address, query))
-  );
-}
-
 function openFilePage(href: string) {
   window.location.assign(href);
 }
@@ -198,72 +185,25 @@ export function FilesClient({
     rawSort === "newest" ? "newest" : rawSort === "best" ? "best" : query.sort;
   const urlTask = searchParams.get("task") || undefined;
   const urlName = searchParams.get("name") || undefined;
-  const filterKey = `${urlQ ?? ""}\0${urlSort ?? ""}\0${urlTask ?? ""}\0${urlName ?? ""}`;
+  const urlCursor = searchParams.get("cursor") || undefined;
 
-  const [draftState, setDraftState] = useState<{
-    urlQ: string | undefined;
-    value: string;
-    pending: readonly string[];
-  }>({
-    urlQ,
-    value: query.q ?? "",
-    pending: [],
-  });
-  const isAck =
-    draftState.urlQ !== urlQ && draftState.pending.includes(urlQ ?? "");
-  const draftSearch =
-    draftState.urlQ === urlQ || isAck ? draftState.value : (urlQ ?? "");
-  const setDraftSearch = (value: string) => {
-    setDraftState((prev) => ({
-      urlQ,
-      value,
-      pending: prev.urlQ === urlQ || isAck ? prev.pending : [],
-    }));
-  };
-
-  const [cursorState, setCursorState] = useState<{
-    key: string;
-    history: readonly (string | undefined)[];
-  }>({ key: filterKey, history: [undefined] });
-  const cursorHistory =
-    cursorState.key === filterKey ? cursorState.history : [undefined];
-  const setCursorHistory = (
-    update: (
-      prev: readonly (string | undefined)[],
-    ) => readonly (string | undefined)[],
-  ) => {
-    setCursorState((prev) => {
-      const current = prev.key === filterKey ? prev.history : [undefined];
-      return { key: filterKey, history: update(current) };
-    });
-  };
-  const activeCursor = cursorHistory[cursorHistory.length - 1];
-
+  const [draft, setDraft] = useState(query.q ?? "");
   const [attempt, setAttempt] = useState(0);
-  const [localRetry, setLocalRetry] = useState(0);
   const [promptCopied, setPromptCopied] = useState(false);
-  const [pendingJumpTask, setPendingJumpTask] = useState<string | undefined>();
-  const [localRead, setLocalRead] = useState<{
-    readonly key: string;
-    readonly items: readonly RankedSpaceFile[];
-    readonly done: boolean;
-    readonly failed: boolean;
-  }>({ key: "", items: [], done: false, failed: false });
+  const searchFocusedRef = useRef(false);
   const refusedUrl = useRef<string | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const lastExternalQ = useRef<string | undefined>(urlQ);
 
+  // Sync the field from back/forward or link navigation only when it isn't focused.
   useEffect(() => {
-    if (lastExternalQ.current !== urlQ) {
-      lastExternalQ.current = urlQ;
-      if (!isAck && debounceRef.current) {
-        clearTimeout(debounceRef.current);
-        debounceRef.current = undefined;
-      }
+    if (!searchFocusedRef.current) {
+      queueMicrotask(() => {
+        setDraft(urlQ ?? "");
+      });
     }
-  }, [isAck, urlQ]);
+  }, [urlQ]);
 
   useEffect(
     () => () => {
@@ -305,11 +245,11 @@ export function FilesClient({
     ...(urlQ && urlSort === "newest" ? { sort: "newest" } : {}),
     ...(urlTask ? { task: urlTask } : {}),
     ...(urlName ? { name: urlName } : {}),
-    ...(activeCursor ? { cursor: activeCursor } : {}),
+    ...(urlCursor ? { cursor: urlCursor } : {}),
     ...(!urlQ &&
     !urlTask &&
     !urlName &&
-    !activeCursor &&
+    !urlCursor &&
     canAct &&
     myAgentsReleased
       ? { checkAgent: "1" }
@@ -362,177 +302,74 @@ export function FilesClient({
   const isLoading = outcome === undefined;
   const pageError = outcome !== undefined && (!outcome || !outcome.ok);
   const payload = outcome?.ok ? outcome.data : undefined;
-  const pageIndex = cursorHistory.length - 1;
   const searchActive = Boolean(urlQ);
-  const localQuery = !fileSearchReleased ? draftSearch.trim() : "";
   const spaceIsLarge =
     fileCount > lists.searchAfter ||
-    (pageIndex === 0 && Boolean(payload?.next_cursor));
+    (!urlCursor && Boolean(payload?.next_cursor));
 
-  function replaceUrl(
+  function navigateUrl(
     next: {
       q?: string;
       sort?: "best" | "newest";
       task?: string;
       name?: string;
+      cursor?: string;
     },
-    preserveLocal = false,
+    mode: "replace" | "push" = "replace",
   ) {
     if (!filesHref) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    const trimmed = next.q?.trim() || undefined;
-    setDraftState((prev) => ({
-      urlQ: trimmed,
-      value:
-        preserveLocal && !fileSearchReleased ? prev.value : (trimmed ?? ""),
-      pending: [],
-    }));
-    setPendingJumpTask(undefined);
     const target = new URL(filesHref);
     target.search = filesSearchParams(next).toString();
-    router.replace(target.pathname + target.search, { scroll: false });
+    const href = target.pathname + target.search;
+    if (mode === "push") router.push(href, { scroll: false });
+    else router.replace(href, { scroll: false });
+  }
+
+  function clearSearchAndNavigate(next: { task?: string; name?: string }) {
+    setDraft("");
+    navigateUrl(next, "replace");
   }
 
   function handleSearchChange(value: string) {
-    setDraftSearch(value);
-    if (!fileSearchReleased && !urlQ) return;
+    setDraft(value);
+    if (!fileSearchReleased) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     if (!value.trim()) {
-      replaceUrl({ task: urlTask, name: urlName });
+      navigateUrl({ task: urlTask, name: urlName }, "replace");
       return;
     }
     const nextQ = value.trim();
     debounceRef.current = setTimeout(() => {
-      setDraftState((prev) => ({
-        ...prev,
-        pending: [...prev.pending.slice(-4), nextQ],
-      }));
-      const target = new URL(filesHref);
-      target.search = filesSearchParams({
-        q: nextQ,
-        sort: urlSort,
-        task: urlTask,
-        name: urlName,
-      }).toString();
-      router.replace(target.pathname + target.search, { scroll: false });
+      navigateUrl(
+        { q: nextQ, sort: urlSort, task: urlTask, name: urlName },
+        "replace",
+      );
     }, forms.searchDelayMs);
   }
 
   function handleSearchSubmit() {
-    if (!fileSearchReleased && !urlQ) return;
-    replaceUrl({
-      q: draftSearch.trim() || undefined,
-      sort: urlSort,
-      task: urlTask,
-      name: urlName,
-    });
+    if (!fileSearchReleased) return;
+    navigateUrl(
+      {
+        q: draft.trim() || undefined,
+        sort: urlSort,
+        task: urlTask,
+        name: urlName,
+      },
+      "replace",
+    );
   }
-
-  const localBaseUrl = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
-  localBaseUrl.search = new URLSearchParams({
-    namespace: namespaceId ?? scene.namespace,
-    space: scene.spaceId,
-    ...(urlTask ? { task: urlTask } : {}),
-    ...(urlName ? { name: urlName } : {}),
-  }).toString();
-  const localBaseHref = localBaseUrl.href;
-  const localReadKey = `${localBaseHref}\0${String(readAt)}\0${String(attempt)}\0${String(localRetry)}`;
-  const activeLocal =
-    localRead.key === localReadKey
-      ? localRead
-      : { key: localReadKey, items: [], done: false, failed: false };
-
-  useEffect(() => {
-    if (fileSearchReleased || !localQuery) return;
-    const controller = new AbortController();
-    const collected: RankedSpaceFile[] = [];
-    const drain = async (cursor: string | undefined) => {
-      const nextUrl = new URL(localBaseHref);
-      if (cursor) nextUrl.searchParams.set("cursor", cursor);
-      const response = await fetch(nextUrl, {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error("failed");
-      const page = (await response.json()) as FilesPayload;
-      if (controller.signal.aborted || page.mode !== "list") return;
-      collected.push(...page.items);
-      if (page.next_cursor) {
-        await drain(page.next_cursor);
-      } else {
-        setLocalRead({
-          key: localReadKey,
-          items: [...collected],
-          done: true,
-          failed: false,
-        });
-      }
-    };
-    void drain(undefined).catch(() => {
-      if (controller.signal.aborted) return;
-      setLocalRead({
-        key: localReadKey,
-        items: [],
-        done: false,
-        failed: true,
-      });
-    });
-    return () => {
-      controller.abort();
-    };
-  }, [fileSearchReleased, localBaseHref, localQuery, localReadKey]);
-
-  useEffect(() => {
-    if (
-      !pendingJumpTask ||
-      isLoading ||
-      pageError ||
-      payload?.mode !== "search"
-    ) {
-      return;
-    }
-    const heading = document.getElementById(`task-${pendingJumpTask}`);
-    if (heading) {
-      heading.scrollIntoView({ behavior: "smooth", block: "start" });
-      heading.querySelector("h2")?.focus({ preventScroll: true });
-      const clear = () => {
-        setPendingJumpTask(undefined);
-      };
-      queueMicrotask(clear);
-      return;
-    }
-    if (payload.next_cursor) {
-      const nextCursor = payload.next_cursor;
-      queueMicrotask(() => {
-        setCursorState((prev) => {
-          const current = prev.key === filterKey ? prev.history : [undefined];
-          return {
-            key: filterKey,
-            history:
-              current[current.length - 1] === nextCursor
-                ? current
-                : [...current, nextCursor],
-          };
-        });
-      });
-    } else {
-      queueMicrotask(() => {
-        setPendingJumpTask(undefined);
-      });
-    }
-  }, [filterKey, isLoading, pageError, payload, pendingJumpTask]);
 
   const knownTasks = new Map<string, string>();
-  const sourceItems =
-    !fileSearchReleased && localQuery && activeLocal.done
-      ? activeLocal.items
-      : payload?.mode === "list"
-        ? payload.items
-        : [];
-  for (const item of sourceItems) {
-    knownTasks.set(item.task.task_id, `${item.task.key} · ${item.task.title}`);
-  }
-  if (payload?.mode === "search") {
+  if (payload?.mode === "list") {
+    for (const item of payload.items) {
+      knownTasks.set(
+        item.task.task_id,
+        `${item.task.key} · ${item.task.title}`,
+      );
+    }
+  } else if (payload?.mode === "search") {
     for (const entry of payload.matches) {
       knownTasks.set(entry.task_id, entry.key);
     }
@@ -575,7 +412,7 @@ export function FilesClient({
                 (resolvedTaskId && knownTasks.get(resolvedTaskId)) || urlTask,
             }),
             onRemove: () => {
-              replaceUrl({ q: urlQ, sort: urlSort, name: urlName }, true);
+              navigateUrl({ q: urlQ, sort: urlSort, name: urlName }, "replace");
             },
           },
         ]
@@ -588,7 +425,7 @@ export function FilesClient({
               label: fileBasename(urlName),
             }),
             onRemove: () => {
-              replaceUrl({ q: urlQ, sort: urlSort, task: urlTask }, true);
+              navigateUrl({ q: urlQ, sort: urlSort, task: urlTask }, "replace");
             },
           },
         ]
@@ -618,17 +455,23 @@ export function FilesClient({
           ],
           value: urlSort === "newest" ? "newest" : "best",
           onChange: (id: string) => {
-            replaceUrl({
-              q: urlQ,
-              sort: id === "newest" ? "newest" : "best",
-              task: urlTask,
-              name: urlName,
-            });
+            navigateUrl(
+              {
+                q: urlQ,
+                sort: id === "newest" ? "newest" : "best",
+                task: urlTask,
+                name: urlName,
+              },
+              "replace",
+            );
           },
         },
         changed: urlSort === "newest",
         onReset: () => {
-          replaceUrl({ q: urlQ, sort: "best", task: urlTask, name: urlName });
+          navigateUrl(
+            { q: urlQ, sort: "best", task: urlTask, name: urlName },
+            "replace",
+          );
         },
       }
     : {
@@ -685,39 +528,48 @@ export function FilesClient({
         onReset: resetDisplay,
       };
 
+  const goBack = () => {
+    if (window.history.length > 1) {
+      router.back();
+      return;
+    }
+    navigateUrl(
+      { q: urlQ, sort: urlSort, task: urlTask, name: urlName },
+      "replace",
+    );
+  };
+
   const paging = payload
     ? {
-        canPrev: pageIndex > 0,
+        canPrev: Boolean(urlCursor),
         canNext: payload.next_cursor !== null,
         rangeLabel:
-          pageIndex > 0 || payload.next_cursor !== null
+          !urlCursor && payload.next_cursor !== null
             ? t("web.files.filesPage.pageRange", {
-                from:
-                  pageIndex * lists.largeRows +
-                  (payload.items.length > 0 ? 1 : 0),
-                to: pageIndex * lists.largeRows + payload.items.length,
+                from: payload.items.length > 0 ? 1 : 0,
+                to: payload.items.length,
               })
             : undefined,
-        onPrev: () => {
-          setCursorHistory((prev) =>
-            prev.length > 1 ? prev.slice(0, -1) : prev,
-          );
-        },
+        onPrev: goBack,
         onNext: () => {
           if (payload.next_cursor) {
-            const nextCursor = payload.next_cursor;
-            setCursorHistory((prev) => [...prev, nextCursor]);
+            navigateUrl(
+              {
+                q: urlQ,
+                sort: urlSort,
+                task: urlTask,
+                name: urlName,
+                cursor: payload.next_cursor,
+              },
+              "push",
+            );
           }
         },
       }
-    : pageIndex > 0
+    : urlCursor
       ? {
           canPrev: true,
-          onPrev: () => {
-            setCursorHistory((prev) =>
-              prev.length > 1 ? prev.slice(0, -1) : prev,
-            );
-          },
+          onPrev: goBack,
         }
       : undefined;
 
@@ -729,22 +581,37 @@ export function FilesClient({
     activeFilters,
     taskChoices,
     onSelectTask: (taskId: string | undefined) => {
-      replaceUrl({ q: urlQ, sort: urlSort, task: taskId, name: urlName }, true);
+      navigateUrl(
+        { q: urlQ, sort: urlSort, task: taskId, name: urlName },
+        "replace",
+      );
     },
-    onJumpTask: (taskId: string) => {
-      if (payload?.mode === "search" && payload.next_cursor) {
-        const nextCursor = payload.next_cursor;
-        setPendingJumpTask(taskId);
-        setCursorHistory((prev) => [...prev, nextCursor]);
-      }
+    onToggleTask: (taskId: string) => {
+      navigateUrl(
+        {
+          q: urlQ,
+          sort: urlSort,
+          task: resolvedTaskId === taskId ? undefined : taskId,
+          name: urlName,
+        },
+        "replace",
+      );
     },
-    searchValue: draftSearch,
-    searchOpenByDefault: spaceIsLarge || explicitQ || searchActive,
-    showSearchControl:
-      fileCount > 0 || explicitQ || searchActive || Boolean(urlTask || urlName),
+    searchValue: draft,
+    searchOpenByDefault:
+      (fileSearchReleased && spaceIsLarge) || explicitQ || searchActive,
+    showSearchControl: fileSearchReleased
+      ? fileCount > 0 ||
+        explicitQ ||
+        searchActive ||
+        Boolean(urlTask || urlName)
+      : explicitQ,
     showFilterControl: spaceIsLarge || Boolean(urlTask || urlName),
     onSearchChange: handleSearchChange,
     onSearchSubmit: handleSearchSubmit,
+    onSearchFocusChange: (focused: boolean) => {
+      searchFocusedRef.current = focused;
+    },
     pinned: pinnedProp,
   };
 
@@ -813,15 +680,18 @@ export function FilesClient({
           count: entry.count,
         }))}
         display={displayProp}
-        paging={emptyHits && pageIndex === 0 ? undefined : paging}
+        paging={emptyHits && !urlCursor ? undefined : paging}
         empty={
           emptyHits
-            ? pageIndex > 0
+            ? urlCursor
               ? {
                   kind: "page-empty",
                   actionLabel: t("web.files.filesPage.backToFirstPage"),
                   onAction: () => {
-                    setCursorHistory(() => [undefined]);
+                    navigateUrl(
+                      { q: urlQ, sort: urlSort, task: urlTask, name: urlName },
+                      "replace",
+                    );
                   },
                 }
               : {
@@ -829,7 +699,7 @@ export function FilesClient({
                   query: urlQ,
                   actionLabel: t("web.files.filesPage.clearSearch"),
                   onAction: () => {
-                    replaceUrl({ task: urlTask, name: urlName });
+                    clearSearchAndNavigate({ task: urlTask, name: urlName });
                   },
                 }
             : undefined
@@ -838,33 +708,17 @@ export function FilesClient({
     );
   }
 
-  const allItems = localQuery
-    ? activeLocal.done
-      ? activeLocal.items
-      : []
-    : (payload?.items ?? []);
-  const filteredItems = localQuery
-    ? allItems.filter((item) => legacyMatch(item, localQuery))
-    : allItems;
-  const legacyIncomplete =
-    Boolean(localQuery) && !activeLocal.done && !activeLocal.failed;
-  const legacyFailed = Boolean(localQuery) && activeLocal.failed;
-
+  const allItems = payload?.items ?? [];
   const trulyEmptySpace =
-    !localQuery &&
     allItems.length === 0 &&
     payload?.next_cursor === null &&
-    pageIndex === 0 &&
+    !urlCursor &&
     !urlTask &&
     !urlName &&
     !explicitQ;
-  const emptyList =
-    !trulyEmptySpace &&
-    !legacyIncomplete &&
-    !legacyFailed &&
-    filteredItems.length === 0;
+  const emptyList = !trulyEmptySpace && allItems.length === 0;
 
-  const listItems: FilesListItem[] = filteredItems.map((item) => {
+  const listItems: FilesListItem[] = allItems.map((item) => {
     const href = spaceFileHref(webBase, scene, item.id, item.version);
     const minutes = Math.max(
       0,
@@ -913,22 +767,7 @@ export function FilesClient({
       {...baseViewProps}
       items={listItems}
       display={trulyEmptySpace ? undefined : displayProp}
-      notice={
-        legacyFailed
-          ? {
-              text: t("web.files.filesPage.incompleteSearch"),
-              actionLabel: t("web.files.filesPage.loadMore"),
-              onAction: () => {
-                setLocalRetry((value) => value + 1);
-              },
-            }
-          : legacyIncomplete
-            ? { text: t("web.files.filesPage.searchingMore") }
-            : undefined
-      }
-      paging={
-        trulyEmptySpace || emptyList || Boolean(localQuery) ? undefined : paging
-      }
+      paging={trulyEmptySpace || emptyList ? undefined : paging}
       empty={
         trulyEmptySpace
           ? {
@@ -949,30 +788,24 @@ export function FilesClient({
               promptCopied,
             }
           : emptyList
-            ? pageIndex > 0 && allItems.length === 0
+            ? urlCursor
               ? {
                   kind: "page-empty",
                   actionLabel: t("web.files.filesPage.backToFirstPage"),
                   onAction: () => {
-                    setCursorHistory(() => [undefined]);
+                    navigateUrl(
+                      { q: urlQ, sort: urlSort, task: urlTask, name: urlName },
+                      "replace",
+                    );
                   },
                 }
-              : localQuery
-                ? {
-                    kind: "query",
-                    query: localQuery,
-                    actionLabel: t("web.files.filesPage.clearSearch"),
-                    onAction: () => {
-                      setDraftSearch("");
-                    },
-                  }
-                : {
-                    kind: "filter",
-                    actionLabel: t("web.files.filesPage.clearFilters"),
-                    onAction: () => {
-                      replaceUrl({});
-                    },
-                  }
+              : {
+                  kind: "filter",
+                  actionLabel: t("web.files.filesPage.clearFilters"),
+                  onAction: () => {
+                    clearSearchAndNavigate({});
+                  },
+                }
             : undefined
       }
     />

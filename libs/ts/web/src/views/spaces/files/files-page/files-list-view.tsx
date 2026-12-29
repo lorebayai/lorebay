@@ -103,7 +103,8 @@ export type FilesListViewProps = {
   showFilterControl: boolean;
   onSearchChange: (value: string) => void;
   onSearchSubmit?: () => void;
-  onJumpTask?: (taskId: string) => void;
+  onSearchFocusChange?: (focused: boolean) => void;
+  onToggleTask?: (taskId: string) => void;
   display?: Omit<DisplayMenuProps, "presentation">;
   pinned?: {
     records: readonly PinnedRecord[];
@@ -281,38 +282,35 @@ function useWideGrid(): boolean {
 function MatchCountStrip({
   counts,
   phone,
-  onJumpTask,
+  activeTask,
+  onToggleTask,
 }: {
   counts: NonNullable<FilesListViewProps["matchCounts"]>;
   phone: boolean;
-  onJumpTask?: (taskId: string) => void;
+  activeTask?: string;
+  onToggleTask?: (taskId: string) => void;
 }) {
   const t = useTranslations();
   if (counts.length === 0) return null;
-  const jump = (taskId: string) => {
-    const heading = document.getElementById(`task-${taskId}`);
-    if (heading) {
-      heading.scrollIntoView({ behavior: "smooth", block: "start" });
-      heading.querySelector("h2")?.focus({ preventScroll: true });
-      return;
-    }
-    onJumpTask?.(taskId);
-  };
-  const chips = counts.map((entry) => (
-    <Button
-      key={entry.taskId}
-      variant="ghost"
-      size="sm"
-      onClick={() => {
-        jump(entry.taskId);
-      }}
-    >
-      {t("web.files.filesPage.taskMatchChip", {
-        key: entry.key,
-        count: entry.count,
-      })}
-    </Button>
-  ));
+  const chips = counts.map((entry) => {
+    const active = activeTask === entry.taskId;
+    return (
+      <Button
+        key={entry.taskId}
+        variant={active ? "secondary" : "ghost"}
+        size="sm"
+        aria-pressed={active}
+        onClick={() => {
+          onToggleTask?.(entry.taskId);
+        }}
+      >
+        {t("web.files.filesPage.taskMatchChip", {
+          key: entry.key,
+          count: entry.count,
+        })}
+      </Button>
+    );
+  });
   if (phone && counts.length > 2) {
     return (
       <FoldRow
@@ -425,6 +423,14 @@ export function FilesListView(props: FilesListViewProps) {
           <form
             className={css.searchWrap}
             data-section-search=""
+            onFocus={() => {
+              props.onSearchFocusChange?.(true);
+            }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                props.onSearchFocusChange?.(false);
+              }
+            }}
             onKeyDown={(event) => {
               if (
                 event.key === "Escape" &&
@@ -593,7 +599,8 @@ export function FilesListView(props: FilesListViewProps) {
             <MatchCountStrip
               counts={props.matchCounts}
               phone={props.phone}
-              onJumpTask={props.onJumpTask}
+              activeTask={props.activeTask}
+              onToggleTask={props.onToggleTask}
             />
           )}
           <div
@@ -607,7 +614,7 @@ export function FilesListView(props: FilesListViewProps) {
                 id={`task-${group.taskId}`}
                 className={css.hitGroup}
               >
-                <h2 className={css.hitGroupTitle} tabIndex={-1}>
+                <h2 className={css.hitGroupTitle}>
                   {group.key} · {group.title}
                 </h2>
                 <ul className={css.rows} role="list">

@@ -4,7 +4,7 @@ import { FilesListStory } from "../../../../sample/files-list-story";
 const meta = {
   title: "Spaces/Files/Files page",
   component: FilesListStory,
-  parameters: { layout: "padded" },
+  parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof FilesListStory>;
 
 export default meta;
@@ -16,6 +16,10 @@ export const FilesList: Story = {
 
 export const GridOpenSearch: Story = {
   args: { state: "grid-open-search", phone: false },
+};
+
+export const WithPins: Story = {
+  args: { state: "with-pins", phone: false },
 };
 
 export const ActiveFilters: Story = {

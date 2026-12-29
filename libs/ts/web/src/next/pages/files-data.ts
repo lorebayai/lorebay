@@ -26,6 +26,7 @@ export interface FilesQuery {
   readonly sort?: "best" | "newest";
   readonly task?: string;
   readonly name?: string;
+  readonly cursor?: string;
 }
 
 function singleSearchParam(
@@ -41,6 +42,7 @@ export function parseFilesQuery(search: FilesSearch): FilesQuery {
   const rawSort = singleSearchParam(search.sort);
   const rawTask = singleSearchParam(search.task);
   const rawName = singleSearchParam(search.name);
+  const rawCursor = singleSearchParam(search.cursor);
   if (view !== undefined && view !== "all") notFound();
   const trimmedQ = rawQ?.trim();
   return {
@@ -51,6 +53,7 @@ export function parseFilesQuery(search: FilesSearch): FilesQuery {
       rawSort === "newest" ? "newest" : rawSort === "best" ? "best" : undefined,
     task: rawTask ? rawTask : undefined,
     name: rawName ? rawName : undefined,
+    cursor: rawCursor ? rawCursor : undefined,
   };
 }
 
@@ -59,6 +62,7 @@ export function filesSearchParams(query: {
   sort?: "best" | "newest";
   task?: string;
   name?: string;
+  cursor?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
   const trimmedQ = query.q?.trim();
@@ -66,6 +70,7 @@ export function filesSearchParams(query: {
   if (trimmedQ && query.sort === "newest") params.set("sort", "newest");
   if (query.task) params.set("task", query.task);
   if (query.name) params.set("name", query.name);
+  if (query.cursor) params.set("cursor", query.cursor);
   return params;
 }
 

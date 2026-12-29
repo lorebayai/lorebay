@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { formats } from "@lorebay/ui/format";
+import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { world } from "@lorebay/ui/story-data";
+import { sharedFrame } from "./frame";
+import { SampleAppFrame } from "./frame-search";
 import {
   FilesListView,
   type FilesHitGroup,
@@ -131,9 +134,32 @@ const sampleHits: readonly FilesHitGroup[] = [
   },
 ];
 
+const samplePins: readonly PinnedRecord[] = baseItems.map((item) =>
+  item.cover.kind === "link"
+    ? {
+        id: `pin-${item.id}`,
+        kind: "link" as const,
+        access: "open" as const,
+        title: item.title,
+        source: "Partner portal",
+        href: `#${item.id}`,
+        space: { id: sampleSpace.id, name: sampleSpace.name },
+      }
+    : {
+        id: `pin-${item.id}`,
+        kind: "file" as const,
+        access: "open" as const,
+        title: item.title,
+        href: `#${item.id}`,
+        space: { id: sampleSpace.id, name: sampleSpace.name },
+        preview: { kind: "cover", file: item.cover },
+      },
+);
+
 export type FilesListStoryState =
   | "grid"
   | "grid-open-search"
+  | "with-pins"
   | "active-filters"
   | "list"
   | "search-hits"
@@ -158,9 +184,10 @@ export function FilesListStory({
       : "",
   );
   const [showFacts, setShowFacts] = useState(false);
+  const [activeTask, setActiveTask] = useState<string | undefined>();
 
   const manyItems: FilesListItem[] =
-    state === "grid-open-search"
+    state === "grid-open-search" || state === "with-pins"
       ? Array.from({ length: 22 }, (_, index) => {
           const base = baseItems[index % baseItems.length];
           if (!base) {
@@ -194,6 +221,7 @@ export function FilesListStory({
     searchValue: search,
     searchOpenByDefault:
       state === "grid-open-search" ||
+      state === "with-pins" ||
       state === "active-filters" ||
       state === "search-hits" ||
       state === "no-match" ||
@@ -201,8 +229,20 @@ export function FilesListStory({
     showSearchControl: state !== "empty-tasks" && state !== "empty-connect",
     showFilterControl:
       state === "grid-open-search" ||
+      state === "with-pins" ||
       state === "active-filters" ||
       state === "search-hits",
+    activeTask,
+    onToggleTask: (taskId) => {
+      setActiveTask((prev) => (prev === taskId ? undefined : taskId));
+    },
+    pinned:
+      state === "with-pins"
+        ? {
+            records: samplePins,
+            onRetry: () => {},
+          }
+        : undefined,
     activeFilters:
       state === "active-filters"
         ? [
@@ -272,8 +312,8 @@ export function FilesListStory({
             },
   };
 
-  if (state === "search-hits") {
-    return (
+  const view =
+    state === "search-hits" ? (
       <FilesListView
         {...baseProps}
         hitGroups={sampleHits}
@@ -283,10 +323,7 @@ export function FilesListStory({
         ]}
         paging={{ rangeLabel: "1–2", canPrev: false, canNext: false }}
       />
-    );
-  }
-  if (state === "no-match") {
-    return (
+    ) : state === "no-match" ? (
       <FilesListView
         {...baseProps}
         empty={{
@@ -298,10 +335,7 @@ export function FilesListStory({
           },
         }}
       />
-    );
-  }
-  if (state === "search-failed") {
-    return (
+    ) : state === "search-failed" ? (
       <FilesListView
         {...baseProps}
         empty={{
@@ -310,10 +344,7 @@ export function FilesListStory({
           onAction: () => {},
         }}
       />
-    );
-  }
-  if (state === "empty-tasks") {
-    return (
+    ) : state === "empty-tasks" ? (
       <FilesListView
         {...baseProps}
         empty={{
@@ -322,10 +353,7 @@ export function FilesListStory({
           actionHref: "#tasks",
         }}
       />
-    );
-  }
-  if (state === "empty-connect") {
-    return (
+    ) : state === "empty-connect" ? (
       <FilesListView
         {...baseProps}
         empty={{
@@ -335,7 +363,29 @@ export function FilesListStory({
           copyPrompt: () => {},
         }}
       />
+    ) : (
+      <FilesListView {...baseProps} items={items} />
     );
-  }
-  return <FilesListView {...baseProps} items={items} />;
+
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      area="spaces"
+      spaceId={sampleSpace.id}
+      section="files"
+      hideDesktopHeader
+      spacePageLayout
+      scrollPhoneWorkspace
+      singleKeyShortcuts
+      onSingleKeyShortcutsChange={() => {}}
+      breadcrumb={{
+        ancestors: [{ label: sampleSpace.name, href: "#space" }],
+        current: "Files",
+      }}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+    >
+      {view}
+    </SampleAppFrame>
+  );
 }
