@@ -1724,6 +1724,26 @@ async fn takes_back_around_erasure(f: &Fixture) {
     assert!(matches!(states[&target], NotMeRead::NotFound));
     let result = take_back_approval(&state, &f.person, &entry, 3).await;
     assert_eq!(result.entry.content.as_deref(), Some("Original"));
+    let history = lorebay_core::list_knowledge_versions(
+        &state,
+        &f.person,
+        SPACE,
+        KnowledgeTarget::from_reference(entry).unwrap(),
+        page(),
+    )
+    .await
+    .unwrap();
+    for provenance in [
+        result.entry.provenance.as_ref().unwrap(),
+        &history.items[0].provenance,
+    ] {
+        assert_eq!(
+            provenance.written_by.as_ref().unwrap().person.id,
+            f.person.person_id
+        );
+        assert!(provenance.approved_by.is_none());
+        assert_eq!(provenance.put_back.as_ref().unwrap().version, 3);
+    }
 }
 
 async fn relayed_versions(f: &Fixture, state: &LibraryState, agent: &Caller) -> String {

@@ -973,13 +973,13 @@ pub(super) async fn insert_entry(
 #[derive(Clone, Copy, Debug)]
 pub(super) enum VersionCopy {
     RestoredFrom(i64),
-    TakesBack(i64),
+    TakesBack(i64, Option<i64>),
 }
 
 impl VersionCopy {
     fn columns(self) -> (Option<i64>, Option<i64>) {
         match self {
-            Self::TakesBack(version) => (Some(version), None),
+            Self::TakesBack(version, previous) => (Some(version), previous),
             Self::RestoredFrom(version) => (None, Some(version)),
         }
     }
@@ -2021,9 +2021,9 @@ pub(super) async fn restore_version(
     caller: &Caller,
     entry: entry::Model,
     changes: Option<KnowledgeChanges>,
-    (takes_back, before_content): (i64, Option<&str>),
+    (takes_back, previous, before_content): (i64, Option<i64>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
-    let copy = Some(VersionCopy::TakesBack(takes_back));
+    let copy = Some(VersionCopy::TakesBack(takes_back, previous));
     if let Some(changes) = changes {
         return apply_changes(
             write.transaction(),

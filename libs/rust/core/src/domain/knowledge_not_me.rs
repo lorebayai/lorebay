@@ -817,7 +817,11 @@ async fn restore_in_force(
         caller,
         locked.entry.clone(),
         changes,
-        (context.version.version, before.content.as_deref()),
+        (
+            context.version.version,
+            context.previous.as_ref().map(|version| version.version),
+            before.content.as_deref(),
+        ),
     )
     .await?;
     if context.removes_entry() {
