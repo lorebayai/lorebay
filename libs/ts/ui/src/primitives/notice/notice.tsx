@@ -57,7 +57,7 @@ export function Notice({
           <bdi>{content}</bdi>
           {action && (
             <>
-              {" "}
+              <span className={styles.gap}> </span>
               <Link
                 className={styles.action}
                 render={<button type="button" />}
