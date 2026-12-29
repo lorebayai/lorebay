@@ -105,17 +105,12 @@ async fn revise_in_space(
     item: ItemRef<'_>,
     revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
-    let authorized = super::space_access::check_space(
-        write.access(),
-        caller,
-        space,
-        super::space_access::READ_ROLES,
-    )
-    .await?;
+    let (observed_space, _) =
+        super::space_access::tenant_space(write.transaction(), caller, space).await?;
     let observed = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .read(&authorized.space.id.to_string(), item)
+        .read(&observed_space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if matches!(observed.kind.as_str(), "goal_proposal" | "goal_change") {
