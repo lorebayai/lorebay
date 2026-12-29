@@ -17,9 +17,10 @@ function mediaPreference(query: string) {
 }
 
 const phoneQuery = "(max-width: 640px)";
+const questionPhoneQuery = "(max-width: 599px)";
 // Match ui-sdk's automatic sheet breakpoint for the trigger's focus behavior.
 const sheet = mediaPreference(`${phoneQuery} and (pointer: coarse)`);
-const phone = mediaPreference(phoneQuery);
+const phone = mediaPreference(questionPhoneQuery);
 
 function serverPreference() {
   return undefined;

@@ -141,6 +141,18 @@
   padding-block: var(--space-xs) var(--space-lg);
 }
 
+.sheetForm {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+
+@media (pointer: coarse), (width <= 640px) {
+  .sheetForm .control {
+    font-size: max(16px, 1rem);
+  }
+}
+
 .control {
   --input-height: var(--space-control-lg);
 

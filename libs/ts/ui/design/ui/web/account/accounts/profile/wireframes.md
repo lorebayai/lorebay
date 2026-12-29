@@ -4,14 +4,16 @@ The Profile screen's states and their Storybook stories. [Accounts screens](../o
 
 ## Settings, Profile
 
-Elena Ortiz's photo and name lead the Profile tray. Edit opens one field
-at a time. A link goes to the new address to confirm, and the current email
-stays on the row until the change is confirmed. Where the account store's
-platform links both addresses, a link goes to each, and the row shows the
-first one confirmed until the other is. An expired link's line names the
-address it went to and says to edit the email to send a new one. On a
-computer, the area rail keeps the settings sidebar beside the page. On a
-phone, Back in the page header opens the Me index.
+Elena Ortiz's photo and name lead the Profile tray. Edit on name, username
+and email opens the question sheet with that single field (two equal buttons:
+Cancel and Save / Send link / Send links); Time zone still edits inline. A
+link goes to the new address to confirm, and the current email stays on the
+row until the change is confirmed. Where the account store's platform links
+both addresses, a link goes to each, and the row shows the first one confirmed
+until the other is. An expired link's line names the address it went to and
+says to edit the email to send a new one. On a computer, the area rail keeps
+the settings sidebar beside the page. On a phone, Back in the page header
+opens the Me index.
 
 The settings sidebar lists Profile, Sign-in & security, Notifications and
 Appearance, then the entries the server adds, then Developer last, with
@@ -56,9 +58,10 @@ Stories in Storybook
 │ Agents   │                    │   │ Email       maya@acme.example                      Edit  │   │
 │          │ DEVELOPER          │   │ Time zone   Europe/Berlin                          Edit  │   │
 │          │ Tokens             │   └──────────────────────────────────────────────────────────┘   │
-│          │ Webhooks           │   ┌──────────────────────────────────────────────────────────┐   │
-│          │ API reference ›    │   │ My data     Your personal spaces                 Export  │   │
-│ (M) Maya │ Plugin commands ›  │   │ Account                                          Delete  │   │
+│          │ Webhooks           │   (Edit on Name, Username or Email opens the 460px sheet)        │
+│          │ API reference ›    │   ┌──────────────────────────────────────────────────────────┐   │
+│ (M) Maya │ Plugin commands ›  │   │ My data     Your personal spaces                 Export  │   │
+│          │                    │   │ Account                                          Delete  │   │
 │          │                    │   └──────────────────────────────────────────────────────────┘   │
 └──────────┴────────────────────┴──────────────────────────────────────────────────────────────────┘
 ```
