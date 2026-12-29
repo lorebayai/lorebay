@@ -570,6 +570,7 @@ pub(super) enum Space {
     NextGoalNumber,
     NextKnowledgeNumber,
     NextPersonRequestNumber,
+    NextSuggestionNumber,
     NextTaskNumber,
     State,
     Table,
@@ -1416,4 +1417,14 @@ pub(super) enum SpaceGoalUpdateResult {
     TaskId,
     UpdateId,
     Version,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestion {
+    Table, Id, TenantId, SpaceId, Number, LinkToken, TaskId, AuthorPersonId,
+    RelayedByAgentId, RecipientAgentId, Words, CreatedAt, UpdatedAt, SentAt, PickedUpAt,
+}
+#[derive(DeriveIden)]
+pub(super) enum SpaceMemberSuggestionAnchor {
+    Table, TenantId, SpaceId, SuggestionId, Position, KeyKind, RecordId, RecordNumber, Revision, CreatedAt,
 }
