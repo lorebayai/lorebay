@@ -493,10 +493,15 @@ async fn not_me_acceptance_keeps_taken_back_offer_withdrawn() {
             .unwrap();
         r.sam = f.person.clone();
         let answer = super::proposing::relayed_decision(&r, "R-1").await;
-        confirm_not_me(&r, "R-1", answer).await;
+        let preview = confirm_not_me(&r, "R-1", answer).await;
+        assert!(!preview.iter().any(|line| line.contains("reopen")));
         let read = read_person_request(&r.state, &r.sam, SPACE, "R-1")
             .await
             .unwrap();
+        assert_eq!(
+            read.details.reason.as_deref(),
+            Some("The person who made this offer took it back.")
+        );
         assert_eq!(serde_json::to_value(read).unwrap()["state"], "withdrawn");
     })
     .await;

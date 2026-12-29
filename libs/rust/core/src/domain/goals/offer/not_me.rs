@@ -177,10 +177,17 @@ pub(in crate::domain) async fn reopen_offer(
         row.status = "withdrawn".into();
         row.waits_on = None;
         crate::StoredReason::set_request(
-            &crate::StoredReason::coded(
-                "request_withdrawn.goal_offer_superseded",
-                message!(messages, "request-withdrawn-goal-offer-superseded"),
-            ),
+            &if offer_voided {
+                crate::StoredReason::coded(
+                    "request_withdrawn.goal_offer",
+                    message!(messages, "request-withdrawn-goal-offer"),
+                )
+            } else {
+                crate::StoredReason::coded(
+                    "request_withdrawn.goal_offer_superseded",
+                    message!(messages, "request-withdrawn-goal-offer-superseded"),
+                )
+            },
             &mut row,
         );
     } else {
