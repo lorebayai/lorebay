@@ -511,7 +511,7 @@ function project(
     unseen,
     status: state && (
       // One item, so the row's spacing can't push the count away from the chip.
-      <span className={css.actor}>
+      <span className={css.stateCount}>
         <StateChip>
           {Object.hasOwn(feedStateKeys, state)
             ? t(feedStateKeys[state as keyof typeof feedStateKeys])
