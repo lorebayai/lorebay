@@ -209,7 +209,10 @@ impl UpdateReads {
                 ),
             };
         }
-        health.history = history(self.periods.get(&row.id).map_or(&[][..], Vec::as_slice));
+        health.history = history(
+            self.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
+            now,
+        );
         if let Some(reason) = preserved {
             health.reason = reason;
         }
@@ -217,9 +220,10 @@ impl UpdateReads {
     }
 }
 
-fn history(periods: &[space_goal_period::Model]) -> Vec<GoalHealthPeriod> {
+fn history(periods: &[space_goal_period::Model], now: DateTime<Utc>) -> Vec<GoalHealthPeriod> {
     periods
         .iter()
+        .filter(|p| p.due_at <= now)
         .filter(|p| p.ended_at.is_none_or(|end| end >= p.starts_at))
         .filter_map(|period| {
             Some(GoalHealthPeriod {
