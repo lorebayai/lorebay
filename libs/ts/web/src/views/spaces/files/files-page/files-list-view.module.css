@@ -1,9 +1,11 @@
 .page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   gap: var(--space-md);
   inline-size: 100%;
   min-inline-size: 0;
+  min-block-size: 100%;
   container-type: inline-size;
 }
 
@@ -67,10 +69,8 @@
   min-inline-size: 0;
 }
 
-@container (inline-size >= 1220px) {
-  .grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
+.grid[data-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 @media (width < 1280px) {
@@ -218,6 +218,23 @@ button.phoneRow:focus-visible {
   text-align: start;
 }
 
+.phoneBody {
+  flex: 1 1 0;
+  display: grid;
+  gap: 0.15rem;
+  min-inline-size: 0;
+}
+
+.phoneFact {
+  flex: 0 1 42%;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--color-on-surface-muted);
+}
+
 .phoneThumb {
   flex: none;
   inline-size: 36px;
@@ -235,17 +252,52 @@ button.phoneRow:focus-visible {
   white-space: nowrap;
   font-size: 0.9375rem;
   color: var(--color-on-surface);
-  min-inline-size: 3rem;
+  min-inline-size: 0;
 }
 
 .phoneMarks {
-  flex: none;
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
   gap: 0.25rem 0.5rem;
-  max-inline-size: 62%;
+  min-inline-size: 0;
+}
+
+.phoneMarksInline {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.hitPhoneWrap {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+  min-inline-size: 0;
+}
+
+.hitPhoneTop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.hitPhoneDetails {
+  display: grid;
+  gap: var(--space-xs);
+  padding-inline-start: calc(36px + var(--space-sm));
+  min-inline-size: 0;
+}
+
+.hitPhoneActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
 }
 
 .desktopListRow {
@@ -410,12 +462,12 @@ button.phoneRow:focus-visible {
 
 .centerState {
   display: grid;
+  flex: 1 0 auto;
   grid-template-columns: minmax(0, 1fr);
   place-content: center;
   justify-items: center;
   gap: var(--space-sm);
   inline-size: 100%;
-  min-block-size: clamp(22rem, 62dvh, 42rem);
   padding-block: var(--space-lg);
   min-inline-size: 0;
 }

@@ -34,16 +34,27 @@ When `file_search` is off, typing without `?q=` filters the loaded files by
 task, title, file name, summary, and link address. An explicit `?q=` shows
 the failed state while keeping the query visible.
 
-## Empty, nothing found and failed
-
-Empty spaces omit the page title and center a 112 px seal, `No files yet`,
-`Files come from tasks and stand here.`, and one action (`Connect your AI` when
-a writer has no connected agent and `my_agents` is released, otherwise
-`See the tasks`). Writers also have a quiet `Copy prompt` button.
+## Nothing found
 
 No-match states keep the heading and search bar and offer `Clear search` (or
-`Clear filters` for filter-only misses). Failed loads and failed searches keep
-the query visible and offer `Load again`.
+`Clear filters` for filter-only misses).
+
+## Failed
+
+Failed loads and failed searches keep the query visible, omit `Display`, and
+offer `Load again`.
+
+## Empty, See the tasks
+
+Empty spaces omit the page title and center a 112 px seal, `No files yet`,
+`Files come from tasks and stand here.`, and `See the tasks`. Writers also have
+a quiet `Copy prompt` button.
+
+## Empty, Connect your AI
+
+When a writer has no connected agent and `my_agents` is released, the empty
+space shows `Connect your AI` as its primary action and a quiet `Copy prompt`
+button.
 
 ## Phone, Files list
 

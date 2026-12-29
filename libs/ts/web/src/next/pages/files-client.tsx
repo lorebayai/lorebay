@@ -200,14 +200,25 @@ export function FilesClient({
   const urlName = searchParams.get("name") || undefined;
   const filterKey = `${urlQ ?? ""}\0${urlSort ?? ""}\0${urlTask ?? ""}\0${urlName ?? ""}`;
 
-  const [draftState, setDraftState] = useState({
+  const [draftState, setDraftState] = useState<{
+    urlQ: string | undefined;
+    value: string;
+    pending: readonly string[];
+  }>({
     urlQ,
     value: query.q ?? "",
+    pending: [],
   });
+  const isAck =
+    draftState.urlQ !== urlQ && draftState.pending.includes(urlQ ?? "");
   const draftSearch =
-    draftState.urlQ === urlQ ? draftState.value : (urlQ ?? "");
+    draftState.urlQ === urlQ || isAck ? draftState.value : (urlQ ?? "");
   const setDraftSearch = (value: string) => {
-    setDraftState({ urlQ, value });
+    setDraftState((prev) => ({
+      urlQ,
+      value,
+      pending: prev.urlQ === urlQ || isAck ? prev.pending : [],
+    }));
   };
 
   const [cursorState, setCursorState] = useState<{
@@ -229,28 +240,30 @@ export function FilesClient({
   const activeCursor = cursorHistory[cursorHistory.length - 1];
 
   const [attempt, setAttempt] = useState(0);
+  const [localRetry, setLocalRetry] = useState(0);
   const [promptCopied, setPromptCopied] = useState(false);
-  const [extraList, setExtraList] = useState<{
-    readonly sourceKey: string;
+  const [pendingJumpTask, setPendingJumpTask] = useState<string | undefined>();
+  const [localRead, setLocalRead] = useState<{
+    readonly key: string;
     readonly items: readonly RankedSpaceFile[];
-    readonly nextCursor: string | null;
+    readonly done: boolean;
     readonly failed: boolean;
-    readonly busy: boolean;
-  }>({
-    sourceKey: "",
-    items: [],
-    nextCursor: null,
-    failed: false,
-    busy: false,
-  });
-  const [taskRegistry, setTaskRegistry] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  );
+  }>({ key: "", items: [], done: false, failed: false });
   const refusedUrl = useRef<string | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const pendingExtra = useRef<string | undefined>(undefined);
+  const lastExternalQ = useRef<string | undefined>(urlQ);
+
+  useEffect(() => {
+    if (lastExternalQ.current !== urlQ) {
+      lastExternalQ.current = urlQ;
+      if (!isAck && debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
+    }
+  }, [isAck, urlQ]);
 
   useEffect(
     () => () => {
@@ -311,28 +324,6 @@ export function FilesClient({
         const response = await fetch(apiUrl, { signal, cache: "no-store" });
         if (!response.ok) return { ok: false, status: response.status };
         const data = (await response.json()) as FilesPayload;
-        setTaskRegistry((prev) => {
-          const next = new Map(prev);
-          let changed = false;
-          if (data.mode === "list") {
-            for (const item of data.items) {
-              const label = `${item.task.key} · ${item.task.title}`;
-              if (next.get(item.task.task_id) !== label) {
-                next.set(item.task.task_id, label);
-                changed = true;
-              }
-            }
-          } else {
-            for (const group of data.items) {
-              const label = `${group.task.key} · ${group.task.title}`;
-              if (next.get(group.task.task_id) !== label) {
-                next.set(group.task.task_id, label);
-                changed = true;
-              }
-            }
-          }
-          return changed ? next : prev;
-        });
         return { ok: true, data };
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -373,18 +364,30 @@ export function FilesClient({
   const payload = outcome?.ok ? outcome.data : undefined;
   const pageIndex = cursorHistory.length - 1;
   const searchActive = Boolean(urlQ);
-  const spaceIsLarge = fileCount > lists.searchAfter;
+  const localQuery = !fileSearchReleased ? draftSearch.trim() : "";
+  const spaceIsLarge =
+    fileCount > lists.searchAfter ||
+    (pageIndex === 0 && Boolean(payload?.next_cursor));
 
-  function replaceUrl(next: {
-    q?: string;
-    sort?: "best" | "newest";
-    task?: string;
-    name?: string;
-  }) {
+  function replaceUrl(
+    next: {
+      q?: string;
+      sort?: "best" | "newest";
+      task?: string;
+      name?: string;
+    },
+    preserveLocal = false,
+  ) {
     if (!filesHref) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const trimmed = next.q?.trim() || undefined;
-    setDraftState({ urlQ: trimmed, value: trimmed ?? "" });
+    setDraftState((prev) => ({
+      urlQ: trimmed,
+      value:
+        preserveLocal && !fileSearchReleased ? prev.value : (trimmed ?? ""),
+      pending: [],
+    }));
+    setPendingJumpTask(undefined);
     const target = new URL(filesHref);
     target.search = filesSearchParams(next).toString();
     router.replace(target.pathname + target.search, { scroll: false });
@@ -398,10 +401,15 @@ export function FilesClient({
       replaceUrl({ task: urlTask, name: urlName });
       return;
     }
+    const nextQ = value.trim();
     debounceRef.current = setTimeout(() => {
+      setDraftState((prev) => ({
+        ...prev,
+        pending: [...prev.pending.slice(-4), nextQ],
+      }));
       const target = new URL(filesHref);
       target.search = filesSearchParams({
-        q: value,
+        q: nextQ,
         sort: urlSort,
         task: urlTask,
         name: urlName,
@@ -420,84 +428,121 @@ export function FilesClient({
     });
   }
 
-  const extraKey = apiUrl.href;
-  const listPayload = payload?.mode === "list" ? payload : undefined;
-  const currentExtra =
-    extraList.sourceKey === extraKey
-      ? extraList
-      : {
-          sourceKey: extraKey,
-          items: [],
-          nextCursor: listPayload?.next_cursor ?? null,
-          failed: false,
-          busy: false,
-        };
-
-  const activeLegacyCursor =
-    !fileSearchReleased && listPayload && draftSearch.trim()
-      ? currentExtra.nextCursor
-      : null;
-  const legacyShouldFetch =
-    activeLegacyCursor !== null && !currentExtra.failed && !currentExtra.busy;
+  const localBaseUrl = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
+  localBaseUrl.search = new URLSearchParams({
+    namespace: namespaceId ?? scene.namespace,
+    space: scene.spaceId,
+    ...(urlTask ? { task: urlTask } : {}),
+    ...(urlName ? { name: urlName } : {}),
+  }).toString();
+  const localBaseHref = localBaseUrl.href;
+  const localReadKey = `${localBaseHref}\0${String(readAt)}\0${String(attempt)}\0${String(localRetry)}`;
+  const activeLocal =
+    localRead.key === localReadKey
+      ? localRead
+      : { key: localReadKey, items: [], done: false, failed: false };
 
   useEffect(() => {
-    if (!legacyShouldFetch || !activeLegacyCursor) return;
-    if (pendingExtra.current === `${extraKey}:${activeLegacyCursor}`) return;
-    const token = `${extraKey}:${activeLegacyCursor}`;
-    pendingExtra.current = token;
+    if (fileSearchReleased || !localQuery) return;
     const controller = new AbortController();
-    const nextUrl = new URL(extraKey);
-    nextUrl.searchParams.set("cursor", activeLegacyCursor);
-    void fetch(nextUrl, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("failed");
-        return (await response.json()) as FilesPayload;
-      })
-      .then((next) => {
-        if (controller.signal.aborted || next.mode !== "list") return;
-        setExtraList((prev) => ({
-          sourceKey: extraKey,
-          items:
-            prev.sourceKey === extraKey
-              ? [...prev.items, ...next.items]
-              : next.items,
-          nextCursor: next.next_cursor,
-          failed: false,
-          busy: false,
-        }));
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setExtraList((prev) => ({
-          sourceKey: extraKey,
-          items: prev.sourceKey === extraKey ? prev.items : [],
-          nextCursor: activeLegacyCursor,
-          failed: true,
-          busy: false,
-        }));
-      })
-      .finally(() => {
-        if (pendingExtra.current === token) pendingExtra.current = undefined;
+    const collected: RankedSpaceFile[] = [];
+    const drain = async (cursor: string | undefined) => {
+      const nextUrl = new URL(localBaseHref);
+      if (cursor) nextUrl.searchParams.set("cursor", cursor);
+      const response = await fetch(nextUrl, {
+        cache: "no-store",
+        signal: controller.signal,
       });
+      if (!response.ok) throw new Error("failed");
+      const page = (await response.json()) as FilesPayload;
+      if (controller.signal.aborted || page.mode !== "list") return;
+      collected.push(...page.items);
+      if (page.next_cursor) {
+        await drain(page.next_cursor);
+      } else {
+        setLocalRead({
+          key: localReadKey,
+          items: [...collected],
+          done: true,
+          failed: false,
+        });
+      }
+    };
+    void drain(undefined).catch(() => {
+      if (controller.signal.aborted) return;
+      setLocalRead({
+        key: localReadKey,
+        items: [],
+        done: false,
+        failed: true,
+      });
+    });
     return () => {
       controller.abort();
-      if (pendingExtra.current === token) pendingExtra.current = undefined;
     };
-  }, [activeLegacyCursor, extraKey, legacyShouldFetch]);
+  }, [fileSearchReleased, localBaseHref, localQuery, localReadKey]);
 
-  const knownTasks = useMemo(() => {
-    const map = new Map(taskRegistry);
-    if (payload?.mode === "list") {
-      for (const item of [...payload.items, ...currentExtra.items]) {
-        map.set(item.task.task_id, `${item.task.key} · ${item.task.title}`);
-      }
-    } else if (payload?.mode === "search") {
-      for (const group of payload.items) {
-        map.set(group.task.task_id, `${group.task.key} · ${group.task.title}`);
-      }
+  useEffect(() => {
+    if (
+      !pendingJumpTask ||
+      isLoading ||
+      pageError ||
+      payload?.mode !== "search"
+    ) {
+      return;
     }
-    return map;
-  }, [currentExtra.items, payload, taskRegistry]);
+    const heading = document.getElementById(`task-${pendingJumpTask}`);
+    if (heading) {
+      heading.scrollIntoView({ behavior: "smooth", block: "start" });
+      heading.querySelector("h2")?.focus({ preventScroll: true });
+      const clear = () => {
+        setPendingJumpTask(undefined);
+      };
+      queueMicrotask(clear);
+      return;
+    }
+    if (payload.next_cursor) {
+      const nextCursor = payload.next_cursor;
+      queueMicrotask(() => {
+        setCursorState((prev) => {
+          const current = prev.key === filterKey ? prev.history : [undefined];
+          return {
+            key: filterKey,
+            history:
+              current[current.length - 1] === nextCursor
+                ? current
+                : [...current, nextCursor],
+          };
+        });
+      });
+    } else {
+      queueMicrotask(() => {
+        setPendingJumpTask(undefined);
+      });
+    }
+  }, [filterKey, isLoading, pageError, payload, pendingJumpTask]);
+
+  const knownTasks = new Map<string, string>();
+  const sourceItems =
+    !fileSearchReleased && localQuery && activeLocal.done
+      ? activeLocal.items
+      : payload?.mode === "list"
+        ? payload.items
+        : [];
+  for (const item of sourceItems) {
+    knownTasks.set(item.task.task_id, `${item.task.key} · ${item.task.title}`);
+  }
+  if (payload?.mode === "search") {
+    for (const entry of payload.matches) {
+      knownTasks.set(entry.task_id, entry.key);
+    }
+    for (const group of payload.items) {
+      knownTasks.set(
+        group.task.task_id,
+        `${group.task.key} · ${group.task.title}`,
+      );
+    }
+  }
 
   let resolvedTaskId = urlTask;
   if (urlTask && payload?.mode === "list") {
@@ -530,7 +575,7 @@ export function FilesClient({
                 (resolvedTaskId && knownTasks.get(resolvedTaskId)) || urlTask,
             }),
             onRemove: () => {
-              replaceUrl({ q: urlQ, sort: urlSort, name: urlName });
+              replaceUrl({ q: urlQ, sort: urlSort, name: urlName }, true);
             },
           },
         ]
@@ -543,7 +588,7 @@ export function FilesClient({
               label: fileBasename(urlName),
             }),
             onRemove: () => {
-              replaceUrl({ q: urlQ, sort: urlSort, task: urlTask });
+              replaceUrl({ q: urlQ, sort: urlSort, task: urlTask }, true);
             },
           },
         ]
@@ -684,7 +729,14 @@ export function FilesClient({
     activeFilters,
     taskChoices,
     onSelectTask: (taskId: string | undefined) => {
-      replaceUrl({ q: urlQ, sort: urlSort, task: taskId, name: urlName });
+      replaceUrl({ q: urlQ, sort: urlSort, task: taskId, name: urlName }, true);
+    },
+    onJumpTask: (taskId: string) => {
+      if (payload?.mode === "search" && payload.next_cursor) {
+        const nextCursor = payload.next_cursor;
+        setPendingJumpTask(taskId);
+        setCursorHistory((prev) => [...prev, nextCursor]);
+      }
     },
     searchValue: draftSearch,
     searchOpenByDefault: spaceIsLarge || explicitQ || searchActive,
@@ -766,7 +818,7 @@ export function FilesClient({
           emptyHits
             ? pageIndex > 0
               ? {
-                  kind: "filter",
+                  kind: "page-empty",
                   actionLabel: t("web.files.filesPage.backToFirstPage"),
                   onAction: () => {
                     setCursorHistory(() => [undefined]);
@@ -786,15 +838,20 @@ export function FilesClient({
     );
   }
 
-  const allItems = [...(payload?.items ?? []), ...currentExtra.items];
-  const localQuery = !fileSearchReleased ? draftSearch.trim() : "";
+  const allItems = localQuery
+    ? activeLocal.done
+      ? activeLocal.items
+      : []
+    : (payload?.items ?? []);
   const filteredItems = localQuery
     ? allItems.filter((item) => legacyMatch(item, localQuery))
     : allItems;
   const legacyIncomplete =
-    Boolean(localQuery) && currentExtra.nextCursor !== null;
+    Boolean(localQuery) && !activeLocal.done && !activeLocal.failed;
+  const legacyFailed = Boolean(localQuery) && activeLocal.failed;
 
   const trulyEmptySpace =
+    !localQuery &&
     allItems.length === 0 &&
     payload?.next_cursor === null &&
     pageIndex === 0 &&
@@ -803,8 +860,9 @@ export function FilesClient({
     !explicitQ;
   const emptyList =
     !trulyEmptySpace &&
-    filteredItems.length === 0 &&
-    (!legacyIncomplete || currentExtra.failed);
+    !legacyIncomplete &&
+    !legacyFailed &&
+    filteredItems.length === 0;
 
   const listItems: FilesListItem[] = filteredItems.map((item) => {
     const href = spaceFileHref(webBase, scene, item.id, item.version);
@@ -856,23 +914,17 @@ export function FilesClient({
       items={listItems}
       display={trulyEmptySpace ? undefined : displayProp}
       notice={
-        legacyIncomplete
-          ? currentExtra.failed
-            ? {
-                text: t("web.files.filesPage.incompleteSearch"),
-                actionLabel: t("web.files.filesPage.loadMore"),
-                onAction: () => {
-                  setExtraList((prev) => ({
-                    sourceKey: extraKey,
-                    items: prev.sourceKey === extraKey ? prev.items : [],
-                    nextCursor: currentExtra.nextCursor,
-                    failed: false,
-                    busy: false,
-                  }));
-                },
-              }
-            : { text: t("web.files.filesPage.searchingMore") }
-          : undefined
+        legacyFailed
+          ? {
+              text: t("web.files.filesPage.incompleteSearch"),
+              actionLabel: t("web.files.filesPage.loadMore"),
+              onAction: () => {
+                setLocalRetry((value) => value + 1);
+              },
+            }
+          : legacyIncomplete
+            ? { text: t("web.files.filesPage.searchingMore") }
+            : undefined
       }
       paging={
         trulyEmptySpace || emptyList || Boolean(localQuery) ? undefined : paging
@@ -899,7 +951,7 @@ export function FilesClient({
           : emptyList
             ? pageIndex > 0 && allItems.length === 0
               ? {
-                  kind: "filter",
+                  kind: "page-empty",
                   actionLabel: t("web.files.filesPage.backToFirstPage"),
                   onAction: () => {
                     setCursorHistory(() => [undefined]);

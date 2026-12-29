@@ -21,8 +21,21 @@ import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tag } from "@lorebay/ui/tag";
-import { ListFilter, Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  ListFilter,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { filesTitle } from "./files-loading";
 import css from "./files-list-view.module.css";
@@ -90,6 +103,7 @@ export type FilesListViewProps = {
   showFilterControl: boolean;
   onSearchChange: (value: string) => void;
   onSearchSubmit?: () => void;
+  onJumpTask?: (taskId: string) => void;
   display?: Omit<DisplayMenuProps, "presentation">;
   pinned?: {
     records: readonly PinnedRecord[];
@@ -110,7 +124,7 @@ export type FilesListViewProps = {
     onNext?: () => void;
   };
   empty?: {
-    kind: "space" | "query" | "filter" | "error";
+    kind: "space" | "query" | "filter" | "error" | "page-empty";
     query?: string;
     actionLabel?: string;
     actionHref?: string;
@@ -247,19 +261,42 @@ function TaskFilterMenu({
   );
 }
 
+function useWideGrid(): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === "undefined") return () => {};
+      const query = window.matchMedia("(min-width: 1500px)");
+      query.addEventListener("change", onStoreChange);
+      return () => {
+        query.removeEventListener("change", onStoreChange);
+      };
+    },
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1500px)").matches,
+    () => false,
+  );
+}
+
 function MatchCountStrip({
   counts,
   phone,
+  onJumpTask,
 }: {
   counts: NonNullable<FilesListViewProps["matchCounts"]>;
   phone: boolean;
+  onJumpTask?: (taskId: string) => void;
 }) {
   const t = useTranslations();
   if (counts.length === 0) return null;
   const jump = (taskId: string) => {
-    document
-      .getElementById(`task-${taskId}`)
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const heading = document.getElementById(`task-${taskId}`);
+    if (heading) {
+      heading.scrollIntoView({ behavior: "smooth", block: "start" });
+      heading.querySelector("h2")?.focus({ preventScroll: true });
+      return;
+    }
+    onJumpTask?.(taskId);
   };
   const chips = counts.map((entry) => (
     <Button
@@ -305,6 +342,8 @@ export function FilesListView(props: FilesListViewProps) {
   const t = useTranslations();
   const title = filesTitle(t);
   const [searchOpened, setSearchOpened] = useState(false);
+  const [expandedHit, setExpandedHit] = useState<string | undefined>();
+  const wideGrid = useWideGrid();
   const inputRef = useRef<HTMLInputElement>(null);
   const searchIconRef = useRef<HTMLButtonElement>(null);
   const restoreIconFocus = useRef(false);
@@ -386,6 +425,16 @@ export function FilesListView(props: FilesListViewProps) {
           <form
             className={css.searchWrap}
             data-section-search=""
+            onKeyDown={(event) => {
+              if (
+                event.key === "Escape" &&
+                !props.searchOpenByDefault &&
+                !props.searchValue
+              ) {
+                event.preventDefault();
+                closeSearch();
+              }
+            }}
             onSubmit={(event) => {
               event.preventDefault();
               props.onSearchSubmit?.();
@@ -399,13 +448,15 @@ export function FilesListView(props: FilesListViewProps) {
               value={props.searchValue}
               onValueChange={props.onSearchChange}
               onCancel={
-                !props.searchOpenByDefault && !props.searchValue
-                  ? closeSearch
-                  : props.searchValue
-                    ? () => {
-                        props.onSearchChange("");
+                props.searchValue
+                  ? () => {
+                      props.onSearchChange("");
+                    }
+                  : !props.searchOpenByDefault
+                    ? closeSearch
+                    : () => {
+                        inputRef.current?.blur();
                       }
-                    : undefined
               }
             />
           </form>
@@ -495,7 +546,9 @@ export function FilesListView(props: FilesListViewProps) {
                     })
                   : props.empty.kind === "filter"
                     ? t("web.files.filesPage.noFilterMatchTitle")
-                    : t("web.files.filesPage.errorTitle")
+                    : props.empty.kind === "page-empty"
+                      ? t("web.files.filesPage.pageEmptyTitle")
+                      : t("web.files.filesPage.errorTitle")
             }
             description={
               props.empty.kind === "space"
@@ -504,7 +557,9 @@ export function FilesListView(props: FilesListViewProps) {
                   ? t("web.files.filesPage.noMatchLine")
                   : props.empty.kind === "filter"
                     ? t("web.files.filesPage.noFilterMatchLine")
-                    : t("web.files.filesPage.errorLine")
+                    : props.empty.kind === "page-empty"
+                      ? t("web.files.filesPage.pageEmptyLine")
+                      : t("web.files.filesPage.errorLine")
             }
             action={
               props.empty.actionLabel &&
@@ -535,7 +590,11 @@ export function FilesListView(props: FilesListViewProps) {
       ) : hitGroups.length > 0 ? (
         <>
           {props.matchCounts && (
-            <MatchCountStrip counts={props.matchCounts} phone={props.phone} />
+            <MatchCountStrip
+              counts={props.matchCounts}
+              phone={props.phone}
+              onJumpTask={props.onJumpTask}
+            />
           )}
           <div
             className={css.hitGroups}
@@ -548,65 +607,132 @@ export function FilesListView(props: FilesListViewProps) {
                 id={`task-${group.taskId}`}
                 className={css.hitGroup}
               >
-                <h2 className={css.hitGroupTitle}>
+                <h2 className={css.hitGroupTitle} tabIndex={-1}>
                   {group.key} · {group.title}
                 </h2>
                 <ul className={css.rows} role="list">
-                  {group.files.map((hit) => (
-                    <li
-                      key={`${hit.id}:${String(hit.version ?? 0)}`}
-                      data-file=""
-                    >
-                      <ItemShell
-                        className={[
-                          css.hitRow,
-                          props.phone ? css.hitRowPhone : undefined,
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        onOpen={hit.onOpen}
-                      >
-                        <span
-                          className={
-                            props.phone ? css.phoneThumb : css.hitThumb
-                          }
-                          aria-hidden="true"
-                        >
-                          <FileThumbnail
-                            preview={{ kind: "cover", file: hit.cover }}
-                            fit={props.phone ? undefined : "wide"}
-                            size={props.phone ? "xs" : undefined}
-                          />
-                        </span>
-                        <span className={css.hitBody}>
-                          <span className={css.hitHeader}>
-                            <span className={css.tileTitle}>{hit.title}</span>
-                            {hit.version !== undefined && (
-                              <Tag truncate={false}>
-                                {t("web.files.filesPage.versionTag", {
-                                  version: hit.version,
-                                })}
-                              </Tag>
+                  {group.files.map((hit) => {
+                    const hitKey = `${group.taskId}:${hit.id}:${String(hit.version ?? 0)}`;
+                    const isExpanded = expandedHit === hitKey;
+                    if (props.phone) {
+                      return (
+                        <li key={hitKey} data-file="">
+                          <div className={css.hitPhoneWrap}>
+                            <div className={css.hitPhoneTop}>
+                              <span
+                                className={css.phoneThumb}
+                                aria-hidden="true"
+                              >
+                                <FileThumbnail
+                                  preview={{ kind: "cover", file: hit.cover }}
+                                  size="xs"
+                                />
+                              </span>
+                              <span className={css.phoneBody}>
+                                <span
+                                  className={css.phoneTitle}
+                                  title={hit.title}
+                                >
+                                  {hit.title}
+                                </span>
+                                {hit.warnings.length > 0 && (
+                                  <span className={css.phoneMarks}>
+                                    <StatusMarks warnings={hit.warnings} />
+                                  </span>
+                                )}
+                              </span>
+                              <IconButton
+                                icon={isExpanded ? ChevronUp : ChevronDown}
+                                label={t("web.files.filesPage.details")}
+                                aria-expanded={isExpanded}
+                                onClick={() => {
+                                  setExpandedHit(
+                                    isExpanded ? undefined : hitKey,
+                                  );
+                                }}
+                              />
+                            </div>
+                            {isExpanded && (
+                              <div className={css.hitPhoneDetails}>
+                                <span className={css.hitHeader}>
+                                  {hit.version !== undefined && (
+                                    <Tag truncate={false}>
+                                      {t("web.files.filesPage.versionTag", {
+                                        version: hit.version,
+                                      })}
+                                    </Tag>
+                                  )}
+                                  <span className={css.hitMeta}>
+                                    {hit.place}
+                                  </span>
+                                </span>
+                                {hit.snippet && (
+                                  <p className={css.hitSnippet} dir="auto">
+                                    {hit.snippet}
+                                  </p>
+                                )}
+                                {hit.searchedLabel && (
+                                  <span className={css.hitMeta}>
+                                    {hit.searchedLabel}
+                                  </span>
+                                )}
+                                {hit.onOpen && (
+                                  <div className={css.hitPhoneActions}>
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      data-open-file=""
+                                      onClick={hit.onOpen}
+                                    >
+                                      {t("web.files.filesPage.openFile")}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
                             )}
-                            <span className={css.hitMeta}>{hit.place}</span>
+                          </div>
+                        </li>
+                      );
+                    }
+                    return (
+                      <li key={hitKey} data-file="">
+                        <ItemShell className={css.hitRow} onOpen={hit.onOpen}>
+                          <span className={css.hitThumb} aria-hidden="true">
+                            <FileThumbnail
+                              preview={{ kind: "cover", file: hit.cover }}
+                              fit="wide"
+                            />
                           </span>
-                          {!props.phone && hit.snippet && (
-                            <p className={css.hitSnippet} dir="auto">
-                              {hit.snippet}
-                            </p>
-                          )}
-                          {hit.warnings.length > 0 && (
-                            <StatusMarks warnings={hit.warnings} />
-                          )}
-                          {hit.searchedLabel && (
-                            <span className={css.hitMeta}>
-                              {hit.searchedLabel}
+                          <span className={css.hitBody}>
+                            <span className={css.hitHeader}>
+                              <span className={css.tileTitle}>{hit.title}</span>
+                              {hit.version !== undefined && (
+                                <Tag truncate={false}>
+                                  {t("web.files.filesPage.versionTag", {
+                                    version: hit.version,
+                                  })}
+                                </Tag>
+                              )}
+                              <span className={css.hitMeta}>{hit.place}</span>
                             </span>
-                          )}
-                        </span>
-                      </ItemShell>
-                    </li>
-                  ))}
+                            {hit.snippet && (
+                              <p className={css.hitSnippet} dir="auto">
+                                {hit.snippet}
+                              </p>
+                            )}
+                            {hit.warnings.length > 0 && (
+                              <StatusMarks warnings={hit.warnings} />
+                            )}
+                            {hit.searchedLabel && (
+                              <span className={css.hitMeta}>
+                                {hit.searchedLabel}
+                              </span>
+                            )}
+                          </span>
+                        </ItemShell>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ))}
@@ -620,31 +746,54 @@ export function FilesListView(props: FilesListViewProps) {
           data-list-keys="[data-file]"
           data-list-opener="[data-open-file]"
         >
-          {items.map((item) => (
-            <li key={item.id} data-file="">
-              <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
-                <span className={css.phoneThumb} aria-hidden="true">
-                  <FileThumbnail
-                    preview={{ kind: "cover", file: item.cover }}
-                    size="xs"
-                  />
-                </span>
-                <span className={css.phoneTitle}>{item.title}</span>
-                {item.toReview || item.warnings.length > 0 ? (
-                  <span className={css.phoneMarks}>
-                    <StatusMarks
-                      toReview={item.toReview}
-                      warnings={item.warnings}
+          {items.map((item) => {
+            const markCount = (item.toReview ? 1 : 0) + item.warnings.length;
+            return (
+              <li key={item.id} data-file="">
+                <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
+                  <span className={css.phoneThumb} aria-hidden="true">
+                    <FileThumbnail
+                      preview={{ kind: "cover", file: item.cover }}
+                      size="xs"
                     />
                   </span>
-                ) : (
-                  item.facts[0] && (
-                    <span className={css.statusLine}>{item.facts[0]}</span>
-                  )
-                )}
-              </ItemShell>
-            </li>
-          ))}
+                  {markCount >= 2 ? (
+                    <span className={css.phoneBody}>
+                      <span className={css.phoneTitle} title={item.title}>
+                        {item.title}
+                      </span>
+                      <span className={css.phoneMarks}>
+                        <StatusMarks
+                          toReview={item.toReview}
+                          warnings={item.warnings}
+                        />
+                      </span>
+                    </span>
+                  ) : (
+                    <>
+                      <span className={css.phoneTitle} title={item.title}>
+                        {item.title}
+                      </span>
+                      {markCount === 1 ? (
+                        <span className={css.phoneMarksInline}>
+                          <StatusMarks
+                            toReview={item.toReview}
+                            warnings={item.warnings}
+                          />
+                        </span>
+                      ) : (
+                        item.facts[0] && (
+                          <span className={css.phoneFact} title={item.facts[0]}>
+                            {item.facts[0]}
+                          </span>
+                        )
+                      )}
+                    </>
+                  )}
+                </ItemShell>
+              </li>
+            );
+          })}
         </ul>
       ) : props.mode === "list" ? (
         <ul
@@ -688,6 +837,7 @@ export function FilesListView(props: FilesListViewProps) {
       ) : (
         <ul
           className={css.grid}
+          data-cols={wideGrid ? "5" : "4"}
           role="list"
           aria-label={title}
           data-list-keys="[data-file]"
