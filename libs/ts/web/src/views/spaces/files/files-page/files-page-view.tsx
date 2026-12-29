@@ -317,10 +317,7 @@ function FilesPage(
   );
   const wide = useMedia("(min-width: 1440px)");
   const library =
-    props.library &&
-    ((libraryAvailable &&
-      (props.library.display !== "search" || searchReleased)) ||
-      (searchReleased && props.library.display === "search"))
+    libraryAvailable && (props.library?.display !== "search" || searchReleased)
       ? props.library
       : undefined;
   const file = libraryAvailable ? props.file : undefined;

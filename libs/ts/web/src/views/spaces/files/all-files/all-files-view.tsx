@@ -17,11 +17,6 @@ import {
 import { NoListMatches } from "../../../../shell/state-view";
 import { CardTitle } from "@lorebay/ui/card";
 import { Button } from "@lorebay/ui/button";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { FileListRow, type FileListRowProps } from "@lorebay/ui/file-list-row";
 import {
   FilterBar,
@@ -251,11 +246,10 @@ export function AllFilesView(props: AllFilesViewProps) {
           </TabsList>
         </Tabs>
       )}
-      {(props.resultCount ||
-        (visibleOrders.length > 1 && props.groups.length > 0)) && (
+      {(props.resultCount || visibleOrders.length > 1) && (
         <div className={css.status}>
           <span role="status">{props.resultCount}</span>
-          {visibleOrders.length > 1 && props.groups.length > 0 && (
+          {visibleOrders.length > 1 && (
             <SortControl
               label={t("web.files.allFiles.orderLabel")}
               options={visibleOrders}
@@ -268,43 +262,21 @@ export function AllFilesView(props: AllFilesViewProps) {
           )}
         </div>
       )}
-      {searchReleased && props.matches?.length
-        ? (() => {
-            const matchList = (
-              <ul className={css.matches}>
-                {props.matches.map((match) => (
-                  <li key={match.id}>
-                    {props.groups.some((group) => group.id === match.id) ? (
-                      <Link variant="ink" href={`#${id}-${match.id}`}>
-                        {match.title}
-                      </Link>
-                    ) : (
-                      <span>{match.title}</span>
-                    )}
-                    <span>{match.count}</span>
-                  </li>
-                ))}
-              </ul>
-            );
-            return props.phone && props.matches.length > 1 ? (
-              <Disclosure className={css.matchesDisclosure}>
-                <DisclosureTrigger variant="inline">
-                  {t("web.files.allFiles.tasksWithMatchesCount", {
-                    count: props.matches.length,
-                  })}
-                </DisclosureTrigger>
-                <DisclosurePanel>{matchList}</DisclosurePanel>
-              </Disclosure>
-            ) : (
-              <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
-                <CardTitle>
-                  {t("web.files.allFiles.tasksWithMatches")}
-                </CardTitle>
-                {matchList}
-              </section>
-            );
-          })()
-        : null}
+      {searchReleased && props.matches?.length ? (
+        <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
+          <CardTitle>{t("web.files.allFiles.tasksWithMatches")}</CardTitle>
+          <ul className={css.matches}>
+            {props.matches.map((match) => (
+              <li key={match.id}>
+                <Link variant="ink" href={`#${id}-${match.id}`}>
+                  {match.title}
+                </Link>
+                <span>{match.count}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {props.groups.length === 0 &&
         (isFiltered ? (
           <NoListMatches

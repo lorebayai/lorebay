@@ -26,7 +26,6 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   listSpaceFiles,
   type FileGroup,
-  type FileHit,
   type SpaceFileSummary,
 } from "../../api/files";
 import { isReleased } from "../../capabilities";
@@ -61,12 +60,6 @@ import {
   type FilesAnswer,
   type FilesQuery,
 } from "./files-data";
-import {
-  mergeFileGroups,
-  searchHitMeta,
-  useFileSearch,
-  type FileSearchOrder,
-} from "./file-search";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import FilesLoading from "./files-loading";
 import type { readFiles } from "./files-read";
@@ -103,6 +96,37 @@ function initialWindow(answer: FilesAnswer, readAt: number): FilesWindow {
     nextCursor: answer.next_cursor,
     now: readAt,
   };
+}
+
+function mergeGroups(
+  existing: readonly FileGroup[],
+  incoming: readonly FileGroup[],
+): FileGroup[] {
+  const byTaskId = new Map<
+    string,
+    { task: FileGroup["task"]; files: SpaceFileSummary[]; ids: Set<string> }
+  >();
+  const ordered: {
+    task: FileGroup["task"];
+    files: SpaceFileSummary[];
+    ids: Set<string>;
+  }[] = [];
+  const ingest = (group: FileGroup) => {
+    let entry = byTaskId.get(group.task.task_id);
+    if (!entry) {
+      entry = { task: group.task, files: [], ids: new Set() };
+      byTaskId.set(group.task.task_id, entry);
+      ordered.push(entry);
+    }
+    for (const file of group.files) {
+      if (entry.ids.has(file.id)) continue;
+      entry.ids.add(file.id);
+      entry.files.push(file);
+    }
+  };
+  for (const group of existing) ingest(group);
+  for (const group of incoming) ingest(group);
+  return ordered.map(({ task, files }) => ({ task, files }));
 }
 
 function fileKindIcon(kind: string): LucideIcon {
@@ -195,8 +219,6 @@ export function FilesClient({
   const router = useRouter();
   const refresh = useAppRefresh();
   const pinsReleased = isReleased("pins", scene.navigation.released);
-  const searchReleased = isReleased("file_search", scene.navigation.released);
-  const libraryAvailable = isReleased("space_pages", scene.navigation.released);
   const { panelOpen, activeFileId, activeFilePath } = useSpacePanelKept();
   const openFileRoute = (href: string) => {
     if (panelOpen) router.replace(href, { scroll: false });
@@ -223,8 +245,7 @@ export function FilesClient({
     unanswered: pinUnanswered,
     refresh: refreshPins,
   } = useSources<Pick<OverviewAnswers, "pins">>(pinAddresses, readAt);
-  const filesApiBase = `${webBase.replace(/\/+$/u, "")}/web/files`;
-  const url = new URL(filesApiBase);
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
   url.search = new URLSearchParams({
     namespace: scene.navigation.namespaceId ?? scene.namespace,
     space: scene.spaceId,
@@ -236,40 +257,6 @@ export function FilesClient({
     const response = await fetch(url, { signal, cache: "no-store" });
     if (!response.ok) throw new Error("Couldn’t load files.");
     return (await response.json()) as Awaited<ReturnType<typeof readFiles>>;
-  });
-  const filesHref = spaceFilesHref(webBase, scene) ?? "";
-  const spaceHref = sceneRouteHref(webBase, scene, "space");
-  const usableCardCount = first
-    ? first.results.reduce((sum, result) => {
-        const chosen = result.files.find((file) => !file.link);
-        const href =
-          chosen && spaceFileHref(webBase, scene, chosen.id, chosen.version);
-        return sum + (chosen && href ? 1 : 0);
-      }, 0)
-    : 0;
-  const allItemsCount = first
-    ? first.items.reduce((sum, group) => sum + group.files.length, 0)
-    : 0;
-  const fewFiles =
-    first !== undefined &&
-    first !== null &&
-    first.next_cursor === null &&
-    allItemsCount > 0 &&
-    allItemsCount <= fewFilesThreshold;
-  const isPlainList =
-    !query.all &&
-    first !== undefined &&
-    first !== null &&
-    allItemsCount > 0 &&
-    (fewFiles || usableCardCount === 0);
-  const fileSearch = useFileSearch({
-    baseUrl: filesApiBase,
-    namespaceId: scene.navigation.namespaceId ?? scene.namespace,
-    spaceId: scene.spaceId,
-    task: query.task,
-    // Require a successful landing read before adopting `?q=` so failed or plain lists never search.
-    enabled: searchReleased && (query.all || (Boolean(first) && !isPlainList)),
-    panelOpen,
   });
   const [stored, setWindow] = useState<FilesWindow>();
   const pending = useRef<FilesAnswer | undefined>(undefined);
@@ -289,7 +276,6 @@ export function FilesClient({
   });
   useEffect(() => {
     if (
-      !searchReleased &&
       query.all &&
       search.trim() &&
       current &&
@@ -298,63 +284,27 @@ export function FilesClient({
     ) {
       autoSearchDrain();
     }
-  }, [searchReleased, query.all, search, current]);
-  if (!fileSearch.searching) {
-    if (first === undefined) return <FilesLoading />;
-    if (!first || !current)
-      return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
-  }
-  const browseGroups = current?.groups ?? [];
-  const browseResults = first?.results ?? [];
-  const browseNow = current?.now ?? readAt;
-  const browseNextCursor = current?.nextCursor ?? null;
-  const browsePaging = current?.paging;
+  }, [query.all, search, current]);
+  if (first === undefined) return <FilesLoading />;
+  if (!first || !current)
+    return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
+  const filesHref = spaceFilesHref(webBase, scene) ?? "";
+  const spaceHref = sceneRouteHref(webBase, scene, "space");
 
   function openAllFiles() {
-    if (!filesHref || !libraryAvailable) return;
+    if (!filesHref) return;
     const url = new URL(filesHref);
-    url.search = filesSearchParams({
-      all: true,
-      ...(fileSearch.searching
-        ? {
-            q: fileSearch.query,
-            sort: fileSearch.sort === "newest" ? "newest" : "best",
-          }
-        : {}),
-    }).toString();
+    url.search = filesSearchParams({ all: true }).toString();
     router.push(url.href, { scroll: false });
   }
 
-  function replaceQuery(next: {
-    task?: string;
-    name?: string;
-    q?: string;
-    sort?: "best" | "newest";
-    all?: boolean;
-  }) {
+  function replaceQuery(next: { task?: string; name?: string }) {
     if (!filesHref) return;
     const url = new URL(filesHref);
-    const nextQ =
-      "q" in next
-        ? next.q
-        : fileSearch.searching
-          ? fileSearch.query
-          : undefined;
-    const nextSort =
-      "sort" in next
-        ? next.sort
-        : fileSearch.searching
-          ? fileSearch.sort === "newest"
-            ? "newest"
-            : "best"
-          : undefined;
     url.search = filesSearchParams({
-      all:
-        next.all ?? (libraryAvailable ? true : Boolean(next.task || next.name)),
+      all: true,
       task: next.task,
       name: next.name,
-      q: nextQ,
-      sort: nextSort,
     }).toString();
     router.replace(url.href, { scroll: false });
   }
@@ -380,7 +330,7 @@ export function FilesClient({
         if (value?.source !== source) return value;
         return {
           ...value,
-          groups: mergeFileGroups(value.groups, page.items),
+          groups: mergeGroups(value.groups, page.items),
           nextCursor: page.next_cursor,
           now,
           paging: undefined,
@@ -396,7 +346,7 @@ export function FilesClient({
     }
   }
 
-  const latestCards: LatestResult[] = browseResults.flatMap((result) => {
+  const latestCards: LatestResult[] = first.results.flatMap((result) => {
     const { task } = result;
     const chosen = result.files.find((file) => !file.link);
     const href =
@@ -404,7 +354,7 @@ export function FilesClient({
     if (!chosen || !href) return [];
     const minutes = Math.max(
       0,
-      Math.floor((browseNow - Date.parse(result.delivered_at)) / 60_000),
+      Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
     );
     const actor = {
       ...spaceActor(result.agent.name),
@@ -458,7 +408,7 @@ export function FilesClient({
   });
 
   const emptySpace =
-    browseGroups.length === 0 &&
+    first.items.length === 0 &&
     latestCards.length === 0 &&
     !query.task &&
     !query.name;
@@ -469,18 +419,10 @@ export function FilesClient({
           href: spaceHref,
         })
       : undefined;
-  const today = formats(locale, timeZone).isoDay(browseNow);
-
-  const activeSearch = fileSearch.searching;
-  const optionGroups: readonly {
-    readonly task: FileGroup["task"];
-    readonly files: readonly SpaceFileSummary[];
-  }[] = activeSearch
-    ? mergeFileGroups(browseGroups, fileSearch.groups)
-    : browseGroups;
+  const today = formats(locale, timeZone).isoDay(current.now);
 
   const titleCounts = new Map<string, number>();
-  for (const { task } of optionGroups) {
+  for (const { task } of current.groups) {
     titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
   }
   const taskLabel = (task: FileGroup["task"]) =>
@@ -489,19 +431,19 @@ export function FilesClient({
       : task.title;
 
   const selectedTask = query.task
-    ? optionGroups.find(
+    ? current.groups.find(
         ({ task }) => task.key === query.task || task.task_id === query.task,
       )?.task
     : undefined;
   const taskOptions = query.task
     ? [
         {
-          value: selectedTask ? selectedTask.task_id : query.task,
+          value: query.task,
           label: selectedTask ? taskLabel(selectedTask) : query.task,
         },
       ]
-    : optionGroups.map(({ task }) => ({
-        value: task.task_id,
+    : current.groups.map(({ task }) => ({
+        value: task.key,
         label: taskLabel(task),
       }));
 
@@ -516,7 +458,7 @@ export function FilesClient({
           },
         ]
       : []),
-    ...(!activeSearch && query.name
+    ...(query.name
       ? [
           {
             id: "name",
@@ -529,26 +471,20 @@ export function FilesClient({
   ];
 
   const filters: FilterSelections = {
-    ...(query.task
-      ? { task: [selectedTask ? selectedTask.task_id : query.task] }
-      : {}),
-    ...(!activeSearch && query.name ? { name: [query.name] } : {}),
+    ...(query.task ? { task: [query.task] } : {}),
+    ...(query.name ? { name: [query.name] } : {}),
   };
 
   const count =
-    browseNextCursor === null ? countFilesSummary(t, browseGroups) : "";
-  const filteredGroups = activeSearch
-    ? fileSearch.groups
-    : searchReleased
-      ? browseGroups
-      : filterGroupsBySearch(browseGroups, search);
+    current.nextCursor === null ? countFilesSummary(t, current.groups) : "";
+  const filteredGroups = filterGroupsBySearch(current.groups, search);
   const searchingIncomplete =
-    !searchReleased && browseNextCursor !== null && Boolean(search.trim());
+    current.nextCursor !== null && Boolean(search.trim());
   const searchPagingError =
-    browsePaging === "failed" || browsePaging === "offline";
+    current.paging === "failed" || current.paging === "offline";
   const rawFilteredSummary = countFilesSummary(t, filteredGroups);
   const filteredCount =
-    browseNextCursor === null
+    current.nextCursor === null
       ? rawFilteredSummary || t("web.files.filesClient.zeroFiles")
       : searchingIncomplete
         ? rawFilteredSummary
@@ -563,275 +499,66 @@ export function FilesClient({
             ? t("web.files.filesClient.noMatchInLoaded")
             : t("web.files.filesClient.searchingRemaining")
         : "";
-  const browseNoMatchMessage = searchingIncomplete
+  const noMatchMessage = searchingIncomplete
     ? searchPagingError
       ? t("web.files.filesClient.noMatchInLoaded")
       : t("web.files.filesClient.searchingRemaining")
     : undefined;
   const [onlyGroup] = filteredGroups;
   const singleGroupSummary =
-    !activeSearch && filteredGroups.length === 1 && onlyGroup
+    filteredGroups.length === 1 && onlyGroup
       ? countFileItems(t, onlyGroup.files) ||
         t("web.files.filesClient.zeroFiles")
       : "";
-  const totalSearchMatches = fileSearch.matches.reduce(
-    (sum, item) => sum + item.count,
-    0,
-  );
-  const headerResultCount = activeSearch
-    ? fileSearch.status === "loading"
-      ? t("web.files.filesClient.searchSearching")
-      : fileSearch.status === "ready"
-        ? t("web.files.filesClient.searchCount", { count: totalSearchMatches })
-        : ""
-    : singleGroupSummary === filteredCount
-      ? ""
-      : filteredCount;
-  const noMatchMessage = activeSearch
-    ? fileSearch.status === "offline"
-      ? t("web.files.filesClient.searchOffline")
-      : fileSearch.status === "failed"
-        ? t("web.files.filesClient.searchFailed")
-        : fileSearch.status === "loading" && !fileSearch.hasPreviousResults
-          ? t("web.files.filesClient.searchSearching")
-          : undefined
-    : browseNoMatchMessage;
+  const headerResultCount =
+    singleGroupSummary === filteredCount ? "" : filteredCount;
 
-  const pagingState = activeSearch ? fileSearch.paging : browsePaging;
   const moreLabel =
-    pagingState === "offline"
+    current.paging === "offline"
       ? t("web.files.filesClient.moreOffline")
-      : pagingState === "failed"
+      : current.paging === "failed"
         ? t("web.files.filesClient.moreFailed")
-        : pagingState === "loading"
+        : current.paging === "loading"
           ? t("web.files.filesClient.moreLoading")
           : t("web.files.filesClient.showMore");
 
-  const searchRetryMore =
-    activeSearch &&
-    (fileSearch.status === "failed" || fileSearch.status === "offline")
-      ? {
-          label: t("web.files.filesClient.searchRetry"),
-          show: fileSearch.retry,
-        }
-      : undefined;
-  const cursorMore = activeSearch
-    ? fileSearch.status === "ready" &&
-      (fileSearch.nextCursor !== null ||
-        fileSearch.paging === "failed" ||
-        fileSearch.paging === "offline")
-      ? {
-          label: moreLabel,
-          show: () => {
-            void fileSearch.loadMore();
-          },
-        }
-      : undefined
-    : browseNextCursor !== null ||
-        browsePaging === "failed" ||
-        browsePaging === "offline"
-      ? {
-          label: moreLabel,
-          show: () => {
-            void onMoreFiles();
-          },
-        }
-      : undefined;
-
-  const mapFileRow = (
-    task: FileGroup["task"],
-    file: SpaceFileSummary | FileHit,
-  ) => {
-    const hit = "match" in file ? file : undefined;
-    const host = file.link ? linkHost(file.link.address) : undefined;
-    const hitMeta = hit ? searchHitMeta(t, format, hit, host) : undefined;
-    const version = hitMeta ? hitMeta.matchedVersion : file.version;
-    const olderMatch = hitMeta?.olderMatch ?? false;
-    const href = spaceFileHref(webBase, scene, file.id, version);
-    const coverKind = file.link ? ("link" as const) : fileNameKind(file.title);
-    const browseDetails = [
-      workState(t, file.state, true),
-      ...(host
-        ? [host]
-        : [file.size !== undefined ? format.size(file.size) : undefined]),
-      fileAttribution(t, file.added_by?.name),
-      file.summary,
-    ];
-    const primaryHitLine = hitMeta
-      ? [
-          ...(olderMatch ? [] : [workState(t, file.state, true)]),
-          task.key,
-          ...hitMeta.primary,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "";
-    const secondaryHitText = hitMeta
-      ? [
-          ...(olderMatch
-            ? []
-            : [
-                host && !hitMeta.duplicateHost
-                  ? host
-                  : !file.link && file.size !== undefined
-                    ? format.size(file.size)
-                    : undefined,
-                fileAttribution(t, file.added_by?.name),
-              ]),
-          ...hitMeta.secondary,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "";
-    const detail = hitMeta
-      ? primaryHitLine
-      : browseDetails.filter(Boolean).join(" · ");
-    const unscanned = !olderMatch && !file.link && file.scanned === false;
-    return {
-      id: file.id,
-      title: file.title,
-      description:
-        version === undefined ? (
-          detail
-        ) : (
-          <span>
-            <Tag truncate={false}>
-              {t("web.files.filesClient.versionTag", {
-                version,
-              })}
-            </Tag>{" "}
-            {detail}
-          </span>
-        ),
-      details:
-        hitMeta && secondaryHitText
-          ? {
-              label: t("web.files.filesClient.rowDetails"),
-              text: secondaryHitText,
-            }
-          : undefined,
-      cover: {
-        kind: coverKind,
-        image:
-          !file.link && previewsAsImage(file.title)
-            ? spaceFileDownloadHref(webBase, scene, file.id, version)
-            : undefined,
-      },
-      mark: file.link
-        ? spaceFileRoleLabel(t, file, t("web.files.filesClient.link"))
-        : olderMatch
-          ? undefined
-          : unscanned
-            ? t("web.files.filesClient.notScanned")
-            : spaceFileRoleLabel(t, file),
-      warning: unscanned,
-      phone,
-      selected:
-        activeFileId !== undefined
-          ? activeFileId === file.id
-          : activeFilePath === file.id,
-      onOpen: href
-        ? () => {
-            openFileRoute(href);
-          }
-        : undefined,
-    };
-  };
-
-  const showLibrary = query.all || activeSearch;
-  const libraryDisplay =
-    query.all && libraryAvailable ? ("page" as const) : ("search" as const);
-  const libraryOrders = activeSearch
-    ? ([
-        { value: "match", label: t("web.files.allFiles.orderMatch") },
-        { value: "newest", label: t("web.files.filesClient.orderNewest") },
-      ] as const)
-    : ([
-        { value: "newest", label: t("web.files.filesClient.orderNewest") },
-      ] as const);
-  const libraryOrder = activeSearch ? fileSearch.sort : "newest";
-
-  const onSearchWords = (typed: string) => {
-    fileSearch.setQuery(typed);
-    if (typed.trim() && query.name) {
-      replaceQuery({
-        task: query.task,
-        name: undefined,
-        q: typed,
-        sort: fileSearch.sort === "newest" ? "newest" : "best",
-        all: libraryAvailable ? true : undefined,
-      });
-    }
-  };
-
-  const library = showLibrary
+  const library = query.all
     ? {
-        display: libraryDisplay,
+        display: "page" as const,
         ...scene,
         webBase,
         phone,
-        heading: libraryDisplay === "page",
-        searchInPage: libraryDisplay === "search",
-        back:
-          libraryDisplay === "page"
-            ? { label: t("web.files.filesClient.backFiles"), href: filesHref }
-            : undefined,
+        heading: true,
+        back: { label: t("web.files.filesClient.backFiles"), href: filesHref },
         onNavigate: (href: string) => {
           router.push(href, { scroll: false });
         },
         searchable: true,
-        search: searchReleased ? fileSearch.query : search,
-        onSearch: searchReleased ? onSearchWords : setSearch,
+        search,
+        onSearch: setSearch,
         filters,
         onFilters: (next: FilterSelections) => {
-          replaceQuery({
-            task: next.task?.[0],
-            name: activeSearch ? undefined : next.name?.[0],
-            all: libraryAvailable ? true : undefined,
-          });
+          replaceQuery({ task: next.task?.[0], name: next.name?.[0] });
         },
         fields,
         presets: [["all", t("web.files.filesClient.presetAll")] as const],
         preset: "all",
         onPreset: noop,
-        orders: libraryOrders,
-        order: libraryOrder,
-        onOrder: (next: string) => {
-          if (activeSearch) {
-            fileSearch.setSort(next as FileSearchOrder);
-          }
-        },
+        orders: [
+          {
+            value: "newest",
+            label: t("web.files.filesClient.orderNewest"),
+          },
+        ] as const,
+        order: "newest",
+        onOrder: noop,
         resultCount: headerResultCount,
         noMatchMessage,
-        matches: activeSearch
-          ? fileSearch.matches.map(({ task_id, key, count: matchCount }) => ({
-              id: task_id,
-              title: key,
-              count: format.number(matchCount),
-            }))
-          : undefined,
         onClear:
-          query.task ||
-          query.name ||
-          (searchReleased ? fileSearch.query : search)
+          query.task || query.name || search
             ? () => {
-                if (searchReleased) {
-                  fileSearch.setQuery("");
-                  if (activeSearch) {
-                    if (query.task) {
-                      replaceQuery({
-                        q: undefined,
-                        sort: undefined,
-                        task: query.task,
-                      });
-                    }
-                  } else if (query.task || query.name) {
-                    replaceQuery({});
-                  }
-                } else {
-                  setSearch("");
-                  if (query.task || query.name) replaceQuery({});
-                }
+                setSearch("");
+                if (query.task || query.name) replaceQuery({});
               }
             : undefined,
         groups: filteredGroups.map(({ task, files }) => {
@@ -842,7 +569,73 @@ export function FilesClient({
             title: `${task.key} · ${task.title}`,
             summary:
               countFileItems(t, files) || t("web.files.filesClient.zeroFiles"),
-            rows: visible.map((file) => mapFileRow(task, file)),
+            rows: visible.map((file) => {
+              const href = spaceFileHref(webBase, scene, file.id, file.version);
+              const coverKind = file.link
+                ? ("link" as const)
+                : fileNameKind(file.title);
+              const work = workState(t, file.state, true);
+              const detail = [
+                work,
+                ...(file.link
+                  ? [linkHost(file.link.address)]
+                  : [
+                      file.size !== undefined
+                        ? format.size(file.size)
+                        : undefined,
+                    ]),
+                fileAttribution(t, file.added_by?.name),
+                file.summary,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const unscanned = !file.link && file.scanned === false;
+              return {
+                id: file.id,
+                title: file.title,
+                description:
+                  file.version === undefined ? (
+                    detail
+                  ) : (
+                    <span>
+                      <Tag truncate={false}>
+                        {t("web.files.filesClient.versionTag", {
+                          version: file.version,
+                        })}
+                      </Tag>{" "}
+                      {detail}
+                    </span>
+                  ),
+                cover: {
+                  kind: coverKind,
+                  image:
+                    !file.link && previewsAsImage(file.title)
+                      ? spaceFileDownloadHref(
+                          webBase,
+                          scene,
+                          file.id,
+                          file.version,
+                        )
+                      : undefined,
+                },
+                mark: file.link
+                  ? spaceFileRoleLabel(t, file, t("web.files.filesClient.link"))
+                  : unscanned
+                    ? t("web.files.filesClient.notScanned")
+                    : spaceFileRoleLabel(t, file),
+                warning: unscanned,
+                phone,
+                selected:
+                  activeFileId !== undefined
+                    ? activeFileId === file.id
+                    : activeFilePath === file.id,
+                onOpen: href
+                  ? () => {
+                      openFileRoute(href);
+                    }
+                  : undefined,
+              };
+            }),
             more:
               !shownAll && files.length > 5
                 ? {
@@ -860,7 +653,17 @@ export function FilesClient({
                 : undefined,
           };
         }),
-        more: searchRetryMore ?? cursorMore,
+        more:
+          current.nextCursor !== null ||
+          current.paging === "failed" ||
+          current.paging === "offline"
+            ? {
+                label: moreLabel,
+                show: () => {
+                  void onMoreFiles();
+                },
+              }
+            : undefined,
       }
     : undefined;
 
@@ -869,17 +672,27 @@ export function FilesClient({
     space: { id: scene.spaceId, name: space.name },
   }));
 
-  const listInsteadOfShelf = isPlainList;
+  const allItemsCount = first.items.reduce(
+    (sum, group) => sum + group.files.length,
+    0,
+  );
+  const fewFiles =
+    first.next_cursor === null &&
+    allItemsCount > 0 &&
+    allItemsCount <= fewFilesThreshold;
+  // Never show "No results yet" above files that exist (for example, links or files without a result card).
+  const listInsteadOfShelf =
+    !query.all && allItemsCount > 0 && (fewFiles || latestCards.length === 0);
 
   if (listInsteadOfShelf) {
     const showAllButton =
       !fewFiles && isReleased("space_pages", scene.navigation.released);
     const toReviewFileIds = new Set(
-      browseResults.flatMap((result) =>
+      first.results.flatMap((result) =>
         result.to_review ? result.files.map((file) => file.id) : [],
       ),
     );
-    const rows = browseGroups.flatMap(({ task, files }) => {
+    const rows = current.groups.flatMap(({ task, files }) => {
       return files.map((file) => {
         const href = spaceFileHref(webBase, scene, file.id, file.version);
         const coverKind = file.link
@@ -962,8 +775,8 @@ export function FilesClient({
       state="ready"
       onRetry={refresh}
       count={count}
-      search={searchReleased ? fileSearch.query : ""}
-      onSearch={searchReleased ? fileSearch.setQuery : noop}
+      search=""
+      onSearch={noop}
       layout={filesLayout(pinsReleased)}
       widgetData={{
         isLead: false,
@@ -999,7 +812,7 @@ export function FilesClient({
               today,
               readerId: reader,
               onOpenResult: (result) => {
-                if (result.href) openFileRoute(result.href);
+                openFileRoute(result.href);
               },
             }
       }

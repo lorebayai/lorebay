@@ -27,8 +27,6 @@ export interface FilesQuery {
   readonly all: boolean;
   readonly task?: string;
   readonly name?: string;
-  readonly q?: string;
-  readonly sort?: "best" | "newest";
 }
 
 function singleSearchParam(
@@ -40,20 +38,15 @@ function singleSearchParam(
 
 export function parseFilesQuery(search: FilesSearch): FilesQuery {
   const view = singleSearchParam(search.view);
-  const task = singleSearchParam(search.task) || undefined;
-  const rawName = singleSearchParam(search.name) || undefined;
-  const q = singleSearchParam(search.q) || undefined;
-  const rawSort = singleSearchParam(search.sort);
+  const rawTask = singleSearchParam(search.task);
+  const rawName = singleSearchParam(search.name);
   if (view !== undefined && view !== "all") notFound();
-  const sort = rawSort === "newest" || rawSort === "best" ? rawSort : undefined;
-  // Searching never combines with a File filter; keep the words and drop `name`.
-  const name = q?.trim() ? undefined : rawName;
+  const task = rawTask ? rawTask : undefined;
+  const name = rawName ? rawName : undefined;
   return {
     all: view === "all" || task !== undefined || name !== undefined,
     task,
     name,
-    q,
-    sort,
   };
 }
 
@@ -61,15 +54,11 @@ export function filesSearchParams(query: {
   all?: boolean;
   task?: string;
   name?: string;
-  q?: string;
-  sort?: "best" | "newest";
 }): URLSearchParams {
   const params = new URLSearchParams();
   if (query.all) params.set("view", "all");
   if (query.task) params.set("task", query.task);
   if (query.name) params.set("name", query.name);
-  if (query.q?.trim()) params.set("q", query.q);
-  if (query.q?.trim() && query.sort === "newest") params.set("sort", "newest");
   return params;
 }
 

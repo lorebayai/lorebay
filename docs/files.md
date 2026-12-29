@@ -1,7 +1,7 @@
 # Files
 
-People search a space's task files and links from the Files page, from All
-files, or with `lorebay file search <words> --space <space>`.
+People search a space's task files and links with
+`lorebay file search <words> --space <space>`.
 
 ## What search covers
 
@@ -15,7 +15,8 @@ file text is indexed in the background up to the configured scanned-text limit
 (at most the first 1 MB), so newly uploaded versions can take a short moment to
 appear in text results and the effective searched prefix can be smaller than
 1 MB when the configured limit is lower. PDF text is indexed only when every
-page's text and visibility are verified.
+page's text and visibility are verified; safely extracted Office text is
+marked verified when it settles.
 
 ## Who can search
 

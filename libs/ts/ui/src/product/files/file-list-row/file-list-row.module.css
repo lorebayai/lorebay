@@ -355,24 +355,3 @@
     margin-inline-end: 6px;
   }
 }
-
-.details {
-  position: relative;
-  z-index: 2;
-  grid-column: 1 / -1;
-  min-inline-size: 0;
-  padding-inline: var(--space-sm);
-  padding-block-end: var(--space-2xs);
-}
-
-.item:not([data-phone]) .details {
-  padding-inline-start: calc(88px + var(--space-xs) + var(--space-sm));
-}
-
-.detailsText {
-  margin: 0;
-  padding-block-end: var(--space-xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  overflow-wrap: anywhere;
-}
