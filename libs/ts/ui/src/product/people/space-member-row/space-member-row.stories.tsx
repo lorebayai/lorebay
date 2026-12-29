@@ -98,6 +98,7 @@ export const AgentStates: Story = {
           <SpaceMemberRow
             mark={<Agent name={secondTask.agent} harness="Claude" tint={1} />}
             name={secondTask.agent}
+            screenReaderNote="Claude"
             work={secondTask.title}
             end="Waiting on you"
             tone="attention"
@@ -109,6 +110,7 @@ export const AgentStates: Story = {
           <SpaceMemberRow
             mark={<Agent name={firstTask.agent} harness="Codex" tint={2} />}
             name={firstTask.agent}
+            screenReaderNote="Codex"
             work={firstTask.title}
             end="Working"
             tone="good"
@@ -119,6 +121,7 @@ export const AgentStates: Story = {
           <SpaceMemberRow
             mark={<Agent name={failedTask.agent} harness="Cursor" tint={3} />}
             name={failedTask.agent}
+            screenReaderNote="Cursor"
             end="Failed"
             tone="off"
             onOpen={() => {}}
@@ -128,6 +131,7 @@ export const AgentStates: Story = {
           <SpaceMemberRow
             mark={<Agent name={thirdTask.agent} harness="Claude" tint={1} />}
             name={thirdTask.agent}
+            screenReaderNote="Claude"
             onOpen={() => {}}
           />
         )}

@@ -26,7 +26,7 @@ export type UseDisplayChoiceOptions = {
 };
 
 const changes = new EventTarget();
-const memoryCache = new Map<string, string>();
+const memoryOverrides = new Map<string, string | null>();
 const parsedCache = new Map<
   string,
   { raw: string | null; value: DisplayChoice }
@@ -37,22 +37,23 @@ function storageKey(listKind: string, person: string) {
 }
 
 function readRaw(key: string): string | null {
+  if (memoryOverrides.has(key)) return memoryOverrides.get(key) ?? null;
   if (typeof window === "undefined") return null;
   try {
     return window.localStorage.getItem(key);
   } catch {
-    return memoryCache.get(key) ?? null;
+    return null;
   }
 }
 
 function writeRaw(key: string, value: string | null) {
-  if (value === null) memoryCache.delete(key);
-  else memoryCache.set(key, value);
   try {
     if (value === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
+    memoryOverrides.delete(key);
   } catch {
-    // Storage can be unavailable inside an embedded workspace.
+    // Keep the write in memory when storage refuses writes (for example quota full).
+    memoryOverrides.set(key, value);
   }
   parsedCache.delete(key);
   changes.dispatchEvent(new Event(key));
@@ -190,6 +191,8 @@ export function useDisplayChoice({
       if (!hasPerson) return () => {};
       const onStorage = (event: StorageEvent) => {
         if (event.key === null || event.key === key) {
+          if (event.key === null) memoryOverrides.clear();
+          else memoryOverrides.delete(key);
           parsedCache.delete(key);
           listener();
         }

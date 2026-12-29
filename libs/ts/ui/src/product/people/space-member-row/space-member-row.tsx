@@ -5,6 +5,7 @@ import { Button as UiButton } from "@ui-sdk/react/button";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import { nativeFocusOriginProps } from "../../../styles/focus-origin";
 import { Dot, type Tone } from "../../spaces/space-list/rows";
@@ -34,6 +35,7 @@ export function SpaceMemberRowGroup({
 export type SpaceMemberRowProps = {
   mark: ReactNode;
   name: string;
+  screenReaderNote?: string;
   you?: boolean;
   work?: ReactNode;
   end?: ReactNode;
@@ -50,6 +52,7 @@ export type SpaceMemberRowProps = {
 export function SpaceMemberRow({
   mark,
   name,
+  screenReaderNote,
   you,
   work,
   end,
@@ -91,11 +94,16 @@ export function SpaceMemberRow({
         title={name}
         onClick={onOpen}
       >
-        <span className={styles.mark}>{mark}</span>
+        <span className={styles.mark} aria-hidden="true">
+          {mark}
+        </span>
         <span className={styles.identity}>
           <span className={styles.name}>
             <bdi>{name}</bdi>
           </span>
+          {screenReaderNote && (
+            <VisuallyHidden>, {screenReaderNote}</VisuallyHidden>
+          )}
           {you && (
             <span className={styles.you}>
               {t("ui.people.spaceMemberRow.you")}

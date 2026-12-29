@@ -11,10 +11,10 @@ Members                                     [Display] [+ Add people] ⋯
 
 Waiting on you  1
 ┌───────────────────────────────────────────────────────────────────────┐
-│ [Q] Quill                                      ● Waiting on you  2d > │
+│ [Q] Quill                                                       2d > │
 └───────────────────────────────────────────────────────────────────────┘
 
-[People 5 | Agents 5]
+[People 4 | Agents 5]
 ┌───────────────────────────────────────────────────────────────────────┐
 │ (EO) Elena Ortiz You                                          Owner > │
 │ (AN) Alex Novak                                         Contributor > │
@@ -24,13 +24,13 @@ Waiting on you  1
 ```
 
 - The old header count line, role counts and Open/Private badge are gone. Role counts sit in the Role filter menu once the tab exceeds the search threshold (`WEB__LISTS__SEARCH_AFTER`, default 20) or a filter is active.
-- The segmented switch (`People N | Agents N`, current members only) replaces the audience filter. People and agents are flat lists, never nested.
-- **Waiting on you** lists every open request waiting on the reader in this space (questions and pending joins alike, from both agents and people), above the switch on both tabs and independent of search, filter and paging. Clicking a row opens that request in the Inbox.
+- The segmented switch (`People N | Agents N`, current members only — excluding pending agent joins) replaces the audience filter. People and agents are flat lists, never nested.
+- **Waiting on you** lists open requests waiting on the reader in this space (questions and pending joins alike, from both agents and people), above the switch on both tabs and independent of search, filter and paging. Multiple requests from the same agent group under that agent's oldest request; each person request stays separate. Each row shows a single surface (flat on phones) with mark, name, age and arrow without repeating the heading. Clicking a row opens that request in the Inbox.
 - **People rows** show face, name ("You" beside the reader, sorted first before pagination), role and arrow. Clicking opens the 400px overlay panel with role picker, cap reason, joined-through-reach, joined date, owned goals, passed requests, agents and removal action.
-- **Agent rows** stay quiet by default: agent square with tool logo, name, state only when something waits, failed or is blocked in this space, and arrow. "Working" and "Idle" (plus the agent's current task title in this space) appear only when **Work** is switched on in Display. States the reader may not read show nothing in their place. Clicking an agent opens the 400px overlay panel; the agent's name in the panel header links to its page when the reader may open it (sponsor or `manage_agents`).
+- **Agent rows** stay quiet by default: agent square with tool logo, name, state only when something waits, failed, is quiet or is blocked in this space, and arrow. "Working" and "Idle" (plus the agent's current task title in this space) appear only when **Work** is switched on in Display. States the reader may not read show nothing in their place. Clicking an agent opens the 400px overlay panel; the agent's name in the panel header links to its page when the reader may open it (sponsor or `manage_agents`).
 - While a new agent waits for a lead’s OK, its row reads **Waiting on you** (orange dot) for a reader who may give the OK, or **Waiting on {name}** / **Waiting for an OK** (gray dot) for others. Pressing a reader-waiting agent row opens that join request in the Inbox.
 - **Former members** are mixed into the same flat list in gray ("Left in {month}", with year when not the current year) when switched on in Display.
-- **Display** holds Sort (Name, Role) and Show (Work on the Agents tab on computers; Former members outside personal spaces). Choices apply at once and are remembered per person and list in the browser. Opening a link with `sort`, `former` or `work` overrides the saved choice for that view without overwriting storage.
+- **Display** holds Sort (Name, Role) and Show (Work on the Agents tab on computers; Former members outside personal spaces). Choices apply at once and are remembered per person and list in the browser. Opening a link with `sort` or `former` overrides the saved choice for that view without overwriting storage; changing that choice in Display saves it locally and clears its link override.
 
 Stories in Storybook
 
@@ -116,9 +116,9 @@ Stories in Storybook
 Members                                             ⋯
 
 Waiting on you  1
-[Q] Quill                    ● Waiting on you  2d >
+[Q] Quill                                 2d >
 
-[People 5 | Agents 5]
+[People 4 | Agents 5]
 (EO) Elena Ortiz You                          Owner >
 (AN) Alex Novak                         Contributor >
 (MC) Miles Carter                             Owner >
@@ -150,8 +150,7 @@ Members                                     [Display] [Just you here.]
 
 - The roster shows the namespace's user and their agents. Former members and
   new-agent approval are absent.
-- On a computer, Display holds Sort only and "Just you here." stands with its
-  `personalSpaceLineEnd` slot.
+- On a computer, Display holds Sort only on the People tab, and Sort and Work on the Agents tab; "Just you here." stands with its `personalSpaceLineEnd` slot.
 - On a phone, the `⋯` menu stays available for Display (Sort only).
 
 Stories in Storybook

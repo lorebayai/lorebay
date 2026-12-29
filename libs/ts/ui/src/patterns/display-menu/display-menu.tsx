@@ -306,7 +306,7 @@ export function DisplayMenu({
       <MenuTrigger
         render={
           <Button
-            size="sm"
+            size="md"
             variant="secondary"
             leadingIcon={SlidersHorizontal}
             data-changed={changed || undefined}

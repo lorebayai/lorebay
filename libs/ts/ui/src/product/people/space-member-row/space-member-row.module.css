@@ -80,7 +80,7 @@
   flex: 1 1 0;
   align-items: center;
   gap: var(--space-xs);
-  min-inline-size: 0;
+  min-inline-size: min(35%, 6rem);
 }
 
 .name {
@@ -114,6 +114,7 @@
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
+  max-inline-size: 65%;
   margin-inline-start: auto;
   color: var(--color-on-surface-muted);
   font: var(--type-label-sm);
@@ -121,6 +122,21 @@
 }
 
 .endValue {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.endValue > span {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.endValue > span > i {
+  flex: none;
+}
+
+.endValue > span > span:first-of-type {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -147,7 +163,7 @@
   }
 }
 
-/* At 200% text or very narrow containers, wrap the end below the name before the name vanishes. */
+/* At 200% text or narrow widths, wrap the end below the name before the name vanishes. */
 @container space-member-row (width < 18rem) {
   .button {
     flex-wrap: wrap;
@@ -156,6 +172,7 @@
 
   .identity {
     flex-basis: calc(100% - var(--space-xl) - var(--space-sm));
+    min-inline-size: 0;
   }
 
   .work {
@@ -164,6 +181,7 @@
   }
 
   .end {
+    max-inline-size: calc(100% - var(--space-lg) - var(--space-sm));
     margin-inline-start: calc(var(--space-lg) + var(--space-sm));
     white-space: normal;
   }
