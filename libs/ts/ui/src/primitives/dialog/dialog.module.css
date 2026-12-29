@@ -180,7 +180,8 @@
   inline-size: 100%;
 }
 
-@media (width < 640px) {
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Dialog footer aligns with the approved 600px question breakpoint. */
+@media (width < 600px) {
   .footer {
     flex-direction: column;
   }
@@ -209,7 +210,8 @@
   color: var(--color-on-surface);
 }
 
-@media (width >= 640px) {
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Dialog height aligns with the approved 600px question breakpoint. */
+@media (width >= 600px) {
   .content[data-presentation="dialog"] {
     max-height: calc(
       min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 * var(--space-2xl)
@@ -286,7 +288,7 @@
   --dialog-section-left: var(--space-lg);
   --dialog-section-right: var(--space-lg);
   --dialog-section-block: var(--space-lg);
-  --dialog-width: var(--dialog-divided-width);
+  --dialog-width: var(--sheet-read-width);
 
   gap: 0;
   padding: 0;
@@ -510,7 +512,8 @@
   color: var(--button-secondary-text-color);
 }
 
-@media (width < 640px) {
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Touch footer height aligns with the approved 600px question breakpoint. */
+@media (width < 600px) {
   .footer[data-actions] :is(button, a) {
     min-block-size: var(--space-2xl);
   }
