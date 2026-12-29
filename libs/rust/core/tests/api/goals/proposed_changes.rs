@@ -1171,3 +1171,59 @@ async fn reversing_change_restores_budget_and_check_requirements_together() {
     }).await;
     }
 }
+
+#[tokio::test]
+async fn not_me_after_conversion_preserves_standing_deadline_and_cadence() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let proposed = propose(
+            &r.state,
+            &r.quill,
+            change(
+                1,
+                json!({"title":"Small release","due":"2098-12-30","cadence":"monthly"}),
+            ),
+        )
+        .await;
+        let key = request(&proposed);
+        approve(&r.state, &r.juno, &key, 1, Some("Approved"))
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                lorebay_core::make_goal_standing(
+                    w,
+                    &r.sam,
+                    SPACE,
+                    "G-1",
+                    lorebay_core::GoalStandingInput {
+                        period: "day".into(),
+                        budget: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, &key).await;
+        super::confirming::confirm_not_me(&r, &key, decision).await;
+        let current = read(&r.state, &r.sam).await;
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&r.state, &r.sam, &request(&current), 1, None)
+                .await
+                .unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert_eq!(saved.title, "Launch plan");
+        assert!(saved.terms.deadline.is_none());
+        assert_eq!(saved.terms.cadence, "daily");
+        assert_eq!(saved.standing.unwrap().period, "day");
+    })
+    .await;
+}
