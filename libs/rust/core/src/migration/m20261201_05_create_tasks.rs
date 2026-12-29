@@ -1619,7 +1619,14 @@ async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), Db
             index(
                 "space_member_suggestion_unanswered_task_idx",
                 S::Table,
-                [S::TenantId, S::SpaceId, S::TaskId, S::PickedUpAt, S::Number],
+                [
+                    S::TenantId,
+                    S::SpaceId,
+                    S::TaskId,
+                    S::RecipientAgentId,
+                    S::PickedUpAt,
+                    S::Number,
+                ],
             )
             .and_where(
                 Expr::col(S::PickedUpAt)

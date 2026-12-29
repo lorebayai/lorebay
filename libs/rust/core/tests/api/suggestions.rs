@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
@@ -13,7 +13,7 @@ use lorebay_core::{
     VerifiedItemInput, add_person, add_space_member, address_suggestion, ask_question, cancel_task,
     claim_task, decline_suggestion, delete_file_version, deliver_ordinary_arrivals, finish_task,
     list_arrivals, read_task_by_id, read_task_outline, resolve_short_link, return_task,
-    suggest_task, withdraw_suggestion,
+    suggest_task, take_over_task, withdraw_suggestion,
 };
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -1391,5 +1391,57 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
         task,
         "A suggestion has ended · open in Lorebay: ",
     )
+    .await;
+}
+
+#[tokio::test]
+async fn checkpoint_next_skips_suggestions_picked_up_by_previous_agent_after_takeover() {
+    databases(async |f| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = TaskSettings::builder()
+            .claim_lease(Duration::from_secs(10))
+            .lapse(Duration::from_secs(86_400))
+            .build();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(timers),
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            ..Gates::default()
+        });
+        lorebay_core::record_agent_call(&state, &f.agent)
+            .await
+            .unwrap();
+        let task = new_task(&state, &f.agent, "Takeover next check").await;
+        let s1 = send(&state, &f.person, &task, "First agent suggestion").await;
+        deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
+
+        let other_agent = f.agent_named(&f.person, "Second agent").await;
+        lorebay_core::record_agent_call(&state, &other_agent)
+            .await
+            .unwrap();
+        clock.advance(15);
+        state
+            .run_write(async |write| take_over_task(write, &other_agent, target(&task)).await)
+            .await
+            .unwrap();
+
+        let cp_before = append(&state, &other_agent, &task, "Before second suggestion").await;
+        assert!(cp_before.next.is_none(), "{:?}", cp_before.next);
+
+        let s2 = send(&state, &f.person, &task, "Second agent suggestion").await;
+        deliver_ordinary_arrivals(&state, &other_agent)
+            .await
+            .unwrap();
+        let cp_after = append(&state, &other_agent, &task, "After second suggestion").await;
+        assert!(
+            cp_after
+                .next
+                .as_deref()
+                .is_some_and(|next| next.contains(&s2.key) && !next.contains(&s1.key)),
+            "{:?}",
+            cp_after.next
+        );
+    })
     .await;
 }

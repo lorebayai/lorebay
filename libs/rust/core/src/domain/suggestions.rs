@@ -679,10 +679,13 @@ pub(super) async fn next_unanswered_suggestion(
     if !state.settings().released.contains(SUGGESTIONS_SURFACE) {
         return Ok(None);
     }
+    let Some(agent_id) = caller.agent_id() else {
+        return Ok(None);
+    };
     let Some(row) = MemberSuggestionRepository::builder()
         .connection(tx)
         .build()
-        .oldest_unanswered_for_task(task.tenant_id, task.space_id, task.id)
+        .oldest_unanswered_for_task(task.tenant_id, task.space_id, task.id, agent_id)
         .await?
     else {
         return Ok(None);
