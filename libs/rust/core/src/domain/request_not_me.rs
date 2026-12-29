@@ -251,7 +251,7 @@ struct NotMeReadContext {
     now: DateTime<Utc>,
     reader: space_person::Model,
     entries: HashMap<Uuid, entry::Model>,
-    versions: HashSet<(Uuid, i64)>,
+    versions: HashMap<(Uuid, i64), bool>,
     knowledge_relays: HashMap<(Uuid, i64), relay::Model>,
     mark_relays: HashMap<Uuid, (relay::Model, Uuid)>,
     requests: HashMap<Uuid, request::Model>,
@@ -468,7 +468,7 @@ async fn not_me_read_context(
     targets: &[DecisionTarget],
 ) -> Result<NotMeReadContext, PersonRequestError> {
     let pairs = request_pairs(targets);
-    let knowledge_pairs = knowledge_pairs(targets);
+    let mut knowledge_pairs = knowledge_pairs(targets);
     let mark_relays = load_mark_relays(c, tenant, targets).await?;
     let knowledge_relays = RequestRelayRepository::builder()
         .connection(c)
@@ -490,6 +490,12 @@ async fn not_me_read_context(
         .into_iter()
         .filter_map(|relay| Some(((relay.request_id?, relay.id), relay)))
         .collect();
+    knowledge_pairs.extend(
+        relays
+            .values()
+            .filter(|relay| relay.operation == APPROVE_KNOWLEDGE)
+            .filter_map(|relay| relay.knowledge_id.zip(relay.version)),
+    );
     let entry_ids = unique_uuids(
         knowledge_pairs
             .iter()
@@ -524,17 +530,39 @@ async fn not_me_read_context(
 async fn existing_versions(
     c: &impl ConnectionTrait,
     pairs: &[(Uuid, i64)],
-) -> Result<HashSet<(Uuid, i64)>, PersonRequestError> {
-    let mut versions = HashSet::new();
+) -> Result<HashMap<(Uuid, i64), bool>, PersonRequestError> {
+    let mut versions = HashMap::new();
     let repository = crate::repository::KnowledgeVersionRepository::builder()
         .connection(c)
         .build();
     for chunk in pairs.chunks(RESULT_BATCH) {
-        let rows = repository.by_pairs(chunk).await?;
+        let mut pairs: Vec<_> = chunk
+            .iter()
+            .copied()
+            .chain(
+                chunk
+                    .iter()
+                    .filter(|(_, number)| *number > 1)
+                    .map(|(entry, number)| (*entry, number - 1)),
+            )
+            .collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        let rows = repository.by_pairs(&pairs).await?;
         versions.extend(
-            rows.into_iter()
+            rows.iter()
+                .filter(|row| chunk.contains(&(row.knowledge_id, row.version)))
                 .filter(|row| row.erased_at.is_none())
-                .map(|row| (row.knowledge_id, row.version)),
+                .map(|row| {
+                    let has_previous = row.version == 1
+                        || rows.iter().any(|previous| {
+                            previous.knowledge_id == row.knowledge_id
+                                && previous.version < row.version
+                                && previous.kind == "content"
+                                && previous.erased_at.is_none()
+                        });
+                    ((row.knowledge_id, row.version), has_previous)
+                }),
         );
     }
     Ok(versions)
@@ -659,7 +687,7 @@ impl NotMeReadContext {
             }
             DecisionTarget::Knowledge { entry_id, version } => {
                 if !self.entries.contains_key(&entry_id)
-                    || !self.versions.contains(&(entry_id, version))
+                    || !self.versions.contains_key(&(entry_id, version))
                 {
                     return Err(NotMeRead::NotFound);
                 }
@@ -694,6 +722,15 @@ impl NotMeReadContext {
             Ok(pair) => pair,
             Err(early) => return Ok(early),
         };
+        if relay.operation == APPROVE_KNOWLEDGE
+            && relay.voided_at.is_none()
+            && relay
+                .knowledge_id
+                .zip(relay.version)
+                .is_none_or(|pair| self.versions.get(&pair) != Some(&true))
+        {
+            return Ok(NotMeRead::Hidden);
+        }
         if relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()

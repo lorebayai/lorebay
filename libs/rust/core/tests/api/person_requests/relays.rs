@@ -21,8 +21,8 @@ use uuid::Uuid;
 
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, target as task_target, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 use crate::knowledge::create;
@@ -1724,4 +1724,50 @@ async fn relayed_versions(f: &Fixture, state: &LibraryState, agent: &Caller) -> 
         relay_approval(state, agent, &pending.person_request, 0).await;
     }
     entry.id
+}
+
+#[tokio::test]
+async fn not_me_knowledge_hides_approval_without_retained_previous_version() {
+    with_sqlite(async |f, _| hides_unreversible_approval(f).await).await;
+    with_postgres(hides_unreversible_approval).await;
+}
+
+async fn hides_unreversible_approval(f: &Fixture) {
+    let (state, agent) = setup(f).await;
+    let entry = relayed_versions(f, &state, &agent).await;
+    let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+    for version in 1..=2 {
+        state
+            .run_write(async |w| {
+                lorebay_core::erase_knowledge(
+                    w,
+                    &f.person,
+                    SPACE,
+                    lorebay_core::EraseKnowledgeInput {
+                        target: target.clone(),
+                        version: Some(version),
+                        confirm: true,
+                        name: Some("Guide".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    let history = lorebay_core::list_knowledge_versions(&state, &f.person, SPACE, target, page())
+        .await
+        .unwrap();
+    let latest = &history.items[0];
+    assert_eq!(latest.version, 3);
+    assert!(latest.not_me.is_none(), "{latest:?}");
+    let request = read_person_request(
+        &state,
+        &f.person,
+        SPACE,
+        latest.request_key.as_deref().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(request.details.resolution.unwrap().not_me.is_none());
 }
