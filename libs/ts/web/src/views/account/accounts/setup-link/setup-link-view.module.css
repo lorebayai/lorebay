@@ -39,6 +39,21 @@
   display: none;
 }
 
+.openSpaces summary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .openSpaces summary:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.openSpaces summary:active {
+  background: var(--color-primary-subtle);
+}
+
 .openSpaces summary svg {
   flex: none;
   color: var(--color-on-surface-muted);

@@ -294,6 +294,7 @@ export const InviteOnAPhone: Story = {
     const send = canvas.getByRole("button", { name: "Send 1 invitation" });
     await expect(send).toHaveAttribute("aria-disabled", "true");
     await expect(canvas.getByText("One address isn't right.")).toBeVisible();
+    await expect(canvas.getByText("Invalid email address")).toBeInTheDocument();
     const invalid = canvas.getByText("wrong", { selector: "bdi" });
     const remove = invalid.parentElement?.querySelector(
       '[data-slot="token-input-token-remove"]',
@@ -301,6 +302,7 @@ export const InviteOnAPhone: Story = {
     if (!remove)
       throw new Error("Missing remove control on the marked address");
     await userEvent.click(remove);
+    await expect(canvas.queryByText("Invalid email address")).toBeNull();
     await expect(send).toBeEnabled();
   },
 };

@@ -400,6 +400,8 @@ export function MembersView({
   );
   const hasNext =
     "hasNext" in page ? page.hasNext : page.number * page.size < page.total;
+  const paginated = page.number > 1 || hasNext;
+  const showRange = paginated || !registry || Boolean(query || role || former);
 
   useLayoutEffect(() => {
     const previous = previousSelection.current;
@@ -536,6 +538,7 @@ export function MembersView({
                   former: former ? ["former"] : [],
                 }}
                 onValueChange={(next) => {
+                  setFindOpen(true);
                   const role = next.role?.[0]?.slice("role:".length);
                   const former =
                     !isHostRole(role) && Boolean(next.former?.length);
@@ -586,12 +589,12 @@ export function MembersView({
                 <NoListMatches
                   message={t("web.people.membersView.noMatch")}
                   onClear={() => {
-                    search.current?.focus();
+                    openFind();
                     onFiltersChange({ former, sort });
                   }}
                 />
               )}
-              {"total" in page && members.length ? (
+              {"total" in page && members.length && showRange ? (
                 <Pagination
                   className={styles.pagination}
                   aria-label={t("web.people.membersView.membersPages")}
@@ -603,7 +606,7 @@ export function MembersView({
                   onPageChange={onPageChange}
                 />
               ) : (
-                (page.number > 1 || hasNext) && (
+                paginated && (
                   <Pagination
                     className={styles.pagination}
                     aria-label={t("web.people.membersView.membersPages")}

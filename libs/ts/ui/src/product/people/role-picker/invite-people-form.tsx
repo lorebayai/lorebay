@@ -175,6 +175,7 @@ export function InvitePeopleForm({
           </FieldLabel>
           <TokenInput
             value={tokens}
+            variant={variant === "phone" ? "phone" : "default"}
             tokenDeletion="whole"
             submitShortcut="enter"
             onValueChange={(parts) => {
@@ -184,6 +185,13 @@ export function InvitePeopleForm({
               onEmailsChange(`${entryText(parts).trimEnd()} `);
             }}
             copy="label"
+            getTokenDescription={({ value }) =>
+              t(
+                isEmail(value)
+                  ? "ui.people.invitePeopleForm.emailToken"
+                  : "ui.people.invitePeopleForm.invalidEmailToken",
+              )
+            }
             renderToken={(token) => (
               <TokenInputToken
                 className={

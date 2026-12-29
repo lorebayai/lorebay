@@ -29,6 +29,9 @@ export const Members: Story = {
   },
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      canvas.queryByRole("navigation", { name: "Members pages" }),
+    ).toBeNull();
     const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
     await expect(row).toHaveAttribute(
       "href",
@@ -698,6 +701,9 @@ export const GiveRoleWithOnlyPrivateSpaces: Story = {
   args: { state: "host-role-private", addressedUsername: "priya" },
   play: async (context) => {
     const details = await openReaderPreview(context);
+    await context.userEvent.click(
+      details.getByRole("button", { name: "See what changes" }),
+    );
     await expect(
       details.getByText(/^1 goal and 2 requests in 1 private space/u),
     ).toBeVisible();

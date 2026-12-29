@@ -227,14 +227,17 @@ export const AddressStatus: Story = {
       defaultDraft={world.org.slug}
       statusOutsideField
       renderLayout={({ field, status, save }) => (
-        <>
+        <section
+          aria-label="Organization address"
+          className={styles.addressStatus}
+        >
           {status}
           <details>
             <summary>Address</summary>
             {field}
           </details>
           {save}
-        </>
+        </section>
       )}
     />
   ),

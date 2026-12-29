@@ -82,6 +82,8 @@
     "sendCount": "{count, plural, one {Send # invitation} other {Send # invitations}}",
     "addPeople": "Add people",
     "invalidEmail": "One address isn't right.",
+    "emailToken": "Email address",
+    "invalidEmailToken": "Invalid email address",
     "invalidEmails": "{count, plural, one {# address isn't right.} other {# addresses aren't right.}}",
     "addCount": "{count, plural, one {Add # person} other {Add # people}}",
     "addTo": "Add people to <name>{organization}</name>"

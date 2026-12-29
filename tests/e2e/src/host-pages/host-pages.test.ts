@@ -155,18 +155,17 @@ test("web/host-pages/roles: Offer a host role only while released", async ({
   }
   hostRun.backend.set({ extra: false });
   await page.goto(discovery.bases.web + "/help?roles=filter");
-  const roleFilter = page.getByRole("combobox", {
-    name: "Filter by role, Reader",
-    exact: true,
-  });
-  await expect(roleFilter).toHaveText("Reader");
-  await roleFilter.click();
-  await page.getByRole("option", { name: "All roles", exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "Filter by role, All roles", exact: true })
-    .click();
   await expect(
-    page.getByRole("option", { name: "Reader", exact: true }),
+    page.getByRole("button", { name: /^Role.*Reader/u }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove Role filter", exact: true })
+    .click();
+  const role = page.getByRole("button", { name: "Role", exact: true });
+  await expect(role).toBeFocused();
+  await role.click();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: "Reader", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await new Shell(page, discovery.bases.web).usePhone();
