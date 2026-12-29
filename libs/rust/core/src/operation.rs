@@ -93,6 +93,15 @@ pub struct PersonalContextVendor {
     pub name: String,
 }
 
+/// A sponsored agent that has not been disconnected.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SponsoredAgent {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+}
+
 /// Trusted vendor mark, weakest live sign-in strength and person of an agent.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -363,6 +372,17 @@ pub trait CallerResolver: Send + Sync {
         _sponsor_person_id: Uuid,
         _now: DateTime<Utc>,
     ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Lists the sponsor's non-disconnected agents in this tenant, A-Z by name key then ID.
+    /// When `sponsor.0` is given, only agents bound to that account are returned.
+    fn sponsored_agents<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor: (Option<Uuid>, Uuid),
+    ) -> BoxFuture<'a, InterfaceResult<Vec<SponsoredAgent>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
@@ -914,6 +934,17 @@ impl LibraryState {
     ) -> InterfaceResult<Vec<(Uuid, String)>> {
         self.caller
             .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
+    pub(crate) async fn sponsored_agents(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor: (Option<Uuid>, Uuid),
+    ) -> InterfaceResult<Vec<SponsoredAgent>> {
+        self.caller
+            .sponsored_agents(transaction, tenant_id, sponsor)
             .await
     }
 
@@ -1783,6 +1814,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
     rate_limit_savepoint: Option<DatabaseTransaction>,
     deferred_agent_write_limit: Option<CallerError>,
@@ -1985,6 +2017,7 @@ impl<'a> Write<'a> {
         Self {
             state,
             transaction,
+            keyed_write: None,
             operations: 0,
             created_spaces: HashSet::new(),
             opened_spaces: Mutex::new(BTreeSet::new()),
@@ -2526,6 +2559,11 @@ impl<'a> Write<'a> {
             self.person_removal_allowed = Some((caller.clone(), id.to_owned()));
         }
         Ok(allowed)
+    }
+
+    /// The key claimed for this write, if its caller supplied one.
+    pub fn keyed_write(&self) -> Option<&KeyedWrite> {
+        self.keyed_write.as_ref()
     }
 
     /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
@@ -3468,6 +3506,10 @@ impl<'a> Write<'a> {
             .context("personal context erasure journal is not configured")
     }
 
+    pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {
+        self.erasure_records.first().map(|record| record.entry_id)
+    }
+
     pub(crate) fn record_erasure(&mut self, record: ErasureRecord) {
         self.erasure_records.push(record);
     }
@@ -3705,6 +3747,7 @@ pub enum WriteOperation {
     OkAgent,
     PassPersonRequest,
     ProposeGoal,
+    ProposeGoalChange,
     ProposePersonalContext,
     PursueGoal,
     RecordRequestPickup,

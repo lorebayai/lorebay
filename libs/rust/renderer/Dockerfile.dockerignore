@@ -2,6 +2,9 @@
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
+!.moon/release.py
+!.moon/release_tools.py
+!deny.toml
 !libs/rust/**
 !locales.json
 !services/daemon/**

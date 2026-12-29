@@ -41,7 +41,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState,
-    PersonAddVia, PersonRequestEntry, TenantKind, TextSanitizer, Write, WriteOperation,
+    PersonAddVia, PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write, WriteOperation,
     WriteSubject, space_of_target,
 };
 
@@ -171,6 +171,16 @@ pub trait ControlOperation: Send + Sync {
         row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>>;
 
+    /// Checks freshness after rights, a ready verdict and write allowance, before resolution.
+    fn require_fresh_sign_in<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _approver: &'a Caller,
+        _request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
+    }
+
     /// Makes the change in the current write.
     fn change<'a>(
         &'a self,
@@ -212,6 +222,7 @@ pub struct ResolvedAsk {
 pub enum OwnSubject {
     Fixed(WriteSubject<'static>),
     Person(String),
+    PersonChange { person_id: String, role: RoleChange },
 }
 
 impl OwnSubject {
@@ -219,6 +230,10 @@ impl OwnSubject {
         match self {
             Self::Fixed(subject) => *subject,
             Self::Person(person) => WriteSubject::Person(person),
+            Self::PersonChange { person_id, role } => WriteSubject::PersonChange {
+                person_id,
+                role: *role,
+            },
         }
     }
 }
@@ -639,6 +654,9 @@ pub(super) fn prepare_change<'a>(
             )
             .await??;
         check_read((control.as_ref(), write), &approver, &request, read).await?;
+        control
+            .require_fresh_sign_in(write, &approver, &request)
+            .await?;
         Ok(Prepared::Change(control, approver))
     }
     .boxed()

@@ -684,7 +684,7 @@ pub async fn observed_library(
     build_test_library(interfaces)
 }
 
-async fn test_interfaces(
+pub(crate) async fn test_interfaces(
     _fixture: &Fixture,
     database: &Database,
     records: Records,
@@ -1003,10 +1003,21 @@ impl CallerPolicy for ConfigurableReadPolicy {
 }
 
 pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
+    browser_session_with(internal, username, None).await
+}
+
+pub async fn browser_session_with(
+    internal: SocketAddr,
+    username: &str,
+    challenge: Option<&str>,
+) -> String {
     let headers = format!(
         "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
     );
-    let body = json!({"method": "password", "login": username, "password": "test-password"});
+    let mut body = json!({"method": "password", "login": username, "password": "test-password"});
+    if let Some(challenge) = challenge {
+        body["fresh_challenge"] = json!(challenge);
+    }
     let session = mounted_body(
         &mounted_request(
             internal,
@@ -1128,6 +1139,13 @@ pub async fn join_space_agent(
         status,
     )
     .await
+}
+
+/// The body approving the change `read` shows, with its mark.
+pub fn approval_of(read: &Value) -> Value {
+    let mut decisions = read["decisions"].as_array().into_iter().flatten();
+    let mark = decisions.find_map(|decision| decision["bound"]["mark"].as_str());
+    serde_json::json!({"mark": mark})
 }
 
 pub async fn json_call(

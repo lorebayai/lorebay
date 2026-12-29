@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
-    GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
+    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -37,13 +37,7 @@ pub(super) async fn run(
 ) -> Result<Outcome> {
     match command {
         GoalCommand::Propose(options) => {
-            set_goal_input(
-                store,
-                options.goal,
-                goal_matches(matches, "propose")?,
-                GoalCreation::Proposed(options.inferred),
-            )
-            .await
+            propose(store, *options, goal_matches(matches, "propose")?).await
         }
         GoalCommand::Approve {
             target,
@@ -300,7 +294,7 @@ async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Res
         )
         .await?
     } else {
-        change_current(&space, &goal, request).await?
+        change_current(&space, &goal, request, (Method::PATCH, None)).await?
     };
     // The change is made: a failed read of the old version only leaves the line unsaid.
     let before = terms_before(&space, &goal, &body).await.unwrap_or_default();
@@ -377,7 +371,12 @@ fn change_body(options: &GoalChange) -> Result<Value> {
     Ok(request)
 }
 
-async fn change_current(space: &Space, goal: &str, mut request: Value) -> Result<Value> {
+async fn change_current(
+    space: &Space,
+    goal: &str,
+    mut request: Value,
+    (method, suffix): (Method, Option<&str>),
+) -> Result<Value> {
     let store = &space.session.store;
     let http = Http::new()?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -410,12 +409,12 @@ async fn change_current(space: &Space, goal: &str, mut request: Value) -> Result
             }
         };
         request["version"] = json!(target.version);
+        let id = target.id.to_string();
+        let mut path = vec![GOALS, id.as_str()];
+        path.extend(suffix);
         http.authorized_write(
             &space.session,
-            (
-                Method::PATCH,
-                &space.path(&[GOALS, &target.id.to_string()])?,
-            ),
+            (method, &space.path(&path)?),
             &request,
             &write,
         )
@@ -1707,14 +1706,18 @@ fn usage(text: impl Into<String>) -> Failure {
 
 fn mark_proposal(body: &mut Value) {
     for key in ["outcome", "constraints"] {
-        mark_field(&mut body[key]);
+        if let Some(value) = body.get_mut(key) {
+            mark_field(value);
+        }
     }
     if body["budget"].is_object() {
         mark_field(&mut body["budget"]["words"]);
     }
     for check in body["checks"].as_array_mut().into_iter().flatten() {
         for key in ["wording", "evidence_needed"] {
-            mark_field(&mut check[key]);
+            if let Some(value) = check.get_mut(key) {
+                mark_field(value);
+            }
         }
     }
     for gate in body["gates"].as_array_mut().into_iter().flatten() {
@@ -1771,9 +1774,12 @@ async fn proposal_target(
             None,
         )
         .await?;
-    let version = version
-        .or_else(|| read["proposed"]["version"].as_i64())
-        .ok_or_else(|| usage("Read the goal's proposal version before deciding it."))?;
+    let version = match version {
+        Some(version) => version,
+        None => proposal_version(space, &read).await?.ok_or_else(|| {
+            usage("Read one pending goal proposal before deciding it, or use its request.")
+        })?,
+    };
     let id = read["id"]
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
@@ -1895,6 +1901,151 @@ async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+async fn propose(store: &Store, options: GoalPropose, matches: &ArgMatches) -> Result<Outcome> {
+    if options.reference.is_some() {
+        return propose_change(store, options, matches).await;
+    }
+    let input = GoalSet {
+        space: options.space,
+        outcome: options
+            .outcome
+            .ok_or_else(|| usage("A new goal needs --outcome."))?,
+        due: options
+            .due
+            .ok_or_else(|| usage("A new goal needs --due."))?,
+        title: options.title,
+        constraints: options.constraints,
+        cadence: options.cadence,
+        budget: options.budget,
+        check: options.check,
+        target: options.target,
+        decided_by: options.decided_by,
+        evidence: options.evidence,
+        gate: options.gate,
+        person: options.person,
+    };
+    set_goal_input(
+        store,
+        input,
+        matches,
+        GoalCreation::Proposed(options.inferred),
+    )
+    .await
+}
+
+async fn propose_change(
+    store: &Store,
+    options: GoalPropose,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    let target = GoalReference {
+        goal: options.reference.clone().ok_or_else(invalid_response)?,
+        space: options.space.clone(),
+    };
+    let (space, goal) = goal_named(store, &target).await?;
+    let change = change_from_proposal(&options, target);
+    let mut request = change_body(&change)?;
+    let mut checks = changed_checks(matches)?;
+    let mut people = People::builder().build();
+    bind_people(&space, &mut people, &mut checks).await?;
+    request["checks"] = json!(checks);
+    request["rationale"] = json!(
+        options
+            .rationale
+            .ok_or_else(|| usage("A change proposal needs --rationale."))?
+    );
+    if let Some(reason) = options.drop {
+        request["drop"] = json!(reason);
+    }
+    let mut gates = gates(matches)?;
+    if gates.len() > 1 {
+        return Err(usage("Propose one ask-first gate at a time."));
+    }
+    for gate in &mut gates {
+        gate["person"] = json!(
+            people
+                .resolve(&space, gate["person"].as_str().unwrap_or_default())
+                .await?
+        );
+    }
+    request["gates"] = json!(gates);
+    mark_proposal(&mut request);
+    for field in &options.inferred {
+        mark_inferred(&mut request, field)?;
+    }
+    let gates = request
+        .as_object_mut()
+        .ok_or_else(invalid_response)?
+        .remove("gates")
+        .unwrap_or(Value::Null);
+    if let Some(gate) = gates.as_array().and_then(|g| g.first()) {
+        request["gate"] = gate.clone();
+    }
+    let body = if let Some(version) = options.version {
+        request["version"] = json!(version);
+        Http::new()?
+            .authorized(
+                &space.session,
+                Method::POST,
+                &space.path(&[GOALS, &goal, "changes"])?,
+                Some(&request),
+            )
+            .await?
+    } else {
+        change_current(&space, &goal, request, (Method::POST, Some("changes"))).await?
+    };
+    Ok(terms_outcome(body, Some("proposed")))
+}
+
+fn change_from_proposal(options: &GoalPropose, target: GoalReference) -> GoalChange {
+    GoalChange {
+        target_goal: target,
+        version: options.version,
+        title: options.title.clone(),
+        outcome: options.outcome.clone(),
+        constraints: options.constraints.clone(),
+        due: options.due.clone(),
+        cadence: options.cadence.clone(),
+        budget: options.budget.clone(),
+        no_budget: options.no_budget,
+        check: options.check.clone(),
+        target: options.target.clone(),
+        edit_check: options.edit_check.clone(),
+        wording: options.wording.clone(),
+        kind: options.kind.clone(),
+        decided_by: options.decided_by.clone(),
+        evidence: options.evidence.clone(),
+        remove: options.remove.clone(),
+    }
+}
+
+async fn proposal_version(space: &Space, goal: &Value) -> Result<Option<i64>> {
+    if let Some(version) = goal["proposed"]["version"].as_i64() {
+        return Ok(Some(version));
+    }
+    let pending = goal["waiting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["kind"] == "proposal")
+        .collect::<Vec<_>>();
+    let [proposal] = pending.as_slice() else {
+        return Ok(None);
+    };
+    let id = proposal["request"]["id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let request = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&["requests", id])?,
+            None,
+        )
+        .await?;
+    Ok(request["target"]["version"].as_i64())
 }
 
 async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {

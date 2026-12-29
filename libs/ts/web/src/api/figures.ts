@@ -71,6 +71,39 @@ export const getReturnedFailed = endpoint({
   caller: "web_session",
 });
 
+const ownReturnedPoint = z.object({
+  checks_failed: count,
+  results_returned: count,
+  results_declined: count,
+  tasks_failed: count,
+  tasks_canceled: count,
+});
+
+export const getOwnReturnedFailed = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/figures/returned-failed",
+  input: z.object({
+    namespace: liveSlug,
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    version: z.string(),
+    subject: z.object({
+      kind: z.literal("reader"),
+      id: z.uuid(),
+    }),
+    items: z.array(
+      z.object({
+        refs: z.array(z.object({ id: z.uuid(), name: z.string() })),
+        points: z.array(ownReturnedPoint).min(1).max(2),
+      }),
+    ),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "returned_failed",
+  caller: "web_session",
+});
+
 const spendRef = z.object({ id: z.uuid(), name: z.string() });
 const spendPoint = z.object({
   start: z.string(),

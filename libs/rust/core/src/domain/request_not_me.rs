@@ -23,7 +23,7 @@ use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, re
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at, reopened_wait_start};
 use super::task_offers::taker;
-use super::{PersonRequestError, PersonRequestPerson, RequestHold};
+use super::{PersonRequestError, PersonRequestPerson, PersonRequestTarget, RequestHold};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
@@ -38,7 +38,7 @@ use crate::repository::{
     TaskResultRepository, TaskVerdictRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, RelaySignIn, WriteOperation};
+use crate::{CallTarget, LibrarySettings, RelaySignIn, TargetKind, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
@@ -767,6 +767,7 @@ fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry 
 
 fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
     if request.kind == "goal_proposal"
+        || (request.kind == "goal_change" && operation == "approve_goal")
         || request.take_option_id.is_some()
         || matches!(
             operation,
@@ -842,8 +843,6 @@ pub async fn not_me_request(
     target: super::PersonRequestTarget<'_>,
     input: NotMeRequestInput,
 ) -> Result<super::DecidedRequest, PersonRequestError> {
-    use super::PersonRequestTarget;
-    use crate::{CallTarget, TargetKind, WriteOperation};
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -867,6 +866,14 @@ pub async fn not_me_request(
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
+            write,
+            caller,
+            (&observed, &relay, step, input),
+        ))
+        .await;
+    }
+    if observed.kind == "goal_change" && relay.operation == "approve_goal" {
+        return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
             (&observed, &relay, step, input),
@@ -1097,7 +1104,10 @@ async fn taken_back_receipt(
         "request-already-decided-taken-back",
         person = Value::Text(person.name),
         request = named_request(row, "the"),
-        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
+        noun = Value::Message(decision_noun(
+            (&row.kind, row.reverses_decision),
+            Some(&relay.operation)
+        )),
         time = Value::Time {
             at: hold.deadline_at.to_utc(),
             zone: None,
@@ -1149,7 +1159,14 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = if row.kind == "achievement" {
+    let parent = if row.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
+    } else if row.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
             write,
             row,
@@ -1161,6 +1178,7 @@ async fn not_me_decision(
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    super::goals::record_reopened_stale(write, &parent, require_stored_id(caller.person_id())?)?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
@@ -1345,7 +1363,10 @@ pub(super) async fn finish_preview_not_me(
         alternate.push(id_line);
         Some(alternate)
     };
-    let noun = decision_noun(&request.kind, Some(&relay.operation));
+    let noun = decision_noun(
+        (&request.kind, request.reverses_decision),
+        Some(&relay.operation),
+    );
     confirm_void_preview(
         write,
         (input.confirm, input.preview),
@@ -1495,7 +1516,7 @@ pub(super) async fn settle_void(
     let knowledge = relay.operation == "decline_knowledge";
     // Reopening clears the decision time used to detect a gap between blockers.
     let wait_started_at = Box::pin(reopened_wait_start(write, row)).await?;
-    let parent = reopen_for_void(write, &before, &relay, (knowledge, at)).await?;
+    let parent = reopen_held_request(write, (&before, &relay), (holder, at)).await?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1507,6 +1528,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    super::goals::record_reopened_stale(write, &parent, holder)?;
     queue_taken_back(
         write,
         &parent,
@@ -1523,13 +1545,12 @@ pub(super) async fn settle_void(
     Ok(())
 }
 
-async fn reopen_for_void(
+async fn reopen_held_request(
     write: &mut crate::Write<'_>,
-    before: &request::Model,
-    relay: &relay::Model,
-    (knowledge, at): (bool, i64),
+    (before, relay): (&request::Model, &relay::Model),
+    (holder, at): (Uuid, i64),
 ) -> Result<request::Model, PersonRequestError> {
-    if knowledge {
+    if relay.operation == "decline_knowledge" {
         let (proposal, entry) = declined_child(write, relay).await?;
         reopen_decline(
             write,
@@ -1537,6 +1558,13 @@ async fn reopen_for_void(
             relay.person_id,
             at,
         )
+        .await
+    } else if before.kind == "goal_change" {
+        Box::pin(super::goals::reopen_goal_change(
+            write,
+            before.clone(),
+            holder,
+        ))
         .await
     } else if before.kind == "achievement" {
         Box::pin(super::goals::reopen_achievement(
@@ -1590,7 +1618,11 @@ pub(super) async fn not_me_result(
         super::key::ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    Ok(super::DecidedRequest { request, removed })
+    Ok(super::DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: None,
+    })
 }
 
 pub(super) async fn locked_relay(
@@ -1613,9 +1645,13 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+pub(super) fn decision_noun(
+    (kind, reverses): (&str, Option<Uuid>),
+    operation: Option<&str>,
+) -> Message {
     let operation = match operation {
         Some("decline_request") if kind == "question" => "dismiss_question",
+        Some("decline_goal") if reverses.is_some() => "dismiss_goal",
         other => other.unwrap_or_default(),
     };
     message!(
@@ -1718,7 +1754,7 @@ async fn own_decision_refusal(
             });
     Ok(own.then(|| {
         own_decision(decision_noun(
-            &observed.kind,
+            (&observed.kind, observed.reverses_decision),
             observed.resolution_decision.as_deref(),
         ))
     }))

@@ -147,6 +147,9 @@ fn approved(decided: DecidedRequest) -> ApproveRequestOutcome {
 pub struct DecidedRequest {
     pub request: PersonRequest,
     pub removed: Vec<String>,
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub erasure_entry_id: Option<Uuid>,
 }
 
 /// What a hold waits to do at its deadline.
@@ -559,6 +562,7 @@ async fn approve_join_request(
     Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
         request,
         removed: Vec::new(),
+        erasure_entry_id: None,
     })))
 }
 
@@ -590,6 +594,7 @@ async fn non_web_join_approve(
         return Ok(ApproveRequestOutcome::Done(Box::new(DecidedRequest {
             request,
             removed: Vec::new(),
+            erasure_entry_id: None,
         })));
     }
     Err(PersonRequestError::AlreadyDecided(
@@ -667,6 +672,7 @@ async fn decline_join_request(
     Ok(DecidedRequest {
         request,
         removed: Vec::new(),
+        erasure_entry_id: None,
     })
 }
 
@@ -2126,7 +2132,11 @@ async fn decided_response(
         write.pick_now().await?,
     ))
     .await?;
-    Ok(DecidedRequest { request, removed })
+    Ok(DecidedRequest {
+        request,
+        removed,
+        erasure_entry_id: write.erasure_entry_id(),
+    })
 }
 
 /// Refuses what `decide()` never takes, before a settle could write anything for it.
@@ -2144,7 +2154,7 @@ async fn refuse_before_settle(
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(
         row.kind.as_str(),
-        "achievement" | "goal_proposal" | "knowledge" | "result"
+        "achievement" | "goal_proposal" | "goal_change" | "knowledge" | "result"
     ) {
         caller.person()?;
         if row.status == "pending" {
@@ -2318,7 +2328,9 @@ fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonReq
 fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message> {
     let request = named_request(row, "this-start");
     Some(match row.kind.as_str() {
-        "goal_proposal" => message!(messages, "core-validation-failed-kind-goal-proposal"),
+        "goal_proposal" | "goal_change" => {
+            message!(messages, "core-validation-failed-kind-goal-proposal")
+        }
         "achievement" => message!(
             messages,
             "core-validation-failed-kind-achievement",
@@ -2352,7 +2364,7 @@ fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message>
 /// Which tools of an agent decide this request.
 fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
     agent_only(match row.kind.as_str() {
-        "goal_proposal" => {
+        "goal_proposal" | "goal_change" => {
             "Use approve_goal or decline_goal with the proposal version to decide a goal proposal."
                 .to_owned()
         }
@@ -2520,6 +2532,7 @@ pub(super) fn decision_label(row: &space_person_request::Model) -> &'static str 
         Some("confirm_goal") => "Confirmed",
         Some("not_yet_goal") => "Not yet",
         Some("return_task") => "Returned",
+        Some("decline_goal") if row.reverses_decision.is_some() => "Dismissed",
         Some("decline_request") if row.kind == "question" => "Dismissed",
         _ => "Declined",
     }
@@ -2550,6 +2563,7 @@ pub(super) fn relay_outcome(
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
         "return_task" => "Returned".into(),
+        "decline_goal" if request.reverses_decision.is_some() => "Dismissed".into(),
         "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     }
@@ -2673,7 +2687,7 @@ async fn resolve_immediate(
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
     settle_attached_joins(write, by, row, operation, now).await?;
-    queue_answer_arrival(write, row, now);
+    queue_answer_arrival(write, row, (now, None));
     Ok(())
 }
 
@@ -3231,14 +3245,14 @@ async fn settle_hold(
         deadline,
         (refs, metadata),
     );
-    queue_answer_arrival(write, row, now);
+    queue_answer_arrival(write, row, (now, None));
     Ok(())
 }
 
 pub(super) fn queue_answer_arrival(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    now: DateTime<Utc>,
+    (now, version): (DateTime<Utc>, Option<i64>),
 ) {
     if let Some(agent_id) = row.requester_agent_id {
         // Offer answers reach the asking agent directly instead of parking on the Planned task.
@@ -3247,16 +3261,14 @@ pub(super) fn queue_answer_arrival(
             .is_none()
             .then_some(row.from_task_id)
             .flatten();
-        write.queue_arrival(
-            row.tenant_id,
-            super::request_arrivals::NewArrival::answer(
-                (row.space_id, agent_id),
-                (row.id, task_id),
-                row.decision_id,
-                row.decided_by,
-                now.fixed_offset(),
-            ),
+        let arrival = super::request_arrivals::NewArrival::answer(
+            (row.space_id, agent_id),
+            (row.id, task_id),
+            row.decision_id,
+            row.decided_by,
+            (now.fixed_offset(), version),
         );
+        write.queue_arrival(row.tenant_id, arrival);
     }
 }
 

@@ -1,11 +1,17 @@
 import {
+  agentOutcomes,
+  emptyAgentOutcomes,
   goalOutcomes,
   unfiledOutcome,
   worstGoalOutcomes,
+  type AgentOutcome,
 } from "../../story-data/outcome-examples";
+import { worstAgentRoster } from "../../story-data/roster-examples";
 import { world } from "../../story-data/world";
 import { storyWorstGoals } from "../my-goals/my-goals.fixtures";
 import type {
+  AgentOutcomeCounts,
+  ReturnedAndFailedAgentRecord,
   ReturnedAndFailedProps,
   ReturnedAndFailedRecord,
 } from "./returned-and-failed";
@@ -75,3 +81,42 @@ export const storyReturnedAndFailedWorstCase = [
   }),
   { id: unfiledOutcome.id, spaceId: unfiledOutcome.spaceId, ...windows({}) },
 ] satisfies readonly ReturnedAndFailedRecord[];
+
+function agentCounts(kinds: Partial<AgentOutcomeCounts>): AgentOutcomeCounts {
+  return {
+    resultsReturned: 0,
+    resultsDeclined: 0,
+    tasksFailed: 0,
+    tasksCanceled: 0,
+    ...kinds,
+  };
+}
+
+function namedAgent(id: string) {
+  const found =
+    worstAgentRoster.find((row) => row.id === id) ??
+    world.agents.find((row) => row.id === id);
+  if (!found) throw new Error(`Missing story agent: ${id}`);
+  return { id: found.id, agent: found.name, agentHref: `/agents/${found.id}` };
+}
+
+function agentOutcomeRecord({ id, current, previous }: AgentOutcome) {
+  const total = (kinds: AgentOutcome["current"]) =>
+    Object.values(kinds).reduce<number>((sum, count) => sum + count, 0);
+  return {
+    ...namedAgent(id),
+    current: total(current),
+    currentKinds: agentCounts(current),
+    ...(previous
+      ? { previous: total(previous), previousKinds: agentCounts(previous) }
+      : {}),
+  };
+}
+
+export const storyReturnedAndFailedAgents = agentOutcomes.map(
+  agentOutcomeRecord,
+) satisfies readonly ReturnedAndFailedAgentRecord[];
+
+export const storyReturnedAndFailedAgentsEmpty = emptyAgentOutcomes.map(
+  agentOutcomeRecord,
+) satisfies readonly ReturnedAndFailedAgentRecord[];

@@ -27,8 +27,8 @@ use crate::entity::{
 };
 use crate::repository::RESULT_BATCH;
 use crate::{
-    AgentFileError, CallTarget, Caller, LibraryState, NamedSpace, Page, PageOptions,
-    SpaceAccessError, SpaceIdentity, TargetKind, encode_task_id,
+    AgentFileError, CallContext, CallOperation, CallTarget, Caller, LibraryState, NamedSpace, Page,
+    PageOptions, SpaceAccessError, SpaceIdentity, SponsoredAgent, TargetKind, encode_task_id,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -62,6 +62,38 @@ pub struct ReturnedFailedCounts {
     pub reasons: BTreeMap<String, u64>,
 }
 
+/// Counts readable outcomes across the reader's open spaces, one row per sponsored agent.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OwnReturnedFailed {
+    pub time_zone: String,
+    /// Previous and current starts, in Unix milliseconds.
+    pub starts: [i64; 2],
+    pub end: i64,
+    /// The visible counts, agent names and calendar periods, shared by every page of the comparison.
+    pub version: String,
+    pub page: Page<OwnReturnedFailedSeries>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OwnReturnedFailedSeries {
+    pub agent: Uuid,
+    pub name: String,
+    /// Absent when the agent was created after the current window began.
+    pub previous: Option<AgentOutcomeCounts>,
+    pub current: AgentOutcomeCounts,
+}
+
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentOutcomeCounts {
+    pub results_returned: u64,
+    pub results_declined: u64,
+    pub tasks_failed: u64,
+    pub tasks_canceled: u64,
+}
+
 /// Counts readable outcomes within one space, by the task's current goal.
 pub async fn read_returned_failed(
     state: &LibraryState,
@@ -79,31 +111,30 @@ pub async fn read_returned_failed(
             let (space, _) = asked_spaces(state, handle, caller, (named, "get_figure")).await?;
             let space = space.ok_or(AgentFileError::NotFound)?;
             let binding = cursor_binding(format!("returned-failed:{}", space.id), 1, caller);
-            let after = match decode_keyset(
-                &binding,
-                page.cursor.as_deref(),
-                AgentFileError::InvalidCursor,
-            )? {
-                Some(position) if position.sort_key == SortKey::Integer(0) => Some(position.id),
-                Some(_) => return Err(AgentFileError::InvalidCursor),
-                None => None,
-            };
+            let after = decode_after(&binding, page.cursor.as_deref())?;
             let window = Window::new(state.now_millis()?, time_zone)?;
+            let space_id = require_stored_id(&space.id)?;
             let scope = ScopeRead {
                 tx: handle.transaction(),
                 tenant: require_stored_id(&caller.tenant_id)?,
-                space: require_stored_id(&space.id)?,
+                spaces: from_ref(&space_id),
                 window: &window,
             };
-            let rows = scope.rows().await?;
+            let rows = scope.rows(space_id).await?;
             let series = counts(&scope, (state, caller), rows).await?;
             // The wall-clock end moves even when both periods and every visible count are unchanged.
             let version = sha256_hex(
-                &serde_json::to_string(&(scope.space, &window.zone, window.starts, &series))
+                &serde_json::to_string(&(space_id, &window.zone, window.starts, &series))
                     .map_err(anyhow::Error::from)?,
             );
-            let page =
-                series_page(&scope, &binding, series, (after, page.page_size as usize)).await?;
+            let page = series_page(
+                &scope,
+                space_id,
+                &binding,
+                series,
+                (after, page.page_size as usize),
+            )
+            .await?;
             Ok(ReturnedFailed {
                 space,
                 time_zone: window.zone,
@@ -114,6 +145,109 @@ pub async fn read_returned_failed(
             })
         })
         .await
+}
+
+/// Counts readable outcomes for each agent the reader sponsors, A-Z by name key then ID.
+pub async fn read_own_returned_failed(
+    state: &LibraryState,
+    caller: &Caller,
+    (time_zone, page): (Option<&str>, PageOptions),
+) -> Result<OwnReturnedFailed, AgentFileError> {
+    caller.person()?;
+    page.validate(state.settings().core.pages.largest)?;
+    state
+        .run_read(caller, "get_figure", CallTarget::None, async |handle| {
+            let tx = handle.transaction();
+            check_agent_read(state, tx, caller).await?;
+            let (_, open) =
+                asked_spaces(state, handle, caller, (NamedSpace::default(), "get_figure")).await?;
+            let tenant = require_stored_id(&caller.tenant_id)?;
+            let person = require_stored_id(caller.person_id())?;
+            let account = caller
+                .account_id
+                .as_deref()
+                .map(require_stored_id)
+                .transpose()?;
+            let agents = state
+                .sponsored_agents(tx, tenant, (account, person))
+                .await?;
+            let binding = cursor_binding(format!("returned-failed:reader:{tenant}"), 1, caller);
+            let after = decode_after(&binding, page.cursor.as_deref())?;
+            let start = agent_start(&agents, after)?;
+            let window = Window::new(state.now_millis()?, time_zone)?;
+            let spaces: Vec<Uuid> = open.into_keys().collect();
+            let scope = ScopeRead {
+                tx,
+                tenant,
+                spaces: &spaces,
+                window: &window,
+            };
+            let series = own_series(&scope, (state, caller), &agents).await?;
+            let version = sha256_hex(
+                &serde_json::to_string(&(tenant, person, &window.zone, window.starts, &series))
+                    .map_err(anyhow::Error::from)?,
+            );
+            let page = agent_page(&binding, series, (start, page.page_size as usize));
+            Ok(OwnReturnedFailed {
+                time_zone: window.zone,
+                starts: window.starts,
+                end: window.end,
+                version,
+                page,
+            })
+        })
+        .await
+}
+
+async fn check_agent_read(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), AgentFileError> {
+    let call = CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Read("get_agent"))
+        .target(CallTarget::None)
+        .build();
+    state.allow_caller_policy(tx, &call).await??;
+    Ok(())
+}
+
+fn decode_after(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<Uuid>, AgentFileError> {
+    match decode_keyset(binding, cursor, AgentFileError::InvalidCursor)? {
+        Some(position) if position.sort_key == SortKey::Integer(0) => Ok(Some(position.id)),
+        Some(_) => Err(AgentFileError::InvalidCursor),
+        None => Ok(None),
+    }
+}
+
+fn agent_start(agents: &[SponsoredAgent], after: Option<Uuid>) -> Result<usize, AgentFileError> {
+    let Some(id) = after else {
+        return Ok(0);
+    };
+    agents
+        .iter()
+        .position(|agent| agent.id == id)
+        .map(|index| index + 1)
+        .ok_or(AgentFileError::InvalidCursor)
+}
+
+fn agent_page(
+    binding: &CursorBinding,
+    series: Vec<OwnReturnedFailedSeries>,
+    (start, limit): (usize, usize),
+) -> Page<OwnReturnedFailedSeries> {
+    let mut items: Vec<_> = series.into_iter().skip(start).take(limit + 1).collect();
+    let more = items.len() > limit;
+    items.truncate(limit);
+    let next_cursor = items
+        .last()
+        .filter(|_| more)
+        .map(|item| encode_keyset(binding, SortKey::Integer(0), item.agent));
+    Page { items, next_cursor }
 }
 
 // The figure contract compares two consecutive windows of 30 calendar days.
@@ -151,6 +285,7 @@ impl Window {
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Outcome {
+    space: Uuid,
     goal: Option<Uuid>,
     task: Option<Uuid>,
     task_random_id: Option<Uuid>,
@@ -164,27 +299,56 @@ struct Outcome {
 struct ScopeRead<'a> {
     tx: &'a DatabaseTransaction,
     tenant: Uuid,
-    space: Uuid,
+    spaces: &'a [Uuid],
     window: &'a Window,
 }
 
 impl ScopeRead<'_> {
-    async fn rows(&self) -> Result<Vec<Outcome>, AgentFileError> {
-        check_space_live(self.tx, self.tenant, self.space).await?;
+    async fn rows(&self, space: Uuid) -> Result<Vec<Outcome>, AgentFileError> {
+        check_space_live(self.tx, self.tenant, space).await?;
+        let spaces = from_ref(&space);
         let mut rows = self
-            .group(self.verdicts(), verdict::Column::CreatedAt)
+            .group(self.verdicts(spaces, None), verdict::Column::CreatedAt)
             .await?;
-        rows.extend(self.group(self.failures(), task::Column::EndedAt).await?);
         rows.extend(
-            self.group(self.findings(), finding::Column::CreatedAt)
+            self.group(self.failures(spaces, None), task::Column::EndedAt)
+                .await?,
+        );
+        rows.extend(
+            self.group(self.findings(space), finding::Column::CreatedAt)
                 .await?,
         );
         Ok(rows)
     }
 
-    fn verdicts(&self) -> Select<verdict::Entity> {
-        returned_verdicts(self.tenant, self.space)
+    async fn reader_rows(&self, agents: &[Uuid]) -> Result<Vec<Outcome>, AgentFileError> {
+        let mut rows = Vec::new();
+        for spaces in self.spaces.chunks(RESULT_BATCH) {
+            for batch in agents.chunks(RESULT_BATCH) {
+                rows.extend(
+                    self.group(
+                        self.verdicts(spaces, Some(batch)),
+                        verdict::Column::CreatedAt,
+                    )
+                    .await?,
+                );
+                rows.extend(
+                    self.group(self.failures(spaces, Some(batch)), task::Column::EndedAt)
+                        .await?,
+                );
+                rows.extend(
+                    self.group(self.cancels(spaces, batch), task::Column::EndedAt)
+                        .await?,
+                );
+            }
+        }
+        Ok(rows)
+    }
+
+    fn verdicts(&self, spaces: &[Uuid], agents: Option<&[Uuid]>) -> Select<verdict::Entity> {
+        let mut query = returned_verdicts(self.tenant, spaces)
             .select_only()
+            .column_as(task::Column::SpaceId, "space")
             .column_as(task::Column::GoalId, "goal")
             .column_as(task::Column::Id, "task")
             .column_as(task::Column::RandomId, "task_random_id")
@@ -197,33 +361,56 @@ impl ScopeRead<'_> {
                 ])),
                 "reason_code",
             )
-            .filter(verdict::Column::Verdict.is_in(["changes_requested", "declined"]))
+            .filter(verdict::Column::Verdict.is_in(["changes_requested", "declined"]));
+        if let Some(agents) = agents {
+            query = query.filter(result::Column::AgentId.is_in(agents.iter().copied()));
+        }
+        query
     }
 
-    fn failures(&self) -> Select<task::Entity> {
+    fn failures(&self, spaces: &[Uuid], agents: Option<&[Uuid]>) -> Select<task::Entity> {
         let decider = task::Column::StateChangedAgentId;
         let reason = CaseStatement::new()
             .case(decider.is_null(), "failed_by_rule")
             .finally("failed_by_agent");
-        failed_tasks(self.tenant, self.space)
+        let actor = Expr::from(Func::coalesce([
+            decider.into_expr(),
+            task::Column::AgentId.into_expr(),
+        ]));
+        let mut query = failed_tasks(self.tenant, spaces)
             .select_only()
+            .column_as(task::Column::SpaceId, "space")
             .column_as(task::Column::GoalId, "goal")
             .column_as(task::Column::Id, "task")
             .column_as(task::Column::RandomId, "task_random_id")
-            .column_as(
-                Expr::from(Func::coalesce([
-                    decider.into_expr(),
-                    task::Column::AgentId.into_expr(),
-                ])),
-                "agent",
-            )
+            .column_as(actor.clone(), "agent")
             .column_as(task::Column::State, "outcome_kind")
-            .column_as(Into::<Expr>::into(reason), "reason_code")
+            .column_as(Into::<Expr>::into(reason), "reason_code");
+        if let Some(agents) = agents {
+            query = query.filter(actor.is_in(agents.iter().copied()));
+        }
+        query
     }
 
-    fn findings(&self) -> Select<finding::Entity> {
+    fn cancels(&self, spaces: &[Uuid], agents: &[Uuid]) -> Select<task::Entity> {
+        task::Entity::find()
+            .filter(live_tasks(self.tenant, spaces))
+            .filter(task::Column::State.eq("canceled"))
+            .filter(task::Column::AgentId.is_in(agents.iter().copied()))
+            .select_only()
+            .column_as(task::Column::SpaceId, "space")
+            .column_as(task::Column::GoalId, "goal")
+            .column_as(task::Column::Id, "task")
+            .column_as(task::Column::RandomId, "task_random_id")
+            .column_as(task::Column::AgentId, "agent")
+            .column_as(task::Column::State, "outcome_kind")
+            .column_as(Expr::val(Option::<String>::None), "reason_code")
+    }
+
+    fn findings(&self, space: Uuid) -> Select<finding::Entity> {
         finding::Entity::find()
             .select_only()
+            .column_as(goal::Column::SpaceId, "space")
             .column_as(finding::Column::GoalId, "goal")
             .column_as(Expr::val(Option::<Uuid>::None), "task")
             .column_as(Expr::val(Option::<Uuid>::None), "task_random_id")
@@ -232,7 +419,7 @@ impl ScopeRead<'_> {
             .column_as(Expr::val(Option::<String>::None), "reason_code")
             .join(JoinType::InnerJoin, finding::Relation::SpaceGoal.def())
             .filter(finding::Column::TenantId.eq(self.tenant))
-            .filter(goal::Column::SpaceId.eq(self.space))
+            .filter(goal::Column::SpaceId.eq(space))
             .filter(finding::Column::Verdict.eq("failed"))
             .filter(finding::Column::SetsState.eq(true))
             .filter(live_record(goal::Column::Id))
@@ -249,6 +436,7 @@ impl ScopeRead<'_> {
             .filter(at.gte(stored_time(self.window.starts[0])?))
             .filter(at.lte(stored_time(self.window.end)?));
         for key in [
+            "space",
             "goal",
             "task",
             "task_random_id",
@@ -289,7 +477,7 @@ pub(super) async fn check_space_live(
 }
 
 /// Returned and declined verdict query without a verdict filter so callers pick `IN` or `=`.
-pub(super) fn returned_verdicts(tenant: Uuid, space: Uuid) -> Select<verdict::Entity> {
+pub(super) fn returned_verdicts(tenant: Uuid, spaces: &[Uuid]) -> Select<verdict::Entity> {
     let voided = Query::select()
         .column(relay::Column::Id)
         .from(relay::Entity)
@@ -307,22 +495,22 @@ pub(super) fn returned_verdicts(tenant: Uuid, space: Uuid) -> Select<verdict::En
         )
         .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
         .filter(verdict::Column::TenantId.eq(tenant))
-        .filter(verdict::Column::SpaceId.eq(space))
-        .filter(live_tasks(tenant, space))
+        .filter(verdict::Column::SpaceId.is_in(spaces.iter().copied()))
+        .filter(live_tasks(tenant, spaces))
         .filter(live_record(result::Column::Id))
         .filter(Expr::not_exists(voided))
 }
 
-pub(super) fn failed_tasks(tenant: Uuid, space: Uuid) -> Select<task::Entity> {
+pub(super) fn failed_tasks(tenant: Uuid, spaces: &[Uuid]) -> Select<task::Entity> {
     task::Entity::find()
-        .filter(live_tasks(tenant, space))
+        .filter(live_tasks(tenant, spaces))
         .filter(task::Column::State.eq("failed"))
 }
 
-fn live_tasks(tenant: Uuid, space: Uuid) -> Condition {
+fn live_tasks(tenant: Uuid, spaces: &[Uuid]) -> Condition {
     Condition::all()
         .add(task::Column::TenantId.eq(tenant))
-        .add(task::Column::SpaceId.eq(space))
+        .add(task::Column::SpaceId.is_in(spaces.iter().copied()))
         .add(live_record(task::Column::Id))
 }
 
@@ -333,23 +521,40 @@ fn live_record(column: impl ColumnTrait) -> Expr {
     ))
 }
 
-pub(super) type PolicyRecord = (Option<Uuid>, Option<(Uuid, Uuid)>);
+pub(super) type PolicyRecord = (Uuid, Option<Uuid>, Option<(Uuid, Uuid)>);
 
 pub(super) struct Readable {
     goals: HashSet<Uuid>,
     tasks: HashSet<Uuid>,
-    agents: HashMap<Uuid, String>,
+    agents: Option<HashMap<Uuid, String>>,
     tombstones: HashMap<Uuid, ErasureCause>,
 }
 
 impl Readable {
     pub(super) async fn load(
         tx: &DatabaseTransaction,
-        (tenant, space): (Uuid, Uuid),
+        tenant: Uuid,
         (state, caller): (&LibraryState, &Caller),
         records: &[PolicyRecord],
     ) -> Result<Self, AgentFileError> {
-        let (goal_ids, task_ids) = policy_records((tenant, space), records);
+        let mut readable = Self::load_records(tx, tenant, (state, caller), records).await?;
+        let spaces: Vec<Uuid> = records
+            .iter()
+            .map(|(space, _, _)| *space)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        readable.agents = Some(agent_names_for_caller(tx, &spaces, caller).await?);
+        Ok(readable)
+    }
+
+    async fn load_records(
+        tx: &DatabaseTransaction,
+        tenant: Uuid,
+        (state, caller): (&LibraryState, &Caller),
+        records: &[PolicyRecord],
+    ) -> Result<Self, AgentFileError> {
+        let (goal_ids, task_ids) = policy_records(tenant, records);
         let policy = state.caller_policy();
         let goals = allowed_records(
             policy,
@@ -367,12 +572,11 @@ impl Readable {
             &task_ids,
         )
         .await?;
-        let agents = agent_names_for_caller(tx, from_ref(&space), caller).await?;
         let tombstones = goal_tombstones(tx, &goals).await?;
         Ok(Self {
             goals,
             tasks,
-            agents,
+            agents: None,
             tombstones,
         })
     }
@@ -384,8 +588,11 @@ impl Readable {
         task: Option<Uuid>,
         agent: Option<Uuid>,
     ) -> Option<Option<Uuid>> {
-        if task.is_some_and(|id| !self.tasks.contains(&id))
-            || agent.is_some_and(|id| !self.agents.contains_key(&id))
+        if task.is_some_and(|id| !self.tasks.contains(&id)) {
+            return None;
+        }
+        if let Some(agents) = &self.agents
+            && agent.is_some_and(|id| !agents.contains_key(&id))
         {
             return None;
         }
@@ -403,7 +610,10 @@ impl Readable {
     }
 
     pub(super) fn agent_name(&self, id: Uuid) -> Option<&str> {
-        self.agents.get(&id).map(String::as_str)
+        self.agents
+            .as_ref()
+            .and_then(|agents| agents.get(&id))
+            .map(String::as_str)
     }
 }
 
@@ -419,15 +629,9 @@ async fn counts(
     }
     let records: Vec<_> = rows
         .iter()
-        .map(|row| (row.goal, row.task.zip(row.task_random_id)))
+        .map(|row| (row.space, row.goal, row.task.zip(row.task_random_id)))
         .collect();
-    let readable = Readable::load(
-        scope.tx,
-        (scope.tenant, scope.space),
-        (state, caller),
-        &records,
-    )
-    .await?;
+    let readable = Readable::load(scope.tx, scope.tenant, (state, caller), &records).await?;
     let mut series = BTreeMap::<_, [ReturnedFailedCounts; 2]>::new();
     for row in rows {
         let Some(goal) = readable.goal_of(row.goal, row.task, row.agent) else {
@@ -441,29 +645,80 @@ async fn counts(
         .collect())
 }
 
-fn policy_records(
-    (tenant, space): (Uuid, Uuid),
-    rows: &[PolicyRecord],
-) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
-    let record = |id, target_id| ReadRecord {
+async fn own_series(
+    scope: &ScopeRead<'_>,
+    (state, caller): (&LibraryState, &Caller),
+    agents: &[SponsoredAgent],
+) -> Result<Vec<OwnReturnedFailedSeries>, AgentFileError> {
+    let mut series: Vec<OwnReturnedFailedSeries> = agents
+        .iter()
+        .map(|agent| OwnReturnedFailedSeries {
+            agent: agent.id,
+            name: agent.name.clone(),
+            previous: (agent.created_at.timestamp_millis() < scope.window.starts[1])
+                .then(AgentOutcomeCounts::default),
+            current: AgentOutcomeCounts::default(),
+        })
+        .collect();
+    if agents.is_empty() || scope.spaces.is_empty() {
+        return Ok(series);
+    }
+    let agent_ids: Vec<Uuid> = agents.iter().map(|agent| agent.id).collect();
+    let rows = scope.reader_rows(&agent_ids).await?;
+    if rows.is_empty() {
+        return Ok(series);
+    }
+    let records: Vec<_> = rows
+        .iter()
+        .map(|row| (row.space, row.goal, row.task.zip(row.task_random_id)))
+        .collect();
+    let readable =
+        Readable::load_records(scope.tx, scope.tenant, (state, caller), &records).await?;
+    let positions: HashMap<Uuid, usize> = series
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.agent, index))
+        .collect();
+    for row in rows {
+        let Some(agent) = row.agent else {
+            continue;
+        };
+        let Some(&index) = positions.get(&agent) else {
+            continue;
+        };
+        if readable.goal_of(row.goal, row.task, None).is_none() {
+            continue;
+        }
+        let item = &mut series[index];
+        if row.current {
+            item.current.add(&row)?;
+        } else if let Some(previous) = &mut item.previous {
+            previous.add(&row)?;
+        }
+    }
+    Ok(series)
+}
+
+fn policy_records(tenant: Uuid, rows: &[PolicyRecord]) -> (Vec<ReadRecord>, Vec<ReadRecord>) {
+    let record = |space_id, id, target_id| ReadRecord {
         tenant_id: tenant,
-        space_id: space,
+        space_id,
         id,
         target_id,
     };
     let goals = rows
         .iter()
-        .filter_map(|(goal, _)| *goal)
+        .filter_map(|(space, goal, _)| goal.map(|id| (*space, id)))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .map(|id| record(id, id.to_string()))
+        .map(|(space, id)| record(space, id, id.to_string()))
         .collect();
     let tasks = rows
         .iter()
-        .filter_map(|(_, task)| *task)
+        .filter_map(|(space, _, task)| task.map(|(id, random_id)| ((*space, id), random_id)))
         .collect::<BTreeMap<_, _>>()
         .into_iter()
-        .map(|(id, random_id)| record(id, encode_task_id(random_id)))
+        .map(|((space, id), random_id)| record(space, id, encode_task_id(random_id)))
         .collect();
     (goals, tasks)
 }
@@ -491,6 +746,7 @@ async fn goal_tombstones(
 
 async fn series_page(
     scope: &ScopeRead<'_>,
+    space: Uuid,
     binding: &CursorBinding,
     series: Vec<SeriesCounts>,
     (after, limit): (Option<Uuid>, usize),
@@ -510,7 +766,7 @@ async fn series_page(
         .iter()
         .filter_map(|(goal, _)| *goal)
         .collect::<Vec<_>>();
-    let mut titles = goal_titles(scope, &ids).await?;
+    let mut titles = goal_titles(scope, space, &ids).await?;
     let items = selected
         .into_iter()
         .map(|(id, periods)| {
@@ -530,6 +786,7 @@ async fn series_page(
 
 async fn goal_titles(
     scope: &ScopeRead<'_>,
+    space: Uuid,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, AgentFileError> {
     let mut titles = HashMap::new();
@@ -539,7 +796,7 @@ async fn goal_titles(
                 .select_only()
                 .columns([goal::Column::Id, goal::Column::Title])
                 .filter(goal::Column::TenantId.eq(scope.tenant))
-                .filter(goal::Column::SpaceId.eq(scope.space))
+                .filter(goal::Column::SpaceId.eq(space))
                 .filter(goal::Column::Id.is_in(ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
                 .all(scope.tx)
@@ -547,6 +804,20 @@ async fn goal_titles(
         );
     }
     Ok(titles)
+}
+
+impl AgentOutcomeCounts {
+    fn add(&mut self, row: &Outcome) -> anyhow::Result<()> {
+        let total = u64::try_from(row.total)?;
+        match row.outcome_kind.as_str() {
+            "changes_requested" => self.results_returned += total,
+            "declined" => self.results_declined += total,
+            "failed" => self.tasks_failed += total,
+            "canceled" => self.tasks_canceled += total,
+            _ => anyhow::bail!("unexpected returned and failed outcome"),
+        }
+        Ok(())
+    }
 }
 
 impl ReturnedFailedCounts {

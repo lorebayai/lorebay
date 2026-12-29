@@ -1138,3 +1138,115 @@ async fn goal_check_attaches_file_shows_attached_to_and_removes() {
     let again_text = String::from_utf8_lossy(&removed_again.stdout);
     assert!(again_text.contains("removed by "), "{again_text}");
 }
+
+#[tokio::test]
+async fn goal_change_proposal_waits_for_request_approval() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Launch proposals").await;
+    let flags = ["--check", "Ready", "--evidence", "Report"];
+    assert_success(&set(&server, &space, &flags).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "change-proposal",
+    )
+    .await;
+    let proposed = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "G-1",
+            "--space",
+            &space,
+            "--edit-check",
+            "C-1",
+            "--kind",
+            "pass_fail",
+            "--outcome",
+            "Ship a smaller release",
+            "--inferred",
+            "outcome",
+            "--rationale",
+            "Keep the release focused",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposed);
+    let goal = body(&proposed);
+    assert_eq!(goal["terms"]["version"], 1);
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let approved = server
+        .run(&["request", "approve", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&approved);
+    assert_eq!(body(&approved)["terms"]["version"], 2);
+}
+
+#[tokio::test]
+async fn goal_change_relay_infers_version_without_decision_controls() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Launch relay").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let proposer = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "proposer",
+    )
+    .await;
+    let proposed = run_shell(
+        &server,
+        &proposer,
+        &[
+            "goal",
+            "propose",
+            "G-1",
+            "--title",
+            "Small launch",
+            "--rationale",
+            "Keep scope focused",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposed);
+    let goal = body(&proposed);
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    let tokens = server.agent("Juno").await;
+    let agent_id = find_agent_id(&server, "Juno").await;
+    let relayer = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "relayer",
+    )
+    .await;
+    let detail = run_shell(&server, &relayer, &["request", "show", key, "--json"]).await;
+    assert_success(&detail);
+    assert_eq!(body(&detail)["decisions"], json!([]));
+    let approved = run_shell(
+        &server,
+        &relayer,
+        &[
+            "goal",
+            "approve",
+            "G-1",
+            "--quote",
+            "Approve the smaller launch",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&approved);
+    let saved = get(&server, &format!("{}/goals/G-1", space_path(&space))).await;
+    assert_eq!(saved["terms"]["version"], 2);
+    assert_eq!(saved["title"], "Small launch");
+}

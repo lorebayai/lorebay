@@ -347,7 +347,7 @@ pub(crate) enum GoalCommand {
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
     /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
-    Propose(GoalPropose),
+    Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
     /// Take the pursuing agent off a goal.
@@ -545,12 +545,71 @@ pub(crate) struct GoalFilters {
 
 #[derive(Clone, Debug, Args)]
 pub(crate) struct GoalPropose {
-    #[command(flatten)]
-    pub goal: GoalSet,
+    #[arg(help = "Existing goal key, ID or reference; omit to propose a new goal")]
+    pub reference: Option<String>,
+    #[arg(long, help = SPACE_HELP)]
+    pub space: Option<String>,
     #[arg(
         long,
-        help = "Mark a field inferred: outcome, constraints, budget, check:N, evidence:N, or gate:N"
+        help = "Current terms version; otherwise read and bind it for retries"
     )]
+    pub version: Option<i64>,
+    #[arg(long, help = "New title")]
+    pub title: Option<String>,
+    #[arg(long, help = "New outcome")]
+    pub outcome: Option<String>,
+    #[arg(long, help = "New constraints; empty text clears them")]
+    pub constraints: Option<String>,
+    #[arg(long, help = "Deadline in YYYY-MM-DD")]
+    pub due: Option<String>,
+    #[arg(long, help = "Update interval")]
+    pub cadence: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "no_budget",
+        help = "Amount and unit, such as 400 usd or $400"
+    )]
+    pub budget: Option<String>,
+    #[arg(long, help = "Clear the budget")]
+    pub no_budget: bool,
+    #[arg(long, help = "Add a pass/fail check; repeat for more checks")]
+    pub check: Vec<String>,
+    #[arg(
+        long,
+        help = "Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check"
+    )]
+    pub target: Vec<String>,
+    #[arg(
+        long,
+        id = "edit-check",
+        help = "Check key or ID to edit with following flags"
+    )]
+    pub edit_check: Vec<String>,
+    #[arg(long, help = "New wording for the preceding --edit-check")]
+    pub wording: Vec<String>,
+    #[arg(
+        long,
+        help = "New kind for the preceding --edit-check: pass_fail, judgment or target"
+    )]
+    pub kind: Vec<String>,
+    #[arg(long, id = "decided-by", help = "Person deciding the preceding check")]
+    pub decided_by: Vec<String>,
+    #[arg(
+        long,
+        help = "Evidence needed by the preceding check; empty text clears it"
+    )]
+    pub evidence: Vec<String>,
+    #[arg(long, help = "Check key or ID to remove; repeat for more checks")]
+    pub remove: Vec<String>,
+    #[arg(long, help = "Ask-first condition to add")]
+    pub gate: Vec<String>,
+    #[arg(long, help = "Person deciding the preceding gate")]
+    pub person: Vec<String>,
+    #[arg(long, help = "Reason for proposing the change")]
+    pub rationale: Option<String>,
+    #[arg(long, help = "Propose dropping the goal, with this reason")]
+    pub drop: Option<String>,
+    #[arg(long, help = "Mark a supplied text field inferred")]
     pub inferred: Vec<String>,
 }
 

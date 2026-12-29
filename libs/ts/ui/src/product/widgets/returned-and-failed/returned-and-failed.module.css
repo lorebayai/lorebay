@@ -57,3 +57,9 @@
 .story[data-worst] {
   max-inline-size: var(--returned-and-failed-story-worst-width);
 }
+
+.note {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}

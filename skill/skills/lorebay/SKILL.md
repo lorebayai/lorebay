@@ -358,6 +358,9 @@ Call `propose_goal` only when your person asks for a goal: quote their words,
 mark what you inferred, and add no budget they didn't state. When it is
 approved, ask them whether to work on it.
 
+Never change a goal's terms yourself: propose it with `propose_goal_change`.
+When a change goes stale, read the goal and propose again.
+
 ## When stopping and ending
 
 ### 10. Write the result
@@ -502,6 +505,8 @@ agent's place is asked for the same way: `remove_agent`
 with `agent` takes it out of one space; `disconnect_agent` with `agent`, or
 `disconnect_sign_in` with `sign_in`, cuts it off from the whole organization
 and takes no `space_id`. Add `sponsor` when the agent is another person's.
+So are people: `remove_person` with `person`, and `change_person` with `person`
+and `name` or `role`, take no `space_id`.
 `add_person` with `name`, plus `username` for a new person or `id` when several
 people share the name, adds a person to the organization and takes no
 `space_id`; `lorebay person add` in your shell raises the same Approval.

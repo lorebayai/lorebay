@@ -1246,7 +1246,7 @@ async fn lowered_agent_line(
         planned_tasks_returned: effects.planned_assignments,
         requests_withdrawn: effects.requests,
     };
-    Ok(agent_line(preview, ""))
+    Ok(departing_agent_line(preview, ""))
 }
 
 /// Removing yourself is leaving, which a hold refuses though it lets a removal through.
@@ -1606,7 +1606,7 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
     let agents = preview
         .agents
         .into_iter()
-        .map(|agent| agent_line(agent, agent_verb));
+        .map(|agent| departing_agent_line(agent, agent_verb));
     let requests = preview.requests.into_iter().map(|group| {
         let to = group.recipient;
         let line = format!("{} pass to {} (@{}).", group.count, to.name, to.username);
@@ -1619,7 +1619,8 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
     goals.chain(agents).chain(requests).collect()
 }
 
-fn agent_line(agent: AgentRemovalPreview, verb: &str) -> ReadingLine {
+/// A departing agent's counts as a line; `verb` follows its name.
+pub fn departing_agent_line(agent: AgentRemovalPreview, verb: &str) -> ReadingLine {
     let effects = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
         agent.goals_released,

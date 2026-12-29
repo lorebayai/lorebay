@@ -30,6 +30,7 @@ mod comment_notification_reads;
 pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
 mod control_members;
+pub use control_members::departing_agent_line;
 mod control_operations;
 pub use control_operations::{
     ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,

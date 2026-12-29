@@ -370,7 +370,7 @@ fn queue_stale_agent_arrivals(
                 (child.request_id, task_id),
                 Some(child.id),
                 actor,
-                at,
+                (at, None),
             ))
         })
         .collect();

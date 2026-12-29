@@ -13,7 +13,7 @@ use lorebay_core::{
 };
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -234,7 +234,9 @@ impl ControlOperation for AgentOperation {
             let action = format!("Disconnect {}", entry.title);
             let mut lines = vec![ReadingLine::stated("Target", entry.title)];
             if matches!(self.kind, ControlKind::Agent) {
-                let departure = self.departure(write, viewer, stored(request)?.id).await?;
+                let departure = self
+                    .departure(write, viewer, stored::<StoredTarget>(request)?.id)
+                    .await?;
                 let approval = Some(request.id);
                 let effects = agent_departure_reading(write, viewer, &departure, approval).await;
                 lines.extend(effects.map_err(membership_error)?);
@@ -253,7 +255,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let actor = (
                 require_stored_id(caller.account_id.as_deref().ok_or_else(not_found)?)?,
                 require_stored_id(&caller.person_id)?,
@@ -293,7 +295,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Option<PersonRequestEntry>, PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let (kind, title) = match self.kind {
                 ControlKind::Agent => {
                     let Some(agent) = read_agent(tx, request.tenant_id, target.id).await? else {
@@ -341,7 +343,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             match self.kind {
                 ControlKind::Agent => {
                     let Some(agent) = read_agent(tx, request.tenant_id, target.id).await? else {
@@ -404,7 +406,7 @@ impl ControlOperation for AgentOperation {
         request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
-            let target = stored(request)?;
+            let target: StoredTarget = stored(request)?;
             let rows = AgentSignInRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -555,7 +557,9 @@ async fn read_sign_in(
         .filter(|row| row.tenant_id == tenant))
 }
 
-fn stored(request: &ControlRequest) -> Result<StoredTarget, PersonRequestError> {
+pub(super) fn stored<T: DeserializeOwned>(
+    request: &ControlRequest,
+) -> Result<T, PersonRequestError> {
     serde_json::from_value(request.arguments.clone().unwrap_or_default())
         .map_err(|error| anyhow::Error::from(error).into())
 }
@@ -594,7 +598,7 @@ fn named_error(error: NamedAgentError) -> PersonRequestError {
     }
 }
 
-fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
+pub(super) fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
     PersonRequestError::Validation {
         field: "arguments",
         detail: agent_only(error.to_string()),
