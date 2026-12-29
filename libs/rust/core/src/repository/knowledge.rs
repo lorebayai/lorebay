@@ -18,7 +18,6 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space;
 use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_knowledge_version::{Column as VersionColumn, Entity as VersionEntity};
-use crate::search_text::folded_knowledge_words;
 use crate::{KnowledgeTarget, fold_letters, folded_words};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -891,7 +890,7 @@ fn search_page(
     request: &KnowledgeListRequest<'_>,
     keyword: &str,
 ) -> Expr {
-    let mut words = folded_knowledge_words(keyword);
+    let mut words = folded_words(keyword);
     words.sort_unstable();
     words.dedup();
     let position = ranked_position(backend, &words);
@@ -912,45 +911,6 @@ fn search_page(
     position
 }
 
-const KNOWLEDGE_SINGLE_QUOTES: [&str; 5] =
-    ["\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}", "\u{05F3}"];
-const KNOWLEDGE_DOUBLE_QUOTES: [&str; 5] =
-    ["\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{05F4}"];
-
-// Stored Knowledge rows keep original quotation marks, so normalize only when a term has quotes.
-fn quote_folded(mut expression: Expr, word: &str) -> Expr {
-    for (target, marks) in [
-        ("'", KNOWLEDGE_SINGLE_QUOTES),
-        ("\"", KNOWLEDGE_DOUBLE_QUOTES),
-    ] {
-        if word.contains(target) {
-            for mark in marks {
-                expression = Func::cust(Alias::new("replace"))
-                    .args([expression, Expr::value(mark), Expr::value(target)])
-                    .into();
-            }
-        }
-    }
-    expression
-}
-
-fn knowledge_term_condition(
-    backend: DbBackend,
-    word: &str,
-    columns: impl IntoIterator<Item = ColumnRef>,
-) -> Condition {
-    if word.trim().is_empty() {
-        return Condition::all().add(Expr::val(false));
-    }
-    let pattern = contains_pattern(word);
-    columns
-        .into_iter()
-        .fold(Condition::any(), |condition, column| {
-            let expression = quote_folded(Expr::col(column), word);
-            condition.add(collated(backend, expression).like(pattern.clone()))
-        })
-}
-
 fn words_match(backend: DbBackend, words: &[String]) -> Condition {
     if words.is_empty() {
         return Condition::all().add(Expr::val(false));
@@ -960,7 +920,7 @@ fn words_match(backend: DbBackend, words: &[String]) -> Condition {
             (Entity, Column::NameFolded).into_column_ref(),
             (Entity, Column::TextFolded).into_column_ref(),
         ];
-        condition.add(knowledge_term_condition(backend, word, columns))
+        condition.add(folded_condition(backend, word, columns))
     })
 }
 
@@ -980,9 +940,8 @@ fn ranked_position(backend: DbBackend, words: &[String]) -> Expr {
     let near = words
         .iter()
         .fold(Condition::any().add(Expr::val(false)), |condition, word| {
-            let line = collated(backend, quote_folded(first_line.clone(), word))
-                .like(contains_pattern(word));
-            let name = knowledge_term_condition(
+            let line = collated(backend, first_line.clone()).like(contains_pattern(word));
+            let name = folded_condition(
                 backend,
                 word,
                 [(Entity, Column::NameFolded).into_column_ref()],

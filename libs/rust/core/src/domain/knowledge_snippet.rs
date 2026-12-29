@@ -3,13 +3,13 @@ use std::ops::Range;
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::search_text::fold_knowledge_letters;
+use crate::fold_letters;
 
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
     let line = content
         .lines()
-        .find(|line| fold_knowledge_letters(line).contains(word))?;
+        .find(|line| fold_letters(line).contains(word))?;
     let span = source_span(line, word).unwrap_or(0..0);
     let before = line[..span.start].chars().count();
     let length = line[span].chars().count();
@@ -36,7 +36,7 @@ fn source_span(line: &str, word: &str) -> Option<Range<usize>> {
     let mut from = 0;
     for to in ends {
         pieces.push((folded.len(), from..to));
-        folded.push_str(&fold_knowledge_letters(&line[from..to]));
+        folded.push_str(&fold_letters(&line[from..to]));
         from = to;
     }
     let at = folded.find(word)?;
@@ -55,7 +55,7 @@ fn joins_previous(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::search_text::fold_knowledge_letters;
+    use crate::fold_letters;
 
     use super::matching_snippet;
 
@@ -85,7 +85,7 @@ mod tests {
                 format!("\u{2026}{} \u{FF76}\u{FF9E}\u{FF7D} tail", "x".repeat(9)),
             ),
         ] {
-            let snippet = matching_snippet(content, &fold_knowledge_letters(&typed), 40);
+            let snippet = matching_snippet(content, &fold_letters(&typed), 40);
             assert_eq!(snippet, Some(expected), "{typed}");
         }
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);

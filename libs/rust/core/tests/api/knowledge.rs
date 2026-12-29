@@ -686,21 +686,6 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
-    let quoted = list_knowledge(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        page(),
-        KnowledgeFilters::new(None, Some("\"note\"".to_owned())).unwrap(),
-    )
-    .await
-    .unwrap();
-    let curly_snippet = quoted
-        .items
-        .iter()
-        .find(|item| item.key.as_deref() == Some("K-4"))
-        .and_then(|item| item.snippet.as_deref());
-    assert_eq!(curly_snippet, Some("See the \u{201C}note\u{201D}."));
 }
 
 async fn keyword_keys(fixture: &Fixture, keyword: &str) -> Vec<String> {
