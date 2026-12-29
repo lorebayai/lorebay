@@ -24,17 +24,7 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
         {
             check_lines(&mut lines, &key, (old, check));
         } else {
-            lines.push(add_remove(
-                &key,
-                &attributed_words(Some(&check.wording)),
-                true,
-            ));
-            changed_attributed(
-                &mut lines,
-                &format!("{key} {}", label("evidence")),
-                (None, check.evidence_needed.as_ref()),
-                Tag::Neutral,
-            );
+            added_check_lines(&mut lines, &key, check);
         }
     }
     for old in base
@@ -155,6 +145,44 @@ fn budget_tag(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Tag {
             }
         }
         (None, None) => Tag::Neutral,
+    }
+}
+
+fn added_check_lines(lines: &mut Vec<String>, key: &str, check: &space_goal_term_check::Model) {
+    lines.push(add_remove(
+        key,
+        &attributed_words(Some(&check.wording)),
+        true,
+    ));
+    changed_attributed(
+        lines,
+        &format!("{key} {}", label("evidence")),
+        (None, check.evidence_needed.as_ref()),
+        Tag::Neutral,
+    );
+    if check.kind != "pass_fail" {
+        changed(
+            lines,
+            &format!("{key} {}", label("kind")),
+            ("", &check.kind),
+            Tag::Neutral,
+        );
+    }
+    if let Some(decider) = check.decider_person_id {
+        changed(
+            lines,
+            &format!("{key} {}", label("decider")),
+            ("", &decider.to_string()),
+            Tag::Neutral,
+        );
+    }
+    if check.kind == "target" {
+        changed(
+            lines,
+            &format!("{key} {}", label("target")),
+            ("", &target(check)),
+            Tag::Neutral,
+        );
     }
 }
 

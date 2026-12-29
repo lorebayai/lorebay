@@ -1249,123 +1249,59 @@ async fn goal_change_proposal_waits_for_request_approval() {
 }
 
 #[tokio::test]
-async fn request_show_displays_goal_change_with_inferred_attribution() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Inferred change").await;
-    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
-    let goal = propose_goal_change(
-        &server,
-        &space,
-        "inferred-change",
-        &[
-            "--outcome",
-            "Ship a smaller release",
-            "--inferred",
-            "outcome",
-            "--rationale",
-            "Keep the release focused",
-        ],
-    )
-    .await;
-    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
-    let shown = show_request_text(&server, &space, key).await;
-    for expected in [
-        "Asked by: Harbor",
-        "Goal: G-1 (terms v1)",
-        "Rationale: Keep the release focused",
-        "Outcome: Launch the partner program → [inferred: Ship a smaller release]",
-        "If approved:",
-        "C-1 · Ready · Not checked · wording version 1",
-    ] {
-        assert!(shown.contains(expected), "{shown}");
-    }
-    assert!(!shown.contains("Proposed goal"), "{shown}");
-}
-
-#[tokio::test]
-async fn request_show_displays_goal_gate_person_and_judgment_decider() {
+async fn request_show_displays_goal_change_proposal_fields() {
     let (server, space) = knowledge_context().await;
-    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    assert_success(&set(&server, &space, &["--check", "Ready", "--check", "Other"]).await);
+    let member = ["member", "add", SECOND_USERNAME, "--role", "contributor"];
     assert_success(
         &server
-            .run(&[
-                "member",
-                "add",
-                SECOND_USERNAME,
-                "--role",
-                "contributor",
-                "--space",
-                &space,
-            ])
+            .run(&[member.as_slice(), &["--space", &space]].concat())
             .await,
     );
-    let goal = propose_goal_change(
-        &server,
-        &space,
-        "gate-decider",
-        &[
-            "--gate",
-            "Before publishing",
-            "--person",
-            SECOND_USERNAME,
-            "--check",
-            "Launch feels ready",
-            "--evidence",
-            "Report",
-            "--decided-by",
-            SECOND_USERNAME,
-            "--rationale",
-            "Review first",
-        ],
-    )
-    .await;
-    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
-    let shown = show_request_text(&server, &space, key).await;
-    for expected in [
-        "Add gate: Before publishing · makes it harder",
-        "C-2 evidence:  → Report",
-        "If approved:",
-        "1. Before publishing · asks user-two",
-        "C-2 · Launch feels ready · user-two decides · not decided yet · wording version 2",
-        "  Evidence: Report",
-    ] {
-        assert!(shown.contains(expected), "{shown}");
-    }
-}
-
-#[tokio::test]
-async fn request_show_displays_reworded_passing_check_effect() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Reworded check").await;
-    assert_success(&set(&server, &space, &["--check", "Ready", "--check", "Other"]).await);
     assert_success(&check_goal(&server, &space, "C-1", &["--pass"]).await);
-    let goal = propose_goal_change(
-        &server,
-        &space,
-        "reword-pass",
-        &[
-            "--edit-check",
-            "C-1",
-            "--wording",
-            "Ready to ship",
-            "--rationale",
-            "Clarify wording",
-        ],
-    )
-    .await;
+    let args = [
+        ["--outcome", "Ship a smaller release"],
+        ["--inferred", "outcome"],
+        ["--gate", "Before publishing"],
+        ["--person", SECOND_USERNAME],
+        ["--target", "Load time at most 120 ms from 180 ms"],
+        ["--evidence", "Trace"],
+        ["--edit-check", "C-1"],
+        ["--kind", "judgment"],
+        ["--decided-by", SECOND_USERNAME],
+        ["--wording", "Ready to ship"],
+        ["--rationale", "Keep the release focused"],
+    ]
+    .concat();
+    let goal = propose_goal_change(&server, &space, "change-fields", &args).await;
     let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
     let shown = show_request_text(&server, &space, key).await;
     let reset =
         shown.contains("C-1: passed → not_checked (passed ") && shown.contains(" on version 1)");
     assert!(shown.contains("Effects:") && reset, "{shown}");
     for expected in [
+        "Asked by: Harbor",
+        "Goal: G-1 (terms v1)",
+        "Rationale: Keep the release focused",
+        "Outcome: Launch the partner program → [inferred: Ship a smaller release]",
+        "Add gate: Before publishing · makes it harder",
+        "C-1 kind: pass_fail → judgment",
+        "Add C-3: [inferred: Load time at most 120 ms] · makes it harder",
+        "C-3 evidence:  → Trace",
+        "C-3 kind:  → target",
+        "C-3 target:  → Load time: 180 → 120 ms (at_most)",
         "If approved:",
         "C-1 · Ready to ship · passed ",
-        "on version 1 · wording version 2",
+        "on version 1 · wording version 2 · not checked · user-two decides",
+        "C-3 · [inferred: Load time at most 120 ms] · No reading yet · at most 120 ms · wording version 2",
+        "  Evidence: Trace",
+        "  Target: Load time: 180.0 → 120.0 ms (at most)",
+        "1. Before publishing · asks user-two",
         "New · no agent yet",
     ] {
         assert!(shown.contains(expected), "{shown}");
     }
+    assert!(!shown.contains("Proposed goal"), "{shown}");
 }
 
 #[tokio::test]

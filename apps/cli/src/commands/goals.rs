@@ -115,18 +115,48 @@ pub(super) fn health_line(health: &Value) -> String {
 pub(super) fn check_lines(terms: &Value) -> Vec<String> {
     let mut lines = Vec::new();
     for check in terms["checks"].as_array().into_iter().flatten() {
-        lines.push(format!(
+        let mut line = format!(
             "{} · {} · {} · wording version {}",
             display_value(&check["key"]),
             attributed_text(&check["wording"]),
             display_value(&check["state_line"]),
             display_value(&check["wording_version"])
-        ));
+        );
+        if check["reset"].is_string()
+            && let Some(decider) = check["decider"]["name"].as_str()
+        {
+            let role = check["decider"]["in_place"]["by"]["name"]
+                .as_str()
+                .map_or_else(
+                    || format!("{decider} decides"),
+                    |by| format!("{by} decides in {decider}'s place"),
+                );
+            line.push_str(&format!(
+                " · {} · {role}",
+                display_value(&check["state"]).replace('_', " ")
+            ));
+        }
+        lines.push(line);
         if check["evidence_needed"].is_object() {
             let evidence = attributed_text(&check["evidence_needed"]);
             if !evidence.is_empty() {
                 lines.push(format!("  Evidence: {evidence}"));
             }
+        }
+        if check["target"].is_object() {
+            let target = &check["target"];
+            let direction = if target["direction"] == "at_most" {
+                "at most"
+            } else {
+                "at least"
+            };
+            lines.push(format!(
+                "  Target: {}: {} → {} {} ({direction})",
+                display_value(&target["name"]),
+                display_value(&target["baseline"]),
+                display_value(&target["target"]),
+                display_value(&target["unit"])
+            ));
         }
         for finding in check["findings"].as_array().into_iter().flatten() {
             let file = &finding["evidence"]["file"];
