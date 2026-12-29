@@ -292,8 +292,7 @@ pub(crate) async fn pass_ineligible_requests(
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
     end_lost_keeping(write, tenant, spaces, person).await?;
-    super::goals::refresh_request_goals(write, &affected_goals).await?;
-    Ok(())
+    super::goals::refresh_request_goals(write, &affected_goals).await
 }
 
 async fn clear_lost_held_edits(

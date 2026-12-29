@@ -1427,17 +1427,9 @@ async fn failed_task_sponsor_answer(fixture: &Fixture) {
         .await
         .unwrap();
     clock.advance(1);
+    let question = ("Which route now?".into(), None);
     let asked = state
-        .run_write(async |w| {
-            ask_task_sponsor(
-                w,
-                &bob,
-                SPACE,
-                &task.task_id,
-                ("Which route now?".into(), None),
-            )
-            .await
-        })
+        .run_write(async |w| ask_task_sponsor(w, &bob, SPACE, &task.task_id, question).await)
         .await
         .unwrap();
     let id = &asked.request.details.id;

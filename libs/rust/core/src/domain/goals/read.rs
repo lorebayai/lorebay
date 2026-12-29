@@ -871,6 +871,9 @@ pub(in crate::domain) async fn summaries_with_updates(
                 (&names, caller.person_id()),
                 presentation,
             )?;
+            let health = health_reads
+                .get(&row.id)
+                .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
             let finished = words::finished(&row, &names)?;
             let instead = proposals
                 .get(&row.id)
@@ -888,13 +891,7 @@ pub(in crate::domain) async fn summaries_with_updates(
                 health: summary_health(
                     updates,
                     (&row, pursuer.as_ref()),
-                    (
-                        instead,
-                        health_reads
-                            .get(&row.id)
-                            .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?,
-                        state.read_time(),
-                    ),
+                    (instead, health, state.read_time()),
                 )?,
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
