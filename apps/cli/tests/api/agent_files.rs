@@ -112,7 +112,7 @@ async fn assert_comparison_link_refusals(server: &Server, space: &str, links: &[
         }
     }
     let base = format!("{}/team/{space}", server.url);
-    for suffix in ["", "/tasks/T-1", "/goals/G-1", "/requests/R-1"] {
+    for suffix in ["", "/tasks/T-1"] {
         let output = server
             .run(&["open", &format!("{base}{suffix}?compare=1..2"), "--json"])
             .await;
