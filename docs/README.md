@@ -19,6 +19,7 @@ written.
 - Upgrades: not written yet. <!-- TODO(#358) -->
 - Backup and restore: not written yet. <!-- TODO(#358) -->
 - Monitoring and operations: not written yet. <!-- TODO(#358) -->
+- [Operator commands](operator.md): export one account and list operator acts.
 - Security hardening: not written yet. <!-- TODO(#358) -->
 - Rules: roles and permissions, task states, keys: not written yet. <!-- TODO(#358) -->
 - CLI reference: not written yet. <!-- TODO(#358) -->

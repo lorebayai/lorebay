@@ -551,6 +551,11 @@ pub const ACCOUNT_STOP_CHANGED: EventKind = EventKind {
     name: "account.stop_changed",
     version: 1,
 };
+/// Records that the server's operator exported a copy of an account.
+pub const ACCOUNT_EXPORTED: EventKind = EventKind {
+    name: "account.exported",
+    version: 1,
+};
 
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -701,6 +706,7 @@ const CORE_KINDS: &[EventKind] = &[
     ACCOUNT_DELETION_STARTED,
     ACCOUNT_DELETED,
     ACCOUNT_STOP_CHANGED,
+    ACCOUNT_EXPORTED,
 ];
 const LEFT: &str = "left";
 const PERSON: &str = "person";
