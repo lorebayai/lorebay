@@ -11,6 +11,7 @@ use lorebay_core::{
     Write, WriteOperation, agent_departure_approval_values, agent_departure_reading, change_holds,
     lock_agent_control_departure, qualified_agent_name,
 };
+use lorebay_messages::message;
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,10 +27,10 @@ use super::named_agents::{
     disconnection_reason, protect_last_connection,
 };
 use super::stored::{require_stored_id, stored_id, wire_time};
-use crate::AgentSignInTimers;
 use crate::entity::{agent, agent_sign_in};
 use crate::problem::{agent_only, sponsor_only_disconnect_generic};
 use crate::repository::{agent::AgentRepository, agent_sign_in::AgentSignInRepository};
+use crate::{AgentSignInTimers, messages};
 
 /// The agent operations auth owns, assembled before the library is opened.
 pub fn agent_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -195,7 +196,7 @@ impl ControlOperation for AgentOperation {
                 .ok_or_else(not_found)?;
             let mut values = vec![
                 ApprovalValue::builder()
-                    .name("Target")
+                    .name(message!(messages, "control-approval-label-target").english())
                     .value(entry.title.clone())
                     .build(),
             ];
@@ -231,7 +232,8 @@ impl ControlOperation for AgentOperation {
                 return Ok(None);
             };
             let action = format!("Disconnect {}", entry.title);
-            let mut lines = vec![ReadingLine::stated("Target", entry.title)];
+            let label = message!(messages, "control-approval-label-target").english();
+            let mut lines = vec![ReadingLine::stated(label, entry.title)];
             if matches!(self.kind, ControlKind::Agent) {
                 let departure = self
                     .departure(write, viewer, stored::<StoredTarget>(request)?.id)

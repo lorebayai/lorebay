@@ -304,6 +304,7 @@
     "reviewLoadFailed": "{brand} couldn’t load the decision’s review. Try again.",
     "resultChanged": "This task result changed. Open the request again.",
     "decisionChanged": "This decision changed. Open the request again.",
+    "resumeAccountChanged": "Your signed-in account changed, so the approval wasn’t sent.",
     "inboxUnavailable": "This Inbox is unavailable.",
     "namespaceUnavailable": "This namespace is unavailable.",
     "duplicateTaskKeyRequired": "Enter another task’s key in this space.",

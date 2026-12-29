@@ -3,10 +3,10 @@ use std::sync::Arc;
 use anyhow::Context;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, ChangeReading, ControlOperation, ControlRequest, OrgRole,
-    OwnSubject, Person, PersonError, PersonRequestEntry, PersonRequestError,
-    PrivateAgentWorkPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview, ReadingLine,
-    Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview,
+    AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
+    ControlOperation, ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
+    PersonRequestError, PrivateAgentWorkPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview,
+    ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview,
     SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer,
     Verdict, Write, WriteOperation, active_person_by_username, change_holds, departing_agent_line,
     lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
@@ -459,36 +459,70 @@ fn people_error(error: PeopleError) -> PersonRequestError {
     }
 }
 fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
-    let access = ReadingLine::stated("Access", preview.access_line().english());
+    let access = ReadingLine::stated(
+        message!(messages, "control-approval-label-access").english(),
+        preview.access_line().english(),
+    );
     let departure = preview.departure;
-    let agents = departure.agents.into_iter();
     let mut lines = vec![access];
     lines.extend(owner_lines(departure.space_owners));
     lines.extend(departure.private_space_owners.map(private_owners_line));
-    lines.extend(agents.map(|agent| departing_agent_line(agent, "")));
+    lines.extend(departure.agents.into_iter().map(agent_line));
     lines.extend(departure.private_work.map(private_work_line));
     let withdrawn = departure.withdrawn_requests.into_iter();
     lines.extend(withdrawn.map(withdrawn_line));
     lines.extend(departure.passing_requests.into_iter().map(passing_line));
     lines.extend(departure.private_requests.map(private_requests_line));
     if preview.cli_sign_ins > 0 {
-        let ended = format!("{} ended.", preview.cli_sign_ins);
+        let ended = message!(
+            messages,
+            "control-approval-ended",
+            count = approval_count(preview.cli_sign_ins)
+        );
         let sign_ins = [("", preview.cli_sign_ins)];
-        lines.push(ReadingLine::counted("CLI sign-ins", ended, sign_ins));
+        let name = message!(messages, "control-approval-label-cli").english();
+        lines.push(ReadingLine::counted(name, ended.english(), sign_ins));
     }
-    let server = preview.server.lines.into_iter();
-    lines.extend(server.map(|line| ReadingLine::stated("Server", line.english())));
+    lines.extend(preview.server.lines.into_iter().map(|line| {
+        let name = message!(messages, "control-approval-label-server").english();
+        ReadingLine::stated(name, line.english())
+    }));
     lines
 }
 
+fn agent_line(agent: AgentRemovalPreview) -> ReadingLine {
+    let name = message!(
+        messages,
+        "control-approval-label-agent",
+        name = MessageValue::Text(agent.agent_name.clone())
+    );
+    let effects = message!(
+        messages,
+        "control-approval-agent-effects",
+        goals = approval_count(agent.goals_released),
+        tasks = approval_count(agent.tasks_canceled),
+        planned = approval_count(agent.planned_tasks_returned),
+        requests = approval_count(agent.requests_withdrawn)
+    );
+    let value = ApprovalValue::builder()
+        .name(name.english())
+        .value(effects.english())
+        .build();
+    ReadingLine {
+        value,
+        ..departing_agent_line(agent, "")
+    }
+}
+
 fn private_work_line(work: PrivateAgentWorkPreview) -> ReadingLine {
-    let effects = format!(
-        "{} spaces: {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        work.spaces,
-        work.goals_released,
-        work.tasks_canceled,
-        work.planned_tasks_returned,
-        work.requests_withdrawn
+    let effects = message!(
+        messages,
+        "control-approval-private-effects",
+        spaces = approval_count(work.spaces),
+        goals = approval_count(work.goals_released),
+        tasks = approval_count(work.tasks_canceled),
+        planned = approval_count(work.planned_tasks_returned),
+        requests = approval_count(work.requests_withdrawn)
     );
     let counts = [
         ("spaces", work.spaces),
@@ -497,49 +531,79 @@ fn private_work_line(work: PrivateAgentWorkPreview) -> ReadingLine {
         ("planned", work.planned_tasks_returned),
         ("requests", work.requests_withdrawn),
     ];
-    ReadingLine::counted("Private spaces", effects, counts)
+    let name = message!(messages, "control-approval-label-private-spaces").english();
+    ReadingLine::counted(name, effects.english(), counts)
 }
 
 fn withdrawn_line(group: SpaceWithdrawnRequestsPreview) -> ReadingLine {
     let name = group.space_name.map_or_else(
-        || "Organization requests".into(),
-        |name| format!("Requests in {name}"),
+        || message!(messages, "control-approval-label-org-requests").english(),
+        requests_label,
+    );
+    let text = message!(
+        messages,
+        "control-approval-withdrawn",
+        count = approval_count(group.count)
     );
     let space = group.space_id.unwrap_or_default();
     let withdrawn = [(format!("withdrawn {space}"), group.count)];
-    ReadingLine::counted(name, format!("{} withdrawn.", group.count), withdrawn)
+    ReadingLine::counted(name, text.english(), withdrawn)
+}
+
+fn requests_label(space: String) -> String {
+    message!(
+        messages,
+        "control-approval-label-requests",
+        space = MessageValue::Text(space)
+    )
+    .english()
 }
 
 fn passing_line(group: SpacePassingRequestsPreview) -> ReadingLine {
     let (text, to) = group.recipient.map_or_else(
         || {
-            (
-                format!("{} left unassigned.", group.count),
-                "unassigned".into(),
-            )
+            let text = message!(
+                messages,
+                "control-approval-unassigned",
+                count = approval_count(group.count)
+            );
+            (text, "unassigned".into())
         },
         |person| {
-            let to = format!("{} (@{})", person.name, person.username);
-            let text = format!("{} pass to {to}.", group.count);
-            (text, format!("{} {to}", person.id))
+            let to = format!("{} {} (@{})", person.id, person.name, person.username);
+            let text = message!(
+                messages,
+                "control-approval-passed",
+                count = approval_count(group.count),
+                name = MessageValue::Text(person.name),
+                username = MessageValue::Text(person.username)
+            );
+            (text, to)
         },
     );
     let passing = [(format!("{} {to}", group.space_id), group.count)];
-    let name = format!("Requests in {}", group.space_name);
-    ReadingLine::counted(name, text, passing)
+    ReadingLine::counted(requests_label(group.space_name), text.english(), passing)
 }
 
 fn private_requests_line(group: PrivateRequestsPreview) -> ReadingLine {
-    let text = format!(
-        "{} pass on and {} are left unassigned in {} private spaces.",
-        group.count, group.unassigned, group.spaces
+    let text = message!(
+        messages,
+        "control-approval-private-requests",
+        count = approval_count(group.count),
+        unassigned = approval_count(group.unassigned),
+        spaces = approval_count(group.spaces)
     );
     let counts = [
         ("passing", group.count),
         ("unassigned", group.unassigned),
         ("spaces", group.spaces),
     ];
-    ReadingLine::counted("Private requests", text, counts)
+    let name = message!(messages, "control-approval-label-private-requests").english();
+    ReadingLine::counted(name, text.english(), counts)
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 // Spaces can share a name, so their lines merge; each owner is still claimed by space.
@@ -594,13 +658,12 @@ fn private_owners_line(private: PrivateSpaceOwnersPreview) -> ReadingLine {
 
 fn private_owner_text(spaces: u64, yours: u64) -> String {
     let mut lines = Vec::new();
-    let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
     if yours > 0 {
         lines.push(
             message!(
                 messages,
                 "person-remove-private-owner-self",
-                count = count(yours)
+                count = approval_count(yours)
             )
             .english(),
         );
@@ -611,7 +674,7 @@ fn private_owner_text(spaces: u64, yours: u64) -> String {
             message!(
                 messages,
                 "person-remove-private-owner-other",
-                count = count(others)
+                count = approval_count(others)
             )
             .english(),
         );
@@ -644,8 +707,14 @@ impl PersonOperation {
         stored: &StoredPerson,
     ) -> Result<Vec<ReadingLine>, PersonRequestError> {
         let mut values = vec![ReadingLine::stated(
-            "Person",
-            format!("{} (@{})", person.name, person.username),
+            message!(messages, "control-approval-label-person").english(),
+            message!(
+                messages,
+                "control-approval-person",
+                name = MessageValue::Text(person.name.clone()),
+                username = MessageValue::Text(person.username.clone())
+            )
+            .english(),
         )];
         if self.mode == WriteMode::Remove {
             values.extend(removal_lines(
@@ -655,7 +724,8 @@ impl PersonOperation {
             ));
         } else {
             if let Some(name) = &stored.name {
-                values.push(ReadingLine::stated("Name", name));
+                let label = message!(messages, "control-approval-label-name").english();
+                values.push(ReadingLine::stated(label, name));
             }
             if let Some(role) = &stored.role {
                 values.push(role_line(write, viewer, stored.person_id, role).await?);
@@ -704,8 +774,21 @@ async fn role_line(
     .by_person(require_stored_id(&viewer.tenant_id)?, person)
     .await?;
     let held = link.and_then(|link| link.role);
-    let change = held.map_or_else(|| role.to_owned(), |held| format!("{held} → {role}"));
-    Ok(ReadingLine::stated("Role", change))
+    let change = held.map_or_else(
+        || role_words(role),
+        |held| format!("{} → {}", role_words(&held), role_words(role)),
+    );
+    let label = message!(messages, "control-approval-label-role").english();
+    Ok(ReadingLine::stated(label, change))
+}
+
+fn role_words(role: &str) -> String {
+    message!(
+        messages,
+        "control-approval-role",
+        role = MessageValue::Text(role.to_owned())
+    )
+    .english()
 }
 
 async fn check_person_change(

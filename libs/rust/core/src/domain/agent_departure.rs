@@ -264,12 +264,7 @@ pub async fn agent_departure_reading(
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
     let mut lines = vec![effects_line(&effects)];
-    let groups = [
-        ("Tasks canceled", effects.canceled_task_keys),
-        ("Planned tasks returned", effects.returned_task_keys),
-        ("Requests withdrawn", effects.withdrawn_request_keys),
-        ("Goals released", effects.released_goal_keys),
-    ];
+    let groups = departure_approval_groups(effects);
     let ids = groups
         .iter()
         .flat_map(|(_, keys)| keys.iter())
@@ -290,25 +285,24 @@ pub async fn agent_departure_reading(
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
                 let claim = (format!("{} {}", key.space_id, key.key), 1);
-                Some((format!("{} in {}", key.key, space.name), claim))
+                let named = message!(
+                    messages,
+                    "request-agent-departure-key",
+                    key = MessageValue::Text(key.key.clone()),
+                    space = MessageValue::Text(space.name.clone())
+                );
+                Some((named.english(), claim))
             })
             .unzip();
         if !named.is_empty() {
-            lines.push(crate::ReadingLine::counted(name, named.join(", "), claims));
+            let named = named.join(", ");
+            lines.push(crate::ReadingLine::counted(name.english(), named, claims));
         }
     }
     Ok(lines)
 }
 
 fn effects_line(effects: &AgentDeparture) -> crate::ReadingLine {
-    let summary = format!(
-        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        effects.spaces,
-        effects.released_goals,
-        effects.working_tasks,
-        effects.planned_assignments,
-        effects.requests
-    );
     let counts = [
         ("", 1),
         ("spaces", effects.spaces),
@@ -317,7 +311,46 @@ fn effects_line(effects: &AgentDeparture) -> crate::ReadingLine {
         ("planned", effects.planned_assignments),
         ("requests", effects.requests),
     ];
-    crate::ReadingLine::counted("Effects", summary, counts)
+    let name = message!(messages, "request-agent-departure-label").english();
+    let summary = departure_approval_summary(effects).english();
+    crate::ReadingLine::counted(name, summary, counts)
+}
+
+fn departure_approval_summary(effects: &AgentDeparture) -> Message {
+    message!(
+        messages,
+        "request-agent-departure-effects",
+        spaces = approval_count(effects.spaces),
+        goals = approval_count(effects.released_goals),
+        tasks = approval_count(effects.working_tasks),
+        planned = approval_count(effects.planned_assignments),
+        requests = approval_count(effects.requests)
+    )
+}
+
+fn departure_approval_groups(effects: AgentDeparture) -> [(Message, Vec<AgentDepartureKey>); 4] {
+    [
+        (
+            message!(messages, "request-agent-departure-tasks"),
+            effects.canceled_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-planned"),
+            effects.returned_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-requests"),
+            effects.withdrawn_request_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-goals"),
+            effects.released_goal_keys,
+        ),
+    ]
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
