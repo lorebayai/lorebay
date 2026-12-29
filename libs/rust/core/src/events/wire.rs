@@ -318,6 +318,11 @@ pub const KNOWLEDGE_ERASED: EventKind = EventKind {
     name: "knowledge.erased",
     version: 1,
 };
+/// A direct path move or rename.
+pub const KNOWLEDGE_MOVED: EventKind = EventKind {
+    name: "knowledge.moved",
+    version: 1,
+};
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
@@ -638,6 +643,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_MOVED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
