@@ -273,7 +273,8 @@ fn result_record(
 }
 
 /// Returns typed goal records in chapter and kind order. Every change page replaces the header and live heading.
-/// Skipped weeks appear on a full read; changes to names, membership, erased records, taken-back decisions, deleted tasks or an expired event window require reading the outline again.
+/// Skipped weeks appear on a full read; changes to names, membership, erased records, taken-back decisions,
+/// tasks moved into or out of the goal, deleted tasks or an expired event window require reading the outline again.
 #[utoipa::path(get, path="/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline", operation_id="get_goal_outline",
     params(("namespace"=String,Path),("space"=String,Path),("goal"=String,Path),
     ("chapter"=Option<i64>,Query,description="Read one chapter; cannot be combined with since"),
