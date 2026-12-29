@@ -160,19 +160,7 @@ impl Records {
         self.pursuit_events(chapter, goal, names, &mut events);
         self.update_events(chapter, names, &mut events);
         self.spend_events(chapter, names, &mut events);
-        for period in chapter.periods.iter().filter(|p| p.result.is_some()) {
-            events.push(event(
-                "period_ended",
-                (period.id, period.due_at),
-                String::new(),
-                message!(
-                    messages,
-                    "goal-standing-result",
-                    result = text(period.result.as_deref().unwrap_or_default())
-                )
-                .english(),
-            ));
-        }
+        period_result_events(chapter, &mut events);
         self.block_events(chapter, names, presentation.0, &mut events);
         if let Some(period) = chapter
             .periods
@@ -579,6 +567,22 @@ fn event(
         at: api_time(at),
         by,
         words,
+    }
+}
+
+fn period_result_events(chapter: &Chapter, events: &mut Vec<GoalChapterEvent>) {
+    for period in chapter.periods.iter().filter(|p| p.result.is_some()) {
+        events.push(event(
+            "period_ended",
+            (period.id, period.due_at),
+            String::new(),
+            message!(
+                messages,
+                "goal-standing-result",
+                result = text(period.result.as_deref().unwrap_or_default())
+            )
+            .english(),
+        ));
     }
 }
 

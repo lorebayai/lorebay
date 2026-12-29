@@ -87,11 +87,7 @@ pub(super) async fn run(
             target,
             period,
             budget,
-        } => {
-            let body =
-                json!({"period":period, "budget":budget.as_deref().map(parse_budget).transpose()?});
-            pursuit_write(store, &target, "make-standing", Some(&body)).await
-        }
+        } => make_standing(store, &target, &period, budget.as_deref()).await,
         command => run_existing(command, store, mode, matches).await,
     }
 }
@@ -182,6 +178,16 @@ pub(super) fn check_lines(terms: &Value) -> Vec<String> {
         }
     }
     lines
+}
+
+async fn make_standing(
+    store: &Store,
+    target: &GoalReference,
+    period: &str,
+    budget: Option<&str>,
+) -> Result<Outcome> {
+    let body = json!({"period": period, "budget": budget.map(parse_budget).transpose()?});
+    pursuit_write(store, target, "make-standing", Some(&body)).await
 }
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {

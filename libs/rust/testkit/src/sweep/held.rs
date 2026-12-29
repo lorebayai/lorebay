@@ -150,6 +150,38 @@ async fn add_waiter(
     Ok(text(bob, "id")?.to_owned())
 }
 
+fn is_held_refused_person_write(operation: &str) -> bool {
+    matches!(
+        operation,
+        "ChangeSpace"
+            | "AskSponsor"
+            | "RotateJoinCode"
+            | "AddPin"
+            | "MovePin"
+            | "RemovePin"
+            | "ChangeSpaceLayout"
+            | "ChangeSpaceTemplate"
+            | "RestoreSpaceLayout"
+            | "HideSetupCard"
+            | "DismissSetupCard"
+            | "NotMeKnowledge"
+            | "UpToDateKnowledge"
+            | "DismissKnowledge"
+            | "ApproveGoal"
+            | "DeclineGoal"
+            | "SetGoal"
+            | "MakeGoalStanding"
+            | "ChangeGoal"
+            | "ChangeGoalGates"
+            | "DropGoal"
+            | "ConfirmGoal"
+            | "NotYetGoal"
+            | "BlockGoal"
+            | "AnswerGoal"
+            | "ReopenGoal"
+    )
+}
+
 async fn refused_person_writes(
     server: &RunningServer,
     fixture: &TwoTenants,
@@ -158,35 +190,7 @@ async fn refused_person_writes(
     ledger: &mut Ledger,
 ) -> Result<()> {
     for &(operation, method, suffix) in PERSON_WRITES {
-        if !matches!(
-            operation,
-            "ChangeSpace"
-                | "AskSponsor"
-                | "RotateJoinCode"
-                | "AddPin"
-                | "MovePin"
-                | "RemovePin"
-                | "ChangeSpaceLayout"
-                | "ChangeSpaceTemplate"
-                | "RestoreSpaceLayout"
-                | "HideSetupCard"
-                | "DismissSetupCard"
-                | "NotMeKnowledge"
-                | "UpToDateKnowledge"
-                | "DismissKnowledge"
-                | "ApproveGoal"
-                | "DeclineGoal"
-                | "SetGoal"
-                | "MakeGoalStanding"
-                | "ChangeGoal"
-                | "ChangeGoalGates"
-                | "DropGoal"
-                | "ConfirmGoal"
-                | "NotYetGoal"
-                | "BlockGoal"
-                | "AnswerGoal"
-                | "ReopenGoal"
-        ) {
+        if !is_held_refused_person_write(operation) {
             continue;
         }
         refused_http(
