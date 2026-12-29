@@ -46,7 +46,8 @@ use super::helpers::{
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
     authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
     join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
-    resolve_agent, response_json, token, token_sid, until, wait_for_events, with_database,
+    resolve_agent, response_json, token, token_sid, until, verbatim, wait_for_events,
+    with_database,
 };
 use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
@@ -433,7 +434,7 @@ impl TaskReadPolicy {
                 lorebay_core::Refusal::builder()
                     .kind(lorebay_core::RefusalKind::Rule)
                     .code("test.admin_control_refused")
-                    .sentence("Admins may not run sponsored controls.")
+                    .sentence(verbatim("Admins may not run sponsored controls."))
                     .build(),
             ));
         }
@@ -445,7 +446,7 @@ impl TaskReadPolicy {
                 lorebay_core::Refusal::builder()
                     .kind(lorebay_core::RefusalKind::Rule)
                     .code("access.role_not_allowed")
-                    .sentence("Only admins may create spaces.")
+                    .sentence(verbatim("Only admins may create spaces."))
                     .build(),
             ));
         }
@@ -2345,7 +2346,7 @@ impl lorebay_core::Entitlements for JoinLimit {
                     lorebay_core::Refusal::builder()
                         .kind(lorebay_core::RefusalKind::Limit)
                         .code("test.join_limit")
-                        .sentence("Ask your person about the space limit.")
+                        .sentence(verbatim("Ask your person about the space limit."))
                         .build(),
                 ));
             }

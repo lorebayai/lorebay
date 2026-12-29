@@ -53,7 +53,7 @@ use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, hand_off};
 use crate::messages;
-use crate::problem::{agent_only, not_found_problem};
+use crate::problem::{agent_only, not_found_problem, sponsor_only_disconnect};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_session::AgentSessionRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -158,12 +158,12 @@ impl From<AccessError> for NamedAgentError {
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             AccessError::AccountStopped => Self::Caller(CallerError::AccountStopped),
             AccessError::AgentSponsorDeparted(sentence) => {
-                Self::Caller(CallerError::AgentSponsorDeparted(sentence.into()))
+                Self::Caller(CallerError::AgentSponsorDeparted(agent_only(sentence)))
             }
             AccessError::AgentEnded { reason, sentence } => {
                 Self::Caller(CallerError::AgentSignInEnded {
                     reason,
-                    sentence: sentence.into(),
+                    sentence: agent_only(sentence),
                 })
             }
             AccessError::Database(error) => Self::Database(error),
@@ -3796,7 +3796,7 @@ pub(super) async fn disconnected_refusal(
         .or_else(|| agent.disconnected_at.map(|at| (agent.disconnected_by, at)))
         .ok_or_else(|| DbErr::Type("Missing stored agent disconnection time".into()))?;
     let sentence = agent_disconnected_sentence(transaction, &agent, by, at).await?;
-    Ok(CallerError::AgentDisconnected(sentence.into()))
+    Ok(CallerError::AgentDisconnected(agent_only(sentence)))
 }
 
 #[derive(Clone, Copy, TypedBuilder)]
@@ -5342,15 +5342,14 @@ async fn require_sponsored_manage_agents(
         .iter()
         .any(|permission| permission == "manage_agents")
     {
-        let sentence = state.library.settings().server_words.render(
-            lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
-            &lorebay_core::ServerWordsInput::builder()
-                .agent(target.name.clone())
-                .sponsor(person.name)
-                .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
-                .action("disconnect")
-                .build(),
-        );
+        let settings = state.library.settings();
+        let input = lorebay_core::ServerWordsInput::builder()
+            .agent(target.name.clone())
+            .sponsor(person.name)
+            .tenant(namespace_name(fresh_caller.tenant_kind, tenant.name).name)
+            .action("disconnect")
+            .build();
+        let sentence = sponsor_only_disconnect(&settings.server_words, &input);
         return Err(CallerError::Refused(
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Rule)
