@@ -230,6 +230,7 @@ async fn page(read: &Read<'_>, query: Query<'_>) -> Result<GoalOutline, GoalErro
         read.cursor.handle.transaction(),
         (read.goal, terms),
         &chapters,
+        read.cursor.state.read_time(),
     )
     .await?;
     let (mut objects, mut headings) = records::load(read, &chapters, &records).await?;

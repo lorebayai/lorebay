@@ -5,19 +5,19 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::{
-    GoalError, NewGoalUpdate, NewRoundFound, check_state::Board, compute_diff, words,
+    GoalError, NewGoalUpdate, NewRoundFound, check_state::Board, compute_diff, read, words,
 };
 use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, GoalOutlineTasks,
     Objects, Read, Records, history, work_counts,
 };
-use crate::DecisionItem;
 use crate::domain::goals::history::Names;
 use crate::entity::{space_goal_check, space_goal_round, space_goal_term_check};
 use crate::repository::{
     GoalCheckRepository, GoalRoundDecisionRepository, GoalRoundFoundRepository,
     GoalTermCheckRepository,
 };
+use crate::{DecisionItem, ServerWordsInput};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -136,6 +136,7 @@ pub(super) async fn load(
     let tx = read.cursor.handle.transaction();
     let checks = Checks::load(read, records).await?;
     let names = Names::load(tx, read.goal, (records, chapters)).await?;
+    let words = read::request_words((read.cursor.state, tx), read.cursor.caller).await?;
     let rounds = rounds(read, records, &names).await?;
     let counts = work_counts(tx, read.goal.id).await?;
     let mut objects = Objects::new();
@@ -149,7 +150,7 @@ pub(super) async fn load(
             read,
             chapter,
             records,
-            (&names, &rounds, &checks),
+            (&names, &rounds, &checks, words.as_ref()),
             &mut objects,
         )?;
     }
@@ -160,10 +161,20 @@ fn chapter_objects(
     read: &Read<'_>,
     chapter: &Chapter,
     records: &Records,
-    (names, rounds, checks): (&Names, &HashMap<Uuid, GoalOutlineRound>, &Checks),
+    (names, rounds, checks, words): (
+        &Names,
+        &HashMap<Uuid, GoalOutlineRound>,
+        &Checks,
+        Option<&ServerWordsInput>,
+    ),
     objects: &mut Objects,
 ) -> Result<(), GoalError> {
-    for event in records.events(chapter, read.goal, names) {
+    for event in records.events(
+        chapter,
+        read.goal,
+        names,
+        (&read.cursor.state.settings().catalogs, words),
+    ) {
         if !matches!(
             event.kind.as_str(),
             "round" | "plan_revision" | "check_changed" | "update"
