@@ -1402,6 +1402,11 @@ async fn not_me_answer_reopens_failed_task_sponsor_question() {
 
 async fn failed_task_sponsor_answer(fixture: &Fixture) {
     fixture.space().await;
+    let bob = writes::person(fixture, "bob").await.unwrap();
+    writes::member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let task = fixture.task("Check release route").await;
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let (state, agent) = relay_state(
         fixture,
@@ -1410,11 +1415,6 @@ async fn failed_task_sponsor_answer(fixture: &Fixture) {
             ..Gates::default()
         },
     );
-    let bob = writes::person(fixture, "bob").await.unwrap();
-    writes::member(fixture, "bob", SpaceRole::Contributor)
-        .await
-        .unwrap();
-    let task = fixture.task("Check release route").await;
     let finish = TaskFinishInput::builder()
         .ending(TaskEnding::Failed(
             TaskFailureInput::builder()
