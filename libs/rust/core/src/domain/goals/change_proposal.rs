@@ -192,21 +192,7 @@ pub(super) async fn detail(
             .map_err(anyhow::Error::from)?;
         let before = Box::pin(super::read::render(context, goal.clone(), space, None)).await?;
         let preview = Box::pin(super::read::render_draft(context, goal, (space, &draft))).await?;
-        proposal.effects = Some(
-            before
-                .terms
-                .checks
-                .iter()
-                .filter_map(|old| {
-                    let new = preview.terms.checks.iter().find(|c| c.id == old.id);
-                    new.filter(|new| old.state != new.state).map(|new| {
-                        new.reset.clone().unwrap_or_else(|| {
-                            format!("{}: {} → {}", old.key, old.state_line, new.state_line)
-                        })
-                    })
-                })
-                .collect(),
-        );
+        proposal.effects = Some(check_effects(&before, &preview));
         proposal.preview = Some(Box::new(preview.health.clone()));
         proposal.goal = Some(Box::new(preview));
     }
@@ -236,6 +222,21 @@ pub(super) async fn lock_requests(
     );
     repo.locked_ids(&ids).await?;
     Ok(())
+}
+
+fn check_effects(before: &super::Goal, preview: &super::Goal) -> Vec<String> {
+    before
+        .terms
+        .checks
+        .iter()
+        .filter_map(|old| {
+            let new = preview.terms.checks.iter().find(|c| c.id == old.id)?;
+            (old.state != new.state).then(|| match &new.reset {
+                Some(reset) => format!("{}: {} → {} ({reset})", old.key, old.state, new.state),
+                None => format!("{}: {} → {}", old.key, old.state_line, new.state_line),
+            })
+        })
+        .collect()
 }
 
 async fn store_version(

@@ -13,6 +13,7 @@ pub use listeners::*;
 pub use messages::*;
 pub use migration::*;
 pub use migrations::*;
+pub use operator::{AccountExportRecordsHook, OperatorConfig, OperatorHooks};
 pub use org_directory::*;
 #[doc(hidden)]
 pub use reference_dump::dump_reference;
@@ -53,6 +54,7 @@ mod migration;
 mod migrations;
 mod notification_directory;
 mod openapi;
+mod operator;
 mod org_directory;
 mod preview_grants;
 mod previews;

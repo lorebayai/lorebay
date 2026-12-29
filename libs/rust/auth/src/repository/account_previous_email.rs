@@ -20,6 +20,14 @@ impl<C: ConnectionTrait> AccountPreviousEmailRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn all_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .order_by_asc(Column::EventId)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_events(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::EventId.is_in(ids.iter().copied()))

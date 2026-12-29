@@ -39,6 +39,15 @@ pub(crate) struct AccountPersonRow {
     pub removed_at: Option<DateTimeWithTimeZone>,
 }
 
+#[derive(Clone, Debug, FromQueryResult)]
+pub(crate) struct AccountOrgPersonRow {
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
+    pub role: Option<String>,
+    pub removed_at: Option<DateTimeWithTimeZone>,
+    pub name: Option<String>,
+}
+
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OrgMemberRow {
@@ -81,6 +90,23 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .order_by((Entity, Column::PersonId), Order::Asc)
             .to_owned();
         AccountPersonRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn account_org_people(
+        &self,
+        account_id: Uuid,
+    ) -> Result<Vec<AccountOrgPersonRow>, DbErr> {
+        let query = people_select(JoinType::LeftJoin)
+            .column((Entity, Column::TenantId))
+            .column((SpacePerson::Table, SpacePerson::RemovedAt))
+            .column((SpacePerson::Table, SpacePerson::Name))
+            .and_where(Expr::col((Entity, Column::AccountId)).eq(account_id))
+            .order_by((Entity, Column::TenantId), Order::Asc)
+            .order_by((Entity, Column::PersonId), Order::Asc)
+            .to_owned();
+        AccountOrgPersonRow::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
             .await
     }

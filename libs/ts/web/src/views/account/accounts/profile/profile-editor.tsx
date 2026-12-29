@@ -12,12 +12,8 @@ import {
   ComboboxTrigger,
   ComboboxValue,
 } from "@lorebay/ui/combobox";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-} from "@lorebay/ui/field";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { useFormats } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
 import type { Translate } from "@lorebay/ui/messages";
@@ -32,6 +28,7 @@ import {
   type SubmitEvent,
 } from "react";
 import { isReservedRoot } from "../../../../routes/reserved";
+import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { usernameWebBase } from "../sign-in/username-view";
 import type { ProfileField, ProfileSave } from "./model";
 import {
@@ -97,6 +94,33 @@ function profileFieldLabel(t: Translate, field: ProfileField) {
   }
 }
 
+function sheetTitle(
+  t: Translate,
+  field: Exclude<ProfileField, "zone">,
+  compact?: boolean,
+) {
+  switch (field) {
+    case "name":
+      return t(
+        compact
+          ? "web.account.profile.editor.titleNamePhone"
+          : "web.account.profile.editor.titleName",
+      );
+    case "username":
+      return t(
+        compact
+          ? "web.account.profile.editor.titleUsernamePhone"
+          : "web.account.profile.editor.titleUsername",
+      );
+    case "email":
+      return t(
+        compact
+          ? "web.account.profile.editor.titleEmailPhone"
+          : "web.account.profile.editor.titleEmail",
+      );
+  }
+}
+
 export function ProfileEditor({
   field,
   initialValue,
@@ -109,6 +133,8 @@ export function ProfileEditor({
   confirmBoth,
   compact,
   save,
+  presence,
+  finalFocus,
   onSave,
   onCancel,
 }: {
@@ -123,6 +149,8 @@ export function ProfileEditor({
   confirmBoth?: boolean;
   compact?: boolean;
   save?: ProfileSave;
+  presence?: ConfirmationPresence;
+  finalFocus?: () => HTMLElement | null;
   onSave: (value: string) => void;
   onCancel: () => void;
 }) {
@@ -184,20 +212,20 @@ export function ProfileEditor({
     readOnly: saving,
     onValueChange: change,
     autoComplete: field,
+    "data-confirm-field": field === "zone" ? undefined : "",
   };
 
   useEffect(() => {
-    control.current?.focus({ preventScroll: true });
-  }, []);
+    if (field === "zone") control.current?.focus({ preventScroll: true });
+  }, [field]);
 
-  function change(value: string) {
-    setDraft(value);
+  function change(next: string) {
+    setDraft(next);
     setErrorReason(undefined);
     setEdited(true);
   }
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function submit() {
     if (saving) return;
     const next = draft.trim();
     const reason =
@@ -214,11 +242,115 @@ export function ProfileEditor({
     onSave(next);
   }
 
+  function handleFormSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    submit();
+  }
+
+  const confirmLabel =
+    field === "email"
+      ? t(
+          confirmBoth === true
+            ? "web.account.profile.editor.sendLinks"
+            : confirmBoth === false
+              ? "web.account.profile.editor.sendLink"
+              : "web.account.profile.editor.sendConfirmation",
+        )
+      : t("web.account.profile.editor.save");
+
+  if (field !== "zone") {
+    const description =
+      field === "email"
+        ? t(
+            confirmBoth === true
+              ? "web.account.profile.editor.emailDescriptionBoth"
+              : confirmBoth === false
+                ? "web.account.profile.editor.emailDescriptionOne"
+                : "web.account.profile.editor.emailDescriptionNeutral",
+          )
+        : field === "username"
+          ? t("web.account.profile.editor.usernameDescription", {
+              connections,
+            })
+          : undefined;
+    const startValue = field === "email" ? "" : value;
+    return (
+      <ConfirmDialog
+        open={presence?.open ?? true}
+        onOpenChangeComplete={presence?.onOpenChangeComplete}
+        role="dialog"
+        presentation={compact ? "sheet" : "dialog"}
+        title={sheetTitle(t, field, compact)}
+        description={description}
+        cancelLabel={t("web.account.profile.editor.cancel")}
+        confirmLabel={confirmLabel}
+        confirmLoading={saving}
+        confirmLoadingLabel={t("web.account.profile.editor.saving")}
+        dismissible={!saving}
+        keepOnOutsidePress={draft !== startValue}
+        finalFocus={finalFocus}
+        onOpenChange={(open, details) => {
+          if (open || saving) return;
+          if (details.returnValue !== "confirm") {
+            onCancel();
+            return;
+          }
+          details.cancel();
+          submit();
+        }}
+      >
+        <form
+          className={styles.sheetForm}
+          noValidate
+          onSubmit={handleFormSubmit}
+        >
+          <Field invalid={!!message}>
+            <FieldLabel>{label}</FieldLabel>
+            {field === "username" ? (
+              <SlugInput
+                {...inputProps}
+                prefix={`${usernameWebBase(webBase)}/`}
+              />
+            ) : (
+              <Input
+                {...inputProps}
+                type={field === "email" ? "email" : "text"}
+                dir={field === "name" ? "auto" : undefined}
+                autoCapitalize={field === "name" ? "words" : "off"}
+                spellCheck={field === "name"}
+              />
+            )}
+            {message && <FieldError>{message}</FieldError>}
+            {field === "username" &&
+              !edited &&
+              save?.state === "error" &&
+              save.suggestion && (
+                <Button
+                  size="page-action"
+                  variant="ghost"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    change(save.suggestion ?? "");
+                    control.current?.focus();
+                  }}
+                >
+                  {t.rich("web.account.profile.editor.trySuggestion", {
+                    value: () => <bdi>{save.suggestion}</bdi>,
+                  })}
+                </Button>
+              )}
+          </Field>
+        </form>
+      </ConfirmDialog>
+    );
+  }
+
   return (
     <form
       className={styles.editor}
       noValidate
-      onSubmit={submit}
+      onSubmit={handleFormSubmit}
       onKeyDown={(event) => {
         if (
           event.key !== "Escape" ||
@@ -232,136 +364,76 @@ export function ProfileEditor({
         onCancel();
       }}
     >
-      {field === "zone" ? (
-        <div className={styles.zoneField}>
-          <VisuallyHidden id={id}>{label}</VisuallyHidden>
-          <Combobox
-            value={draft}
-            open={zoneOpen}
-            onOpenChange={(open) => {
-              setZoneOpen(open);
-              if (!open) setZoneQuery("");
+      <div className={styles.zoneField}>
+        <VisuallyHidden id={id}>{label}</VisuallyHidden>
+        <Combobox
+          value={draft}
+          open={zoneOpen}
+          onOpenChange={(open) => {
+            setZoneOpen(open);
+            if (!open) setZoneQuery("");
+          }}
+          query={zoneQuery}
+          onQueryChange={(next, details) => {
+            if (details.reason === "input-change") setZoneQuery(next);
+          }}
+          itemToLabel={timeZoneLabel}
+          presentation={compact ? "sheet" : "auto"}
+          disabled={saving}
+          onValueChange={(next) => {
+            if (typeof next === "string") change(next);
+          }}
+        >
+          <ComboboxTrigger
+            ref={(node) => {
+              control.current = node;
+              setZoneButton(node);
             }}
-            query={zoneQuery}
-            onQueryChange={(next, details) => {
-              if (details.reason === "input-change") setZoneQuery(next);
-            }}
-            itemToLabel={timeZoneLabel}
-            presentation={compact ? "sheet" : "auto"}
-            disabled={saving}
-            onValueChange={(next) => {
-              if (typeof next === "string") change(next);
-            }}
+            className={[styles.control, styles.zoneTrigger]
+              .filter(Boolean)
+              .join(" ")}
+            aria-labelledby={`${id} ${id}-value`}
+            aria-describedby={message ? `${id}-error` : undefined}
+            aria-invalid={!!message || undefined}
           >
-            <ComboboxTrigger
-              ref={(node) => {
-                control.current = node;
-                setZoneButton(node);
-              }}
-              className={[styles.control, styles.zoneTrigger]
-                .filter(Boolean)
-                .join(" ")}
-              aria-labelledby={`${id} ${id}-value`}
-              aria-describedby={message ? `${id}-error` : undefined}
-              aria-invalid={!!message || undefined}
-            >
-              <span id={`${id}-value`} className={styles.zoneValue}>
-                <ComboboxValue />
-              </span>
-            </ComboboxTrigger>
-            <ComboboxContent anchor={zoneButton} aria-label={label}>
-              <ComboboxInput
-                autoFocus
-                aria-label={t("web.account.profile.editor.findZone")}
-                placeholder={t("web.account.profile.editor.searchZone")}
-              />
-              <ComboboxList aria-label={label}>
-                {zoneOptions.map((option) => (
-                  <ComboboxItem
-                    key={option.value}
-                    value={option.value}
-                    label={option.label}
-                    keywords={option.keywords}
-                    trailing={
-                      option.offset ? (
-                        <span className={styles.zoneOffset}>
-                          {option.offset}
-                        </span>
-                      ) : undefined
-                    }
-                  />
-                ))}
-              </ComboboxList>
-              <ComboboxEmpty>
-                {t.rich("web.account.profile.editor.noZoneMatch", {
-                  query: () => <bdi>{zoneQuery.trim()}</bdi>,
-                })}
-              </ComboboxEmpty>
-            </ComboboxContent>
-          </Combobox>
-          {message && (
-            <p id={`${id}-error`} className={styles.fieldError} role="alert">
-              {message}
-            </p>
-          )}
-        </div>
-      ) : (
-        <Field invalid={!!message}>
-          <FieldLabel>{label}</FieldLabel>
-          {field === "username" ? (
-            <SlugInput
-              {...inputProps}
-              prefix={`${usernameWebBase(webBase)}/`}
+            <span id={`${id}-value`} className={styles.zoneValue}>
+              <ComboboxValue />
+            </span>
+          </ComboboxTrigger>
+          <ComboboxContent anchor={zoneButton} aria-label={label}>
+            <ComboboxInput
+              autoFocus
+              aria-label={t("web.account.profile.editor.findZone")}
+              placeholder={t("web.account.profile.editor.searchZone")}
             />
-          ) : (
-            <Input
-              {...inputProps}
-              type={field === "email" ? "email" : "text"}
-              dir={field === "name" ? "auto" : undefined}
-              autoCapitalize={field === "name" ? "words" : "off"}
-              spellCheck={field === "name"}
-            />
-          )}
-          {field === "username" && (
-            <FieldDescription>
-              {t("web.account.profile.editor.usernameDescription", {
-                connections,
+            <ComboboxList aria-label={label}>
+              {zoneOptions.map((option) => (
+                <ComboboxItem
+                  key={option.value}
+                  value={option.value}
+                  label={option.label}
+                  keywords={option.keywords}
+                  trailing={
+                    option.offset ? (
+                      <span className={styles.zoneOffset}>{option.offset}</span>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </ComboboxList>
+            <ComboboxEmpty>
+              {t.rich("web.account.profile.editor.noZoneMatch", {
+                query: () => <bdi>{zoneQuery.trim()}</bdi>,
               })}
-            </FieldDescription>
-          )}
-          {field === "email" && (
-            <FieldDescription>
-              {t(
-                confirmBoth === true
-                  ? "web.account.profile.editor.emailDescriptionBoth"
-                  : confirmBoth === false
-                    ? "web.account.profile.editor.emailDescriptionOne"
-                    : "web.account.profile.editor.emailDescriptionNeutral",
-              )}
-            </FieldDescription>
-          )}
-          {message && <FieldError>{message}</FieldError>}
-          {field === "username" &&
-            !edited &&
-            save?.state === "error" &&
-            save.suggestion && (
-              <Button
-                size="page-action"
-                variant="ghost"
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  change(save.suggestion ?? "");
-                  control.current?.focus();
-                }}
-              >
-                {t.rich("web.account.profile.editor.trySuggestion", {
-                  value: () => <bdi>{save.suggestion}</bdi>,
-                })}
-              </Button>
-            )}
-        </Field>
-      )}
+            </ComboboxEmpty>
+          </ComboboxContent>
+        </Combobox>
+        {message && (
+          <p id={`${id}-error`} className={styles.fieldError} role="alert">
+            {message}
+          </p>
+        )}
+      </div>
       <div className={styles.actions}>
         <Button
           size="lg"
@@ -370,15 +442,7 @@ export function ProfileEditor({
           loading={saving}
           loadingLabel={t("web.account.profile.editor.saving")}
         >
-          {field === "email"
-            ? t(
-                confirmBoth === true
-                  ? "web.account.profile.editor.sendLinks"
-                  : confirmBoth === false
-                    ? "web.account.profile.editor.sendLink"
-                    : "web.account.profile.editor.sendConfirmation",
-              )
-            : t("web.account.profile.editor.save")}
+          {confirmLabel}
         </Button>
         <Button
           size="lg"

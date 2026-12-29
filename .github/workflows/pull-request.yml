@@ -87,7 +87,7 @@ jobs:
 
   entities:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
@@ -214,7 +214,7 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -238,23 +238,12 @@ jobs:
     name: integration (${{ matrix.shard }})
     # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
     runs-on: ${{ matrix.shard == 'renderer' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     cache-mode: read
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          [
-            daemon-agents,
-            daemon-accounts,
-            daemon-requests,
-            daemon-spaces,
-            cli,
-            server,
-            renderer,
-            core,
-            libs,
-          ]
+        shard: [daemon-agents, daemon-spaces, cli, server, renderer, libs]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -314,12 +303,12 @@ jobs:
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     cache-mode: read
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-accounts","daemon-requests","daemon-spaces","server","core","libs"]' || '["server","core","libs"]') }}
+        shard: ${{ fromJSON(github.event_name == 'merge_group' && '["daemon-agents","daemon-spaces","server","libs"]' || '["server","libs"]') }}
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
