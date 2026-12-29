@@ -193,23 +193,7 @@ async fn assert_waiting_and_events_moved(
     .await;
     assert!(waiting_ids(&dana_also).is_empty(), "{dana_also}");
 
-    let audit = timeout(Duration::from_secs(60), async {
-        loop {
-            let page = list_page(
-                server,
-                sam,
-                "/v1/namespaces/team/audit-events",
-                &[("kind", "request.handed_off")],
-            )
-            .await;
-            if !page["items"].as_array().unwrap().is_empty() {
-                break page;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("expected request.handed_off audit event within 60s");
+    let audit = wait_for_audit_event(server, sam, "request.handed_off").await;
     assert_eq!(audit["items"][0]["kind"], "request.handed_off");
 
     let arrived = call(server, agent, "list_spaces", json!({"session_id": "ask"})).await;
@@ -667,9 +651,8 @@ async fn assert_reassigned_counts_and_notices(
 
 #[tokio::test]
 async fn get_request_lists_deciders_for_lead() {
-    let (server, alice, bob, extras) =
+    let (server, alice, bob, _) =
         setup_team_with_people(&[("carol", "contributor"), ("dave", "viewer")]).await;
-    let carol = &extras[0].1;
     let agent = authorize_for(&server, &alice, "Asker").await;
     let alice_id = person_id(&server, &alice, "alice").await;
     let bob_id = person_id(&server, &alice, "bob").await;
@@ -717,7 +700,6 @@ async fn get_request_lists_deciders_for_lead() {
         .collect();
     assert!(own_ops.contains(&"hand_off_request"), "{alice_own}");
     assert!(own_ops.contains(&"reassign_request"), "{alice_own}");
-    assert!(!carol["access_token"].as_str().unwrap().is_empty());
     server.stop().await;
 }
 
@@ -876,7 +858,7 @@ async fn remove_member_passes_requests_to_named_person() {
         ask_session_question(&server, &agent, &space_id, &bob_id, "Cover while away?").await;
     let req_id = asked["id"].as_str().unwrap().to_owned();
     let req_key = asked["key"].as_str().unwrap().to_owned();
-    let offer_id = offer_task_to(&server, &agent, &space_id, &bob_id).await;
+    let offer_id = offer_task_to(&server, &agent, &bob_id).await;
     let achievement_id = pass_goal_for_member(&server, &bob, &agent).await;
 
     body(
@@ -931,7 +913,7 @@ async fn remove_member_passes_requests_to_named_person() {
     server.stop().await;
 }
 
-async fn offer_task_to(server: &Server, agent: &Value, _space_id: &str, to: &str) -> String {
+async fn offer_task_to(server: &Server, agent: &Value, to: &str) -> String {
     let task = create_task(server, agent, "team", "Takeable task").await;
     let offer_res = request(
         server,
@@ -1032,7 +1014,7 @@ async fn assert_named_removal_effect(
 
 #[tokio::test]
 async fn remove_member_refuses_viewer_or_non_member_recipient() {
-    let (server, alice, _bob, extras) = setup_team_with_people(&[
+    let (server, alice, _bob, _) = setup_team_with_people(&[
         ("carol", "contributor"),
         ("dave", "viewer"),
         ("erin", "admin"),
@@ -1083,7 +1065,6 @@ async fn remove_member_refuses_viewer_or_non_member_recipient() {
         (&rule_req_id, &erin_id),
     )
     .await;
-    assert!(!extras.is_empty());
     server.stop().await;
 }
 
