@@ -464,6 +464,13 @@ async fn setup_personal_question(question: &str) -> (Server, Value, String, Stri
 
 async fn assert_personal_namespace_refuses_hand_off() {
     let (server, alice, alice_id, req_id) = setup_personal_question("Solo question?").await;
+    let read_path = format!("/v1/namespaces/{TEST_USERNAME}/spaces/personal/requests/{req_id}");
+    let before = browser_request(&server, &alice, Method::GET, &read_path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(before.status(), StatusCode::OK);
+    let before: Value = before.json().await.unwrap();
     let response = browser_request(
         &server,
         &alice,
@@ -481,6 +488,12 @@ async fn assert_personal_namespace_refuses_hand_off() {
     )
     .await;
     assert_eq!(problem["errors"][0]["field"], "to", "{problem}");
+    let after = browser_request(&server, &alice, Method::GET, &read_path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after.status(), StatusCode::OK);
+    assert_eq!(after.json::<Value>().await.unwrap(), before);
     server.stop().await;
 }
 
