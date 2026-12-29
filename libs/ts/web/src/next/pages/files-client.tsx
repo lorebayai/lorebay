@@ -52,6 +52,7 @@ import {
   fileBasename,
   fileKindLabel,
   filesSearchParams,
+  isBrowseFileName,
   resultState,
   spaceActor,
   spaceFileDownloadHref,
@@ -174,7 +175,6 @@ export function FilesClient({
   space,
   query,
   readAt,
-  searchRanking,
   timeZone,
 }: {
   scene: {
@@ -188,7 +188,6 @@ export function FilesClient({
   space: TaskSpaceAccess & { name: string };
   query: FilesQuery;
   readAt: number;
-  searchRanking: boolean;
   timeZone: string;
 }) {
   const t = useTranslations();
@@ -244,16 +243,52 @@ export function FilesClient({
     },
     { keepOnPop: true },
   );
+  const filesHref = spaceFilesHref(webBase, scene) ?? "";
+  const spaceHref = sceneRouteHref(webBase, scene, "space");
+  const usableCardCount = first
+    ? first.results.reduce((sum, result) => {
+        const chosen = result.files.find((file) => !file.link);
+        const href =
+          chosen && spaceFileHref(webBase, scene, chosen.id, chosen.version);
+        return sum + (chosen && href ? 1 : 0);
+      }, 0)
+    : 0;
+  const allItemsCount = first
+    ? first.items.reduce((sum, group) => sum + group.files.length, 0)
+    : 0;
+  const fewFiles =
+    first !== undefined &&
+    first !== null &&
+    first.next_cursor === null &&
+    allItemsCount > 0 &&
+    allItemsCount <= fewFilesThreshold;
+  const isPlainList =
+    !query.all &&
+    first !== undefined &&
+    first !== null &&
+    allItemsCount > 0 &&
+    (fewFiles || usableCardCount === 0);
+  const hasUrlSearch =
+    searchReleased && !isPlainList && Boolean(query.q?.trim());
   const fileSearch = useFileSearch({
     baseUrl: filesApiBase,
     namespaceId: scene.navigation.namespaceId ?? scene.namespace,
     spaceId: scene.spaceId,
     task: query.task,
     name: query.name,
-    released: searchReleased,
-    searchRanking,
-    revision: first,
+    enabled: searchReleased && !isPlainList,
+    revision: readAt,
     panelOpen,
+    onClearWords: () => {
+      if (query.name && !isBrowseFileName(query.name)) {
+        replaceQuery({
+          q: undefined,
+          sort: undefined,
+          task: query.task,
+          name: undefined,
+        });
+      }
+    },
   });
   const [stored, setWindow] = useState<FilesWindow>();
   const pending = useRef<FilesAnswer | undefined>(undefined);
@@ -283,11 +318,16 @@ export function FilesClient({
       autoSearchDrain();
     }
   }, [searchReleased, query.all, search, current]);
-  if (first === undefined) return <FilesLoading />;
-  if (!first || !current)
-    return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
-  const filesHref = spaceFilesHref(webBase, scene) ?? "";
-  const spaceHref = sceneRouteHref(webBase, scene, "space");
+  if (!hasUrlSearch && !fileSearch.searching) {
+    if (first === undefined) return <FilesLoading />;
+    if (!first || !current)
+      return <AddressStateView state="error" phone={phone} onRetry={refresh} />;
+  }
+  const browseGroups = current?.groups ?? [];
+  const browseResults = first?.results ?? [];
+  const browseNow = current?.now ?? readAt;
+  const browseNextCursor = current?.nextCursor ?? null;
+  const browsePaging = current?.paging;
 
   function openAllFiles() {
     if (!filesHref || !libraryAvailable) return;
@@ -375,15 +415,15 @@ export function FilesClient({
     }
   }
 
-  const latestCards: LatestResult[] = first.results.flatMap((result) => {
+  const latestCards: LatestResult[] = browseResults.flatMap((result) => {
     const { task } = result;
     const chosen = result.files.find((file) => !file.link);
     const href =
       chosen && spaceFileHref(webBase, scene, chosen.id, chosen.version);
-    if (!chosen) return [];
+    if (!chosen || !href) return [];
     const minutes = Math.max(
       0,
-      Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
+      Math.floor((browseNow - Date.parse(result.delivered_at)) / 60_000),
     );
     const actor = {
       ...spaceActor(result.agent.name),
@@ -397,7 +437,7 @@ export function FilesClient({
         id: chosen.id,
         taskKey: task.key,
         title: task.title,
-        href: href ?? "",
+        href,
         space: { id: result.space.id, name: space.name },
         goal: "",
         agent: {
@@ -437,7 +477,7 @@ export function FilesClient({
   });
 
   const emptySpace =
-    first.items.length === 0 &&
+    browseGroups.length === 0 &&
     latestCards.length === 0 &&
     !query.task &&
     !query.name;
@@ -448,15 +488,15 @@ export function FilesClient({
           href: spaceHref,
         })
       : undefined;
-  const today = formats(locale, timeZone).isoDay(current.now);
+  const today = formats(locale, timeZone).isoDay(browseNow);
 
   const activeSearch = fileSearch.searching;
   const optionGroups: readonly {
     readonly task: FileGroup["task"];
     readonly files: readonly SpaceFileSummary[];
   }[] = activeSearch
-    ? mergeFileGroups(current.groups, fileSearch.groups)
-    : current.groups;
+    ? mergeFileGroups(browseGroups, fileSearch.groups)
+    : browseGroups;
 
   const titleCounts = new Map<string, number>();
   for (const { task } of optionGroups) {
@@ -484,6 +524,43 @@ export function FilesClient({
         label: taskLabel(task),
       }));
 
+  const uniqueFiles = new Map<
+    string,
+    { task: FileGroup["task"]; file: SpaceFileSummary }
+  >();
+  for (const group of optionGroups) {
+    for (const file of group.files) {
+      if (!uniqueFiles.has(file.id)) {
+        uniqueFiles.set(file.id, { task: group.task, file });
+      }
+    }
+  }
+  const allFileEntries = [...uniqueFiles.values()];
+  const resolveFile = (selector: string) => {
+    const byId = uniqueFiles.get(selector);
+    if (byId) return byId.file;
+    const byKey = allFileEntries.filter(({ file }) => file.key === selector);
+    if (byKey.length === 1) return byKey[0]?.file;
+    const byTaskName = allFileEntries.filter(
+      ({ task, file }) => `${task.key}/${file.name}` === selector,
+    );
+    if (byTaskName.length === 1) return byTaskName[0]?.file;
+    const byName = allFileEntries.filter(({ file }) => file.name === selector);
+    return byName.length === 1 ? byName[0]?.file : undefined;
+  };
+  const selectedFile = query.name ? resolveFile(query.name) : undefined;
+  const fileOptions = query.name
+    ? [
+        {
+          value: selectedFile ? selectedFile.id : query.name,
+          label: selectedFile ? selectedFile.title : fileBasename(query.name),
+        },
+      ]
+    : allFileEntries.map(({ file }) => ({
+        value: file.id,
+        label: file.title,
+      }));
+
   const fields: FilterField[] = [
     ...(taskOptions.length
       ? [
@@ -495,13 +572,13 @@ export function FilesClient({
           },
         ]
       : []),
-    ...(query.name
+    ...(fileOptions.length
       ? [
           {
             id: "name",
             label: t("web.files.filesClient.filterFile"),
             single: true,
-            options: [{ value: query.name, label: fileBasename(query.name) }],
+            options: fileOptions,
           },
         ]
       : []),
@@ -511,23 +588,37 @@ export function FilesClient({
     ...(query.task
       ? { task: [selectedTask ? selectedTask.task_id : query.task] }
       : {}),
-    ...(query.name ? { name: [query.name] } : {}),
+    ...(query.name
+      ? { name: [selectedFile ? selectedFile.id : query.name] }
+      : {}),
   };
 
+  const browseFiltered =
+    query.name && !isBrowseFileName(query.name)
+      ? browseGroups.flatMap((group) => {
+          if (!selectedFile) return [];
+          const matching = group.files.filter(
+            (file) => file.id === selectedFile.id,
+          );
+          return matching.length > 0
+            ? [{ task: group.task, files: matching }]
+            : [];
+        })
+      : browseGroups;
   const count =
-    current.nextCursor === null ? countFilesSummary(t, current.groups) : "";
+    browseNextCursor === null ? countFilesSummary(t, browseGroups) : "";
   const filteredGroups = activeSearch
     ? fileSearch.groups
     : searchReleased
-      ? current.groups
-      : filterGroupsBySearch(current.groups, search);
+      ? browseFiltered
+      : filterGroupsBySearch(browseFiltered, search);
   const searchingIncomplete =
-    !searchReleased && current.nextCursor !== null && Boolean(search.trim());
+    !searchReleased && browseNextCursor !== null && Boolean(search.trim());
   const searchPagingError =
-    current.paging === "failed" || current.paging === "offline";
+    browsePaging === "failed" || browsePaging === "offline";
   const rawFilteredSummary = countFilesSummary(t, filteredGroups);
   const filteredCount =
-    current.nextCursor === null
+    browseNextCursor === null
       ? rawFilteredSummary || t("web.files.filesClient.zeroFiles")
       : searchingIncomplete
         ? rawFilteredSummary
@@ -576,7 +667,7 @@ export function FilesClient({
           : undefined
     : browseNoMatchMessage;
 
-  const pagingState = activeSearch ? fileSearch.paging : current.paging;
+  const pagingState = activeSearch ? fileSearch.paging : browsePaging;
   const moreLabel =
     pagingState === "offline"
       ? t("web.files.filesClient.moreOffline")
@@ -606,9 +697,9 @@ export function FilesClient({
           },
         }
       : undefined
-    : current.nextCursor !== null ||
-        current.paging === "failed" ||
-        current.paging === "offline"
+    : browseNextCursor !== null ||
+        browsePaging === "failed" ||
+        browsePaging === "offline"
       ? {
           label: moreLabel,
           show: () => {
@@ -624,18 +715,18 @@ export function FilesClient({
     const olderMatch = hitMeta?.olderMatch ?? false;
     const href = spaceFileHref(webBase, scene, file.id, version);
     const coverKind = file.link ? ("link" as const) : fileNameKind(file.title);
+    const currentDetails = [
+      workState(t, file.state, true),
+      ...(file.link
+        ? [linkHost(file.link.address)]
+        : [file.size !== undefined ? format.size(file.size) : undefined]),
+      fileAttribution(t, file.added_by?.name),
+    ];
     const detail = hitMeta
-      ? hitMeta.items.filter(Boolean).join(" · ")
-      : [
-          workState(t, file.state, true),
-          ...(file.link
-            ? [linkHost(file.link.address)]
-            : [file.size !== undefined ? format.size(file.size) : undefined]),
-          fileAttribution(t, file.added_by?.name),
-          file.summary,
-        ]
+      ? (olderMatch ? hitMeta.items : [...currentDetails, ...hitMeta.items])
           .filter(Boolean)
-          .join(" · ");
+          .join(" · ")
+      : [...currentDetails, file.summary].filter(Boolean).join(" · ");
     const unscanned = !olderMatch && !file.link && file.scanned === false;
     return {
       id: file.id,
@@ -684,17 +775,15 @@ export function FilesClient({
   const showLibrary = query.all || activeSearch;
   const libraryDisplay =
     query.all && libraryAvailable ? ("page" as const) : ("search" as const);
-  const libraryOrders =
-    activeSearch && searchRanking
-      ? ([
-          { value: "match", label: t("web.files.allFiles.orderMatch") },
-          { value: "newest", label: t("web.files.filesClient.orderNewest") },
-        ] as const)
-      : ([
-          { value: "newest", label: t("web.files.filesClient.orderNewest") },
-        ] as const);
-  const libraryOrder =
-    activeSearch && searchRanking ? fileSearch.sort : "newest";
+  const libraryOrders = activeSearch
+    ? ([
+        { value: "match", label: t("web.files.allFiles.orderMatch") },
+        { value: "newest", label: t("web.files.filesClient.orderNewest") },
+      ] as const)
+    : ([
+        { value: "newest", label: t("web.files.filesClient.orderNewest") },
+      ] as const);
+  const libraryOrder = activeSearch ? fileSearch.sort : "newest";
 
   const library = showLibrary
     ? {
@@ -729,7 +818,7 @@ export function FilesClient({
         orders: libraryOrders,
         order: libraryOrder,
         onOrder: (next: string) => {
-          if (activeSearch && searchRanking) {
+          if (activeSearch) {
             fileSearch.setSort(next as FileSearchOrder);
           }
         },
@@ -750,7 +839,7 @@ export function FilesClient({
                 if (searchReleased) {
                   fileSearch.setQuery("");
                   const searchOnlyName = Boolean(
-                    query.name && !query.name.includes("/"),
+                    query.name && !isBrowseFileName(query.name),
                   );
                   if (query.task || query.name) {
                     replaceQuery({
@@ -804,27 +893,17 @@ export function FilesClient({
     space: { id: scene.spaceId, name: space.name },
   }));
 
-  const allItemsCount = first.items.reduce(
-    (sum, group) => sum + group.files.length,
-    0,
-  );
-  const fewFiles =
-    first.next_cursor === null &&
-    allItemsCount > 0 &&
-    allItemsCount <= fewFilesThreshold;
-  // Never show "No results yet" above files that exist (for example, links or files without a result card).
-  const listInsteadOfShelf =
-    !query.all && allItemsCount > 0 && (fewFiles || latestCards.length === 0);
+  const listInsteadOfShelf = isPlainList;
 
   if (listInsteadOfShelf) {
     const showAllButton =
       !fewFiles && isReleased("space_pages", scene.navigation.released);
     const toReviewFileIds = new Set(
-      first.results.flatMap((result) =>
+      browseResults.flatMap((result) =>
         result.to_review ? result.files.map((file) => file.id) : [],
       ),
     );
-    const rows = current.groups.flatMap(({ task, files }) => {
+    const rows = browseGroups.flatMap(({ task, files }) => {
       return files.map((file) => {
         const href = spaceFileHref(webBase, scene, file.id, file.version);
         const coverKind = file.link

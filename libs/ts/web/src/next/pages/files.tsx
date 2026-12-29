@@ -2,7 +2,6 @@ import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { requestAddress } from "../../server/address";
-import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { viewStateKey } from "../../shell/route-navigation";
@@ -24,17 +23,15 @@ type Params = { namespace: string; space: string };
 
 async function readFilesRoute(scope: Params, search: FilesSearch) {
   const query = parseFilesQuery(search);
-  const [page, timeZone, discovery] = await Promise.all([
+  const [page, timeZone] = await Promise.all([
     readSpacePage(scope),
     readFrameTimeZone(),
-    readDiscovery(),
   ]);
   return {
     kind: "open",
     ...page,
     query,
     timeZone,
-    searchRanking: discovery.capabilities.search_ranking,
     readAt: Date.now(),
   } as const;
 }
@@ -57,16 +54,8 @@ async function FilesPage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
-  const {
-    namespace,
-    space,
-    closed,
-    navigation,
-    query,
-    readAt,
-    searchRanking,
-    timeZone,
-  } = result.value;
+  const { namespace, space, closed, navigation, query, readAt, timeZone } =
+    result.value;
   redirectToCurrentSpace(address, "files", await params, space);
 
   return (
@@ -85,7 +74,6 @@ async function FilesPage({
         space={{ name: space.name, role: space.role, closed }}
         query={query}
         readAt={readAt}
-        searchRanking={searchRanking}
         timeZone={timeZone}
       />
     </>

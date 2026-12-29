@@ -11,6 +11,7 @@ import {
   type FileHitGroup,
   type FileMatch,
   type FileMatchCount,
+  type FileSearchAnswer,
   type FileSearchSort,
 } from "../../api/files";
 import { knowledgeSearchCharacters } from "../../api/knowledge-search";
@@ -18,7 +19,6 @@ import { useAppRefresh } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
 
 export type FileSearchStatus = "loading" | "ready" | "failed" | "offline";
-
 export type FileSearchOrder = "match" | "newest";
 
 interface GenericGroup<
@@ -130,12 +130,10 @@ export function searchHitMeta(
       }),
     );
   }
+  const omitSnippet =
+    match.place === "name" || match.place === "key" || match.place === "names";
   const snippet = match.snippet.trim();
-  const redundant =
-    snippet === "" ||
-    snippet === file.title.trim() ||
-    (match.place === "key" && snippet === file.key.trim());
-  if (!redundant) {
+  if (!omitSnippet && snippet !== "" && snippet !== file.title.trim()) {
     items.push(isolate(snippet));
   }
   return { matchedVersion, olderMatch, items };
@@ -154,12 +152,36 @@ function capQuery(value: string): string {
   return Array.from(value).slice(0, knowledgeSearchCharacters).join("");
 }
 
-function readAddressSort(
-  value: string | null,
-  ranking: boolean,
-): FileSearchOrder {
-  if (!ranking) return "newest";
+function readAddressSort(value: string | null): FileSearchOrder {
   return value === "newest" ? "newest" : "match";
+}
+
+type FetchOutcome =
+  | { kind: "ok"; data: FileSearchAnswer }
+  | { kind: "aborted" }
+  | { kind: "error"; status: "failed" | "offline" };
+
+async function fetchSearchPage(
+  url: string,
+  signal: AbortSignal,
+  onRefused: (key: string) => void,
+  refusedKey: string,
+): Promise<FetchOutcome> {
+  try {
+    const response = await fetch(url, { signal, cache: "no-store" });
+    if (signal.aborted) return { kind: "aborted" };
+    if (response.status === 401 || response.status === 404) {
+      onRefused(refusedKey);
+    }
+    if (response.status !== 200) {
+      return { kind: "error", status: navigator.onLine ? "failed" : "offline" };
+    }
+    const body: unknown = await response.json();
+    return { kind: "ok", data: fileSearchAnswerSchema.parse(body) };
+  } catch {
+    if (signal.aborted) return { kind: "aborted" };
+    return { kind: "error", status: navigator.onLine ? "failed" : "offline" };
+  }
 }
 
 export function useFileSearch({
@@ -168,26 +190,26 @@ export function useFileSearch({
   spaceId,
   task,
   name,
-  released,
-  searchRanking,
+  enabled,
   revision,
   panelOpen,
+  onClearWords,
 }: {
   baseUrl: string;
   namespaceId: string;
   spaceId: string;
   task?: string;
   name?: string;
-  released: boolean;
-  searchRanking: boolean;
+  enabled: boolean;
   revision: unknown;
   panelOpen: boolean;
+  onClearWords?: () => void;
 }) {
   const searchParams = useSearchParams();
-  const addressQuery = released ? capQuery(searchParams.get("q") ?? "") : "";
-  const addressSort = released
-    ? readAddressSort(searchParams.get("sort"), searchRanking)
-    : "newest";
+  const addressQuery = enabled ? capQuery(searchParams.get("q") ?? "") : "";
+  const addressSort = enabled
+    ? readAddressSort(searchParams.get("sort"))
+    : "match";
   const [query, setQueryState] = useState(addressQuery);
   const [sort, setSortState] = useState<FileSearchOrder>(addressSort);
   const [seenAddress, setSeenAddress] = useState({
@@ -196,7 +218,7 @@ export function useFileSearch({
   });
 
   if (
-    released &&
+    enabled &&
     !panelOpen &&
     (seenAddress.q !== addressQuery || seenAddress.sort !== addressSort)
   ) {
@@ -205,101 +227,96 @@ export function useFileSearch({
     setSortState(addressSort);
   }
 
-  const effectiveSort: FileSearchSort = searchRanking
-    ? sort === "newest"
-      ? "newest"
-      : "best"
-    : "newest";
+  const effectiveSort: FileSearchSort = sort === "newest" ? "newest" : "best";
   const trimmed = query.trim();
-  const searching = released && trimmed.length > 0;
-  const requestParams = new URLSearchParams({
+  const searching = enabled && trimmed.length > 0;
+  const requestKey = `${baseUrl}?${new URLSearchParams({
     namespace: namespaceId,
     space: spaceId,
     ...(task && { task }),
     ...(name && { name }),
     q: trimmed,
     sort: effectiveSort,
-  });
-  const requestKey = `${baseUrl}?${requestParams.toString()}`;
+  }).toString()}`;
 
   const [state, setState] = useState<SearchState>();
   const [attempt, setAttempt] = useState(0);
-  const activeKeyRef = useRef(requestKey);
-  const refusedRef = useRef<string>(undefined);
+  const generationRef = useRef(0);
+  const pageControllerRef = useRef<AbortController>(undefined);
   const pendingPageRef = useRef<string>(undefined);
+  const refusedRef = useRef<string>(undefined);
+  const skipDelayRef = useRef(false);
   const delayMs = useWebSettings().forms.searchDelayMs;
   const refresh = useAppRefresh();
 
-  useEffect(() => {
-    activeKeyRef.current = requestKey;
-  }, [requestKey]);
+  function onRefused(key: string) {
+    if (refusedRef.current === key) return;
+    refusedRef.current = key;
+    refresh();
+  }
 
   useEffect(() => {
+    generationRef.current += 1;
+    const generation = generationRef.current;
+    pageControllerRef.current?.abort();
+    pageControllerRef.current = undefined;
+    pendingPageRef.current = undefined;
     if (!searching) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const askedKey = requestKey;
 
-    async function run() {
-      try {
-        const response = await fetch(askedKey, { signal, cache: "no-store" });
-        if (signal.aborted || activeKeyRef.current !== askedKey) return;
-        if (
-          (response.status === 401 || response.status === 404) &&
-          refusedRef.current !== askedKey
-        ) {
-          refusedRef.current = askedKey;
+    const controller = new AbortController();
+    const wait = skipDelayRef.current ? 0 : delayMs;
+    skipDelayRef.current = false;
+
+    const run = async () => {
+      const result = await fetchSearchPage(
+        requestKey,
+        controller.signal,
+        (key) => {
+          if (refusedRef.current === key) return;
+          refusedRef.current = key;
           refresh();
-        }
-        if (response.status !== 200) {
-          setState({
-            requestKey: askedKey,
-            status: navigator.onLine ? "failed" : "offline",
-            groups: [],
-            matches: [],
-            nextCursor: null,
-          });
-          return;
-        }
-        const body: unknown = await response.json();
-        if (activeKeyRef.current !== askedKey) return;
-        const parsed = fileSearchAnswerSchema.parse(body);
+        },
+        requestKey,
+      );
+      if (result.kind === "aborted" || generationRef.current !== generation) {
+        return;
+      }
+      if (result.kind === "error") {
         setState({
-          requestKey: askedKey,
-          status: "ready",
-          groups: parsed.items,
-          matches: parsed.matches,
-          nextCursor: parsed.next_cursor,
-        });
-      } catch {
-        if (signal.aborted || activeKeyRef.current !== askedKey) return;
-        setState({
-          requestKey: askedKey,
-          status: navigator.onLine ? "failed" : "offline",
+          requestKey,
+          status: result.status,
           groups: [],
           matches: [],
           nextCursor: null,
         });
+        return;
       }
-    }
+      setState({
+        requestKey,
+        status: "ready",
+        groups: result.data.items,
+        matches: result.data.matches,
+        nextCursor: result.data.next_cursor,
+      });
+    };
 
-    const timer = window.setTimeout(() => void run(), delayMs);
+    const timer = window.setTimeout(() => void run(), wait);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      pageControllerRef.current?.abort();
+      pageControllerRef.current = undefined;
+      pendingPageRef.current = undefined;
     };
   }, [searching, requestKey, attempt, revision, delayMs, refresh]);
 
   function writeAddress(nextQuery: string, nextSort: FileSearchOrder) {
-    if (!released || panelOpen) return;
+    if (!enabled || panelOpen) return;
     const address = new URL(window.location.href);
     if (nextQuery.trim()) {
       address.searchParams.set("q", nextQuery);
-      if (searchRanking && nextSort === "newest") {
-        address.searchParams.set("sort", "newest");
-      } else {
-        address.searchParams.delete("sort");
-      }
+      if (nextSort === "newest") address.searchParams.set("sort", "newest");
+      else address.searchParams.delete("sort");
     } else {
       address.searchParams.delete("q");
       address.searchParams.delete("sort");
@@ -311,77 +328,78 @@ export function useFileSearch({
   function setQuery(typed: string) {
     const next = capQuery(typed);
     setQueryState(next);
-    if (!next.trim()) setState(undefined);
+    if (!next.trim()) {
+      setState(undefined);
+      onClearWords?.();
+    }
     writeAddress(next, sort);
   }
 
   function setSort(next: FileSearchOrder) {
-    const allowed: FileSearchOrder = searchRanking ? next : "newest";
-    setSortState(allowed);
-    writeAddress(query, allowed);
+    setSortState(next);
+    writeAddress(query, next);
   }
 
   function retry() {
     if (!searching) return;
-    if (state?.requestKey === requestKey && state.paging) {
-      void loadMore();
-      return;
-    }
+    skipDelayRef.current = true;
+    setState(undefined);
     setAttempt((count) => count + 1);
   }
 
   async function loadMore() {
     if (!searching || !state || state.requestKey !== requestKey) return;
     const cursor = state.nextCursor;
-    if (!cursor || pendingPageRef.current === requestKey) return;
-    const askedKey = requestKey;
-    pendingPageRef.current = askedKey;
+    const generation = generationRef.current;
+    const token = `${String(generation)}:${cursor ?? ""}`;
+    if (!cursor || pendingPageRef.current === token) return;
+    pendingPageRef.current = token;
+    pageControllerRef.current?.abort();
+    const controller = new AbortController();
+    pageControllerRef.current = controller;
     setState((prev) =>
-      prev?.requestKey === askedKey ? { ...prev, paging: "loading" } : prev,
+      prev?.requestKey === requestKey ? { ...prev, paging: "loading" } : prev,
     );
-    const pageUrl = new URL(askedKey);
+    const pageUrl = new URL(requestKey);
     pageUrl.searchParams.set("cursor", cursor);
     try {
-      const response = await fetch(pageUrl.href, { cache: "no-store" });
-      if (activeKeyRef.current !== askedKey) return;
+      const result = await fetchSearchPage(
+        pageUrl.href,
+        controller.signal,
+        onRefused,
+        requestKey,
+      );
       if (
-        (response.status === 401 || response.status === 404) &&
-        refusedRef.current !== askedKey
+        result.kind === "aborted" ||
+        generationRef.current !== generation ||
+        pendingPageRef.current !== token
       ) {
-        refusedRef.current = askedKey;
-        refresh();
+        return;
       }
-      if (response.status !== 200) {
+      if (result.kind === "error") {
         setState((prev) =>
-          prev?.requestKey === askedKey
-            ? { ...prev, paging: navigator.onLine ? "failed" : "offline" }
+          prev?.requestKey === requestKey
+            ? { ...prev, paging: result.status }
             : prev,
         );
         return;
       }
-      const parsed = fileSearchAnswerSchema.parse(await response.json());
-      if (activeKeyRef.current !== askedKey) return;
-      setState((prev) => {
-        if (prev?.requestKey !== askedKey) return prev;
-        return {
-          ...prev,
-          status: "ready",
-          groups: mergeFileGroups(prev.groups, parsed.items),
-          matches: parsed.matches,
-          nextCursor: parsed.next_cursor,
-          paging: undefined,
-        };
-      });
-    } catch {
-      if (activeKeyRef.current !== askedKey) return;
       setState((prev) =>
-        prev?.requestKey === askedKey
-          ? { ...prev, paging: navigator.onLine ? "failed" : "offline" }
+        prev?.requestKey === requestKey
+          ? {
+              ...prev,
+              status: "ready",
+              groups: mergeFileGroups(prev.groups, result.data.items),
+              matches: result.data.matches,
+              nextCursor: result.data.next_cursor,
+              paging: undefined,
+            }
           : prev,
       );
     } finally {
-      if (pendingPageRef.current === askedKey)
+      if (pendingPageRef.current === token) {
         pendingPageRef.current = undefined;
+      }
     }
   }
 
@@ -397,22 +415,20 @@ export function useFileSearch({
     : current
       ? current.groups
       : (state?.groups ?? []);
-  const matches = failedOrOffline ? [] : current ? current.matches : [];
-  const nextCursor = current ? current.nextCursor : null;
-  const paging = current?.paging;
+  const matches = failedOrOffline || !current ? [] : current.matches;
 
   return {
     query,
     setQuery,
-    sort: searchRanking ? sort : ("newest" as const),
+    sort,
     setSort,
     effectiveSort,
     searching,
     status,
     groups,
     matches,
-    nextCursor,
-    paging,
+    nextCursor: current ? current.nextCursor : null,
+    paging: current?.paging,
     hasPreviousResults: groups.length > 0,
     loadMore,
     retry,

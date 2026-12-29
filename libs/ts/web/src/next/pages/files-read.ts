@@ -10,6 +10,7 @@ import {
 import { busyResponse } from "../handlers/response";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
+import { isBrowseFileName } from "./files-data";
 
 type Params = { namespace: string; space: string };
 
@@ -23,12 +24,13 @@ export async function readFiles({
   latest?: "1";
 }) {
   const { namespace, space } = query;
-  // Search accepts file IDs and keys without a task prefix, which list refuses.
-  const canListWithName = !query.name || query.name.includes("/");
+  // Browse accepts only `T-<n>/<name>`; omit search-only selectors so real rows still load.
+  const listQuery =
+    query.name && !isBrowseFileName(query.name)
+      ? { ...query, name: undefined }
+      : query;
   const [answer, results] = await Promise.all([
-    canListWithName
-      ? call(listSpaceFiles, { ...query, limit: getConfig().lists.largeRows })
-      : { items: [] as const, next_cursor: null },
+    call(listSpaceFiles, { ...listQuery, limit: getConfig().lists.largeRows }),
     latest
       ? call(listNamespaceResults, {
           namespace,
