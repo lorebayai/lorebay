@@ -27,12 +27,25 @@ export function TaskFolds({
   const [activityChapter, setActivityChapter] = useState<number | undefined>(
     () => view.content.history?.at(-1)?.number,
   );
+  const [boundaryWait, setBoundaryWait] = useState<{
+    last: number;
+    length: number;
+  }>();
   const activityRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const choices = resultChoices(view, t);
   const history = view.content.history;
   const historyCount = view.historyPage?.total ?? history?.length ?? 0;
   const latestChapterNumber = history?.at(-1)?.number;
+  const loadedChapter =
+    boundaryWait &&
+    history &&
+    history.length > boundaryWait.length &&
+    activityChapter === boundaryWait.last
+      ? history[boundaryWait.length]?.number
+      : undefined;
+  const effectiveActivityChapter =
+    loadedChapter ?? activityChapter ?? latestChapterNumber;
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
@@ -94,25 +107,27 @@ export function TaskFolds({
         </TaskFold>
       )}
       {hasEarlierVersions && (
-        <TaskFold
-          label={t("web.tasks.taskPage.earlierVersionsTitle")}
-          count={choices.length - 1}
-        >
-          <div className={css.foldBody}>
-            <VersionSwitcher view={view} />
-            {view.documents.some((doc) => !doc.singleVersion) && (
-              <Button
-                variant="ghost"
-                size={view.buttonSize}
-                onClick={() => {
-                  view.openCompare();
-                }}
-              >
-                {t("web.tasks.taskPage.compareAction")}
-              </Button>
-            )}
-          </div>
-        </TaskFold>
+        <div data-earlier-versions="">
+          <TaskFold
+            label={t("web.tasks.taskPage.earlierVersionsTitle")}
+            count={choices.length - 1}
+          >
+            <div className={css.foldBody}>
+              <VersionSwitcher view={view} />
+              {view.documents.some((doc) => !doc.singleVersion) && (
+                <Button
+                  variant="ghost"
+                  size={view.buttonSize}
+                  onClick={() => {
+                    view.openCompare();
+                  }}
+                >
+                  {t("web.tasks.taskPage.compareAction")}
+                </Button>
+              )}
+            </div>
+          </TaskFold>
+        </div>
       )}
       {hasEarlierVerdicts && (
         <TaskFold
@@ -146,13 +161,38 @@ export function TaskFolds({
                 </p>
               )}
               <History
-                view={view}
+                view={
+                  view.historyPage
+                    ? {
+                        ...view,
+                        historyPage: {
+                          ...view.historyPage,
+                          onMore: () => {
+                            if (
+                              effectiveActivityChapter === latestChapterNumber
+                            ) {
+                              setBoundaryWait({
+                                last: latestChapterNumber,
+                                length: history.length,
+                              });
+                            }
+                            view.historyPage?.onMore();
+                          },
+                        },
+                      }
+                    : view
+                }
                 chapters={history}
-                request={{
-                  chapter: activityChapter ?? latestChapterNumber,
-                  token: 0,
-                }}
+                request={
+                  effectiveActivityChapter === undefined
+                    ? undefined
+                    : {
+                        chapter: effectiveActivityChapter,
+                        token: 0,
+                      }
+                }
                 onSelectChapter={(chapter) => {
+                  setBoundaryWait(undefined);
                   setActivityChapter(chapter);
                 }}
                 onClose={() => {

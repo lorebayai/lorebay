@@ -215,6 +215,27 @@ export function TitleTools({
                 {t("web.tasks.taskPage.cancelTaskEllipsis")}
               </MenuItem>
             )}
+            {choices.length > 1 && (
+              <MenuItem
+                onSelect={() => {
+                  if (view.phone) {
+                    view.setDetailsOpen(true);
+                    return;
+                  }
+                  const section = document.querySelector<HTMLElement>(
+                    "[data-earlier-versions]",
+                  );
+                  const trigger =
+                    section?.querySelector<HTMLButtonElement>("button");
+                  if (trigger?.getAttribute("aria-expanded") !== "true") {
+                    trigger?.click();
+                  }
+                  section?.scrollIntoView({ block: "nearest" });
+                }}
+              >
+                {t("web.tasks.taskPage.earlierVersionsTitle")}
+              </MenuItem>
+            )}
             {canCompareInMenu && (
               <MenuItem
                 onSelect={() => {

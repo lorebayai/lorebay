@@ -767,6 +767,17 @@ function TaskPage({
         {props.spaceBanner}
         <ReadOnlyRequestDrafts view={view} />
         <ReadOnlyCheckDrafts view={view} />
+        {!view.historyRequest && resultPage && urgentFacts.length > 0 && (
+          <Facts
+            view={{
+              ...view,
+              scene: {
+                ...view.scene,
+                facts: urgentFacts,
+              },
+            }}
+          />
+        )}
         {!view.historyRequest &&
           view.stale &&
           !view.verdictDialog &&
@@ -793,21 +804,7 @@ function TaskPage({
             <NoReviewerNotice view={view} />
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
-            {!resultPage ? (
-              <Facts view={view} />
-            ) : (
-              urgentFacts.length > 0 && (
-                <Facts
-                  view={{
-                    ...view,
-                    scene: {
-                      ...view.scene,
-                      facts: urgentFacts,
-                    },
-                  }}
-                />
-              )
-            )}
+            {!resultPage && <Facts view={view} />}
             {offerFollowup}
           </>
         )}

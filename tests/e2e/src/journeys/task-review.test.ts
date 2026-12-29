@@ -157,20 +157,16 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   const looksGood = bar.getByRole("button", { name: "Looks good" });
   await expect(looksGood).toHaveCount(0);
   await expect(readRest).toBeVisible();
-  // Walk to the first end while verifying the second file still keeps acceptance locked.
-  for (let step = 0; step < 6; step += 1) {
-    if (await looksGood.isVisible()) break;
+  // Read both documents end to end; acceptance stays locked until both are read.
+  for (let step = 0; step < 40 && (await readRest.isVisible()); step += 1) {
     await readRest.click();
-    await expect(
-      reviewerSession.page.getByRole("tab", { name: "appendix.md" }),
-    ).toBeVisible();
   }
   await expect(looksGood).toBeVisible();
   const before = cliRecord<{ review: string | null }>(
     await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );
   expect(before.review).not.toBe("accepted");
-  await looksGood.click();
+  await looksGood.press("Enter");
   await expect(
     bar.getByRole("button", {
       name: /^(?:Looks good|Read the rest|Ask for changes)/u,

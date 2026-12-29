@@ -252,6 +252,7 @@ function taskFacts(
 ): Fact[] {
   const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name && agentName(t, name, sponsor, reader);
+  const primary = selectedWaitingRequest(task, primaryRequestId);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
     ...goalFacts(t, task),
@@ -267,6 +268,11 @@ function taskFacts(
         ]
       : []),
     ...(offerFact ? [offerFact] : []),
+    ...(primary &&
+    requestHref?.(primary.key) &&
+    (!offerFact || primary.id !== task.offer?.request_id)
+      ? [waitFact(t, primary, reader, clock, requestHref(primary.key))]
+      : []),
     ...extraWaits
       .filter(({ id }) => !offerFact || id !== task.offer?.request_id)
       .map((request) =>
@@ -334,7 +340,6 @@ function waitingStatus(
   ).length;
   const why = formats(clock.locale).list(
     [
-      hold.key,
       hold.kind,
       !hold.who && hold.recipient,
       t("web.tasks.taskPage.askedAgo", { age: hold.age }),
@@ -1287,7 +1292,15 @@ export function projectTask(
         harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
-        ? [waitFact(t, task.review_request, reader, clock)]
+        ? [
+            waitFact(
+              t,
+              task.review_request,
+              reader,
+              clock,
+              requestHref?.(task.review_request.key),
+            ),
+          ]
         : []),
       ...task.waiting_requests
         .filter((req) => req.id !== task.review_request?.id)

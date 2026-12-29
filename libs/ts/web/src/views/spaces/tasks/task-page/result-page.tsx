@@ -125,34 +125,9 @@ export function AsksCount({
       data-phone={view.phone || undefined}
       onClick={() => {
         onJump?.();
-        const reduced =
-          document.documentElement.dataset.motion === "reduce" ||
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         const targetPlace = places[nextIndex.current % places.length];
         nextIndex.current = (nextIndex.current + 1) % places.length;
         if (!targetPlace) return;
-        const activeFile =
-          view.previewFile ?? view.resultFile ?? view.reading?.fileId;
-        if (targetPlace.fileId !== activeFile) {
-          view.revealInReader(targetPlace.fileId, targetPlace.blockId);
-          return;
-        }
-        const reader =
-          document.querySelector<HTMLElement>("[data-review-reader]") ??
-          document;
-        const block = reader.querySelector<HTMLElement>(
-          `[data-block="${CSS.escape(targetPlace.blockId)}"]`,
-        );
-        if (block) {
-          const place =
-            block.querySelector<HTMLElement>("[data-block-passage]") ?? block;
-          place.scrollIntoView({
-            block: "start",
-            behavior: reduced ? "instant" : "smooth",
-          });
-          place.focus({ preventScroll: true });
-          return;
-        }
         view.revealInReader(targetPlace.fileId, targetPlace.blockId);
       }}
     >
@@ -738,29 +713,6 @@ export function ResultPage({ view }: { view: TaskView }) {
         />
       )}
       {bodyContent}
-      {!view.compareOpen &&
-        view.result &&
-        (barShown || waitingReview) &&
-        view.result.task.result.open.length > 0 && (
-          <ResultReview
-            review={{
-              ...view.result,
-              task: {
-                ...view.result.task,
-                result: {
-                  ...view.result.task.result,
-                  decisions: [],
-                  verified: [],
-                  next: "",
-                },
-              },
-            }}
-            phone={view.phone}
-            navigation={view.navigation}
-            spaceId={view.spaceId}
-            renderCheckpoint={renderTaskCheckpoint(view)}
-          />
-        )}
       {!clipPhone && textEnd}
       <ResultDecisionBar
         view={view}

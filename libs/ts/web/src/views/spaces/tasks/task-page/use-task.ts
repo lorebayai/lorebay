@@ -1837,7 +1837,9 @@ export function useTask(
       if (chapter !== undefined) openHistory(chapter);
     },
     readingFileRequest:
-      readingRequest?.id === resultFile ? readingRequest : undefined,
+      readingRequest?.id === resultFile || readingRequest?.id === ":summary"
+        ? readingRequest
+        : undefined,
     openResultFile,
     revealInReader,
   };
