@@ -748,6 +748,17 @@ async fn lock_proposal_decision(
             current: request.target_version,
         });
     }
+    if request.status == "resolved"
+        && input.edit.has_edits()
+        && !super::edit_review::repeats_edits(
+            (write.transaction(), write.state(), caller),
+            (space, row, &request),
+            input,
+        )
+        .await?
+    {
+        return Err(decided(write, caller, &request).await?);
+    }
     Ok(request)
 }
 

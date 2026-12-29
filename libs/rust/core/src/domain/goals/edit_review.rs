@@ -248,6 +248,38 @@ pub(super) async fn review_edits(
     ))
 }
 
+pub(super) async fn repeats_edits(
+    context @ (tx, _, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    (space, goal, request): (
+        &AuthorizedSpace,
+        &space_goal::Model,
+        &space_person_request::Model,
+    ),
+    input: &super::GoalApproval,
+) -> Result<bool, GoalError> {
+    caller.person()?;
+    let repo = crate::repository::GoalProposalVersionRepository::builder()
+        .connection(tx)
+        .build();
+    let original = repo
+        .at_version(request.id, input.version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let approved = super::change_proposal::version(tx, request).await?;
+    let (Some(original), Some(approved)) = (original.draft, approved.draft) else {
+        return Ok(false);
+    };
+    let original: Draft = serde_json::from_value(original).map_err(anyhow::Error::from)?;
+    let approved: Draft = serde_json::from_value(approved).map_err(anyhow::Error::from)?;
+    match apply_edits(context, (space, goal), original.clone(), &input.edit).await {
+        Ok(edited) => {
+            Ok(canonical_draft(&original, &edited) == canonical_draft(&original, &approved))
+        }
+        Err(error) if error.problem().is_some() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 async fn apply_edits(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     (space, goal): (&AuthorizedSpace, &space_goal::Model),

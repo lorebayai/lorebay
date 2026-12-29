@@ -484,12 +484,15 @@ async fn owner_edits_then_approves() {
     databases(async |f| {
         f.space().await;
         let goal = propose(&f.state, &f.agent).await;
-        let approval: GoalApproval = serde_json::from_value(json!({"request":goal.proposed.as_ref().unwrap().request.key,"version":1,"due":"2099-12-30"})).unwrap();
+        let mut approval: GoalApproval = serde_json::from_value(json!({"request":goal.proposed.as_ref().unwrap().request.key,"version":1,"due":"2099-12-30"})).unwrap();
         let saved = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap();
         let lorebay_core::ConfirmGoalOutcome::Done(saved) = saved else { panic!("unexpected wait") };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.terms.made.edited.as_ref().unwrap().contains("before approving"));
-        assert!(matches!(f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval).await).await.unwrap(), lorebay_core::ConfirmGoalOutcome::Done(_)));
+        assert!(matches!(f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap(), lorebay_core::ConfirmGoalOutcome::Done(_)));
+        approval.edit.due = Some("2099-12-29".into());
+        let refused = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval).await).await.unwrap_err();
+        assert_eq!(refused.problem().unwrap().code.code, "request.already_decided");
     }).await;
 }
 
