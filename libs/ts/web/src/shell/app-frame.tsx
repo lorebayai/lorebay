@@ -166,6 +166,13 @@ type PhoneFooterSlot = {
   mount: () => () => void;
   hidden?: boolean;
 };
+const FramePhoneBarActions = createContext<HTMLDivElement | null>(null);
+
+export function PhoneBarActions({ children }: { children: ReactNode }) {
+  const host = useContext(FramePhoneBarActions);
+  return host ? createPortal(children, host) : null;
+}
+
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 /** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
@@ -588,6 +595,8 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [phoneBarActionsHost, setPhoneBarActionsHost] =
+    useState<HTMLDivElement | null>(null);
   const mountPortalFooter = useCallback(() => {
     setPortalCount((count) => count + 1);
     return () => {
@@ -1704,6 +1713,7 @@ export function AppFrame({
                   }}
                 />
               )}
+              <div ref={setPhoneBarActionsHost} className={css.accountMenu} />
               {compactAccount && accountMenu(true)}
             </>
           )
@@ -1763,7 +1773,8 @@ export function AppFrame({
                 />
               )}
               <FrameCompact.Provider value={compact}>
-                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                <FramePhoneBarActions.Provider value={phoneBarActionsHost}>
+                  <FrameSingleKeys.Provider value={singleKeyShortcuts}>
                   <FrameInboxKey.Provider value={registerInboxKey}>
                     {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
                     <div
@@ -1789,6 +1800,7 @@ export function AppFrame({
                     </div>
                   </FrameInboxKey.Provider>
                 </FrameSingleKeys.Provider>
+                </FramePhoneBarActions.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces

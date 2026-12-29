@@ -1324,7 +1324,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    phonePage: match?.id === "task" ? "full" : undefined,
+    phonePage: match?.id === "task" || match?.id === "file" ? "full" : undefined,
     scrollPhoneWorkspace: true,
     onCreateSpace: canCreateSpace
       ? () => {
