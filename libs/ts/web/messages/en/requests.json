@@ -136,7 +136,7 @@
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
     "ifNoAnswerBy": "If no answer by {when}: <v></v>",
-    "approvalDetailsCount": "{count, plural, one {# detail} other {# details}}"
+    "eraseCounts": "{count, plural, one {# erasure count} other {# erasure counts}}"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

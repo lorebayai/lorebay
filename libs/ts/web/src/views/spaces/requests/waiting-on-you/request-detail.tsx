@@ -825,65 +825,12 @@ export function RequestDetail({
       ))}
       {request.approval && (
         <>
-          {request.approval.values.length > 0 &&
-            (phone &&
-            request.target.section === "knowledge" &&
-            request.approval.values.length > 1 ? (
-              <>
-                <FactList
-                  variant="sheet"
-                  facts={request.approval.values
-                    .slice(-1)
-                    .map(({ name, value }, index) => ({
-                      id: String(index),
-                      label: name,
-                      value: (
-                        <span className={css.asWritten} dir="auto">
-                          {isolateValues(value, "", true)}
-                        </span>
-                      ),
-                    }))}
-                />
-                <Disclosure>
-                  <DisclosureTrigger variant="inline">
-                    {t("web.requests.requestDetail.approvalDetailsCount", {
-                      count: request.approval.values.length - 1,
-                    })}
-                  </DisclosureTrigger>
-                  <DisclosurePanel>
-                    <FactList
-                      variant="sheet"
-                      facts={request.approval.values
-                        .slice(0, -1)
-                        .map(({ name, value }, index) => ({
-                          id: String(index),
-                          label: name,
-                          value: (
-                            <span className={css.asWritten} dir="auto">
-                              {isolateValues(value, "", true)}
-                            </span>
-                          ),
-                        }))}
-                    />
-                  </DisclosurePanel>
-                </Disclosure>
-              </>
-            ) : (
-              <FactList
-                variant="sheet"
-                facts={request.approval.values.map(
-                  ({ name, value }, index) => ({
-                    id: String(index),
-                    label: name,
-                    value: (
-                      <span className={css.asWritten} dir="auto">
-                        {isolateValues(value, "", true)}
-                      </span>
-                    ),
-                  }),
-                )}
-              />
-            ))}
+          {request.approval.values.length > 0 && (
+            <ApprovalFacts
+              values={request.approval.values}
+              foldCounts={request.target.section === "knowledge"}
+            />
+          )}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
               {isolateValues(request.approval.gate, "", true)}
@@ -1067,6 +1014,45 @@ function RemovedKnowledgeEvidence({
           </ChangeToDecide>
         );
       })}
+    </>
+  );
+}
+
+function ApprovalFacts({
+  values,
+  foldCounts,
+}: {
+  values: readonly { name: string; value: string }[];
+  foldCounts: boolean;
+}) {
+  const t = useTranslations();
+  const facts = values.map(({ name, value }, index) => ({
+    id: String(index),
+    label: name,
+    value: (
+      <span className={css.asWritten} dir="auto">
+        {isolateValues(value, "", true)}
+      </span>
+    ),
+  }));
+  if (!foldCounts || facts.length <= 1) {
+    return <FactList variant="sheet" facts={facts} />;
+  }
+  const counts = facts.slice(0, -1);
+  const consequence = facts.slice(-1);
+  return (
+    <>
+      <FactList variant="sheet" facts={consequence} />
+      <Disclosure>
+        <DisclosureTrigger variant="inline">
+          {t("web.requests.requestDetail.eraseCounts", {
+            count: counts.length,
+          })}
+        </DisclosureTrigger>
+        <DisclosurePanel>
+          <FactList variant="sheet" facts={counts} />
+        </DisclosurePanel>
+      </Disclosure>
     </>
   );
 }

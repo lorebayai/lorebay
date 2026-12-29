@@ -106,6 +106,7 @@
 .spacePage[data-compact] {
   display: flex;
   min-inline-size: 0;
+  min-block-size: 0;
   flex: 1;
   flex-direction: column;
   gap: var(--space-sm);

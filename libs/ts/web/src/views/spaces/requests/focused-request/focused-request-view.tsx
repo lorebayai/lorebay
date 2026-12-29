@@ -336,7 +336,11 @@ export function FocusedRequestView({
   }
 
   return (
-    <div className={css.page} data-phone={phone || undefined}>
+    <div
+      className={css.page}
+      data-phone={phone || undefined}
+      data-phone-content-scroll=""
+    >
       {(back || request.targetRequestId) && (
         <div className={css.pageHeader}>
           {back ? (
