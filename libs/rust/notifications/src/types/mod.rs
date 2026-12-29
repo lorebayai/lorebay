@@ -19,18 +19,22 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
+pub use account::ACCOUNT_EXPORTED_TYPE_KEY;
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
 pub use kind::*;
 pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
 pub use registry::*;
-pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub(crate) use requests::{
-    WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question, stored_kind,
+    ANSWER_NOT_SENT_KEY, WAITING_KEY, format_email_quote, is_question, is_request_type,
+    is_waiting_question, stored_kind,
 };
+pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub use setup_links::*;
-pub(crate) use spaces::{SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition};
+pub(crate) use spaces::{
+    SPACES_ADDED, SPACES_ARCHIVED, SPACES_REMOVED, added_to, addition, is_owner_succession,
+};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
@@ -266,6 +270,9 @@ pub struct RenderContext {
     /// How much of someone's words a notice quotes.
     #[builder(default = QuoteLimits::default())]
     pub quote: QuoteLimits,
+    /// Reason loaded from `operator_act` when rendering an operator notice.
+    #[builder(default = None)]
+    pub operator_reason: Option<String>,
 }
 
 /// What rendered words call a task.

@@ -20,6 +20,25 @@ export function fileVersionParam(query: Pick<URLSearchParams, "getAll">) {
     : fileVersionSelector.optional().safeParse(value);
 }
 
+export const fileCompareSelector = z
+  .string()
+  .refine(
+    (value) =>
+      /^[1-9]\d*\.\.[1-9]\d*$/u.test(value) &&
+      value.split("..").every((part) => Number.isSafeInteger(Number(part))),
+  );
+
+export function fileSelection(query: Pick<URLSearchParams, "getAll">) {
+  const [value, extra] = query.getAll("compare");
+  const pair = extra === undefined && fileCompareSelector.safeParse(value);
+  if (pair && pair.success) {
+    const [from, to] = pair.data.split("..");
+    return from === to ? { v: from } : { compare: pair.data };
+  }
+  const version = fileVersionParam(query);
+  if (version?.success) return { v: version.data };
+}
+
 export const spaceFileKinds = [
   "image",
   "svg",
@@ -100,6 +119,8 @@ export const spaceFileSummarySchema = z.object({
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
+  restored_from: z.string().optional(),
+  restored_from_version: z.number().int().positive().optional(),
   hash: z.string().optional(),
   state: fileStateSchema.optional(),
   link: linkRecordSchema.optional(),
@@ -154,6 +175,8 @@ const fileVersionSchema = z.union([
     hash: z.string(),
     scanned: z.boolean(),
     state: fileStateSchema,
+    restored_from: z.string().optional(),
+    restored_from_version: z.number().int().positive().optional(),
   }),
 ]);
 
@@ -191,6 +214,16 @@ export const listSpaceFiles = endpoint({
   caller: "web_session",
 });
 
+export const fileStorageLimit = z.object({
+  kind: z.string(),
+  used: z.number().int().nonnegative(),
+  included: z.number().int().nonnegative(),
+  stop: z.number().int().nonnegative(),
+  set_by: z.string(),
+  set_by_code: z.string().nullish(),
+  set_by_values: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const getFileStorage = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
@@ -201,20 +234,60 @@ export const getFileStorage = endpoint({
     older: z.number().int().nonnegative(),
     evidence: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
-    limits: z
-      .array(
-        z.object({
-          kind: z.string(),
-          used: z.number().int().nonnegative(),
-          included: z.number().int().nonnegative(),
-          stop: z.number().int().nonnegative(),
-          set_by: z.string(),
-          set_by_code: z.string().nullish(),
-          set_by_values: z.record(z.string(), z.unknown()).optional(),
-        }),
-      )
-      .readonly()
-      .optional(),
+    limits: z.array(fileStorageLimit).readonly().optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+const fileTarget = scope.extend({ file: z.string() });
+const compareSideFields = {
+  hidden_runs: z.number().int().nonnegative().optional(),
+  download: z.string().optional(),
+};
+const compareSide = z.union(
+  fileVersionSchema.options.map((version) => version.extend(compareSideFields)),
+);
+
+export const compareSpaceFile = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare",
+  input: fileTarget.extend({
+    from: fileVersionSelector,
+    to: fileVersionSelector,
+  }),
+  answer: z.object({
+    id: z.string(),
+    namespace_id: z.string(),
+    space_id: z.string(),
+    key: z.string(),
+    name: z.string(),
+    from: compareSide,
+    to: compareSide,
+    difference: z.string().nullable(),
+    unavailable: z.enum(["deleted", "too_large", "not_text"]).nullable(),
+    largest: z.number().int().nonnegative().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export type FileComparison = z.output<typeof compareSpaceFile.answer>;
+
+export const restoreFileVersion = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore",
+  input: fileTarget.extend({ version: z.number().int().positive() }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    id: z.string(),
+    key: z.string(),
+    namespace_id: z.string(),
+    space_id: z.string(),
+    short_link: z.string().nullable(),
+    version: z.number().int().positive(),
+    restored_from: z.string(),
+    restored_from_version: z.number().int().positive(),
   }),
   surface: "web_api",
   caller: "web_session",
@@ -244,7 +317,7 @@ const latestResultSchema = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
-    sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
+    sponsor: fileAdderSchema.optional(),
   }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

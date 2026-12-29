@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::agent_tools::{id_only, invalid_field, invalid_input, validation_failure};
+use crate::agent_tools::{agent_only, id_only, invalid_field, invalid_input, validation_failure};
 use crate::agents::FeedToolLimits;
 use crate::messages;
 
@@ -562,7 +562,11 @@ async fn sponsor_name(state: &AuthState, caller: &Caller) -> anyhow::Result<Stri
 }
 
 fn period_failure(error: FeedPeriodError) -> anyhow::Error {
-    validation_failure(vec![invalid_field("period", "invalid", error.to_string())])
+    validation_failure(vec![invalid_field(
+        "period",
+        "invalid",
+        agent_only(error.to_string()),
+    )])
 }
 
 fn feed_failure(state: &AuthState, error: FeedError) -> anyhow::Error {
@@ -578,7 +582,11 @@ fn feed_failure(state: &AuthState, error: FeedError) -> anyhow::Error {
         FeedError::Space(error) => space_problem(error),
         FeedError::Tenant(error) => tenant_problem(error),
         FeedError::Invalid("cursor", _) => {
-            return validation_failure(vec![invalid_field("cursor", "invalid", CURSOR_CHANGED)]);
+            return validation_failure(vec![invalid_field(
+                "cursor",
+                "invalid",
+                agent_only(CURSOR_CHANGED),
+            )]);
         }
         FeedError::Invalid(field, _) => {
             return validation_failure(vec![invalid_field(field, "invalid", error.message())]);

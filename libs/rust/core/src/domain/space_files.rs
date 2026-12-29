@@ -580,7 +580,7 @@ pub(super) async fn file_history(
             .map(|id| id.to_string())
             .collect();
         let (people, former) = names_and_former(tx, &tenant, &sponsor).await?;
-        return Ok((Vec::new(), marked_agent(found, &people, &former)?, former));
+        return Ok((Vec::new(), agent_mark(found, &people, &former)?, former));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -604,12 +604,13 @@ pub(super) async fn file_history(
     let shown_mark = shown.and_then(|id| marks.get(&id));
     let people: Vec<_> = live
         .filter_map(|row| row.person_id)
+        .chain(versions.iter().filter_map(|(row, _)| row.deleted_by))
         .chain(versions.iter().filter_map(|(row, _)| row.removed_by))
         .chain(shown_mark.map(|mark| mark.sponsor_id))
         .map(|id| id.to_string())
         .collect();
     let (people, former) = names_and_former(tx, &tenant, &people).await?;
-    let mark = marked_agent(shown_mark, &people, &former)?;
+    let mark = agent_mark(shown_mark, &people, &former)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| {
@@ -619,18 +620,6 @@ pub(super) async fn file_history(
         })
         .collect::<Result<_, AgentFileError>>()?;
     Ok((versions, mark, former))
-}
-
-fn marked_agent(
-    found: Option<&AgentVendorMark>,
-    people: &HashMap<String, String>,
-    former: &HashSet<String>,
-) -> Result<Option<Box<AgentMark>>, DbErr> {
-    let mut mark = agent_mark(found, people)?;
-    if let Some(mark) = &mut mark {
-        mark.sponsor.former = former.contains(&mark.sponsor.id.to_string());
-    }
-    Ok(mark)
 }
 
 async fn history_tombstones<'a>(
@@ -706,9 +695,13 @@ impl FileVersion {
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
             let by = row
-                .removed_by
+                .deleted_by
+                .or(row.removed_by)
                 .and_then(|id| people.get(&id.to_string()).map(String::as_str));
-            let tombstone_values = erased_values_with_by(Some(number), erased_at, by);
+            let mut tombstone_values = erased_values_with_by(Some(number), erased_at, by);
+            if let Some(reason) = &row.delete_reason {
+                tombstone_values.insert("reason".into(), Value::String(reason.clone()));
+            }
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
                 tombstone: gone_line(code, &tombstone_values).english(),
@@ -1005,7 +998,7 @@ impl FileVisibility {
         let versions = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_for_files(files)
+            .current_for_files(files)
             .await?;
         Self::with_versions(tx, files, versions).await
     }

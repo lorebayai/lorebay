@@ -13,7 +13,8 @@ seconds, including after reloading, and records when that time passes.
 Goal kinds and You can also decide sit in the same list, and the pane's ⋯
 offers Hand off… and Answer later… where the request allows them. A
 question asked with no task or goal shows its space alone, with no target
-link, and its row names its asker.
+link, and its row names its asker. An Approval to erase an entry links the
+entry by its key and path beside its space.
 
 The chat hint sits under the question or approval actions when the request
 waits on the reader and they have a chat for it. The hint clears during Undo,
@@ -69,7 +70,10 @@ accept, above its actions.
   path, the version the change was written for, similar entries or “None
   stated”, and the preview as approved. A difference too large to show gives
   its size, the most one read shows, the new text and, open under it, the
-  version in force.
+  version in force. On the Rule approval sheet, an eligible Rule change uses
+  the question title, who follows it, the full text in one quiet filled area
+  (stacked Now and New blocks when changed), the attributed reason, and closed
+  See details.
 - A Rule change the reader can't decide still shows its why and its text, and
   says who decides it, with no decision. Whoever wrote it can take it back.
   A Viewer reads any other change the same way.
@@ -174,8 +178,8 @@ In an organization the card's title names the organization. A server may put
 one line under the card, in its `inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with Cursor, Copilot CLI,
-Gemini CLI, Antigravity (with the generic plug mark) and Other compatible
-tool under More. More stays open once the person opens it to pick a tool. A choice
+Antigravity (with Google's one-color mark) and Another tool under More. More
+stays open once the person opens it to pick a tool. A choice
 opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
 with an address short enough to type there, and to copy. It shows no

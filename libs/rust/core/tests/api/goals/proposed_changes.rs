@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     ActorChannel, Caller, ConfirmGoalOutcome, CreateStepUpInput, DecisionPages, Goal, GoalApproval,
     GoalChanges, GoalCheckChange, GoalDecline, GoalError, GoalHealthValue, GoalState, LibraryState,
@@ -57,6 +58,7 @@ async fn approve(
 fn request(goal: &Goal) -> String {
     goal.waiting
         .iter()
+        .map(RequestReadExt::expect_full)
         .find(|r| r.kind == "proposal")
         .unwrap()
         .request
@@ -354,6 +356,7 @@ async fn landed_version_makes_other_changes_stale() {
         let second = other
             .waiting
             .iter()
+            .map(RequestReadExt::expect_full)
             .find(|r| r.request.key != first)
             .unwrap()
             .request
@@ -419,7 +422,7 @@ async fn reworded_check_needs_a_step_up() {
         assert!(matches!(approve(&state, &f.person, &key, 1, None).await.unwrap(), ConfirmGoalOutcome::Waiting(_)));
         assert_eq!(approve(&state, &relay, &key, 1, Some("Approved")).await.unwrap_err().problem().unwrap().code.code, "request.relay_not_allowed");
         let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
-        let id = proposed.waiting[0].request.id;
+        let id = proposed.waiting[0].expect_full().request.id;
         let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:2 }).build()).await).await.unwrap_err();
         assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
         state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:1 }).build()).await).await.unwrap();
@@ -603,10 +606,8 @@ async fn proposed_drop_says_what_approving_does() {
             })
             .await
             .unwrap();
-        let achievement = read(&f.state, &f.person).await.waiting[0]
-            .request
-            .key
-            .clone();
+        let goal = read(&f.state, &f.person).await;
+        let achievement = goal.waiting[0].expect_full().request.key.clone();
         let proposed = propose(
             &f.state,
             &f.agent,
@@ -702,7 +703,7 @@ async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
     )
     .await;
     let key = request(&proposed);
-    let id = proposed.waiting[0].request.id.to_string();
+    let id = proposed.waiting[0].expect_full().request.id.to_string();
     r.state
         .run_write(async |w| {
             decline_goal(
@@ -996,11 +997,15 @@ async fn change_difference_tags_budget_add_and_clear() {
     databases(async |f| {
         f.space().await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD ","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
         let added = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &add_key).await.unwrap()).unwrap();
         assert!(added["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it harder")), "{added}");
         assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["amount"], 400.0);
+        assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         approve(&f.state, &f.person, &add_key, 1, None).await.unwrap();
+        let hidden_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":{"amount":400,"unit":"USD \u{200b}","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let hidden = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &hidden_key).await.unwrap()).unwrap();
+        assert_eq!(hidden["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();
         assert!(cleared["words"]["proposals"][0]["goal"]["spend"]["budget"].is_null());
@@ -1041,7 +1046,17 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
         let proposal = &detail["words"]["proposals"][0];
         let reset = proposal["goal"]["terms"]["checks"][0]["reset"].as_str().unwrap_or("");
         assert!(reset.contains("on version 1"), "{proposal}");
-        assert!(proposal["effects"].as_array().unwrap().iter().any(|e| e.as_str() == Some(reset)), "{proposal}");
+        assert!(
+            proposal["effects"].as_array().unwrap().iter().any(|e| {
+                e.as_str().is_some_and(|text| {
+                    text.starts_with("C-1: ")
+                        && text.contains("passed")
+                        && text.contains("not_checked")
+                        && text.contains(reset)
+                })
+            }),
+            "{proposal}"
+        );
     })
     .await;
 }

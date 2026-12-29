@@ -9,10 +9,12 @@ use crate::output::Outcome;
 
 use super::records::{
     CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, Target, address_parts, canonical_address,
-    link_space, positive, read_short, refuse_versions, request_key, revision, target,
-    version_query,
+    compare_query, knowledge_versions, link_space, positive, read_short, refuse_versions,
+    request_key, revision, target, version_query,
 };
 use super::{agent_files, goals, knowledge, person_requests, spaces, tasks, unsupported};
+
+type VersionSelection = (Option<i64>, Option<(i64, i64)>);
 
 pub(super) async fn run(store: &Store, link: &str, supplied: Option<&str>) -> Result<Outcome> {
     match links::given(link)? {
@@ -59,14 +61,7 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     let parts: Vec<&str> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
     let target = target(rest)?;
-    let version = if matches!(
-        target,
-        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
-    ) {
-        version_query(&address.query)
-    } else {
-        refuse_versions(&address.query).map(|()| None)
-    };
+    let version = address_versions(&target, address);
     let space = link_space(store, namespace, slug, api, OPEN_COMMAND).await?;
     let has_request = address.query.iter().any(|(key, _)| key == "request");
     let member = if has_request
@@ -80,11 +75,11 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     } else {
         None
     };
-    let version = version?;
+    let (version, comparison) = version?;
     let revision = revision(&address.query)?;
     let request = request_key(&address.query)?;
     let object = match target {
-        Target::File(file) => file_record(&space, &file, version).await?,
+        Target::File(file) => file_record(&space, &file, (version, comparison)).await?,
         Target::Goal(goal) => goal_record(&space, &goal, version).await?,
         Target::GoalHistory => return Err(unsupported(&[GOAL_HISTORY.to_owned()])),
         Target::CheckFile => return Err(unsupported(&[CHECK_FILES.to_owned()])),
@@ -95,13 +90,32 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
             None => spaces::read(&space, false).await?,
         },
         Target::Task(task) => tasks::read(&space, &task).await?,
-        Target::TaskFile { task, name } => task_file_record(&space, &task, &name, version).await?,
+        Target::TaskFile { task, name } => {
+            task_file_record(&space, &task, &name, (version, comparison)).await?
+        }
     };
     match request {
         Some(key) => Ok(person_requests::show(&space, &key)
             .await?
             .followed_by(object)),
         None => Ok(object),
+    }
+}
+
+fn address_versions(target: &Target, address: &Address) -> Result<VersionSelection> {
+    match target {
+        Target::File(_) | Target::TaskFile { .. } => match compare_query(&address.query)? {
+            Some(range) => Ok((None, Some(range))),
+            None => version_query(&address.query).map(|version| (version, None)),
+        },
+        Target::Goal(_) => {
+            if address.query.iter().any(|(key, _)| key == "compare") {
+                return Err(Failure::not_found());
+            }
+            version_query(&address.query).map(|version| (version, None))
+        }
+        Target::Knowledge(_) => knowledge_versions(&address.query).map(|()| (None, None)),
+        _ => refuse_versions(&address.query).map(|()| (None, None)),
     }
 }
 
@@ -157,7 +171,14 @@ async fn knowledge_entry(space: &Space, path: &str, revision: Option<i64>) -> Re
     ))
 }
 
-async fn file_record(space: &Space, file: &str, version: Option<i64>) -> Result<Outcome> {
+async fn file_record(
+    space: &Space,
+    file: &str,
+    (version, comparison): VersionSelection,
+) -> Result<Outcome> {
+    if let Some(range) = comparison {
+        return agent_files::compare_versions(space, file, range).await;
+    }
     let read = agent_files::read(space, file, version).await;
     let Some(asked) = version else {
         return read;
@@ -189,22 +210,26 @@ async fn task_file_record(
     space: &Space,
     task: &str,
     name: &str,
-    version: Option<i64>,
+    selection: VersionSelection,
 ) -> Result<Outcome> {
     let id = agent_files::file_id_on_task(space, task, name).await?;
-    file_record(space, &id, version).await
+    file_record(space, &id, selection).await
 }
 
-fn file_later_version(outcome: Outcome, version: Option<i64>) -> Outcome {
+fn file_later_version(mut outcome: Outcome, version: Option<i64>) -> Outcome {
     let Some(version) = version else {
         return outcome;
     };
     let latest = outcome.body["versions"].as_array().and_then(|versions| {
         versions
             .iter()
+            .filter(|entry| entry["tombstone"].is_null())
             .filter_map(|entry| entry["number"].as_i64())
             .max()
     });
+    if let Some(latest) = latest {
+        outcome.body[LATEST_VERSION] = json!(latest);
+    }
     later_version(outcome, latest, version)
 }
 

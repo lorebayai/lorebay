@@ -6,7 +6,6 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_database::Database;
-use lorebay_messages::Message;
 use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
@@ -16,7 +15,7 @@ use uuid::Uuid;
 use crate::delivery::{TEST_ADDRESS, queue_mail};
 use crate::helpers::{
     AT, TestClock, in_english, moment, named, render_context, seed_directory, seed_tenant_people,
-    with_database,
+    verbatim, with_database,
 };
 use crate::pipeline::fan_out;
 
@@ -112,9 +111,9 @@ fn org_removal_names_each_canceled_task_space() -> Result<()> {
         .map(|text| in_english(text).lines);
     assert_eq!(
         rendered,
-        Some(vec![Message::from(
-            "You were removed from Cartography by Sam · your agents' T-1 in Design and T-1 in Ops canceled"
-        ),])
+        Some(vec![verbatim(
+            "You were removed from Cartography by Sam · your agents' T-1 in Design and T-1 in Ops canceled",
+        )])
     );
     let email = notice
         .handler
@@ -122,9 +121,9 @@ fn org_removal_names_each_canceled_task_space() -> Result<()> {
         .map(|text| in_english(text).lines);
     assert_eq!(
         email,
-        Some(vec![Message::from(
-            "Your agents' tasks T-1 in Design and T-1 in Ops were canceled."
-        ),])
+        Some(vec![verbatim(
+            "Your agents' tasks T-1 in Design and T-1 in Ops were canceled.",
+        )])
     );
     Ok(())
 }
@@ -154,9 +153,9 @@ fn org_leave_falls_back_when_canceled_task_space_is_missing() -> Result<()> {
         registry
             .render(&notice.key, &fields, &context)
             .map(|text| in_english(text).lines),
-        Some(vec![Message::from(
-            "You left Cartography · your agent's T-1 in a space you were in canceled"
-        ),])
+        Some(vec![verbatim(
+            "You left Cartography · your agent's T-1 in a space you were in canceled",
+        )])
     );
     Ok(())
 }

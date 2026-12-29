@@ -17,6 +17,7 @@ use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, OrgJoinMode, add_linked_person};
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::primary_key;
+use crate::domain::profile::validate_name;
 use crate::domain::sign_up;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, account_person};
@@ -365,6 +366,7 @@ pub(crate) async fn join_org_target(
             Some(person.username),
         )
     } else {
+        validate_name(&join.name, write.state().settings().core.texts.name)?;
         (primary_key(), details, None)
     };
     // A person coming back keeps their username; any other is new.
@@ -381,7 +383,7 @@ pub(crate) async fn join_org_target(
         .caller(Some(join.caller))
         .has_link(link.is_some())
         .build();
-    let person = add_linked_person(write, &input).await?;
+    let joined = SetupLinkJoined::Added(add_linked_person(write, &input).await?);
     if link.is_some() {
         AccountPersonRepository {
             connection: write.transaction(),
@@ -389,8 +391,5 @@ pub(crate) async fn join_org_target(
         .set_role(join.target_account_id, join.tenant_id, join.role.as_str())
         .await?;
     }
-    Ok((
-        SetupLinkJoined::Added(person),
-        Some(join.role.as_str().to_owned()),
-    ))
+    Ok((joined, Some(join.role.as_str().to_owned())))
 }

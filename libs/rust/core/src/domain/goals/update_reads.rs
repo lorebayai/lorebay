@@ -524,6 +524,9 @@ async fn capture_reason(
         .get(&row.id)
         .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;
     if let Some(index) = context.reason_index(&rules, row) {
+        if matches!(rules[index], health::HealthRule::Blocked) {
+            return capture_block_reason(write, row).await;
+        }
         return Ok(context.reason(&rules[index]));
     }
     let pursuit = super::pursuit::latest_at(write.transaction(), &[row.id], now)
@@ -546,6 +549,32 @@ async fn capture_reason(
         .english());
     }
     Ok(message!(messages, "goal-health-no-agent").english())
+}
+
+async fn capture_block_reason(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+) -> Result<String, GoalError> {
+    let now = super::health::now(write)?;
+    let waits = super::requests::waiting(
+        write.transaction(),
+        &row.tenant_id.to_string(),
+        from_ref(row),
+        now,
+    )
+    .await?;
+    let block = waits
+        .get(&row.id)
+        .and_then(|waits| waits.iter().find(|wait| wait.kind == "blocked_goal"))
+        .ok_or(GoalError::NotFound)?;
+    Ok(message!(
+        messages,
+        "goal-block-waiting",
+        person = MessageValue::Text(block.waits_on.name.clone()),
+        needs = MessageValue::Text(block.needs.clone().unwrap_or_default()),
+        days = MessageValue::Count((now - block.since.0).num_days().max(0))
+    )
+    .english())
 }
 
 pub(super) fn date_in_zone(at: DateTime<FixedOffset>, zone: &str) -> Result<String, GoalError> {

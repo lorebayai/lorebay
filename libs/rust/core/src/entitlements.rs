@@ -526,6 +526,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
@@ -557,7 +559,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateTenant
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
-        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredDeviceSignInRequests

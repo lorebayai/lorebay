@@ -2,8 +2,6 @@
   "menu": {
     "actionsFor": "Actions for {title}",
     "openChapter": "All records",
-    "showRecords": "Show records",
-    "hideRecords": "Hide records",
     "previousChapter": "Previous chapter",
     "nextChapter": "Next chapter",
     "copyLink": "Copy link",
@@ -11,14 +9,11 @@
     "notes": "{count, plural, one {# note} other {# notes}}",
     "suggestTo": "Suggest to {agent}",
     "latestFiles": "Latest files",
-    "openRecord": "Open record",
     "openDetails": "Open details",
     "openLiveView": "Open live view",
-    "openFileLink": "Open file link",
     "openNamed": "Open {title}",
     "viewResult": "View result",
     "download": "Download",
-    "reviewProposal": "Review proposal",
     "openRequest": "Open request",
     "chapterLinkManual": "Task Live chapter link to copy by hand"
   },
@@ -101,6 +96,7 @@
     "why": "Why",
     "meanwhile": "Meanwhile",
     "ifNoAnswer": "If no answer",
+    "ifNoAnswerBy": "If no answer by {when}",
     "where": "Where"
   },
   "record": {
@@ -153,7 +149,7 @@
     "childTasksWaiting": "{count, plural, one {# child task waiting} other {# child tasks waiting}}",
     "childTasksWaitingOn": "{count, plural, one {# child task waiting on <person></person>} other {# child tasks waiting on <person></person>}}",
     "childTasksFailed": "{count, plural, one {# child task failed} other {# child tasks failed}}",
-    "requestedChanges": "Requested changes"
+    "requestedChanges": "Asked for changes"
   },
   "bar": {
     "viewQuestion": "View question",

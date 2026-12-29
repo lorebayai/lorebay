@@ -35,11 +35,14 @@ remove the username, restart, add it back and restart.
 Both guides keep a SQLite database in the data directory, which must be on a
 local filesystem. A crash of `lorebayd` can't lose saved writes or corrupt it,
 but a sudden power loss can lose the latest saved writes. Back up the data
-directory only while `lorebayd` is stopped: the latest writes can be in
-`lorebay.sqlite3-wal`, so a backup needs that file with the database. To
-restore, stop `lorebayd`, remove the old `lorebay.sqlite3-wal` and
-`lorebay.sqlite3-shm` files, replace the data directory's contents with the
-whole backup, then start `lorebayd`.
+directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
+`lorebay.sqlite3-wal` together. See [SQLite's WAL documentation](https://sqlite.org/wal.html#the_wal_file).
+
+### Restore a database
+
+Follow [the restore guide](restore.md) before starting from a backup.
+
+### Maintenance
 
 The shared [nginx policy](common/nginx.conf.in),
 [certificate replacement script](common/replace-certificate.py) and

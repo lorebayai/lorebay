@@ -28,8 +28,12 @@ export function matchesGoal(goal: HomeGoal, { filters }: Preferences) {
 export function agentInSpace(
   agent: HomeAgent,
   matches: (spaceId: string) => boolean,
+  includeUnjoined = false,
 ) {
-  return (agent.spaceIds ?? [agent.space]).some(matches);
+  return (
+    (includeUnjoined && agent.space === "") ||
+    (agent.spaceIds ?? [agent.space]).some(matches)
+  );
 }
 
 export function matchesAgent(agent: HomeAgent, { filters }: Preferences) {

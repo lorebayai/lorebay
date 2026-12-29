@@ -1,4 +1,3 @@
-use super::helpers::change_space_member_role;
 use lorebay_core::{SpaceRole, change_space_hold};
 use std::env;
 use std::iter::once;
@@ -16,10 +15,10 @@ use lorebay_core::{
     PART_MIN_SIZE, PageOptions, ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile,
     StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft,
     TaskResultInput, TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation,
-    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task,
-    delete_agent_file, delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file,
-    list_comments, list_space_files, list_task_files, parse_link_status_at, put_agent_file_part,
-    read_agent_file, read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
+    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task, delete_task,
+    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
+    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
+    read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
     read_started_agent_file, read_task, report_agent_file, resolve_result_passages,
     start_agent_file_store, tenants_by_id,
 };
@@ -45,6 +44,9 @@ use serde_json::Value;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use super::helpers::change_space_member_role;
+use crate::helpers::delete_file_version;
+
 use super::events::{WAIT, eventually};
 use super::helpers::{
     Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, add_test_comment, assert_read_refusal,
@@ -59,6 +61,7 @@ use support::{
     report_as, start, start_named, start_named_as, storage_receipts, store_registry,
 };
 
+mod deletion;
 mod office_extract;
 mod previews;
 mod restore;
@@ -575,31 +578,36 @@ async fn read_file_by_id_returns_not_found_after_name_is_reused() {
         let fixture = &store.fixture;
         fixture.space().await;
         let task = fixture.task("Publish report").await;
-        let read = |file| {
+        let read = |file, version| {
             read_space_file(
                 &fixture.state,
                 &store.streams,
                 &fixture.person,
                 FileAt { space: SPACE, file },
-                Some(1),
+                version,
             )
         };
 
         let name = "report.md";
         let first = uploaded_named(store, &task, name, b"original report").await;
-        let original = read(&first.file_id).await.unwrap();
+        let original = read(&first.file_id, Some(1)).await.unwrap();
         assert_eq!(live(original.detail).file.file.id, first.file_id);
         delete(&fixture.state, &fixture.person, target(&task), &first.key)
             .await
             .unwrap();
         let replacement = uploaded_named(store, &task, name, b"new report").await;
+        assert_eq!(replacement.file_id, first.file_id);
 
         let path = format!("{}/{name}", task.key);
-        let by_name = read(&path).await.unwrap();
-        assert_eq!(live(by_name.detail).file.file.id, replacement.file_id);
+        let by_name = read(&path, None).await.unwrap();
+        let by_name_detail = live(by_name.detail);
+        assert_eq!(by_name_detail.file.file.id, replacement.file_id);
+        assert_eq!(by_name_detail.file.file.version, Some(2));
+        let deleted = read(&first.file_id, Some(1)).await.unwrap();
         assert!(matches!(
-            read(&first.file_id).await,
-            Err(AgentFileError::NotFound)
+            deleted.detail,
+            lorebay_core::FileDetailBody::Erased(ref erased)
+                if erased.number == 1 && erased.tombstone_code == "file_gone.deleted"
         ));
     })
     .await;
@@ -1587,7 +1595,7 @@ async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
 }
 
 #[tokio::test]
-async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
+async fn delete_file_version_calls_free_bytes_with_who_stored_it() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
@@ -1598,12 +1606,15 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
             &fixture.database,
             Gates {
                 entitlements: Some(entitlements.clone()),
+                personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
                 ..Default::default()
             },
         );
         let delete = async |caller: &Caller, key: &str| {
             state
-                .run_write(async |write| delete_agent_file(write, caller, target(&task), key).await)
+                .run_write(async |write| {
+                    delete_file_version(write, caller, target(&task), key).await
+                })
                 .await
         };
         assert_eq!(
@@ -1618,7 +1629,7 @@ async fn delete_agent_file_calls_free_bytes_with_who_stored_it() {
         let transaction = fixture.database.begin().await.unwrap();
         state
             .run_write_in_transaction(&transaction, async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &file.key).await
+                delete_file_version(write, &fixture.person, target(&task), &file.key).await
             })
             .await
             .unwrap();
@@ -2633,12 +2644,13 @@ async fn assert_link_deletes_and_purge(
     task: &CreatedTask,
     file: &lorebay_core::AgentFile,
 ) {
-    state
+    let refused = state
         .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(task), &file.key).await
+            delete_file_version(write, &fixture.person, target(task), &file.key).await
         })
         .await
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(refused.code(), "agent_file.not_found");
     let second = state
         .run_write(async |write| {
             link_agent_file(
@@ -2799,7 +2811,7 @@ async fn delete_files_with_threads(fixture: &Fixture, task: &CreatedTask, keys: 
         fixture
             .state
             .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(task), key).await
+                delete_file_version(write, &fixture.person, target(task), key).await
             })
             .await
             .unwrap();
@@ -2829,27 +2841,8 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
         )
         .await
         .key;
-        let linked = fixture
-            .state
-            .run_write(async |write| {
-                link_agent_file(
-                    write,
-                    &fixture.agent,
-                    target(&task),
-                    NewAgentFileLink::builder()
-                        .address(
-                            LinkAddress::try_from("https://example.com/spec".to_owned()).unwrap(),
-                        )
-                        .title(Some(LinkText::try_from("Rollout spec".to_owned()).unwrap()))
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let deliverables =
-            finish_and_delete_keys(fixture, &task, &[&supporting_key, &linked.file.key]).await;
-        assert_eq!(deliverables.len(), 2);
+        let deliverables = finish_and_delete_keys(fixture, &task, &[&supporting_key]).await;
+        assert_eq!(deliverables.len(), 1);
         assert!(matches!(
             &deliverables[0],
             ResultDeliverable::Tombstone(tombstone)
@@ -2860,18 +2853,6 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
                     && tombstone.tombstone_code == "file_gone.deleted"
                     && tombstone.tombstone_values.get("by").and_then(Value::as_str)
                         == Some("alice")
-        ));
-        assert!(matches!(
-            &deliverables[1],
-            ResultDeliverable::Tombstone(tombstone)
-                if tombstone.key == linked.file.key
-                    && tombstone.name == "Rollout spec"
-                    && tombstone.role == TombstoneDeliverableRole::Link
-                    && tombstone.tombstone.starts_with("deleted by ")
-                    && tombstone.tombstone_code == "file_gone.deleted"
-                    && tombstone.tombstone_values.get("by").and_then(Value::as_str)
-                        == Some("alice")
-                    && !tombstone.tombstone_values.contains_key("version")
         ));
     })
     .await;
@@ -3111,11 +3092,11 @@ async fn purge_of_already_freed_bytes_frees_nothing_again_on_replay() {
         create_receipts(&fixture.database).await;
         let port = Arc::new(StoresRecorded::durable());
         let state = fixture.state_with(Gates {
-            entitlements: Some(port.clone()),
             personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            entitlements: Some(port.clone()),
             ..Default::default()
         });
-        state.run_write(async |write| delete_agent_file(write, &fixture.person, target(&task), &file.key).await).await.unwrap();
+        state.run_write(async |write| delete_file_version(write, &fixture.person, target(&task), &file.key).await).await.unwrap();
         let scope = Scope { kind: ScopeKind::File, id: file.file_id.parse().unwrap() };
         for _ in 0..2 {
             purge_file_scope(store, &port, &scope, ErasureCause::Deletion).await;
@@ -3251,7 +3232,7 @@ async fn report_agent_file_refuses_upload_started_before_archive() {
 }
 
 #[tokio::test]
-async fn delete_agent_file_requires_owner_after_archive() {
+async fn delete_file_version_requires_owner_after_archive() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
         let state = &fixture.state;

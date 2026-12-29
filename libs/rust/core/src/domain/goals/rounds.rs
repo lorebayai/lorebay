@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
 use super::findings::{
-    FindingInput, check_by_reference, readable_goal, record_findings as record_goal_findings,
-    recorded_many,
+    FindingInput, check_by_reference, evidence_version, readable_goal,
+    record_findings as record_goal_findings, recorded_many,
 };
 use super::health;
 use super::input::invalid;
@@ -40,6 +40,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PursuerAction {
+    Blocks,
     Plan,
     Rounds,
     Updates,
@@ -48,6 +49,7 @@ pub(super) enum PursuerAction {
 impl PursuerAction {
     const fn kind(self) -> &'static str {
         match self {
+            Self::Blocks => "blocks",
             Self::Plan => "plan",
             Self::Rounds => "rounds",
             Self::Updates => "updates",
@@ -89,10 +91,10 @@ pub async fn add_round(
     let now = health::now(write)?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
+    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     let goal = (&row, &pursuit.row);
     let (findings, synced) =
         record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
-    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     // Refresh once after both inputs so one round emits only one crossing line.
     let updated = match input.spend {
@@ -205,7 +207,7 @@ fn clean_round(
     let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer, limits.note)?;
     let mut total_chars = headline.chars().count() + char_len(plan_read_back.as_deref());
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
-    let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
+    let found = clean_found(found, &mut total_chars, &mut sanitizer, limits.link_address)?;
     if total_chars > limits.note {
         let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
@@ -319,6 +321,7 @@ fn clean_found(
     items: Vec<NewRoundFound>,
     total_chars: &mut usize,
     sanitizer: &mut TextSanitizer,
+    link_limit: usize,
 ) -> Result<Vec<NewRoundFound>, GoalError> {
     let mut cleaned = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
@@ -326,9 +329,16 @@ fn clean_found(
         let evidence_link = item
             .evidence_link
             .map(|link| {
-                LinkAddress::try_from(link)
-                    .map(String::from)
-                    .map_err(|error| invalid(format!("found.{idx}.evidence_link"), error.message()))
+                let field = format!("found.{idx}.evidence_link");
+                let parsed = LinkAddress::try_from(link)
+                    .map_err(|error| invalid(field.clone(), error.message()))?;
+                crate::check_bytes(parsed.as_str(), link_limit).map_err(|over| {
+                    invalid(
+                        field,
+                        super::super::AgentFileTextError::TooManyBytes(over).message(),
+                    )
+                })?;
+                Ok::<_, GoalError>(String::from(parsed))
             })
             .transpose()?;
         *total_chars += words.chars().count() + char_len(evidence_link.as_deref());
@@ -554,6 +564,13 @@ async fn record_findings(
             .map_err(|err| round_finding_error(idx, err))?;
         prepared.push(FindingInput {
             evidence_agent_id: None,
+            evidence_version_id: evidence_version(
+                write,
+                caller,
+                space,
+                item.finding.evidence.as_deref(),
+            )
+            .await?,
             evidence_file_id: None,
             has_file: false,
             number,

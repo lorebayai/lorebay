@@ -8,9 +8,8 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, clean_text, inbox_destination, inbox_with_request, invalid,
-    space_goal_destination, space_record_destination, space_request_destination,
-    space_task_destination, unapprovable,
+    approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
+    space_request_destination, space_task_destination, unapprovable,
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
@@ -39,6 +38,7 @@ pub(super) type RelayedDecision = (
 pub(super) enum RelayAct {
     AcceptTask,
     Answer,
+    AnswerGoal,
     Approve,
     ApproveGoal,
     ApproveRequest,
@@ -72,7 +72,7 @@ impl RelayAct {
         }
         match self {
             Self::AcceptTask => "accepts it",
-            Self::Answer | Self::NotYetGoal => "answers it",
+            Self::Answer | Self::AnswerGoal | Self::NotYetGoal => "answers it",
             Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approves it",
             Self::ConfirmGoal => "confirms it",
             Self::Decide => "decides it",
@@ -90,7 +90,7 @@ impl RelayAct {
         }
         match self {
             Self::AcceptTask => "accepted",
-            Self::Answer | Self::NotYetGoal => "answered",
+            Self::Answer | Self::AnswerGoal | Self::NotYetGoal => "answered",
             Self::Approve | Self::ApproveGoal | Self::ApproveRequest => "approved",
             Self::ConfirmGoal => "confirmed",
             Self::Decide => "decided",
@@ -106,6 +106,7 @@ impl RelayAct {
         match self {
             Self::AcceptTask => Some("accept_task"),
             Self::Answer => Some("answer_request"),
+            Self::AnswerGoal => Some("answer_goal"),
             Self::Approve => Some("approve_knowledge"),
             Self::ApproveGoal => Some("approve_goal"),
             Self::DeclineGoal => Some("decline_goal"),
@@ -289,18 +290,14 @@ pub(super) async fn shared_relay_refusal(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let mut detail = "Decide in Lorebay; this sign-in cannot relay.".to_owned();
     if let Some(request) = request {
-        let id = request.id.to_string();
-        let base = &state.settings().web_base;
-        let address = match request.space_id {
-            Some(space) => {
-                space_record_destination(tx, base, &caller.tenant_id, space, ("requests", &id))
-                    .await?
-            }
-            None => {
-                let inbox = inbox_destination(base, &caller.tenant_id);
-                inbox_with_request(&inbox, &id)
-            }
-        };
+        let addresses = super::request_reads::request_id_addresses(
+            tx,
+            &state.settings().web_base,
+            &caller.tenant_id,
+            &[(request.id, request.space_id)],
+        )
+        .await?;
+        let address = &addresses[0];
         detail.push_str(&format!(" Open in Lorebay: {address}"));
     }
     Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))

@@ -560,7 +560,7 @@ async fn load_evidence_files(
     let versions = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .latest_for_files(&files)
+        .current_for_files(&files)
         .await?;
     let scopes = files
         .iter()

@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::Write;
+use std::sync::atomic::Ordering;
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -8,9 +9,12 @@ use tokio::process::{Child, ChildStderr};
 use tokio::time::timeout;
 
 use crate::helpers::{
-    Server, WAIT, assert_json_error, assert_success, body, create_entry, knowledge_context,
-    show_entry, show_person_request, space_path, terminal, terminal_answer,
+    SECOND_USERNAME, Server, WAIT, admit_agent, assert_json_error, assert_success, body, create,
+    create_entry, create_gated_space, create_task, knowledge_context, list_items, next_command,
+    result_page, run_in_home, save_agent_credentials, show_entry, show_person_request, space_path,
+    stdout_json_lines, team, terminal, terminal_answer,
 };
+use crate::network::{DROP_TASK_NOT_ME, LOSE_TASK_NOT_ME, Proxy};
 
 /// A space where Harbor asks and Juno records its person's words.
 struct Team<'a> {
@@ -95,6 +99,74 @@ impl<'a> Team<'a> {
         show_person_request(self.server, &self.space, key).await
     }
 
+    async fn delivered_verdict(
+        &self,
+        title: &str,
+        caller: &Value,
+        verb: &str,
+    ) -> (String, String, String) {
+        let task = create_task(self.server, &self.space, &self.harbor, title).await;
+        let id = task["task_id"].as_str().unwrap().to_owned();
+        let key = task["key"].as_str().unwrap().to_owned();
+        let done = json!({"state":"done","result":{"headline":title,"next":"Check"}});
+        self.post(&self.harbor, &format!("tasks/{id}/finish"), done)
+            .await;
+        let mut input = if verb == "return" {
+            json!({"version":1,"reason":"Needs proof","review_revision":0})
+        } else {
+            json!({"version":1})
+        };
+        if caller == &self.juno {
+            input["quote"] = json!("On my behalf.");
+        }
+        let ans = self
+            .post(caller, &format!("tasks/{key}/{verb}"), input)
+            .await;
+        (id, key, ans["verdict"]["id"].as_str().unwrap().to_owned())
+    }
+
+    async fn voided(&self, key: &str, id: &str) -> bool {
+        let page = result_page(self.server, &self.space, key).await;
+        let items = page["items"].as_array().unwrap().iter();
+        let verdict = items
+            .flat_map(|item| item["verdicts"].as_array().into_iter().flatten())
+            .find(|v| v["id"] == id)
+            .unwrap();
+        let field = verdict.get("voided_by").unwrap();
+        assert!(field.is_null() || field.is_object());
+        field.is_object()
+    }
+
+    async fn preview(&self, key: &str, id: &str) -> Vec<String> {
+        let url = format!(
+            "{}/api{}/tasks/{key}/not-me",
+            self.server.url,
+            space_path(&self.space)
+        );
+        let token = self.server.credentials()["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let body: Value = self
+            .server
+            .client
+            .post(url)
+            .header("Lorebay-Client-Address", "127.0.0.1")
+            .header(
+                "Lorebay-Device",
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+            )
+            .bearer_auth(token)
+            .json(&json!({"decision": id}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        serde_json::from_value(body["preview"].clone()).unwrap()
+    }
+
     /// What the CLI prints after taking back the decision that left `key` waiting again.
     async fn reopened(&self, taken_back: &str, key: &str) -> String {
         let shown = self.shown(key).await;
@@ -114,6 +186,192 @@ async fn asking(server: &Server, args: &[&str]) -> (Child, File, Lines<BufReader
 }
 
 #[tokio::test]
+async fn request_list_relayed_shows_answer_and_recorded_words() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let key = team.relayed_answer().await;
+
+    let output = server
+        .run(&[
+            "request",
+            "list",
+            "--relayed",
+            "--space",
+            &team.space,
+            "--agent",
+            "Juno",
+        ])
+        .await;
+    assert_success(&output);
+    let words = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        words.contains(&key) && words.contains("The first"),
+        "{words}"
+    );
+    assert_eq!(
+        words.matches("Release the first one.").count(),
+        1,
+        "{words}"
+    );
+    assert!(words.contains("lorebay request not-me"), "{words}");
+}
+
+#[tokio::test]
+async fn request_list_relayed_prints_blocked_goal_answer_once() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    team.post(
+        &server.credentials(),
+        "goals",
+        json!({"title":"Launch plan", "outcome":"Ship the release",
+            "checks":[{"wording":"Ready"}], "due":"2099-12-31"}),
+    )
+    .await;
+    team.post(&team.harbor, "goals/G-1/pursue", json!({})).await;
+    team.post(
+        &team.harbor,
+        "goals/G-1/block",
+        json!({"on":server.username, "needs":"Vendor login"}),
+    )
+    .await;
+    let answer = "Use the team vault";
+    team.post(
+        &team.juno,
+        "goals/G-1/answer",
+        json!({"answer":answer, "quote":answer}),
+    )
+    .await;
+
+    let output = server.run(&["request", "list", "--relayed"]).await;
+    assert_success(&output);
+    let words = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        words.contains("blocked goal") && words.contains("Answered"),
+        "{words}"
+    );
+    assert_eq!(words.matches(answer).count(), 1, "{words}");
+}
+
+#[tokio::test]
+async fn request_list_relayed_keeps_space_on_shared_channel_continuation() {
+    let server =
+        Server::signed_in_with(json!({"capacity": {"advanced": {"pages": {"list": 1}}}})).await;
+    let space = create(&server, "Team").await;
+    let team = Team::new(&server, space).await;
+    team.relayed_answer().await;
+    team.relayed_answer().await;
+    let tokens = server.posting_agent("Shared bot").await;
+    let agent = save_agent_credentials(&server, "shared-relays", &tokens);
+    let args = [
+        "request",
+        "list",
+        "--relayed",
+        "--space",
+        &team.space,
+        "--json",
+    ];
+    let output = run_in_home(&server, &agent, &args, None).await;
+    assert_success(&output);
+    let next = next_command(&output).unwrap();
+    assert!(
+        next.contains(&format!("--space '{}'", team.space)),
+        "{next}"
+    );
+    let cursor = next
+        .strip_suffix(" --json")
+        .unwrap()
+        .rsplit_once(" --after ")
+        .unwrap()
+        .1
+        .trim_matches('\'');
+    let mut continued = args.to_vec();
+    continued.extend(["--after", cursor]);
+    let second = run_in_home(&server, &agent, &continued, None).await;
+    assert_success(&second);
+    assert!(next_command(&second).is_none());
+}
+
+#[tokio::test]
+async fn request_list_relayed_prints_session_start() {
+    let server = Server::signed_in().await;
+    let (_, space_id) = create_gated_space(&server, "Team", "Prefer terse replies").await;
+    let agent = admit_agent(&server, "relay-start", "Juno", &space_id).await;
+    let output = run_in_home(
+        &server,
+        &agent,
+        &["request", "list", "--relayed", "--json"],
+        None,
+    )
+    .await;
+    assert_success(&output);
+    let lines = stdout_json_lines(&output);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["session_start"]["text"].is_string()),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn request_list_relayed_names_exact_standalone_verdict() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let (task, _, decision) = team
+        .delivered_verdict("Check the guide", &team.juno, "accept")
+        .await;
+
+    let output = server
+        .run(&["request", "list", "--relayed", "--json"])
+        .await;
+
+    assert_success(&output);
+    let items = list_items(&output);
+    assert!(items[0]["request"].is_null());
+    assert_eq!(items[0]["target"]["id"], task);
+    assert_eq!(items[0]["not_me"]["task"]["task_id"], task);
+    assert_eq!(items[0]["not_me"]["decision"], decision);
+    let command = items[0]["not_me_command"].as_str().unwrap();
+    assert!(
+        command.starts_with(&format!(
+            "lorebay task not-me {task} --decision {decision} "
+        )),
+        "{command}"
+    );
+}
+
+#[tokio::test]
+async fn request_list_relayed_names_exact_knowledge_mark() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let entry = create_entry(&server, &team.space, "guide.md", "Guide", "Original").await;
+    team.post(
+        &team.juno,
+        "knowledge/guide.md/up-to-date",
+        json!({"version":1, "quote":"The guide is current."}),
+    )
+    .await;
+
+    let output = server
+        .run(&["request", "list", "--relayed", "--json"])
+        .await;
+
+    assert_success(&output);
+    let items = list_items(&output);
+    assert_eq!(items[0]["target"]["id"], entry["id"]);
+    assert_eq!(items[0]["target"]["version"], 1);
+    assert_eq!(items[0]["not_me"]["entry"]["id"], entry["id"]);
+    assert_eq!(items[0]["not_me"]["mark"], items[0]["id"]);
+    let command = items[0]["not_me_command"].as_str().unwrap();
+    let id = entry["id"].as_str().unwrap();
+    let mark = items[0]["id"].as_str().unwrap();
+    assert!(
+        command.starts_with(&format!("lorebay knowledge not-me {id} --mark {mark} ")),
+        "{command}"
+    );
+}
+
+#[tokio::test]
 async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
@@ -128,6 +386,12 @@ async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
     let shown = team.shown(&key).await;
     assert_eq!(body(&output)["status"], "pending");
     assert_eq!(shown["waits_on"]["id"], team.person(&server.username).await);
+    let shown = server
+        .run(&["request", "show", &key, "--space", &team.space])
+        .await;
+    let read = String::from_utf8_lossy(&shown.stdout);
+    let line = format!("· taken back by {} (Not me)\n", server.username);
+    assert!(read.contains(&line), "{read}");
 }
 
 #[tokio::test]
@@ -181,4 +445,234 @@ async fn request_not_me_does_not_replay_another_runs_completed_receipt() {
     assert_eq!(show_entry(&server, &team.space, &entry).await, current);
     assert_json_error(&server.run(&args).await, 1, "cli.nothing_to_take_back");
     assert_eq!(server.credentials()["pending"], json!([]));
+}
+
+fn task_args<'a>(
+    target: &'a str,
+    space: Option<&'a str>,
+    id: &'a str,
+    extra: &[&'a str],
+) -> Vec<&'a str> {
+    let mut args = vec!["task", "not-me", target, "--decision", id];
+    if let Some(space) = space {
+        args.extend(["--space", space]);
+    }
+    args.extend_from_slice(extra);
+    args
+}
+
+fn assert_stderr_lines(stderr: &[u8], expected: &[String], tail: &[&str]) {
+    let text = String::from_utf8_lossy(stderr);
+    let mut want: Vec<&str> = expected.iter().map(String::as_str).collect();
+    want.extend_from_slice(tail);
+    assert_eq!(text.lines().collect::<Vec<_>>(), want, "{text}");
+}
+
+#[tokio::test]
+async fn task_not_me_previews_first_and_voids_on_yes() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (_, key, vid) = t.delivered_verdict("Delivered", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
+    let args = task_args(&key, Some(&t.space), &vid, &[]);
+    let no = terminal_answer(&server, &args, b"n\n").await;
+    assert_eq!(no.status.code(), Some(2));
+    let ask = format!("Take back verdict {vid} on {key}? [y/N]");
+    assert_stderr_lines(&no.stderr, &expected, &[&ask, CANCEL_LINE]);
+    assert!(!t.voided(&key, &vid).await);
+    let yes = terminal_answer(&server, &args, b"y\n").await;
+    assert_success(&yes);
+    let out = String::from_utf8_lossy(&yes.stdout);
+    assert!(out.contains(&vid) && out.contains("is now:"), "{out}");
+    assert!(t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_show_prints_verdict_id_task_not_me_takes_back() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (tid, key, vid) = t.delivered_verdict("Claimed", &t.juno, "return").await;
+    t.post(&t.harbor, &format!("tasks/{tid}/claim"), json!({}))
+        .await;
+    let shown = server
+        .run(&["task", "show", &key, "--space", &t.space])
+        .await;
+    assert_success(&shown);
+    let out = String::from_utf8_lossy(&shown.stdout);
+    let parsed = out.lines().find(|l| l.contains(&vid)).expect(&out);
+    let parsed = parsed.split_whitespace().next().unwrap();
+    assert_eq!(parsed, vid);
+    let run = server
+        .run(&task_args(&tid, None, parsed, &["--yes", "--json"]))
+        .await;
+    assert_success(&run);
+    let ans = body(&run);
+    assert_eq!(
+        (&ans["task_id"], &ans["decision"]),
+        (&json!(tid), &json!(vid))
+    );
+    assert!(t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_not_me_changes_nothing_without_terminal() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (_, key, vid) = t.delivered_verdict("No tty", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
+    let out = server
+        .run(&task_args(&key, Some(&t.space), &vid, &[]))
+        .await;
+    assert_eq!(out.status.code(), Some(2));
+    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
+    assert!(!t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    let t = Team::new(&proxy.server, space).await;
+    let (_, key, vid) = t.delivered_verdict("Retry", &t.juno, "accept").await;
+    let expected = t.preview(&key, &vid).await;
+    let args = task_args(&key, Some(&t.space), &vid, &[]);
+    proxy.fault.store(LOSE_TASK_NOT_ME, Ordering::SeqCst);
+    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
+    assert_eq!(lost.status.code(), Some(8));
+    assert!(t.voided(&key, &vid).await);
+
+    let out = proxy.server.run(&args).await;
+    assert_eq!(out.status.code(), Some(2));
+    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
+
+    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
+    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
+    first_keys.write_all(b"y\n").unwrap();
+    assert!(
+        timeout(WAIT, first.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    second_keys.write_all(b"y\n").unwrap();
+    assert!(
+        timeout(WAIT, second.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn task_not_me_rejected_overlap_retry_shows_new_preview() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    let t = Team::new(&proxy.server, space).await;
+    let (tid, key, vid) = t
+        .delivered_verdict("Stale overlap", &t.juno, "return")
+        .await;
+    let args = task_args(&key, Some(&t.space), &vid, &[]);
+    proxy.fault.store(DROP_TASK_NOT_ME, Ordering::SeqCst);
+    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
+    assert_eq!(lost.status.code(), Some(8));
+
+    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
+    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
+    t.post(&t.harbor, &format!("tasks/{tid}/claim"), json!({}))
+        .await;
+    let fresh = t.preview(&key, &vid).await;
+    first_keys.write_all(b"y\n").unwrap();
+    let code = timeout(WAIT, first.wait()).await.unwrap().unwrap().code();
+    assert_eq!(code, Some(1));
+    second_keys.write_all(b"n\n").unwrap();
+    let code = timeout(WAIT, second.wait()).await.unwrap().unwrap().code();
+    assert_eq!(code, Some(2));
+
+    let next = proxy.server.run(&args).await;
+    assert_eq!(next.status.code(), Some(2));
+    assert_stderr_lines(&next.stderr, &fresh, &[CANCEL_LINE]);
+    assert!(!t.voided(&key, &vid).await);
+}
+
+const CANCEL_LINE: &str = "This needs confirming. Run it again with --yes.";
+
+#[tokio::test]
+async fn task_not_me_takes_back_nothing_when_preview_changed() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (tid, key, vid) = t.delivered_verdict("Drifted", &t.juno, "return").await;
+    let args = task_args(&key, Some(&t.space), &vid, &["--json"]);
+    let (mut child, mut keys, mut err) = asking(&server, &args).await;
+    t.post(&t.harbor, &format!("tasks/{tid}/claim"), json!({}))
+        .await;
+    keys.write_all(b"y\n").unwrap();
+    let mut last = String::new();
+    while let Some(line) = err.next_line().await.unwrap() {
+        if !line.is_empty() {
+            last = line;
+        }
+    }
+    assert!(
+        !timeout(WAIT, child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&last).unwrap()["code"],
+        "request.preview_changed"
+    );
+    assert!(!t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_not_me_refuses_someone_elses_verdict() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--space",
+        &space,
+        "--role",
+        "contributor",
+    ];
+    assert_success(&server.run(&add).await);
+    let t = Team::new(&server, space).await;
+    let (_, key, vid) = t.delivered_verdict("Ana only", &t.juno, "accept").await;
+    let args = task_args(&key, Some(&t.space), &vid, &["--yes", "--json"]);
+    assert_json_error(
+        &server.run_as(SECOND_USERNAME, &args).await,
+        4,
+        "not_found.generic",
+    );
+    assert!(!t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_not_me_refuses_own_verdict() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let owner = server.credentials();
+    let (_, key, vid) = t.delivered_verdict("Own", &owner, "accept").await;
+    let args = task_args(&key, Some(&t.space), &vid, &["--yes", "--json"]);
+    assert_json_error(&server.run(&args).await, 2, "validation.failed");
+    assert!(!t.voided(&key, &vid).await);
+}
+
+#[tokio::test]
+async fn task_not_me_refuses_already_voided_verdict() {
+    let (server, space) = knowledge_context().await;
+    let t = Team::new(&server, space).await;
+    let (_, key, vid) = t.delivered_verdict("Twice", &t.juno, "accept").await;
+    let args = task_args(&key, Some(&t.space), &vid, &["--yes", "--json"]);
+    assert_success(&server.run(&args).await);
+    assert_json_error(&server.run(&args).await, 4, "not_found.generic");
+    assert!(t.voided(&key, &vid).await);
 }

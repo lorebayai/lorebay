@@ -27,6 +27,7 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { Notice } from "@lorebay/ui/notice";
 import {
   ReturnedAndFailed,
   type ReturnedAndFailedAgentProps,
@@ -144,6 +145,11 @@ export interface MyAgentsViewProps {
   phone: boolean;
   /** With a page, the loaded records in server order for the current search and filters. */
   records: readonly AgentRecord[];
+  unjoinedTools?: readonly {
+    id: string;
+    name: string;
+    state: "live" | "unused";
+  }[];
   page?: AgentRosterPage & {
     /** Authorized choices and known counts across the roster, independent of the loaded rows. */
     filters: readonly FilterField[];
@@ -644,6 +650,7 @@ export function MyAgentsView({
   otherNamespaces,
   agentSpend,
   connectedTools,
+  unjoinedTools,
   returnedAndFailed,
   spaces,
   state = "ready",
@@ -1276,8 +1283,6 @@ export function MyAgentsView({
       }
       onClose={close}
     />
-  ) : joinFlowProps && !phone ? (
-    <JoinFlow {...joinFlowProps} />
   ) : !phone &&
     answer?.request &&
     !visible.some(({ id }) => id === answer.id) ? (
@@ -1378,6 +1383,31 @@ export function MyAgentsView({
       ? space.roleCode !== "viewer"
       : space.role.toLowerCase() !== "viewer",
   )?.name;
+  const setupConnectHref = allowedRouteHref(
+    webBase,
+    navigation,
+    empty?.connectHref,
+    "connector",
+  );
+  const setupGoalHref = allowedRouteHref(webBase, navigation, empty?.goalHref, [
+    "goals",
+    "goal",
+  ]);
+  const setupShowsJoinCard =
+    noAgents &&
+    spaces.length > 0 &&
+    !filled(myAgentsSetupLine) &&
+    (viewerOnly || !setupConnectHref || !setupGoalHref || offline);
+  const shownJoinTool =
+    join?.connected &&
+    join.connectedToolCode &&
+    join.connectedToolCode !== "other" &&
+    join.target.prompt &&
+    !join.loading &&
+    !join.error &&
+    (setupShowsJoinCard || (!noAgents && !phone && !pane))
+      ? join.connectedTool
+      : undefined;
 
   return inFrame(
     <section
@@ -1502,6 +1532,18 @@ export function MyAgentsView({
             </Link>
           </p>
         )}
+        {unjoinedTools
+          ?.filter(
+            ({ name, state }) => state !== "live" || name !== shownJoinTool,
+          )
+          .map(({ id, name, state }) => (
+            <Notice key={id}>
+              {t("web.agents.myAgents.connectedWithoutAgent", {
+                tool: `\u2068${name}\u2069`,
+                state,
+              })}
+            </Notice>
+          ))}
         {noAgents ? (
           <AgentSetup
             namespace={namespace}
@@ -1518,18 +1560,8 @@ export function MyAgentsView({
                   "namespace",
                 ),
                 onCreateSpace: empty.onCreateSpace,
-                connectHref: allowedRouteHref(
-                  webBase,
-                  navigation,
-                  empty.connectHref,
-                  "connector",
-                ),
-                goalHref: allowedRouteHref(
-                  webBase,
-                  navigation,
-                  empty.goalHref,
-                  ["goals", "goal"],
-                ),
+                connectHref: setupConnectHref,
+                goalHref: setupGoalHref,
               }
             }
             join={join}
@@ -1798,11 +1830,11 @@ export function MyAgentsView({
         </AgentPane>
       )}
       {phone && pane}
-      {phone && (
-        <OverlayPresence selection={joinFlowProps}>
-          {(flow, lifecycle) => <JoinFlow {...flow} lifecycle={lifecycle} />}
-        </OverlayPresence>
-      )}
+      <OverlayPresence selection={joinFlowProps}>
+        {(flow, lifecycle) => (
+          <JoinFlow {...flow} overlay lifecycle={lifecycle} />
+        )}
+      </OverlayPresence>
       <DisconnectDialog
         selection={disconnect}
         phone={phone}

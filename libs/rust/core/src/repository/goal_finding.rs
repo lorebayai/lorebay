@@ -9,12 +9,12 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter,
-    QueryOrder,
+    QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::entity::space_goal_finding::{ActiveModel, Column, Entity, Model};
+use crate::entity::space_goal_finding::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{space_goal_check as check, space_goal_term_check as term_check};
 
 /// A check whose current wording a finding has passed, claimed or failed.
@@ -35,6 +35,28 @@ pub(crate) struct GoalFindingRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn checks_for_version(
+        &self,
+        tenant: Uuid,
+        version: Uuid,
+    ) -> Result<Vec<(i64, i64)>, DbErr> {
+        use crate::entity::space_goal as goal;
+        Entity::find()
+            .select_only()
+            .column(goal::Column::Number)
+            .column(check::Column::Number)
+            .join(JoinType::InnerJoin, Relation::SpaceGoalCheck.def())
+            .join(JoinType::InnerJoin, Relation::SpaceGoal.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::EvidenceVersionId.eq(version))
+            .distinct()
+            .order_by_asc(goal::Column::Number)
+            .order_by_asc(check::Column::Number)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
         use sea_orm::PaginatorTrait;
         Entity::find()

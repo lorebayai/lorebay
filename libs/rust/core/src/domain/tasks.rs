@@ -18,7 +18,6 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -31,7 +30,7 @@ use super::people::{people_names, people_with_former, person_by_id, person_by_us
 use super::person_request_apply::StepUpWait;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::request_reads::{conceals_request_details, waiting_notice};
+use super::request_reads::{task_request_words, waiting_notice};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
@@ -948,6 +947,10 @@ pub struct TaskSummary {
     pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     pub person: String,
     pub person_id: String,
+    /// True when the task's person has left or was removed from the tenant.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -990,6 +993,7 @@ impl From<Task> for TaskSummary {
             waiting_request: task.waiting_request,
             person: task.person,
             person_id: task.person_id,
+            person_former: task.person_former,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
             holder: task.holder,
@@ -1033,6 +1037,9 @@ impl Serialize for NamespaceTaskSummary {
         }
         row.serialize_entry("person", &task.person)?;
         row.serialize_entry("person_id", &task.person_id)?;
+        if task.person_former {
+            row.serialize_entry("person_former", &true)?;
+        }
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
@@ -1117,7 +1124,8 @@ pub async fn plan_task(
         let waiting = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        return Err(display_error(write.transaction(), caller, &parent, waiting)
+        let context = (write.state(), write.transaction());
+        return Err(display_error(context, caller, &parent, waiting)
             .await?
             .into());
     }
@@ -1366,7 +1374,9 @@ async fn apply_task_changes(
     };
     match result {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
-            Err(display_error(tx, caller, task, error).await?.into())
+            Err(display_error((write.state(), tx), caller, task, error)
+                .await?
+                .into())
         }
         result => result,
     }
@@ -2426,7 +2436,7 @@ pub(super) async fn names_for(
         .0)
 }
 
-async fn names_for_with_former(
+pub(super) async fn names_for_with_former(
     caller: &Caller,
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
@@ -3030,20 +3040,6 @@ async fn full_task_names(
     let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
     let person_former = former.contains(&task.person_id.to_string());
     Ok((names, person_former))
-}
-
-pub(super) async fn task_request_words(
-    (state, tx): (&LibraryState, &DatabaseTransaction),
-    caller: &Caller,
-) -> Result<Option<ServerWordsInput>, TaskError> {
-    if !conceals_request_details(state, tx, caller).await? {
-        return Ok(None);
-    }
-    Ok(Some(
-        waiting_words_input(state.settings(), tx, caller, "")
-            .await
-            .map_err(anyhow::Error::from)?,
-    ))
 }
 
 pub(super) fn conceal_task_request(

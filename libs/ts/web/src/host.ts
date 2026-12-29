@@ -98,7 +98,8 @@ export interface RoleChange {
   readonly access?: readonly string[];
 }
 
-/** Visible spaces in Core's order, then one count-only aggregate for Private spaces the caller isn't in. */
+/** Visible spaces in Core's order, then one count-only aggregate for Private spaces the caller isn't in.
+ * A `space` record carries no agent list, so agents whose writing changes are named in `lines`. */
 export type RoleChangeEffect =
   | {
       readonly kind: "space";
@@ -111,6 +112,7 @@ export type RoleChangeEffect =
     }
   | {
       readonly kind: "private_spaces";
+      readonly direction: "lowered" | "raised";
       readonly spaces: number;
       readonly goals: number;
       readonly requests: number;

@@ -6,7 +6,10 @@ use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
-use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
+use lorebay_core::{
+    CallerError, OverLimit, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput,
+    TenantError,
+};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
@@ -31,7 +34,6 @@ use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
 use crate::domain::password_change::PasswordChangeError;
 use crate::domain::person_sign_in::LoginError;
-use crate::domain::profile::MAX_NAME_CHARS;
 use crate::domain::session::SessionError;
 use crate::{AuthState, InboundError, messages};
 
@@ -210,11 +212,11 @@ impl From<AccessError> for AuthProblem {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence.into()).into()
+                CallerError::AgentSponsorDeparted(agent_only(sentence)).into()
             }
             AccessError::AgentEnded { reason, sentence } => CallerError::AgentSignInEnded {
                 reason,
-                sentence: sentence.into(),
+                sentence: agent_only(sentence),
             }
             .into(),
             AccessError::AccountDeleted => account_deleted().into(),
@@ -365,11 +367,11 @@ impl From<LoginError> for AuthProblem {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AgentSponsorDeparted(sentence) => {
-                CallerError::AgentSponsorDeparted(sentence.into()).into()
+                CallerError::AgentSponsorDeparted(agent_only(sentence)).into()
             }
             LoginError::AgentSignInEnded { reason, sentence } => CallerError::AgentSignInEnded {
                 reason,
-                sentence: sentence.into(),
+                sentence: agent_only(sentence),
             }
             .into(),
             LoginError::Idempotency(error) => idempotency_problem(error),
@@ -441,7 +443,7 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
-            AuthorizationError::AgentNameTooLong => {
+            AuthorizationError::AgentNameTooLong(_) => {
                 field_problem("agent_name", "too_long", error.message()).into()
             }
             AuthorizationError::Idempotency(error) => idempotency_problem(error),
@@ -526,7 +528,7 @@ impl IntoResponse for AuthProblem {
         let delay = problem.retry_after;
         let document = if let Some(sentence) = notice.as_deref() {
             let mut rendered = problem.clone();
-            prepend_problem_notice(&mut rendered, &sentence.into());
+            prepend_problem_notice(&mut rendered, &agent_only(sentence));
             rendered.document(ExitCodes::Include)
         } else {
             problem.document(ExitCodes::Include)
@@ -552,7 +554,7 @@ impl IntoResponse for AuthProblem {
         if let Some(sentence) = notice {
             response
                 .extensions_mut()
-                .insert(ProblemNotice(sentence.into()));
+                .insert(ProblemNotice(agent_only(sentence)));
         }
         response
     }
@@ -643,6 +645,9 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
             field_problem(field, "invalid", detail).into()
         }
         PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
+        PersonError::NameTooLong(over) => {
+            field_problem("name", "invalid", name_too_long_message(over)).into()
+        }
         PersonError::InvalidPageSize(error) => invalid_limit(error.largest),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)
@@ -736,6 +741,44 @@ pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
     Message::verbatim(sentence.into())
 }
 
+/// Words the sponsor-only disconnect refusal, keeping a host override as written.
+pub(crate) fn sponsor_only_disconnect(words: &ServerWords, input: &ServerWordsInput) -> Message {
+    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
+        Some(text) =>
+        {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "host override of SponsorOnlyAgentControl stays as configured"
+            )]
+            Message::verbatim(text)
+        }
+        None => message!(
+            messages,
+            "auth-sponsor-only-agent-disconnect",
+            sponsor = MessageValue::Text(input.sponsor.clone()),
+            agent = MessageValue::Text(input.agent.clone()),
+        ),
+    }
+}
+
+/// Words the generic sponsor-only disconnect refusal, keeping a host override as written.
+pub(crate) fn sponsor_only_disconnect_generic(
+    words: &ServerWords,
+    input: &ServerWordsInput,
+) -> Message {
+    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
+        Some(text) =>
+        {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "host override of SponsorOnlyAgentControl stays as configured"
+            )]
+            Message::verbatim(text)
+        }
+        None => message!(messages, "auth-sponsor-only-agent-disconnect-generic"),
+    }
+}
+
 pub(crate) fn email_unavailable_message() -> Message {
     message!(messages, "profile-email-unavailable")
 }
@@ -752,11 +795,16 @@ pub(crate) fn field_not_accepted_message(field: &str) -> Message {
     )
 }
 
-pub(crate) fn name_length_message() -> Message {
+pub(crate) fn person_name_message() -> Message {
+    message!(messages, "auth-validation-failed-person-name")
+}
+
+pub(crate) fn name_too_long_message(over: OverLimit) -> Message {
     message!(
         messages,
         "auth-validation-failed-name-length",
-        max = MessageValue::Count(i64::try_from(MAX_NAME_CHARS).unwrap_or(i64::MAX))
+        actual = MessageValue::Count(i64::try_from(over.actual).unwrap_or(i64::MAX)),
+        max = MessageValue::Count(i64::try_from(over.limit).unwrap_or(i64::MAX))
     )
 }
 

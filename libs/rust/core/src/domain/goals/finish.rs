@@ -186,12 +186,16 @@ pub(super) async fn end_goal(
     let pursuer = pursuer_name(write, caller, row.id).await?;
     let clock_now = health::now(write)?;
     if row.kind == "standing" {
-        while super::periods::advance(write, row, clock_now).await? {
+        let rest = super::requests::rest_until(write.transaction(), &[row.id], clock_now)
+            .await?
+            .remove(&row.id);
+        while super::periods::advance(write, row, clock_now, rest).await? {
             super::updates::capture_elapsed_period(write, row, clock_now).await?;
         }
     }
     let now = super::periods::close_time(write, row, clock_now).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
+    super::requests::close_for_ended_goal(write, caller, &updated).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {
             Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),

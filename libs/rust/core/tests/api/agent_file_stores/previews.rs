@@ -1,5 +1,3 @@
-use crate::helpers::TENANT_ID;
-use crate::helpers::with_local_blob_stores;
 use lorebay_core::read_render_source;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -11,8 +9,7 @@ use futures_util::{StreamExt, stream};
 use lorebay_core::{
     ActorChannel, AgentFileError, AgentFileStore, Caller, Event, FILE_VERSION_PREVIEW_CHANGED,
     FileAt, FilePreview, FileRendition, LibraryState, Position, PreviewDispatchJob, PreviewError,
-    PreviewText, delete_agent_file, get_file_preview, get_file_preview_text, read_agent_file,
-    read_events,
+    PreviewText, get_file_preview, get_file_preview_text, read_agent_file, read_events,
 };
 use lorebay_jobs::RunningJobs;
 use lorebay_renderer::{
@@ -27,6 +24,10 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use uuid::Uuid;
+
+use crate::helpers::TENANT_ID;
+use crate::helpers::delete_file_version;
+use crate::helpers::with_local_blob_stores;
 
 use super::support::{
     StoreFixture, StoresRecorded, erase_scope, listing, live, make_render_jobs,
@@ -213,7 +214,7 @@ async fn removing_a_file_purges_its_rendition_bytes() {
         fixture
             .state
             .run_write(async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &deleted.key).await
+                delete_file_version(write, &fixture.person, target(&task), &deleted.key).await
             })
             .await
             .unwrap();

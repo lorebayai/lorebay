@@ -22,8 +22,8 @@ use super::knowledge::SpaceWriteLock;
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{
-    HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
-    withdraw_offer_rows,
+    HoldAction, effectively_pending_ids, pick_holder_accounts, settle_held_voids,
+    settle_or_take_back_hold_with, withdraw_offer_rows,
 };
 use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
@@ -248,6 +248,7 @@ pub(crate) async fn pass_ineligible_requests(
         .build()
         .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
+    let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let affected_goals = pending.clone();
     for mut row in pending {
@@ -274,7 +275,7 @@ pub(crate) async fn pass_ineligible_requests(
             continue;
         };
         let hold = holds.remove(&row.id);
-        settle_passing_request(write, &mut row, hold, now).await?;
+        settle_passing_request(write, &mut row, (hold, &accounts), (now, cause, person)).await?;
         if row.status != "pending" {
             continue;
         }
@@ -291,8 +292,7 @@ pub(crate) async fn pass_ineligible_requests(
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
     end_lost_keeping(write, tenant, spaces, person).await?;
-    super::goals::refresh_request_goals(write, &affected_goals).await?;
-    Ok(())
+    super::goals::refresh_request_goals(write, &affected_goals).await
 }
 
 async fn clear_lost_held_edits(
@@ -340,11 +340,17 @@ async fn clear_lost_held_edits(
 async fn settle_passing_request(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
-    hold: Option<space_request_hold::Model>,
-    now: DateTime<Utc>,
+    (hold, accounts): (Option<space_request_hold::Model>, &HashMap<Uuid, Uuid>),
+    (now, cause, person): (DateTime<Utc>, &str, Uuid),
 ) -> anyhow::Result<()> {
     if let Some(hold) = hold.filter(|hold| hold.kind == "pick") {
-        settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+        let why = if hold.holder_person_id != person || cause == "role_changed" {
+            "no_longer_allowed"
+        } else {
+            "removed"
+        };
+        let action = HoldAction::Cancel(why);
+        settle_or_take_back_hold_with(write, row, (now, action), (hold, Some(accounts))).await?;
     }
     if row.take_option_id.is_none() {
         // A task can be shared by several requests and reconciliation sees prior settlements.
@@ -1079,7 +1085,8 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement"
+                            "blocked_goal"
+                                | "achievement"
                                 | "goal_proposal"
                                 | "goal_change"
                                 | "approval"

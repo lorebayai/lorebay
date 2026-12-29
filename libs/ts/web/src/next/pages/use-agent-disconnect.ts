@@ -5,7 +5,12 @@ import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useCallback, useRef, useState } from "react";
 
-import type { AgentEffects, AgentSignIn, ListedAgent } from "../../api/agents";
+import type {
+  AgentDetail,
+  AgentEffects,
+  AgentSignIn,
+  ListedAgent,
+} from "../../api/agents";
 import {
   newIdempotencyKey,
   refusalText,
@@ -184,6 +189,7 @@ export function useAgentDisconnect({
   readUnfilteredAll,
   reloadRoster,
   onReceipt,
+  onDisconnected,
 }: {
   namespaceId: string;
   namespaceName: string;
@@ -191,6 +197,7 @@ export function useAgentDisconnect({
   readUnfilteredAll?: () => Promise<ListedAgent[]>;
   reloadRoster: () => Promise<void>;
   onReceipt: (message: string) => void;
+  onDisconnected?: (result: AgentDetail | string) => void;
 }) {
   const t = useTranslations();
   const [selection, setSelection] = useState<DisconnectSelection>();
@@ -232,7 +239,7 @@ export function useAgentDisconnect({
         type Answer = Pick<
           DisconnectActionValue,
           "outcome" | "effects" | "taskDetails" | "goalDetails"
-        >;
+        > & { agent?: AgentDetail };
         return networkResult<ActionResult<Answer>>(() =>
           space
             ? removeAgentFromSpaceAction({
@@ -266,8 +273,13 @@ export function useAgentDisconnect({
         );
         const { work, firstWorking } = finalizeWork(t, summary);
         const stopPrompt = firstWorking
-          ? `Finish “${firstWorking.title}” in ${firstWorking.spaceName}, then stop.`
-          : `Finish the work you are on in ${space?.name ?? namespaceName}, then stop.`;
+          ? t("web.agentPages.disconnect.stopTaskPrompt", {
+              title: firstWorking.title,
+              space: firstWorking.spaceName,
+            })
+          : t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+              room: space?.name ?? namespaceName,
+            });
         let confirmKey = newIdempotencyKey();
         setSelection({
           subject: {
@@ -297,6 +309,7 @@ export function useAgentDisconnect({
                 confirmed.ok ? failed : (refusalText(t, confirmed) ?? failed),
               );
             }
+            if (confirmed.value.agent) onDisconnected?.(confirmed.value.agent);
             await reloadRoster().catch(() => undefined);
             onReceipt(
               space
@@ -316,7 +329,15 @@ export function useAgentDisconnect({
         busy.current = false;
       }
     },
-    [close, namespaceId, namespaceName, onReceipt, reloadRoster, t],
+    [
+      close,
+      namespaceId,
+      namespaceName,
+      onDisconnected,
+      onReceipt,
+      reloadRoster,
+      t,
+    ],
   );
 
   const openAll = useCallback(async () => {
@@ -409,7 +430,9 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
-          stopPrompt: `Finish the work you are on in ${namespaceName}, then stop.`,
+          stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
+            room: namespaceName,
+          }),
           work,
         },
         onClose: close,
@@ -603,6 +626,7 @@ export function useAgentDisconnect({
                 confirmed.ok ? failed : (refusalText(t, confirmed) ?? failed),
               );
             }
+            onDisconnected?.(target.signIn.id);
             await reloadRoster().catch(() => undefined);
             onReceipt(
               t("web.agentPages.disconnect.toolDisconnected", {
@@ -617,7 +641,15 @@ export function useAgentDisconnect({
         busy.current = false;
       }
     },
-    [close, namespaceId, namespaceName, onReceipt, reloadRoster, t],
+    [
+      close,
+      namespaceId,
+      namespaceName,
+      onDisconnected,
+      onReceipt,
+      reloadRoster,
+      t,
+    ],
   );
 
   return { selection, openOne, openAll, openSignIn };

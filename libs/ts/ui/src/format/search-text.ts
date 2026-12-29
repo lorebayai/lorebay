@@ -10,7 +10,7 @@ const optionalMark =
 const invisible =
   /[\u0640\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFE00-\uFE0F\uFEFF]/gu;
 
-// Keyboards type these letters and digits in either of two forms.
+// Keyboards type these letters, digits and quotation marks in more than one form.
 const typedForms: Readonly<Record<string, string>> = {
   ı: "i",
   ی: "ي",
@@ -35,9 +35,19 @@ const typedForms: Readonly<Record<string, string>> = {
   "۸": "8",
   "٩": "9",
   "۹": "9",
+  "\u2018": "'",
+  "\u2019": "'",
+  "\u201A": "'",
+  "\u201B": "'",
+  "\u05F3": "'",
+  "\u201C": '"',
+  "\u201D": '"',
+  "\u201E": '"',
+  "\u201F": '"',
+  "\u05F4": '"',
 };
 
-const typedFormPattern = /[ıیک٠-٩۰-۹]/gu;
+const typedFormPattern = /[ıیک٠-٩۰-۹\u2018-\u201F\u05F3\u05F4]/gu;
 
 // ß and ς cover full Unicode case folding that toLowerCase leaves unchanged.
 const plainLetters: Readonly<Record<string, string>> = {

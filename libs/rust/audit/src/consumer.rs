@@ -441,7 +441,7 @@ fn own_scopes(event: &Event, tenant_id: Uuid) -> Vec<ErasureScope> {
         TENANT_DELETED => vec![(ScopeKind::Tenant, tenant_id)],
         SPACE_DELETED => space_scopes(event),
         VERSION_DELETED => deleted_file_scope(event)
-            .map(|id| (ScopeKind::File, id))
+            .map(|id| (ScopeKind::Version, id))
             .into_iter()
             .collect(),
         _ => target(event).map_or_else(Vec::new, |target| record_scopes(target.id).into()),
@@ -452,15 +452,10 @@ fn own_scopes(event: &Event, tenant_id: Uuid) -> Vec<ErasureScope> {
 }
 
 fn deleted_file_scope(event: &Event) -> Option<Uuid> {
-    if event.kind != VERSION_DELETED || event.operation != "DeleteAgentFile" {
+    if event.kind != VERSION_DELETED || event.operation != "DeleteFile" {
         return None;
     }
-    event
-        .refs
-        .record
-        .as_ref()
-        .filter(|record| record.kind == "file")
-        .map(|record| record.id)
+    event.metadata.get("version_id")?.as_str()?.parse().ok()
 }
 
 fn read_failure(error: StorageError) -> DbErr {

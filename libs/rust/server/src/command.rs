@@ -1,21 +1,74 @@
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 /// Commands shared by standalone servers and embedding hosts.
 #[derive(Clone, Debug, Default, Subcommand)]
 pub enum ServerCommand {
+    /// Operator commands for one account.
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
+    /// Inspect recorded operator acts.
+    Act {
+        #[command(subcommand)]
+        action: ActAction,
+    },
     /// Keep the Sign-up allowlist: add or remove an email address.
     Allowlist {
         #[command(subcommand)]
         action: AllowlistAction,
+    },
+    /// Inspect or hold a restored database.
+    Restore {
+        #[command(subcommand)]
+        action: RestoreAction,
     },
     /// Replace the token-signing key; running servers pick the new one up.
     RotateSigningKey,
     /// Bind the configured role listeners and run until shutdown.
     #[default]
     Serve,
+}
+
+/// Operator actions on one account.
+#[derive(Clone, Debug, Subcommand)]
+pub enum AccountAction {
+    /// Write one account's allowlisted records to a new owner-only JSON file.
+    Export {
+        /// Account UUID or verified email address.
+        account: String,
+        /// New file path to create with owner-only permissions (0600 on Unix).
+        #[arg(long)]
+        to: PathBuf,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the export is being run; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Give twice: one known before the request and learned without the mailbox or account; the sign-in mailbox counts once at most and an export requires it; no address or content.
+        #[arg(long = "proof", required = true, num_args = 1)]
+        proofs: Vec<String>,
+    },
+}
+
+/// Read-only inspection of recorded operator acts.
+#[derive(Clone, Debug, Subcommand)]
+pub enum ActAction {
+    /// Print every recorded operator act in ID order.
+    List {
+        /// Operator name; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the list is being read; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+    },
 }
 
 /// Changes supported by the sign-up allowlist command.
@@ -25,6 +78,17 @@ pub enum AllowlistAction {
     Add { address: String },
     /// Take the address off the list.
     Remove { address: String },
+}
+
+/// Operations available while recovering a database.
+#[derive(Clone, Debug, Subcommand)]
+pub enum RestoreAction {
+    /// Hold the server at its next start.
+    Hold,
+    /// Release the open hold with this ID after cleaning pre-release state.
+    Release { hold_id: Uuid },
+    /// Report the open hold and the records that need review.
+    Status,
 }
 
 impl ServerCommand {

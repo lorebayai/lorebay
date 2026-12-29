@@ -1,3 +1,4 @@
+use crate::helpers::delete_file_version;
 use std::env;
 
 use lorebay_core::{
@@ -5,9 +6,8 @@ use lorebay_core::{
     PersonDetails, PersonGrantChanges, PersonalContextAccess, RemovalConfirmation, SpaceRole,
     SpaceRoleCapInput, TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint,
     add_person, add_pin, add_space_member, change_person_grants, change_space_role_cap,
-    create_tenant, delete_agent_file, delete_task, delete_tenant, get_personal_context,
-    list_comments, list_namespace_tasks, list_pins, move_pin, person_by_id, read_task, remove_pin,
-    tenants_by_id,
+    create_tenant, delete_task, delete_tenant, get_personal_context, list_comments,
+    list_namespace_tasks, list_pins, move_pin, person_by_id, read_task, remove_pin, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ async fn isolation(fixture: &Fixture) {
     let completed = complete_registered_file(&fixture.state, &fixture.streams, &agent, &file).await;
     assert_eq!(completed.agent_file.id, file.file_id);
     assert_foreign_pins(fixture, &other, &file.file_id).await;
-    assert_foreign_deletes(fixture, &task, &file.key).await;
+    assert_foreign_deletes(fixture, &task, &file.file_id).await;
     let before = read_task(
         &fixture.state,
         &other,
@@ -243,11 +243,11 @@ async fn assert_foreign_deletes(fixture: &Fixture, task: &CreatedTask, file: &st
     let error = fixture
         .state
         .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(task), file).await
+            delete_file_version(write, &fixture.person, target(task), file).await
         })
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "task.not_found");
+    assert_eq!(error.code(), "agent_file.not_found");
 }
 
 async fn assert_foreign_grants(fixture: &Fixture, other: &Caller) {

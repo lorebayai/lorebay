@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     agent_sign_in, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    hold_row, pending_device_code, response_json, token, wait_for_database_lock_waiters,
+    hold_row, pending_device_code, response_json, token, verbatim, wait_for_database_lock_waiters,
     with_database,
 };
 use super::person_add::{
@@ -448,7 +448,7 @@ fn host_refusal(code: &'static str) -> Refusal {
     Refusal::builder()
         .kind(RefusalKind::Rule)
         .code(code)
-        .sentence("Add people through the host.")
+        .sentence(verbatim("Add people through the host."))
         .build()
 }
 

@@ -52,7 +52,7 @@ use lorebay_http::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
+use lorebay_messages::{Catalogs, Locale, Message, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -1417,6 +1417,12 @@ pub(super) async fn with_database_fixture(
     result
 }
 
+/// Test fixture text that reads the same in every language.
+pub(crate) fn verbatim(text: impl Into<String>) -> Message {
+    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
+    Message::verbatim(text.into())
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "SeaQuery cannot express SQLite VACUUM INTO"
@@ -2300,6 +2306,7 @@ pub async fn assert_cli_ended_http(
                 CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
                 CliSignInEndReason::Removed => "ended because you were removed from this org",
                 CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::Restored => "was put back to an earlier time",
                 CliSignInEndReason::SignedOut => "was signed out",
                 CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
                 CliSignInEndReason::Unused => &unused,

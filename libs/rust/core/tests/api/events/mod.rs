@@ -10,18 +10,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AgentFile, AgentFileError, AgentFileRead, AgentFileStore,
-    AllowAll, Allowance, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller,
-    CallerPolicy, CallerResolver, Comment, CommentCall, CommentEdit, CommentError,
-    CommentRecordRef, CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog,
-    EventRetentionJob, EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, LinkAddress,
-    NewAgentFileLink, NewComment, NotificationObjectKind, NotificationReadCandidate, OrgRole,
-    PersonIdentities, Position, RecordRef, Refs, States, TaskError, WriteOperation, add_comment,
-    applied_position, delete_agent_file, delete_comment, delete_task, edit_comment, event_scopes,
-    finish_task, head_position, link_agent_file, list_comments, parked_events,
-    prepare_comment_call, read_comment_notifications_in, read_events, read_space_file, read_task,
-    record_deletion_purge_functions, remove_position, replay_comment, retire_position,
-    unapplied_parks,
+    Actor, ActorChannel, ActorKind, AgentFileError, AgentFileRead, AgentFileStore, AllowAll,
+    Allowance, COMMENT_ADDED, COMMENT_DELETED, COMMENT_EDITED, CallContext, Caller, CallerPolicy,
+    CallerResolver, Comment, CommentCall, CommentEdit, CommentError, CommentRecordRef,
+    CommentReplay, CommentTarget, CreatedTask, Event, EventError, EventLog, EventRetentionJob,
+    EventScopes, EventWake, FileAt, HandlerVersion, LibraryState, NewComment,
+    NotificationObjectKind, NotificationReadCandidate, OrgRole, PersonIdentities, Position,
+    RecordRef, Refs, States, TaskError, WriteOperation, add_comment, applied_position,
+    delete_comment, delete_task, edit_comment, event_scopes, finish_task, head_position,
+    list_comments, parked_events, prepare_comment_call, read_comment_notifications_in, read_events,
+    read_space_file, read_space_file_detail, read_task, record_deletion_purge_functions,
+    remove_position, replay_comment, retire_position, unapplied_parks,
 };
 use lorebay_database::{WriteError, begin_read};
 use lorebay_storage::{
@@ -44,8 +43,8 @@ use self::harness::{
 use super::agent_file_stores::support::StoresRecorded;
 use super::helpers::{
     Fixture, Gates, RefuseRead, RefuseReadForPerson, SPACE, TestCallerResolver, add_test_comment,
-    complete_registered_file, org_member, page, put, state, target, wait_for_events, with_postgres,
-    with_sqlite,
+    complete_registered_file, delete_file_version, org_member, page, put,
+    register as register_file, state, target, wait_for_events, with_postgres, with_sqlite,
 };
 
 pub(crate) use self::harness::{WAIT, eventually};
@@ -67,7 +66,7 @@ async fn comment_record_read_policy_and_events() {
 async fn assert_comment_policy_and_events(fixture: &Fixture) {
     fixture.space().await;
     let task = fixture.task("Review reconciliation").await;
-    let file = link_test_file(fixture, &task).await;
+    let file = store_replay_file(fixture, &task).await;
     fixture
         .state
         .run_write(async |write| {
@@ -198,27 +197,6 @@ impl CallerPolicy for RefuseSignIn<'_> {
     }
 }
 
-async fn link_test_file(fixture: &Fixture, task: &CreatedTask) -> AgentFile {
-    fixture
-        .state
-        .run_write(async |write| {
-            link_agent_file(
-                write,
-                &fixture.agent,
-                target(task),
-                NewAgentFileLink::builder()
-                    .address(
-                        LinkAddress::try_from("https://example.com/report".to_owned()).unwrap(),
-                    )
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-        .file
-}
-
 async fn assert_deletion_replay(fixture: &Fixture) {
     let task = fixture.task("Replay deletions").await;
     let file = store_replay_file(fixture, &task).await;
@@ -230,17 +208,10 @@ async fn assert_deletion_replay(fixture: &Fixture) {
     let tx = fixture.runtime.begin_write().await.unwrap();
     state
         .run_write_in_transaction(&tx, async |write| {
-            delete_agent_file(write, person, target(&task), &file.key).await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write_in_transaction(&tx, async |write| {
             delete_task(write, person, target(&task)).await
         })
         .await
         .unwrap();
-    let file_parts = deletion_replay_parts(&tx, tenant, ScopeKind::File).await;
     let task_parts = deletion_replay_parts(&tx, tenant, ScopeKind::Record).await;
     tx.rollback().await.unwrap();
 
@@ -250,14 +221,6 @@ async fn assert_deletion_replay(fixture: &Fixture) {
         .unwrap();
     await_committed_uploads(fixture, &deliverable.file_id).await;
     let before = head_position(&fixture.database).await.unwrap();
-    replay_deletion_parts(fixture, ScopeKind::File, &file_parts, entitlements.clone()).await;
-    assert!(matches!(
-        read_replayed_file(fixture, &file.key).await,
-        Err(AgentFileError::NotFound)
-    ));
-    read_task(state, person, SPACE, &task.key, None)
-        .await
-        .unwrap();
     replay_deletion_parts(
         fixture,
         ScopeKind::Record,
@@ -310,8 +273,7 @@ async fn read_replayed_file(
 }
 
 async fn store_replay_file(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
-    let store =
-        super::helpers::register(&fixture.state, &fixture.streams, &fixture.agent, task).await;
+    let store = register_file(&fixture.state, &fixture.streams, &fixture.agent, task).await;
     put(fixture, &store, b"result").await;
     complete_registered_file(&fixture.state, &fixture.streams, &fixture.agent, &store).await;
     store
@@ -385,15 +347,32 @@ async fn assert_comment_events(fixture: &Fixture, row: &Comment, [added, edited]
 async fn assert_deletion_tombstones(
     fixture: &Fixture,
     task: &CreatedTask,
-    file: &AgentFile,
+    file: &AgentFileStore,
     task_id: Uuid,
     candidates: [NotificationReadCandidate; 2],
 ) {
+    let detail = read_space_file_detail(
+        &fixture.state,
+        &fixture.person,
+        FileAt {
+            space: SPACE,
+            file: &file.key,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let detail = serde_json::to_value(detail).unwrap();
+    let version_id = detail["versions"][0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     assert_mention_count(fixture, &candidates, 2).await;
     fixture
         .state
         .run_write(async |write| {
-            delete_agent_file(write, &fixture.person, target(task), &file.key).await
+            delete_file_version(write, &fixture.person, target(task), &file.key).await
         })
         .await
         .unwrap();
@@ -406,8 +385,8 @@ async fn assert_deletion_tombstones(
     assert_mention_count(fixture, &candidates, 0).await;
     let scopes = [
         Scope {
-            kind: ScopeKind::File,
-            id: file.id.parse().unwrap(),
+            kind: ScopeKind::Version,
+            id: version_id,
         },
         Scope {
             kind: ScopeKind::Record,
@@ -596,8 +575,20 @@ async fn assert_pre_scan(
     let mut queries = Vec::new();
     for (body, error) in [
         (" ".to_owned(), CommentError::Blank),
-        ("word".repeat(1251), CommentError::TooLong { actual: 5004 }),
-        ("@bo ".repeat(1251), CommentError::TooLong { actual: 5004 }),
+        (
+            "word".repeat(1251),
+            CommentError::TooLong {
+                actual: 5004,
+                limit: 5_000,
+            },
+        ),
+        (
+            "@bo ".repeat(1251),
+            CommentError::TooLong {
+                actual: 5004,
+                limit: 5_000,
+            },
+        ),
     ] {
         let before = lookups.load(Ordering::Relaxed);
         let rejected = state

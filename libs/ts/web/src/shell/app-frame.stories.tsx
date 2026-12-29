@@ -313,10 +313,10 @@ export const CopyingRefused: Story = {
     await CopyJoinPrompt.play?.(context);
     const page = within(context.canvasElement.ownerDocument.body);
     await context.userEvent.click(
-      await page.findByRole("button", { name: "Copy a prompt for your agent" }),
+      await page.findByRole("button", { name: "Copy prompt" }),
     );
     await expect(
-      await page.findByText(/Copy the selected prompt/),
+      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
     await expect(
       context.canvasElement.ownerDocument.getSelection()?.toString(),

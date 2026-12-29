@@ -58,6 +58,7 @@ export const knowledgeProvenance = z.object({
     })
     .nullable(),
   approved_by: named.nullable(),
+  edited_by: named.nullish(),
   at: time,
   channel: z.string().nullable(),
   channel_code: z.string().nullable(),
@@ -313,6 +314,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
   action: z.enum(["create", "change", "delete"]),
@@ -403,6 +405,17 @@ const knowledgeDecisionResult = z.looseObject({
   waiting_on: z.string().optional(),
   request_id: z.string().optional(),
   detail: z.string().optional(),
+  destination: z.string().nullish(),
+  removed: z.array(z.string()).optional(),
+  applied: z
+    .object({
+      entry_id: z.string(),
+      version_id: z.string(),
+      version: z.number().int().positive(),
+      edited: z.boolean(),
+      edited_by: named.optional(),
+    })
+    .optional(),
 });
 export const approveKnowledge = {
   method: "POST",

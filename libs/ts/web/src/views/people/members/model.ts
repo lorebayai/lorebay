@@ -60,12 +60,18 @@ export interface RemovalImpact {
   tokens?: number;
   cliSignIns?: number;
   webhooks?: number;
-  goals?: readonly { id: string; name: string; recipient: string }[];
+  goals?: readonly {
+    id: string;
+    name: string;
+    recipient: string;
+    recipientId?: string | null;
+  }[];
   requests?: readonly {
     id: string;
     name: string;
     count?: number;
     recipient: string | null;
+    recipientId: string | null;
   }[];
   withdrawnRequests?: readonly {
     id: string;
@@ -167,11 +173,53 @@ export function followPeopleLink(
   navigate(href);
 }
 
+const spaceRoleRank: Readonly<Record<string, number>> = {
+  viewer: 0,
+  contributor: 1,
+  admin: 2,
+  owner: 3,
+};
+
+export function spaceRoleDirection(
+  from: string,
+  to: string,
+): "lowered" | "raised" | "same" {
+  const before = spaceRoleRank[from.toLowerCase()];
+  const after = spaceRoleRank[to.toLowerCase()];
+  if (before === undefined || after === undefined || before === after)
+    return "same";
+  return after < before ? "lowered" : "raised";
+}
+
+export function roleChangeDirections(change: RoleChange) {
+  let lowered = false;
+  let stopsAgents = false;
+  let raised = false;
+  for (const effect of change.preview) {
+    if (effect.kind === "space") {
+      const direction = spaceRoleDirection(effect.from, effect.to);
+      if (direction === "lowered") {
+        lowered = true;
+        if (effect.to.toLowerCase() === "viewer") stopsAgents = true;
+      } else if (direction === "raised") {
+        raised = true;
+      }
+    } else if (effect.direction === "raised") {
+      raised = true;
+    } else {
+      lowered = true;
+      stopsAgents = true;
+    }
+  }
+  return { lowered, stopsAgents, raised };
+}
+
 export function roleImpact(
   member: MemberRecord,
   change: RoleChange,
 ): RoleChangeImpact {
-  if (!change.preview.length) return { agents: [], passes: "Nothing" };
+  if (!roleChangeDirections(change).stopsAgents)
+    return { agents: [], passes: "Nothing" };
   const agents = member.sponsoredAgents.map(({ name, harness, tone }) => ({
     name,
     harness,

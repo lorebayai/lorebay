@@ -1,3 +1,4 @@
+use lorebay_core::FileDetailBody;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::future::Future;
@@ -31,12 +32,11 @@ use lorebay_core::{
     TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write,
     WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
     add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
-    create_task, create_tenant, decline_personal_context_proposal, delete_agent_file,
-    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
-    pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
-    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
-    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
-    view_choice_purge_functions,
+    create_task, create_tenant, decline_personal_context_proposal, delete_personal_context,
+    get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
+    prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
+    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
+    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{
     RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
@@ -178,6 +178,7 @@ impl Fixture {
     pub fn recording_state(&self, records: &Records) -> LibraryState {
         self.state_with(Gates {
             records: Some(records.clone()),
+            personal_context_erasure: Some(self.personal_context_erasure.clone()),
             ..Gates::default()
         })
     }
@@ -981,6 +982,7 @@ pub struct TestCallerResolver {
     relays: Mutex<HashMap<String, lorebay_core::RelaySignIn>>,
     access: Mutex<HashMap<String, PersonalContextAccess>>,
     agents: Mutex<HashMap<uuid::Uuid, PersonalContextAgentWriter>>,
+    vendor_marks: Mutex<HashMap<(uuid::Uuid, uuid::Uuid), lorebay_core::AgentVendorMark>>,
     sponsored: Mutex<HashMap<SponsoredKey, Vec<SponsoredEntry>>>,
     pub deleting: Vec<uuid::Uuid>,
 }
@@ -999,6 +1001,18 @@ impl TestCallerResolver {
 
     pub fn set_agent_writer(&self, agent_id: uuid::Uuid, writer: PersonalContextAgentWriter) {
         self.agents.lock().unwrap().insert(agent_id, writer);
+    }
+
+    pub fn set_vendor_mark(
+        &self,
+        tenant_id: uuid::Uuid,
+        agent_id: uuid::Uuid,
+        mark: lorebay_core::AgentVendorMark,
+    ) {
+        self.vendor_marks
+            .lock()
+            .unwrap()
+            .insert((tenant_id, agent_id), mark);
     }
 
     pub fn add_sponsored_agent(
@@ -1048,6 +1062,23 @@ impl CallerResolver for TestCallerResolver {
         Box::pin(async move { Ok(result) })
     }
 
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<lorebay_core::RequestAudience>> {
+        Box::pin(async move {
+            let sign_in = self
+                .relay_sign_in_in_transaction(transaction, caller)
+                .await?;
+            Ok(if sign_in.is_some_and(|sign_in| sign_in.unattended) {
+                lorebay_core::RequestAudience::SharedChannel
+            } else {
+                lorebay_core::RequestAudience::Direct
+            })
+        })
+    }
+
     fn personal_context_access_in_transaction<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -1074,6 +1105,21 @@ impl CallerResolver for TestCallerResolver {
     ) -> BoxFuture<'a, Result<Option<PersonalContextAgentWriter>>> {
         let writer = self.agents.lock().unwrap().get(&agent_id).cloned();
         Box::pin(async move { Ok(writer) })
+    }
+
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        agent_ids: &'a [uuid::Uuid],
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<HashMap<uuid::Uuid, lorebay_core::AgentVendorMark>>> {
+        let marks = self.vendor_marks.lock().unwrap();
+        let found = agent_ids
+            .iter()
+            .filter_map(|id| marks.get(&(tenant_id, *id)).cloned().map(|m| (*id, m)))
+            .collect();
+        Box::pin(async move { Ok(found) })
     }
 
     fn pending_account_deletion_people_in_transaction<'a>(
@@ -1384,8 +1430,29 @@ pub async fn delete(
     target: TaskTarget<'_>,
     key: &str,
 ) -> Result<(), AgentFileError> {
+    let at = lorebay_core::FileAt {
+        space: target.path_space.unwrap_or(SPACE),
+        file: key,
+    };
+    let detail = lorebay_core::read_space_file_detail(state, caller, at.clone(), None).await?;
+    let version = match detail {
+        FileDetailBody::Live(detail) => detail.file.file.version.unwrap_or(1) as i64,
+        FileDetailBody::Erased(detail) => detail.number as i64,
+    };
     state
-        .run_write(async |write| delete_agent_file(write, caller, target, key).await)
+        .run_write(async |write| {
+            lorebay_core::delete_file_version(
+                write,
+                caller,
+                at,
+                lorebay_core::FileVersionDeletion {
+                    version,
+                    reason: "No longer needed".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
         .await
 }
 
@@ -1847,4 +1914,71 @@ pub async fn change_space_member_role(
             change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
         })
         .await
+}
+
+pub async fn delete_file_version(
+    write: &mut lorebay_core::Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    key: &str,
+) -> Result<(), AgentFileError> {
+    lorebay_core::delete_file_version(
+        write,
+        caller,
+        lorebay_core::FileAt {
+            space: target.path_space.unwrap_or(SPACE),
+            file: key,
+        },
+        lorebay_core::FileVersionDeletion {
+            version: 1,
+            reason: "No longer needed".into(),
+            confirm: true,
+        },
+    )
+    .await
+}
+
+pub async fn preview_delete(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+    version: i64,
+) -> lorebay_core::FileVersionDeletePreview {
+    let refused = state
+        .run_write(async |write| {
+            lorebay_core::delete_file_version(
+                write,
+                caller,
+                lorebay_core::FileAt {
+                    space: SPACE,
+                    file: key,
+                },
+                lorebay_core::FileVersionDeletion {
+                    version,
+                    reason: "No longer needed".into(),
+                    confirm: false,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    let AgentFileError::DeleteConfirm(preview) = refused else {
+        panic!("unexpected deletion refusal: {refused}")
+    };
+    *preview
+}
+
+pub async fn file_short_link(state: &LibraryState, caller: &Caller, key: &str) -> String {
+    let at = lorebay_core::FileAt {
+        space: SPACE,
+        file: key,
+    };
+    let detail = lorebay_core::read_space_file_detail(state, caller, at, None)
+        .await
+        .unwrap();
+    let FileDetailBody::Live(detail) = detail else {
+        panic!("live evidence")
+    };
+    detail.file.file.short_link.unwrap()
 }

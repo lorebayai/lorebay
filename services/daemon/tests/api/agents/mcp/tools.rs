@@ -1797,6 +1797,16 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     })
     .await;
     let (server, _, agent) = tasks::setup_on(server).await;
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "get_knowledge",
+            json!({"space_id": server.space_id(), "path": "x".repeat(201)})
+        )
+        .await["code"],
+        "not_found.generic"
+    );
     let response = mcp_call(
         &server,
         "tools/list",
@@ -1823,6 +1833,10 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
         (&schema("approve_goal")["quote"], 30000),
         (&schema("decline_goal")["quote"], 30000),
         (&schema("decline_goal")["reason"], 3000),
+        (
+            &schema("ask_approval")["arguments"]["properties"]["reason"],
+            3000,
+        ),
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
     }

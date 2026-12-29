@@ -35,6 +35,7 @@ use lorebay_core::{
     record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
     submit_person_requests, withdraw_person_request,
 };
+use lorebay_core::{RelayedDecisionsPage, list_relayed_decisions};
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::{Value, message};
@@ -116,15 +117,24 @@ pub(crate) struct WithdrawRequest {
     proposal: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct WithdrawResponse {
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    #[schema(example = "done")]
-    outcome: WriteOutcome,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    notice: Option<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum WithdrawResponse {
+    Full {
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[schema(example = "done")]
+        outcome: WriteOutcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
 }
 
 /// A proposal UUID.
@@ -133,19 +143,6 @@ pub(crate) struct WithdrawResponse {
 pub(crate) struct ProposalPath {
     space: String,
     proposal: String,
-}
-
-#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
-#[into_params(parameter_in = Query)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct ListQuery {
-    status: Option<String>,
-    /// Finds a space's requests of every kind by their own words: a question, its options
-    /// and its why; what an approval is for and its values; a result's headline; a goal's
-    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
-    /// accents don't count. Does not search the title of the task or goal, or an agent's
-    /// request to join.
-    keyword: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -561,6 +558,18 @@ pub(crate) struct ReadRequestResponse {
     request: PersonRequestResponse,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ControlWaitingResponse {
+    Full(WaitingApprovalResponse),
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
@@ -614,20 +623,29 @@ impl From<StepUpWait> for WaitingApprovalResponse {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct SubmittedResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    address: Option<String>,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    proposal_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    task_title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum SubmittedResponse {
+    Full {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        proposal_ids: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_title: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        say: String,
+        address: String,
+        proposal_ids: Vec<String>,
+    },
 }
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -637,8 +655,8 @@ pub(crate) struct SubmittedBatchResponse {
 }
 
 impl SubmittedBatchResponse {
-    pub(crate) fn from_submitted(
-        submitted: Vec<SubmittedPersonRequest>,
+    pub(crate) fn from_submitted<R: Into<RequestRead<PersonRequest>>>(
+        submitted: Vec<SubmittedPersonRequest<R>>,
     ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
@@ -649,20 +667,30 @@ impl SubmittedBatchResponse {
         })
     }
 }
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct RevisedResponse {
-    outcome: WriteOutcome,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    proposal_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    was_outdated: Option<bool>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum RevisedResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        proposal_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        was_outdated: Option<bool>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 4)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+        proposal_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -693,7 +721,36 @@ impl RequestTaskResponse {
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceRequestsQuery {
+    /// Defaults to `all`. People and their own agents can read `relayed`.
+    view: Option<String>,
+    /// Only available in the `all` view.
+    status: Option<String>,
+    /// In the `all` view, finds requests by their own words: a question, its options
+    /// and its why; what an approval is for and its values; a result's headline; a goal's
+    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
+    /// accents don't count. Does not search the title of the task or goal, or an agent's
+    /// request to join.
+    keyword: Option<String>,
+    /// Only available in the `relayed` view.
+    agent: Option<String>,
+    /// Only available in the `relayed` view.
+    kind: Option<String>,
+    #[param(ignore)]
+    space: Option<String>,
+    #[param(ignore)]
+    order: Option<String>,
+    #[param(ignore)]
+    after: Option<String>,
+    #[param(ignore)]
+    as_of: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingQuery {
+    /// People and their own agents can read relayed decisions.
     view: Option<String>,
     space: Option<String>,
     kind: Option<String>,
@@ -701,6 +758,10 @@ pub(crate) struct WaitingQuery {
     order: Option<String>,
     after: Option<String>,
     as_of: Option<String>,
+    #[param(ignore)]
+    status: Option<String>,
+    #[param(ignore)]
+    keyword: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -782,6 +843,12 @@ pub(crate) struct InboxItemResponse {
     #[serde(flatten)]
     request: PersonRequestListItemResponse,
     position: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    shown_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    decided_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -811,6 +878,38 @@ pub(crate) enum NamespaceWaitingResponse {
     Agent(AgentWaitingResponse),
     Inbox(InboxResponse),
     Person(WaitingResponse),
+    Relayed(RelayedDecisionsPage),
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum SpaceRequestsResponse {
+    // Distinct fields disambiguate the two response shapes when both item arrays are empty.
+    #[schema(max_properties = 2)]
+    All {
+        items: Vec<RequestRead<PersonRequestListItemResponse>>,
+        #[schema(required = true)]
+        next_cursor: Option<String>,
+    },
+    Relayed(RelayedDecisionsPage),
+}
+
+impl WaitingQuery {
+    fn relayed_filters(self) -> Result<WaitingRequestFilters, ApiProblem> {
+        refuse_fields(&[
+            ("order", &self.order),
+            ("after", &self.after),
+            ("as_of", &self.as_of),
+            ("status", &self.status),
+            ("keyword", &self.keyword),
+        ])?;
+        Ok(WaitingRequestFilters {
+            space: self.space,
+            agent: self.agent,
+            kind: self.kind,
+            ..Default::default()
+        })
+    }
 }
 
 impl TryFrom<AgentWaitingRequestsPage> for AgentWaitingResponse {
@@ -1019,10 +1118,11 @@ fn create_proposal(value: ProposalRequest) -> Result<PersonRequestContent, ApiPr
     })
 }
 
-impl TryFrom<ListQuery> for PersonRequestFilters {
+impl TryFrom<SpaceRequestsQuery> for PersonRequestFilters {
     type Error = ApiProblem;
 
-    fn try_from(query: ListQuery) -> Result<Self, Self::Error> {
+    fn try_from(query: SpaceRequestsQuery) -> Result<Self, Self::Error> {
+        refuse_fields(&[("agent", &query.agent), ("kind", &query.kind)])?;
         let status = query
             .status
             .as_deref()
@@ -1132,32 +1232,50 @@ impl PersonRequestResponse {
         })
     }
 }
-impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
+impl<R: Into<RequestRead<PersonRequest>>> TryFrom<SubmittedPersonRequest<R>> for SubmittedResponse {
     type Error = ApiProblem;
-    fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
-        Ok(Self {
-            say: submitted.say,
-            address: submitted.address,
-            request: submitted.person_request.try_into()?,
-            removed: submitted.removed,
-            proposal_ids: submitted.proposal_ids,
-            task_title: submitted.task_title,
+    fn try_from(submitted: SubmittedPersonRequest<R>) -> Result<Self, Self::Error> {
+        Ok(match submitted.person_request.into() {
+            RequestRead::Full(request) => Self::Full {
+                say: submitted.say,
+                address: submitted.address,
+                request: Box::new(request.try_into()?),
+                removed: submitted.removed,
+                proposal_ids: submitted.proposal_ids,
+                task_title: submitted.task_title,
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                say,
+                address,
+                proposal_ids: submitted.proposal_ids,
+            },
         })
     }
 }
 impl RevisedResponse {
-    fn replayed(
-        settings: &LibrarySettings,
-        request: PersonRequest,
+    async fn replayed(
+        state: &lorebay_core::LibraryState,
+        caller: &lorebay_core::Caller,
         proposal_id: String,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
-            outcome: WriteOutcome::Done,
-            say: rule_words(settings, &request).map(str::to_owned),
-            request: request.try_into()?,
-            proposal_id,
-            was_outdated: None,
-            removed: Vec::new(),
+        let (request, _) = read_person_request_by_proposal_id(state, caller, &proposal_id).await?;
+        let request = present_person_request(state, caller, request).await?;
+        let settings = state.settings();
+        Ok(match request {
+            RequestRead::Full(request) => Self::Full {
+                outcome: WriteOutcome::Done,
+                say: rule_words(settings, &request).map(str::to_owned),
+                request: Box::new(request.try_into()?),
+                proposal_id,
+                was_outdated: None,
+                removed: Vec::new(),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+                proposal_id,
+            },
         })
     }
 
@@ -1165,10 +1283,10 @@ impl RevisedResponse {
         settings: &LibrarySettings,
         revised: RevisedPersonRequest,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
+        Ok(Self::Full {
             outcome: WriteOutcome::Done,
             say: rule_words(settings, &revised.person_request).map(str::to_owned),
-            request: revised.person_request.try_into()?,
+            request: Box::new(revised.person_request.try_into()?),
             removed: revised.removed,
             proposal_id: revised.proposal_id,
             was_outdated: Some(revised.was_outdated),
@@ -1247,6 +1365,8 @@ impl TryFrom<InboxRequestsPage> for InboxResponse {
                     Ok(InboxItemResponse {
                         request: item.request.try_into()?,
                         position: item.position,
+                        shown_at: optional_time(item.shown_at)?,
+                        decided_at: optional_time(item.decided_at)?,
                     })
                 })
                 .collect::<Result<_, ApiProblem>>()?,
@@ -1312,14 +1432,15 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/requests",
     operation_id = "list_requests",
+    description = "List a space's requests or the caller's relayed decisions in that space.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
-        ListQuery,
+        SpaceRequestsQuery,
     ),
     responses(
-        (status = 200, body = Page<RequestRead<PersonRequestListItemResponse>>),
+        (status = 200, body = SpaceRequestsResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1338,8 +1459,37 @@ pub(crate) async fn list<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
-    ApiQuery(query): ApiQuery<ListQuery>,
-) -> Result<Json<Page<RequestRead<PersonRequestListItemResponse>>>, ApiProblem> {
+    ApiQuery(query): ApiQuery<SpaceRequestsQuery>,
+) -> Result<Json<SpaceRequestsResponse>, ApiProblem> {
+    refuse_fields(&[
+        ("space", &query.space),
+        ("order", &query.order),
+        ("after", &query.after),
+        ("as_of", &query.as_of),
+    ])?;
+    match query.view.as_deref() {
+        Some("relayed") => {
+            refuse_fields(&[("status", &query.status), ("keyword", &query.keyword)])?;
+            let filters = WaitingRequestFilters {
+                space: Some(path.space),
+                agent: query.agent,
+                kind: query.kind,
+                ..Default::default()
+            };
+            let page =
+                list_relayed_decisions(state.library(), &caller, page_options(&page), filters)
+                    .await?;
+            return Ok(Json(SpaceRequestsResponse::Relayed(page)));
+        }
+        None | Some("all") => {}
+        _ => {
+            return Err(ApiProblem::invalid(
+                "view",
+                "invalid",
+                message!(messages, "web-api-validation-failed-relayed-view"),
+            ));
+        }
+    }
     let filters = query.try_into()?;
     let page = list_request_reads(
         state.library(),
@@ -1349,17 +1499,14 @@ pub(crate) async fn list<S: WebApiState>(
         filters,
     )
     .await?;
-    Ok(Json(
-        Page::builder()
-            .items(
-                page.items
-                    .into_iter()
-                    .map(|item| item.try_map(PersonRequestListItemResponse::try_from))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-            .next_cursor(page.next_cursor)
-            .build(),
-    ))
+    Ok(Json(SpaceRequestsResponse::All {
+        items: page
+            .items
+            .into_iter()
+            .map(|item| item.try_map(PersonRequestListItemResponse::try_from))
+            .collect::<Result<_, _>>()?,
+        next_cursor: page.next_cursor,
+    }))
 }
 
 #[utoipa::path(
@@ -1502,15 +1649,12 @@ pub(crate) async fn submit<S: WebApiState>(
     })
     .await?
     {
-        Written::First(submitted) => submitted,
-        Written::Repeated(outcome) => {
-            read_submitted_person_requests(state.library(), &caller, &outcome.result_ids).await?
-        }
+        Written::First(submitted) => SubmittedBatchResponse::from_submitted(submitted)?,
+        Written::Repeated(outcome) => SubmittedBatchResponse::from_submitted(
+            read_submitted_person_requests(state.library(), &caller, &outcome.result_ids).await?,
+        )?,
     };
-    Ok((
-        StatusCode::CREATED,
-        Json(SubmittedBatchResponse::from_submitted(submitted)?),
-    ))
+    Ok((StatusCode::CREATED, Json(submitted)))
 }
 
 #[utoipa::path(
@@ -1641,10 +1785,8 @@ pub(crate) async fn revise<S: WebApiState>(
             RevisedResponse::from_revised(state.library().settings(), revised)?
         }
         Written::Repeated(outcome) => {
-            let id = outcome.result_ids[0].to_string();
-            let (request, _) =
-                read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
-            RevisedResponse::replayed(state.library().settings(), request, id)?
+            RevisedResponse::replayed(state.library(), &caller, outcome.result_ids[0].to_string())
+                .await?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1863,16 +2005,18 @@ async fn finish_approve<S: WebApiState>(
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
-    response.say = append_say(
-        response.say,
-        lorebay_core::relay_copy_say(
-            state.library(),
-            caller,
-            WriteOperation::ApprovePersonRequest,
-            proposal,
-        )
-        .await?,
-    );
+    if let DeclinedRequestResponse::Full { say, .. } = &mut response {
+        *say = append_say(
+            say.take(),
+            lorebay_core::relay_copy_say(
+                state.library(),
+                caller,
+                WriteOperation::ApprovePersonRequest,
+                proposal,
+            )
+            .await?,
+        );
+    }
     Ok((StatusCode::OK, Json(response)).into_response())
 }
 
@@ -1882,6 +2026,20 @@ async fn finish_repeated_approve<S: WebApiState>(
     outcome: &RecordedOutcome,
 ) -> Result<DeclinedRequestResponse, ApiProblem> {
     let written = repeated_write(state.library(), caller, outcome).await?;
+    let request = match written {
+        RequestRead::Full(request) => request,
+        RequestRead::Waiting { say, address } => {
+            return Ok(DeclinedRequestResponse::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            });
+        }
+    };
+    let written = PersonRequestWrite {
+        request,
+        removed: Vec::new(),
+    };
     let applied = if outcome.result_ids.len() >= 2 {
         lorebay_core::read_applied_knowledge_version(
             state.library(),
@@ -1904,13 +2062,10 @@ async fn repeated_write(
     state: &LibraryState,
     caller: &lorebay_core::Caller,
     outcome: &RecordedOutcome,
-) -> Result<PersonRequestWrite, ApiProblem> {
+) -> Result<RequestRead<PersonRequest>, ApiProblem> {
     let id = outcome.result_ids[0].to_string();
     let (request, _) = read_person_request_by_proposal_id(state, caller, &id).await?;
-    Ok(PersonRequestWrite {
-        request,
-        removed: Vec::new(),
-    })
+    Ok(present_person_request(state, caller, request).await?)
 }
 
 pub(crate) enum ApproveExit {
@@ -2158,7 +2313,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/requests",
     operation_id = "list_waiting_requests",
-    description = "People read their waiting, also_decide or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open or resolved in 90 days unless the server sets another time, newest or oldest by its open or resolved time as of as_of, paged by after or cursor. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
+    description = "People read their waiting, also_decide, relayed or, from a web session while inbox is released, inbox view. The inbox lists every request that waited on them, open, resolved or withdrawn in 90 days unless the server sets another time, newest or oldest by its open, resolved or withdrawn time as of as_of (withdrawn items include shown_at and decided_at), paged by after or cursor. Agents read waiting and relayed. In waiting, admitted, policy-allowed spaces provide request summaries and canonical addresses. Other spaces provide one unfiltered aggregate count. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count. Cursors page items. The relayed view lists decisions recorded in the person's name in readable spaces, newest first, with optional space, agent and kind filters. Shared-channel sign-ins receive generic request text and addresses in both views. They cannot filter by kind or agent or order by kind.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         PageQuery,
@@ -2188,6 +2343,12 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     page: PageQuery,
     ApiQuery(query): ApiQuery<WaitingQuery>,
 ) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
+    if query.view.as_deref() == Some("relayed") {
+        let filters = query.relayed_filters()?;
+        let page =
+            list_relayed_decisions(state.library(), &caller, page_options(&page), filters).await?;
+        return Ok(Json(NamespaceWaitingResponse::Relayed(page)));
+    }
     if query.view.as_deref() == Some("inbox") {
         if !state
             .library()
@@ -2444,17 +2605,38 @@ async fn withdraw_in<S: WebApiState>(
     })
     .await?
     {
-        Written::First(request) => request,
+        Written::First(request) => RequestRead::Full(request),
         Written::Repeated(outcome) => {
             let id = outcome.result_ids[0].to_string();
-            read_person_request_after_withdrawal(state.library(), caller, &id).await?
+            present_person_request(
+                state.library(),
+                caller,
+                read_person_request_after_withdrawal(state.library(), caller, &id).await?,
+            )
+            .await?
         }
     };
-    Ok(Json(WithdrawResponse {
-        request: request.try_into()?,
-        outcome: WriteOutcome::Done,
-        notice: notice.map(str::to_owned),
-    }))
+    Ok(Json(WithdrawResponse::from_read(request, notice)?))
+}
+
+impl WithdrawResponse {
+    fn from_read(
+        request: RequestRead<PersonRequest>,
+        notice: Option<&str>,
+    ) -> Result<Self, ApiProblem> {
+        Ok(match request {
+            RequestRead::Full(request) => Self::Full {
+                request: Box::new(request.try_into()?),
+                outcome: WriteOutcome::Done,
+                notice: notice.map(str::to_owned),
+            },
+            RequestRead::Waiting { say, address } => Self::Notice {
+                outcome: WriteOutcome::Done,
+                say,
+                address,
+            },
+        })
+    }
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -2566,19 +2748,28 @@ impl From<AppliedKnowledgeVersion> for AppliedVersionResponse {
     }
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct DeclinedRequestResponse {
-    outcome: WriteOutcome,
-    #[serde(flatten)]
-    request: PersonRequestResponse,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    applied: Option<AppliedVersionResponse>,
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum DeclinedRequestResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        applied: Option<AppliedVersionResponse>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
 }
 
 impl DeclinedRequestResponse {
@@ -2587,10 +2778,10 @@ impl DeclinedRequestResponse {
         written: PersonRequestWrite,
         applied: Option<AppliedKnowledgeVersion>,
     ) -> Result<Self, ApiProblem> {
-        Ok(Self {
+        Ok(Self::Full {
             outcome: WriteOutcome::Done,
             say: rule_words(settings, &written.request).map(str::to_owned),
-            request: written.request.try_into()?,
+            request: Box::new(written.request.try_into()?),
             removed: written.removed,
             applied: applied.map(Into::into),
         })

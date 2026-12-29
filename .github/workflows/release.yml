@@ -11,6 +11,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
+
 jobs:
   gate:
     runs-on: ubuntu-26.04
@@ -21,14 +24,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -64,14 +67,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -130,14 +133,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -172,14 +175,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -210,14 +213,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -241,6 +244,10 @@ jobs:
   nightly:
     needs: gate
     uses: $/.github/workflows/nightly.yml
+    # GitHub validates called job permissions statically even when the job is skipped.
+    permissions:
+      contents: read
+      security-events: write
   deploy:
     needs: prepare
     runs-on: ubuntu-26.04
@@ -254,14 +261,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
@@ -314,14 +321,14 @@ jobs:
       - name: Setup Moon
         id: moon
         continue-on-error: true
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false
           cache: false
       - name: Retry Setup Moon
         if: steps.moon.outcome == 'failure'
-        uses: moonrepo/setup-toolchain@v0.6.5
+        uses: titon/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
           auto-install: false

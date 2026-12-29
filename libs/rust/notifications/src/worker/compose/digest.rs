@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{InboxTask, ProposalFacts};
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
+use lorebay_storage::restore_released_at;
 use url::Url;
 use uuid::Uuid;
 
@@ -18,8 +19,8 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::zone::{short_date, time_in};
 use crate::{
-    Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
-    DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
+    ANSWER_NOT_SENT_KEY, Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker,
+    DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
     added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
@@ -125,6 +126,8 @@ impl DeliveryWorker {
                     .await?
                     .unwrap_or(floor);
                 let start = restarted.map_or(start, |at| start.max(at.fixed_offset()));
+                let released = restore_released_at(tx).await?;
+                let start = released.map_or(start, |at| start.max(at));
                 let owned = rows.freeze_digest_start(row, start, now).await?;
                 Ok::<_, sea_orm::DbErr>(owned.then_some(start))
             })
@@ -332,13 +335,15 @@ impl DeliveryWorker {
     }
 
     fn eligible_inbox(&self, update: &StoredUpdate) -> bool {
-        self.registry
-            .get(&update.row.type_key)
-            .is_some_and(|notice| {
-                notice
-                    .surface
-                    .is_none_or(|feature| (self.settings.released)(feature))
-            })
+        update.row.type_key != ANSWER_NOT_SENT_KEY
+            && self
+                .registry
+                .get(&update.row.type_key)
+                .is_some_and(|notice| {
+                    notice
+                        .surface
+                        .is_none_or(|feature| (self.settings.released)(feature))
+                })
     }
 }
 

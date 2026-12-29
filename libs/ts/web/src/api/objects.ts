@@ -9,6 +9,7 @@ import { spaceRole } from "./space-members";
 import { spaceAccessRecord } from "./space-settings";
 import { foundSpace, memberSpace, openSpace } from "./spaces";
 
+const time = z.iso.datetime({ precision: 3 });
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
@@ -177,6 +178,7 @@ const request = z.object({
     .object({
       question: z.string().optional(),
       action: z.string().optional(),
+      erased_at: time.optional(),
     })
     .nullish(),
   decisions: z.array(requestDecision),
@@ -209,6 +211,7 @@ export const getKnowledge = {
     version: z.number().int().nullish(),
     kind: z.enum(["content", "deletion"]).nullish(),
     provenance: knowledgeProvenance.nullish(),
+    moved_notice: z.string().optional(),
   }),
   surface: "web_api",
   caller: "web_session",

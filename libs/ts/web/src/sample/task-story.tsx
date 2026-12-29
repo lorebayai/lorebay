@@ -8,6 +8,7 @@ import {
 import { FrameWebBase } from "../shell/app-frame";
 import { allowedRouteHref } from "../shell/route-navigation";
 import { SpaceStorySession } from "./story-session";
+import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { sampleNavigation } from "./frame";
 import { routePath } from "../routes";
@@ -34,6 +35,7 @@ import type { Suggestion } from "../views/spaces/tasks/task-page/views";
 import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
 import type {
   AnswerRecord,
+  EarlierVerdict,
   Mode,
   SponsorQuestion,
   TabId,
@@ -94,7 +96,12 @@ import { fileHref } from "./space-files";
 import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
-import { linkedTaskStates, taskSample } from "./task";
+import {
+  linkedTaskStates,
+  relayedVerdicts,
+  takenBackRelay,
+  taskSample,
+} from "./task";
 import { withTools } from "./task-tools";
 import {
   servedChoiceSnapshot,
@@ -164,7 +171,7 @@ export function compactTaskPrompt(task: Task, reader: string) {
         .failed;
       if (!failure) return undefined;
       return {
-        label: "Copy a prompt to retry",
+        label: "Copy prompt",
         text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs ?? ""}. Next: ${failure.next ?? ""}.`,
       };
     }
@@ -796,8 +803,19 @@ function TaskState({
   const [sponsorQuestions, setSponsorQuestions] = useState<
     readonly SponsorQuestion[]
   >([]);
-  const [voidedVerdict, setVoidedVerdict] =
-    useState<TaskPageViewProps["voidedVerdict"]>();
+  const [takeBack, setTakeBack] = useState<string>();
+  const [takenBack, setTakenBack] = useState<readonly string[]>([]);
+  const { acceptance, returned: relayedReturn, preview } = relayedVerdicts;
+  const pair = state === "relayed-verdict-pair";
+  const relayIds = (
+    pair
+      ? [acceptance.id, relayedReturn.id]
+      : state === "relayed-verdict"
+        ? [relayedReturn.id]
+        : state === "relayed-acceptance"
+          ? [acceptance.id]
+          : []
+  ).filter((id) => !takenBack.includes(id));
   const [suggestions, setSuggestions] = useState<readonly Suggestion[]>(
     sample.content.now?.suggestions ?? [],
   );
@@ -871,32 +889,36 @@ function TaskState({
         ],
       }
     : baseScene;
-  const currentScene: typeof showing = voidedVerdict
-    ? {
-        ...showing,
-        status: "to review",
-        word: "To review",
-        tone: "wait",
-        why: "Waiting for review",
-        statusBy: undefined,
-        verdictChannel: undefined,
-        ask: showing.ask ?? {
-          taskId: showing.id,
-          spaceId: showing.spaceId,
-          id: "reopened-review",
-          kind: "verdict",
-          version,
-          who: showing.agent,
-          harness: showing.harness,
-          verb: "asks",
-          age: "1m",
-          title: showing.headline ?? showing.title,
-          short: showing.headline ?? showing.title,
-          act: "Review",
-          answerer: showing.viewer,
-          forReader: true,
-        },
-      }
+  const tookBackStanding =
+    showing.standingVerdictId !== undefined &&
+    takenBack.includes(showing.standingVerdictId);
+  const acceptanceRemains = pair && !takenBack.includes(acceptance.id);
+  const reopened = state === "relayed-verdict" || (pair && !acceptanceRemains);
+  const currentScene: typeof showing = tookBackStanding
+    ? acceptanceRemains
+      ? {
+          ...showing,
+          status: "accepted",
+          word: "Accepted",
+          tone: "ok",
+          why: acceptance.words,
+          standingVerdictId: acceptance.id,
+          verdictRelayQuote: acceptance.relayQuote,
+        }
+      : {
+          ...showing,
+          status: reopened ? "to review" : "delivered",
+          word: reopened ? "To review" : "Done",
+          tone: reopened ? "wait" : "ok",
+          why: reopened ? "Waiting for review" : "Delivered on Nov 25",
+          statusBy: undefined,
+          standingVerdictId: undefined,
+          verdictChannel: undefined,
+          verdictRelayQuote: undefined,
+          ask: reopened
+            ? { ...crewResultAsk, version, forReader: true }
+            : undefined,
+        }
     : recorded
       ? {
           ...showing,
@@ -971,7 +993,7 @@ function TaskState({
           },
         }
       : currentScene;
-  const earlierVerdicts = servedSnapshot
+  const earlierVerdicts: readonly EarlierVerdict[] = servedSnapshot
     ? servedSnapshot.earlierVerdicts
     : record
       ? [
@@ -1328,7 +1350,14 @@ function TaskState({
         servedSnapshot ? servedSnapshot.confidence : sample.confidence
       }
       taskRecord={servedSnapshot?.taskRecord ?? sample.taskRecord}
-      resultChoices={servedChoicesOverride ?? sample.resultChoices}
+      resultChoices={
+        servedChoicesOverride ??
+        sample.resultChoices?.map((choice) =>
+          tookBackStanding && choice.version === version
+            ? { ...choice, review: scene.word }
+            : choice,
+        )
+      }
       selectedChoice={selectedChoice || undefined}
       onSelectChoice={(choiceKey) => {
         setServedVerdictConflict(undefined);
@@ -1424,7 +1453,18 @@ function TaskState({
         servedSnapshot?.verdictReason ??
         (verdict ? localVerdict?.reason : recorded?.reason)
       }
-      earlierVerdicts={earlierVerdicts}
+      earlierVerdicts={[
+        ...earlierVerdicts.filter(
+          ({ id }) =>
+            !tookBackStanding || !acceptanceRemains || id !== acceptance.id,
+        ),
+        ...(tookBackStanding
+          ? [state === "relayed-acceptance" ? acceptance : relayedReturn]
+          : []),
+      ].map((item) =>
+        item.id && takenBack.includes(item.id) ? takenBackRelay(item) : item,
+      )}
+      takeBackVerdictIds={relayIds}
       decidedNow={decidedNow}
       reviewer={reviewer}
       cancelReason={cancelReason}
@@ -1440,7 +1480,6 @@ function TaskState({
           : sponsorQuestions)
       }
       answerRecord={answerRecord}
-      voidedVerdict={voidedVerdict}
       undoable={answerRecord?.due !== undefined}
       tested={failedCheck ? failOneTested(boundTested) : boundTested}
       verifiedCount={
@@ -1534,7 +1573,11 @@ function TaskState({
               statusBy: "Miles Carter",
               verdictChannel: "on the web",
               verdictWords: true,
-              why: "Miles Carter returned v1 · Incomplete · just now",
+              verdictState: "changes_requested",
+              verdictVersion: 1,
+              verdictDate: "Nov 25",
+              verdictTag: "Incomplete",
+              why: "Miles Carter, Nov 25 · Incomplete",
               ask: undefined,
             });
             setDecidedNow(true);
@@ -1827,19 +1870,29 @@ function TaskState({
               else setSponsorQuestions((prior) => [...prior, { topic, words }]);
             }
       }
-      onTakeBackVerdict={() => {
-        setVoidedVerdict({
-          who: scene.viewer,
-          version,
-          words: scene.why,
-          channel: scene.verdictChannel ?? "on the web",
-          when: storyDate,
-          at:
-            version === 1
-              ? "2026-11-20T13:02:00+01:00"
-              : "2026-11-25T10:00:00+01:00",
-          mark: `taken back by ${scene.viewer} (Not me)`,
-        });
+      onTakeBackVerdict={setTakeBack}
+    />
+  );
+  const takeBackDialog = takeBack && (
+    <TakeBackDialog
+      phone={phone}
+      effects={
+        takeBack === acceptance.id
+          ? pair
+            ? tookBackStanding
+              ? preview.returned
+              : preview.earlier
+            : preview.acceptance
+          : acceptanceRemains
+            ? preview.returnedWithAcceptance
+            : preview.returned
+      }
+      onConfirm={() => {
+        setTakenBack((prior) => [...prior, takeBack]);
+        setTakeBack(undefined);
+      }}
+      onClose={() => {
+        setTakeBack(undefined);
       }}
     />
   );
@@ -1950,6 +2003,7 @@ function TaskState({
         </Button>
       )}
       {taskArea}
+      {takeBackDialog}
     </SampleAppFrame>
   );
   return <SpaceStoryLinks navigate={navigate}>{framed}</SpaceStoryLinks>;

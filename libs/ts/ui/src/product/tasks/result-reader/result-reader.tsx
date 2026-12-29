@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { HarnessLogo } from "../../agents/harness-logo";
@@ -75,7 +75,7 @@ function Note({
   age,
   number,
   children,
-  date,
+  details,
   renderAuthor,
 }: {
   renderAuthor?: ResultReaderProps["renderAuthor"];
@@ -84,32 +84,50 @@ function Note({
   age?: string;
   number?: number;
   children?: ReactNode;
-  date?: string;
+  details?: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className={css.note}>
       {renderAuthor?.(author)}
-      <div>
-        {(title || number !== undefined) && (
-          <div className={css.noteHead}>
-            <strong>
-              <bdi>{title}</bdi>
-              {age && (
-                <span className={css.age}>
-                  {" "}
-                  · <bdi>{age}</bdi>
-                </span>
-              )}
-            </strong>
-            {number !== undefined && (
-              <span className={css.askNumber} aria-hidden="true">
-                {number}
-              </span>
+      <div className={css.noteBody}>
+        <div className={css.noteLine}>
+          <div className={css.noteText}>
+            {(title || number !== undefined) && (
+              <div className={css.noteHead}>
+                <strong>
+                  <bdi>{title}</bdi>
+                  {age && (
+                    <span className={css.age}>
+                      {" "}
+                      · <bdi>{age}</bdi>
+                    </span>
+                  )}
+                </strong>
+                {number !== undefined && (
+                  <span className={css.askNumber} aria-hidden="true">
+                    {number}
+                  </span>
+                )}
+              </div>
             )}
+            {children}
           </div>
-        )}
-        {children}
-        {date && <small>{date}</small>}
+          {details && (
+            <button
+              type="button"
+              className={css.noteToggle}
+              aria-expanded={open}
+              aria-label={typeof title === "string" ? title : author}
+              onClick={() => {
+                setOpen((current) => !current);
+              }}
+            >
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {details && open && <div className={css.noteDetails}>{details}</div>}
       </div>
     </div>
   );
@@ -209,6 +227,13 @@ export function PassageNotes({
                 ) : (
                   byline(label, author, harness)
                 ));
+          const noteDetails =
+            displayDate || (index === 0 && tools) ? (
+              <>
+                {displayDate && <small>{displayDate}</small>}
+                {index === 0 && tools}
+              </>
+            ) : undefined;
           return (
             <Note
               key={index}
@@ -217,7 +242,7 @@ export function PassageNotes({
               age={displayAge}
               number={index === 0 ? number : undefined}
               title={title}
-              date={displayDate}
+              details={noteDetails}
             >
               {quote && (
                 <span className={css.quote} data-pre={quotePre || undefined}>
@@ -225,7 +250,6 @@ export function PassageNotes({
                 </span>
               )}
               {displayWords && <q>{displayWords}</q>}
-              {index === 0 && tools}
             </Note>
           );
         },

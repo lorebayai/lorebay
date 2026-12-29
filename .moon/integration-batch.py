@@ -54,19 +54,29 @@ def load_parts():
         crates = part_crates(spec)
         if not crates or (folder is not None and not isinstance(crate, str)):
             sys.exit(f"{part}: invalid crate/folder combination")
+        if folder is not None:
+            if not isinstance(folder, (str, list)):
+                sys.exit(f"{part}: invalid crate/folder combination")
+            folders = part_folders(spec)
+            if not folders or not all(isinstance(f, str) for f in folders):
+                sys.exit(f"{part}: invalid crate/folder combination")
+        else:
+            folders = None
         for item in crates:
             if item == "rest" or item not in known:
                 sys.exit(f"{part}: unknown crate {item}")
-            if (item, folder) in seen:
-                sys.exit(f"{part}: duplicate crate/folder ({item}, {folder})")
-            seen.add((item, folder))
+            for entry in [None] if folders is None else folders:
+                if (item, entry) in seen:
+                    sys.exit(f"{part}: duplicate crate/folder ({item}, {entry})")
+                seen.add((item, entry))
             named.add(item)
-        if folder is not None:
+        if folders is not None:
             if crate in listed:
                 sys.exit(f"{part}: {crate} is in a crate list on another line; give {crate} its own line first")
             folder_crates.add(crate)
-            if not folder or "/" in folder or folder == ".." or not (ROOT / crate / "tests/api" / folder).is_dir():
-                sys.exit(f"{part}: missing test folder {crate}/tests/api/{folder}")
+            for entry in folders:
+                if not entry or "/" in entry or entry == ".." or not (ROOT / crate / "tests/api" / entry).is_dir():
+                    sys.exit(f"{part}: missing test folder {crate}/tests/api/{entry}")
     for crate in sorted(folder_crates):
         if (crate, None) not in seen:
             sys.exit(f"{crate}: folder parts require a line without folder")
@@ -98,11 +108,18 @@ def part_crates(spec):
     return [crate] if isinstance(crate, str) else list(crate)
 
 
+def part_folders(spec):
+    folder = spec.get("folder")
+    if folder is None:
+        return None
+    return [folder] if isinstance(folder, str) else list(folder)
+
+
 def sibling_folders(parts, part):
     crate = parts[part]["crate"]
     if not isinstance(crate, str) or crate == "rest":
         return set()
-    return {spec["folder"] for spec in parts.values() if spec["crate"] == crate and "folder" in spec}
+    return {f for spec in parts.values() if spec["crate"] == crate for f in part_folders(spec) or ()}
 
 
 def part_query(task, parts, part):
@@ -176,17 +193,17 @@ def dependencies(group):
     return sorted(t for t in targets if not (t.endswith(":build") and t.split(":")[0] in projects))
 
 
-def list_tests(command, env, folder, excluded):
+def list_tests(command, env, folders, excluded):
     result = subprocess.run([*command, "--", "--list", "--format", "terse"], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
     if result.returncode:
         sys.exit(result.returncode)
     names = [line[:-6] for line in result.stdout.splitlines() if line.endswith(": test")]
-    if folder is not None:
-        return [name for name in names if name.split("::", 1)[0] == folder]
+    if folders is not None:
+        return [name for name in names if name.split("::", 1)[0] in folders]
     return [name for name in names if name.split("::", 1)[0] not in excluded]
 
 
-def run_group(task, part, group, folder, excluded, no_run):
+def run_group(task, part, group, folders, excluded, no_run):
     command = ["cargo", *TEST_ARGS, "--no-fail-fast"]
     command += [arg for s in group for arg in ("--package", s["name"])]
     features = sorted(frozenset().union(*(s["features"] for s in group)))
@@ -199,8 +216,8 @@ def run_group(task, part, group, folder, excluded, no_run):
         deps = dependencies(group)
         if deps and subprocess.run(["moon", "run", *deps], cwd=ROOT).returncode:
             return False
-        if folder is not None or excluded:
-            selected = list_tests(command, env, folder, excluded)
+        if folders is not None or excluded:
+            selected = list_tests(command, env, folders, excluded)
             if not selected:
                 sys.exit(f"{task} ({part}): no tests matched")
             command += ["--", "--exact", *selected]
@@ -241,15 +258,16 @@ def main():
         tasks = part_tasks(task, parts, name, True) if "--affected" in flags else all_tasks
         if not tasks:
             print(f"{task} ({name}): no affected projects", flush=True)
-        folder = parts[name].get("folder")
-        excluded = set() if folder is not None else sibling_folders(parts, name)
+        folders = part_folders(parts[name])
+        folders = set(folders) if folders is not None else None
+        excluded = set() if folders is not None else sibling_folders(parts, name)
         for group in groups([parse(t) for t in tasks]):
             if "--no-run" in flags:
                 key = (tuple(s["name"] for s in group), frozenset().union(*(s["features"] for s in group)))
                 if key in built:
                     continue
                 built.add(key)
-            passed &= run_group(task, name, group, folder, excluded, "--no-run" in flags)
+            passed &= run_group(task, name, group, folders, excluded, "--no-run" in flags)
     sys.exit(0 if passed else 1)
 
 

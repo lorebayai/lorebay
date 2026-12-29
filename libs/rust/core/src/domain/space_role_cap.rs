@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::agent_departure::end_sponsored_work_in_spaces;
+use super::agent_departure::{agent_removal_previews, end_sponsored_work_in_spaces};
 use super::preview_passing_goals;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
@@ -57,7 +57,7 @@ pub struct SpaceRoleCapInput {
 impl SpaceRoleCapInput {
     pub fn new(cap: Option<SpaceRole>, set_by: impl AsRef<str>) -> Result<Self, SpaceRoleCapError> {
         let set_by = set_by.as_ref().trim();
-        if !(1..=100).contains(&set_by.chars().count()) || set_by.chars().any(char::is_control) {
+        if set_by.is_empty() || set_by.chars().any(char::is_control) {
             return Err(SpaceRoleCapError::Invalid {
                 field: "set_by",
                 detail: message!(messages, "core-validation-failed-space-role-cap-setter"),
@@ -156,13 +156,7 @@ pub async fn change_space_role_cap(
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     write.begin_person_host_change(WriteOperation::ChangeSpaceRoleCap, tenant, person)?;
-    if kind == TenantKind::Personal {
-        return Err(SpaceRoleCapError::Invalid {
-            field: "person",
-            detail: message!(messages, "core-validation-failed-space-role-cap-person"),
-        });
-    }
-    let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;
+    let input = checked_cap_input(write, kind, input)?;
     let host_preview = ask_entitlements(write, tenant, person, input.cap, confirm).await?;
 
     let transaction = write.transaction();
@@ -209,6 +203,33 @@ pub async fn change_space_role_cap(
             .filter_map(ChangedSpace::capped_role)
             .collect(),
     })
+}
+
+fn checked_cap_input(
+    write: &Write<'_>,
+    kind: TenantKind,
+    input: SpaceRoleCapInput,
+) -> Result<SpaceRoleCapInput, SpaceRoleCapError> {
+    if kind == TenantKind::Personal {
+        return Err(SpaceRoleCapError::Invalid {
+            field: "person",
+            detail: message!(messages, "core-validation-failed-space-role-cap-person"),
+        });
+    }
+    let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;
+    let count = |value: usize| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+    crate::check_length(&input.set_by, write.state().settings().core.texts.name).map_err(
+        |over| SpaceRoleCapError::Invalid {
+            field: "set_by",
+            detail: message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = count(over.limit),
+                actual = count(over.actual)
+            ),
+        },
+    )?;
+    Ok(input)
 }
 
 pub(super) fn record_space_role_cap(
@@ -386,58 +407,124 @@ async fn preview_change(
     let now = write.pick_now().await?;
     let mut spaces = Vec::new();
     let person_id = person.id.to_string();
-    for space in change.spaces.iter().filter(|space| space.lowered()) {
-        let space_id = space.member.space_id;
+    for space in &change.spaces {
         let to = space.roles.authorized();
-        let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
-            preview_sponsored_agent_departures(
+        if to == space.from {
+            continue;
+        }
+        let space_id = space.member.space_id;
+        let preview = if space.lowered() {
+            let space_goals = goals.remove(&space_id).unwrap_or_default();
+            preview_lowered_space(
                 write,
-                tenant,
-                &person_id,
-                (space_id, AgentMembershipEffect::Keep),
+                (tenant, &person_id, person.id),
+                space,
+                (&change.people, space_goals),
                 now,
             )
-            .await
-            .map_err(anyhow::Error::from)?
-        } else {
-            Default::default()
-        };
-        let (promotions, new_owners) = preview_owners(&space.successors, &change.people)?;
-        let requests = if space.archived {
-            Vec::new()
-        } else {
-            preview_passing_requests(
-                (write, now),
-                tenant,
-                space_id,
-                (person.id, None),
-                (
-                    &withdrawn,
-                    PlannedRoster::Lowered {
-                        to,
-                        new_owners: &promotions,
-                    },
-                    &[],
-                ),
-            )
             .await?
+        } else {
+            preview_raised_space(write, person.id, space).await?
         };
-        spaces.push(CappedSpacePreview {
-            space_id: space_id.to_string(),
-            space_name: space.name.clone(),
-            from: space.from,
-            to,
-            new_owners,
-            goals: goals.remove(&space_id).unwrap_or_default(),
-            agents,
-            requests,
-        });
+        spaces.push(preview);
     }
     Ok(SpaceRoleCapPreview {
         person_name: person.name.clone(),
         spaces,
         lines: host.lines,
         refusal: host.refusal,
+    })
+}
+
+async fn preview_lowered_space(
+    write: &Write<'_>,
+    (tenant, person_id, person): (&str, &str, Uuid),
+    space: &ChangedSpace,
+    (people, goals): (&[space_person::Model], Vec<PassingGoalPreview>),
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<CappedSpacePreview, SpaceRoleCapError> {
+    let space_id = space.member.space_id;
+    let to = space.roles.authorized();
+    let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
+        preview_sponsored_agent_departures(
+            write,
+            tenant,
+            person_id,
+            (space_id, AgentMembershipEffect::Keep),
+            now,
+        )
+        .await
+        .map_err(anyhow::Error::from)?
+    } else {
+        Default::default()
+    };
+    let (promotions, new_owners) = preview_owners(&space.successors, people)?;
+    let requests = if space.archived {
+        Vec::new()
+    } else {
+        preview_passing_requests(
+            (write, now),
+            tenant,
+            space_id,
+            (person, None),
+            (
+                &withdrawn,
+                PlannedRoster::Lowered {
+                    to,
+                    new_owners: &promotions,
+                },
+                &[],
+            ),
+        )
+        .await?
+    };
+    Ok(CappedSpacePreview {
+        space_id: space_id.to_string(),
+        space_name: space.name.clone(),
+        from: space.from,
+        to,
+        new_owners,
+        goals,
+        agents,
+        requests,
+    })
+}
+
+async fn preview_raised_space(
+    write: &Write<'_>,
+    person: Uuid,
+    space: &ChangedSpace,
+) -> Result<CappedSpacePreview, SpaceRoleCapError> {
+    let space_id = space.member.space_id;
+    let to = space.roles.authorized();
+    let agents = if !space.archived && space.from == SpaceRole::Viewer {
+        let rows = MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .active_agents_for_sponsor(space_id, person)
+            .await?;
+        let new_cap = Some(to.for_agent());
+        let mut writable = Vec::new();
+        for row in rows {
+            if parse_role(&row.role)?.capped(new_cap) != SpaceRole::Viewer {
+                writable.push(row);
+            }
+        }
+        let mut agents: Vec<_> = agent_removal_previews(&writable).into_values().collect();
+        agents.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
+        agents
+    } else {
+        Vec::new()
+    };
+    Ok(CappedSpacePreview {
+        space_id: space_id.to_string(),
+        space_name: space.name.clone(),
+        from: space.from,
+        to,
+        new_owners: Vec::new(),
+        goals: Vec::new(),
+        agents,
+        requests: Vec::new(),
     })
 }
 

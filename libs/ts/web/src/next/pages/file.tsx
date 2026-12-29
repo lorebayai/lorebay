@@ -2,17 +2,18 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-import { fileVersionParam } from "../../api/files";
+import { fileSelection, getSpaceFile } from "../../api/files";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
+import { call } from "../../server/caller";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readRecordPin } from "../../server/record-pin-read";
 import { PinUndoScope } from "../../shell/pin-undo";
-import { readFileView } from "../handlers/file-detail";
+import { readFileVersion } from "../handlers/file-version";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { FileClient } from "./file-client";
@@ -36,35 +37,48 @@ async function readFileRoute(
   // Route params arrive percent-encoded, and every reader of this path encodes it again.
   const filePath = decodePath(path)?.join("/");
   if (!filePath) notFound();
-  const selector = fileVersionParam(search);
-  if (!selector?.success) notFound();
-  const v = selector.data;
+  const selection = fileSelection(search);
+  if (!selection) notFound();
 
-  const [page, detail, timeZone] = await Promise.all([
+  const [page, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
-    readFileView({ namespace, space, file: filePath, v }),
     readFrameTimeZone(),
   ]);
+  const read = (v?: string) =>
+    call(getSpaceFile, {
+      namespace: page.namespace.id,
+      space: page.space.id,
+      file: filePath,
+      v,
+    });
+  let { file } = await readFileVersion(read, selection.v);
   if (
-    detail.kind === "open" &&
-    (detail.file.space.id !== page.space.id || !detail.file.task)
-  )
-    notFound();
+    "tombstone" in file &&
+    selection.compare &&
+    isReleased("previews", page.navigation.released)
+  ) {
+    const [from, to] = selection.compare.split("..");
+    ({ file } = await readFileVersion(read, to));
+    if ("tombstone" in file) ({ file } = await readFileVersion(read, from));
+  }
+  const live = "id" in file ? file : undefined;
+  if (live && (live.space.id !== page.space.id || !live.task)) notFound();
   const pin =
-    detail.kind === "open" && isReleased("pins", page.navigation.released)
+    live && isReleased("pins", page.navigation.released)
       ? await readRecordPin(
           page.namespace.id,
           page.space.id,
-          detail.file.link ? "link" : "file",
-          detail.file.id,
+          live.link ? "link" : "file",
+          live.id,
           page.namespace.person_id ?? page.space.caller_person,
         )
       : undefined;
   return {
-    ...detail,
+    kind: "file" as const,
     ...page,
     filePath,
-    v,
+    fileId: live?.id,
+    selection,
     pin,
     timeZone,
     readAt: Date.now(),
@@ -96,11 +110,19 @@ export async function FileRoute({
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
   const detail = result.value;
-  const { namespace, space, navigation, filePath, v, timeZone, readAt } =
-    detail;
+  const {
+    namespace,
+    space,
+    navigation,
+    filePath,
+    selection,
+    timeZone,
+    readAt,
+  } = detail;
   const url = new URL(address, host.bases.web);
-  if (detail.kind === "open") {
-    const canonicalPath = detail.file.id;
+  const { fileId } = detail;
+  if (fileId) {
+    const canonicalPath = fileId;
     if (filePath !== canonicalPath || resolved.space !== space.slug) {
       const target = webAddress(
         host.bases,
@@ -128,6 +150,7 @@ export async function FileRoute({
       )}
       <PinUndoScope>
         <FileClient
+          key={JSON.stringify([namespace.id, space.id, filePath, selection])}
           scene={scene}
           webBase={host.bases.web}
           namespaceId={namespace.id}
@@ -137,12 +160,11 @@ export async function FileRoute({
             role: space.role,
             closed: result.value.closed,
           }}
-          fileId={detail.kind === "open" ? detail.file.id : undefined}
+          fileId={fileId}
           pin={detail.pin}
           path={url.pathname}
           filePath={filePath}
-          version={detail.kind === "open" && detail.notKept ? undefined : v}
-          notKept={detail.kind === "open" ? detail.notKept : undefined}
+          selection={selection}
           readAt={readAt}
           timeZone={timeZone}
           layout={layout}
@@ -157,6 +179,6 @@ async function FilePage({ params }: { params: Promise<FileRouteParams> }) {
 }
 
 export default withAreas(
-  ["comments", "files", "goals", "knowledge", "spaces", "tasks"],
+  ["comments", "files", "goals", "knowledge", "spaces", "tasks", "ui.diffView"],
   FilePage,
 );

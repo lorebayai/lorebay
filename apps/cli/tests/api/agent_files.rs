@@ -1,3 +1,4 @@
+use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -14,7 +15,122 @@ use crate::helpers::{
     body, create, create_task, file_key, list_items, output_args, space_path,
     task_with_agent_files, upload_task_agent_file,
 };
-use crate::network::Proxy;
+use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, Proxy};
+
+#[tokio::test]
+async fn open_compares_file_versions() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task =
+        task_with_agent_files(&server, &space, &agent, "Compare report", "Report ready").await;
+    let file = &task["files"][0];
+    let key = file["key"].as_str().unwrap();
+    let path = format!(
+        "{}/tasks/{}/upload",
+        space_path(&space),
+        task["task_id"].as_str().unwrap()
+    );
+    server.json(Method::POST, &path, json!({"name":"report.txt", "description":"Updated report", "content":"Updated report", "encoding":"utf-8", "size":14}), agent["access_token"].as_str()).await;
+    let shown = server
+        .run(&["file", "show", key, "--space", &space, "--json"])
+        .await;
+    assert_success(&shown);
+    let record = body(&shown);
+    let base = format!("{}/team/{space}/files", server.url);
+    let links = [
+        format!("{base}/{key}"),
+        format!("{base}/{}/report.txt", task["key"].as_str().unwrap()),
+        record["short_link"].as_str().unwrap().to_owned(),
+    ];
+    for mode in ["human", "json"] {
+        let expected = server
+            .run(&output_args(
+                mode,
+                &["file", "compare", key, "1", "2", "--space", &space],
+            ))
+            .await;
+        assert_success(&expected);
+        for link in &links {
+            let opened = server
+                .run(&output_args(
+                    mode,
+                    &["open", &format!("{link}?compare=1..2")],
+                ))
+                .await;
+            assert_success(&opened);
+            assert_eq!(opened.stdout, expected.stdout);
+        }
+    }
+    assert_comparison_link_refusals(&server, &space, &links).await;
+    assert_comparison_agent_refusal(&server, &space, (&agent, key), &links[0]).await;
+}
+
+async fn assert_comparison_agent_refusal(
+    server: &Server,
+    space: &str,
+    (agent, key): (&Value, &str),
+    link: &str,
+) {
+    let id = find_agent_id(server, "File agent").await;
+    let env = agent_shell(
+        server,
+        Some(agent),
+        (Some(&id), Some(space)),
+        "file-compare",
+    )
+    .await;
+    let expected = run_shell(
+        server,
+        &env,
+        &["file", "compare", key, "1", "2", "--space", space, "--json"],
+    )
+    .await;
+    let opened = run_shell(
+        server,
+        &env,
+        &["open", &format!("{}?compare=1..2", link), "--json"],
+    )
+    .await;
+    assert!(!expected.status.success());
+    assert_eq!(opened.status.code(), expected.status.code());
+    assert_eq!(opened.stderr, expected.stderr);
+}
+
+async fn assert_comparison_link_refusals(server: &Server, space: &str, links: &[String]) {
+    for link in links {
+        for query in ["compare=1", "compare=1..2&compare=2..3", "compare=1..2&v=1"] {
+            let output = server
+                .run(&["open", &format!("{link}?{query}"), "--json"])
+                .await;
+            let error = assert_json_error(&output, 2, "cli.usage");
+            assert!(
+                error["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("compare"))
+            );
+        }
+    }
+    let output = server
+        .run(&["file", "show", &format!("{}?compare=1", links[2]), "--json"])
+        .await;
+    assert_json_error(&output, 7, "server.feature_unsupported");
+    let base = format!("{}/team/{space}", server.url);
+    for suffix in ["", "/tasks/T-1"] {
+        let output = server
+            .run(&["open", &format!("{base}{suffix}?compare=1..2"), "--json"])
+            .await;
+        assert_json_error(&output, 4, "not_found.generic");
+    }
+    let output = server
+        .run(&[
+            "open",
+            &format!("{base}/knowledge/K-1?compare=1..2"),
+            "--json",
+        ])
+        .await;
+    assert_json_error(&output, 7, "server.feature_unsupported");
+}
 
 #[tokio::test]
 async fn agent_file_download_saves_authenticated_uploaded_bytes() {
@@ -732,4 +848,124 @@ fn file_table(files: &[Value]) -> String {
         ));
     }
     table
+}
+
+#[tokio::test]
+async fn file_delete_prints_preview_and_tombstone() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Delete file", "Report ready").await;
+    let file = &task["files"][0];
+    let key = file["key"].as_str().unwrap();
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("for good"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("pins"));
+    assert_eq!(body(&output)["tombstone_code"], "file_gone.deleted");
+    let key = task["files"][1]["key"].as_str().unwrap();
+    proxy.requests.lock().await.clear();
+    assert_agent_delete_waits(server, &space, &agent, key).await;
+    let requests = proxy.requests.lock().await;
+    let deletes: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request["path"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("DELETE ")
+        })
+        .collect();
+    assert_eq!(deletes.len(), 1);
+    assert!(!deletes[0]["key"].as_str().unwrap().is_empty());
+    assert_eq!(
+        serde_json::from_str::<Value>(deletes[0]["body"].as_str().unwrap()).unwrap(),
+        json!({"reason":"Outdated"})
+    );
+}
+
+async fn assert_agent_delete_waits(server: &Server, space: &str, agent: &Value, key: &str) {
+    let id = find_agent_id(server, "File agent").await;
+    let env = agent_shell(server, Some(agent), (Some(&id), Some(space)), "file-delete").await;
+    let output = run_shell(
+        server,
+        &env,
+        &[
+            "file",
+            "delete",
+            key,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(
+        output.status.code(),
+        Some(5),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(body(&output)["outcome"], "waiting");
+}
+
+#[tokio::test]
+async fn file_delete_refuses_success_without_preview() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let agent = server.agent("Report writer").await;
+    let task =
+        task_with_agent_files(server, &space, &agent, "Release report", "Report ready").await;
+    let file = &task["files"][0];
+    proxy
+        .fault
+        .store(FILE_DELETE_WITHOUT_PREVIEW, Ordering::SeqCst);
+    let output = server
+        .run(&[
+            "file",
+            "delete",
+            file["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--reason",
+            "Outdated",
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_json_error(&output, 8, "cli.connection");
+    let shown = server
+        .run(&[
+            "file",
+            "show",
+            file["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["version"], 1);
 }

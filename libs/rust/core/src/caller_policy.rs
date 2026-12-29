@@ -334,6 +334,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ProposeGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
+            | WriteOperation::AnswerGoal
+            | WriteOperation::BlockGoal
             | WriteOperation::NotYetGoal
             | WriteOperation::AddFinding
             | WriteOperation::AddRound
@@ -367,7 +369,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateTask
             | WriteOperation::CreateTenant
             | WriteOperation::DeleteAccount
-            | WriteOperation::DeleteAgentFile
+            | WriteOperation::DeleteFile
             | WriteOperation::DeleteExpiredAccountLinks
             | WriteOperation::DeleteExpiredAuthorizationCodes
             | WriteOperation::DeleteExpiredDeviceSignInRequests

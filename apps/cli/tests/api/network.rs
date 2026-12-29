@@ -16,8 +16,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create, create_task,
-    knowledge_json, list_items, next_command, oauth, output_args, path_commands, run_list_hint,
+    agents_path, api, assert_json_error, assert_signed_out, assert_success, assert_usage, body,
+    create, create_person_request, create_task, done_body, knowledge_json, list_items,
+    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
+    show_person_request,
 };
 
 #[tokio::test]
@@ -203,6 +205,56 @@ async fn agent_list_recovers_when_refresh_response_was_lost() {
 }
 
 #[tokio::test]
+async fn refresh_reports_deleted_account_for_person_and_run() {
+    let proxy = Proxy::start().await;
+    for run in [false, true] {
+        for mode in ["human", "json"] {
+            proxy.login().await;
+            let mut saved = proxy.server.credentials();
+            saved["expires_at"] = json!(0);
+            proxy.server.save_credentials(&saved);
+            proxy.fault.store(REFRESH_DELETED, Ordering::SeqCst);
+            let args = output_args(mode, &["agent", "list"]);
+            let mut command = proxy.server.cli(&args);
+            if run {
+                command
+                    .env("LOREBAY_RUN_CREDENTIAL", "client.credential")
+                    .env("LOREBAY_SERVER", &proxy.url);
+            }
+            let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+            assert_eq!(output.status.code(), Some(3));
+            if mode == "json" {
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "caller.account_deleted");
+                assert_eq!(error["detail"], "This account was deleted.");
+            } else {
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    "This account was deleted.\n"
+                );
+            }
+            if !run {
+                assert_signed_out(&proxy.server);
+            }
+        }
+    }
+    proxy.login().await;
+    let mut saved = proxy.server.credentials();
+    saved["expires_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    proxy.fault.store(REFRESH_UNKNOWN, Ordering::SeqCst);
+    let output = proxy.server.run(&["agent", "list", "--json"]).await;
+    let error = assert_json_error(&output, 3, "cli.login_required");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not signed in to")
+    );
+    assert_signed_out(&proxy.server);
+}
+
+#[tokio::test]
 async fn agent_list_refuses_redirect_to_another_server() {
     let proxy = Proxy::start().await;
     proxy.login().await;
@@ -310,16 +362,28 @@ const WRITE_IN_PROGRESS: u8 = 34;
 const WRITE_IN_PROGRESS_DEFAULT: u8 = 35;
 const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
 const REFRESH_ENDED: u8 = 38;
+const REFRESH_DELETED: u8 = 83;
+const REFRESH_UNKNOWN: u8 = 84;
 const WRITE_IN_PROGRESS_ZERO: u8 = 39;
 const WRITE_UNAUTHORIZED: u8 = 40;
 const WRITE_DELAY_BODY: u8 = 41;
 const RULE_PAGE_ONE: u8 = 50;
 const WRITE_WAITING: u8 = 51;
+const WRITE_NOTICE_WAITING: u8 = 82;
+const WRITE_NOTICE_DONE: u8 = 81;
+const NOTICE_ID: &str = "f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
+const NOTICE_ADDRESS: &str =
+    "https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
+const NOTICE_SAY: &str = "A request is waiting · open in Lorebay: https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
 const WRITE_PARTLY_DONE: u8 = 52;
 const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
+pub(super) const DROP_TASK_NOT_ME: u8 = 76;
+const LOSE_PROPOSAL_APPROVAL: u8 = 77;
+pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -507,9 +571,13 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     }
     if let Some(response) = write_outcome_response(&state, &headers)
         .or_else(|| request_fault_response(&state, &headers, refresh))
+        .or_else(|| file_delete_without_preview(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
+    }
+    if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
+        return Ok(());
     }
     let response = upstream(&state.upstream, &request, &body).await?;
     let response = if device {
@@ -552,8 +620,20 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
             || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))))
         || (headers.starts_with("POST ")
-            && headers.contains("/personal-context")
-            && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+            && ((headers.contains("/personal-context")
+                && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+                || (path.contains("/knowledge/proposals/")
+                    && path.contains("/approve ")
+                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))))
+        || (is_task_not_me_write(headers) && take_fault(&state.fault, LOSE_TASK_NOT_ME))
+}
+
+fn is_task_not_me_write(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    headers.starts_with("POST ")
+        && headers.contains("idempotency-key:")
+        && path.contains("/tasks/")
+        && path.contains("/not-me")
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -590,6 +670,9 @@ async fn write_response(
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
+    if refresh && let Some(response) = deleted_refresh_response(state) {
+        return Some(response);
+    }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {
         let problem = json!({"code":"cli_sign_in.ended", "exit_code":3,
             "detail":"This CLI's sign-in ended: Terminal was signed out. Run lorebay login --server 127.0.0.1."}).to_string();
@@ -920,8 +1003,8 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),
         (
             format!("{base}/files/F-1?compare=1..2"),
-            7,
-            "server.feature_unsupported",
+            4,
+            "not_found.generic",
         ),
         (format!("{base}/tasks/T-1?v=2"), 4, "not_found.generic"),
         (format!("{}/g/3vb8yt6c", proxy.url), 4, "not_found.generic"),
@@ -1152,6 +1235,42 @@ async fn space_member_writes_send_keys_and_replay_lost_removal() {
     assert_space_write_keys(&proxy).await;
 }
 
+#[tokio::test]
+async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Release team").await;
+    let request = create_person_request(server, &space, "guide.md", "Guide", "First draft").await;
+    let key = request["key"].as_str().unwrap();
+    let reviewed = show_person_request(server, &space, key).await;
+    let file = server.home().join("guide.md");
+    fs::write(&file, "Final draft").unwrap();
+    let command = [
+        "request",
+        "approve",
+        key,
+        "--space",
+        &space,
+        "--hash",
+        reviewed["proposals"][0]["hash"].as_str().unwrap(),
+        "--content-file",
+        file.to_str().unwrap(),
+        "--json",
+    ];
+    proxy.fault.store(LOSE_PROPOSAL_APPROVAL, Ordering::SeqCst);
+    let lost = server.run(&command).await;
+    assert_eq!(lost.status.code(), Some(8));
+
+    let replay = server.run(&command).await;
+    assert_success(&replay);
+    let applied = done_body(&replay);
+    assert_eq!(applied["applied"]["edited_by"]["name"], server.username);
+    let entry = show_entry(server, &space, "guide.md").await;
+    assert_eq!(entry["content"], "Final draft");
+    assert_eq!(entry["version"], 1);
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "The scenario validates captured headers from each actual writer."
@@ -1303,6 +1422,14 @@ async fn write_takes_exit_code_from_outcome() {
             5,
             "Waiting on: Team\\nlead\nDestination: /team/team/requests/R-1\nRequest ID: request-1\n",
         ),
+        (
+            WRITE_NOTICE_WAITING,
+            5,
+            concat!(
+                "A request is waiting · open in Lorebay: https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df",
+                "\n"
+            ),
+        ),
         (WRITE_REFUSED, 1, ""),
     ] {
         for mode in ["human", "json"] {
@@ -1342,6 +1469,10 @@ async fn write_takes_exit_code_from_outcome() {
 
 fn write_outcome_body(fault: u8) -> Value {
     match fault {
+        WRITE_NOTICE_WAITING | WRITE_NOTICE_DONE => json!({
+            "outcome":if fault == WRITE_NOTICE_WAITING { "waiting" } else { "done" },
+            "say":NOTICE_SAY,"address":NOTICE_ADDRESS
+        }),
         WRITE_WAITING => {
             json!({"outcome":"waiting", "waiting_on":"Team\nlead", "destination":"/team/team/requests/R-1", "request_id":"request-1"})
         }
@@ -1355,20 +1486,76 @@ fn write_outcome_body(fault: u8) -> Value {
 }
 
 fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
-    if !headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces"))) {
+    let fault = state.fault.load(Ordering::SeqCst);
+    if fault == WRITE_NOTICE_DONE && headers.starts_with("GET ") && headers.contains(NOTICE_ID) {
+        let body = json!({"id":NOTICE_ID,"kind":"question"}).to_string();
+        return Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
+    let answer = fault == WRITE_NOTICE_DONE
+        && headers.starts_with("POST ")
+        && headers.contains(&format!("{NOTICE_ID}/answer "));
+    if !answer && !headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces"))) {
         return None;
     }
-    let fault = state.fault.load(Ordering::SeqCst);
-    if ![WRITE_WAITING, WRITE_PARTLY_DONE, WRITE_REFUSED].contains(&fault)
+    if ![
+        WRITE_WAITING,
+        WRITE_PARTLY_DONE,
+        WRITE_REFUSED,
+        WRITE_NOTICE_WAITING,
+        WRITE_NOTICE_DONE,
+    ]
+    .contains(&fault)
         || !take_fault(&state.fault, fault)
     {
         return None;
     }
     let (status, content_type) = match fault {
-        WRITE_WAITING => ("202 Accepted", "application/json"),
-        WRITE_PARTLY_DONE => ("200 OK", "application/json"),
+        WRITE_WAITING | WRITE_NOTICE_WAITING => ("202 Accepted", "application/json"),
+        WRITE_PARTLY_DONE | WRITE_NOTICE_DONE => ("200 OK", "application/json"),
         _ => ("409 Conflict", "application/problem+json"),
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tokio::test]
+async fn request_answer_prints_repeat_notice() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(WRITE_NOTICE_DONE, Ordering::SeqCst);
+    let output = proxy
+        .server
+        .run(&["request", "answer", NOTICE_ID, "Done"])
+        .await;
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{NOTICE_SAY}\n")
+    );
+}
+
+fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with("DELETE ")
+        || !headers.contains("/files/")
+        || !headers.contains("/versions/")
+        || !take_fault(&state.fault, FILE_DELETE_WITHOUT_PREVIEW)
+    {
+        return None;
+    }
+    let body = json!({"outcome":"done"}).to_string();
+    Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+fn deleted_refresh_response(state: &ProxyState) -> Option<Vec<u8>> {
+    let fault = state.fault.load(Ordering::SeqCst);
+    if ![REFRESH_DELETED, REFRESH_UNKNOWN].contains(&fault) || !take_fault(&state.fault, fault) {
+        return None;
+    }
+    let mut body =
+        json!({"error":"invalid_grant", "error_description":"This account was deleted."});
+    if fault == REFRESH_DELETED {
+        body["code"] = json!("caller.account_deleted");
+    }
+    let body = body.to_string();
+    Some(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }

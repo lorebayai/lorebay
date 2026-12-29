@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
 use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{
     Location, ObjectKind, PurgeClass, Scope, ScopeKind, StorageError, record_bytes,
@@ -46,6 +47,7 @@ use crate::domain::agent_files::{
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live::readable_live_tasks;
+use crate::domain::pins::target::Resolver;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
@@ -63,6 +65,7 @@ use crate::{
     AgentFileError, AgentFileStore, CallTarget, Caller, FINDING_ADDED, FileStreams, LibraryState,
     OperationAccess, OperationHandle, TargetKind, Write, WriteOperation, messages,
 };
+use crate::{PersonRequestError, PinError, PinTargetKind, TaskError};
 
 /// Records one finding on a check, from a person or an agent that pursues or verifies the goal.
 ///
@@ -97,6 +100,8 @@ pub async fn add_finding(
         vec![FindingInput {
             number,
             check: worded,
+            evidence_version_id: evidence_version(write, caller, &space, input.evidence.as_deref())
+                .await?,
             input,
             round_id: None,
             evidence_agent_id: None,
@@ -132,6 +137,7 @@ pub(super) struct FindingInput<'a> {
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub evidence_version_id: Option<Uuid>,
     pub evidence_file_id: Option<Uuid>,
     pub has_file: bool,
 }
@@ -152,6 +158,7 @@ struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
     evidence_agent_id: Option<Uuid>,
+    evidence_version_id: Option<Uuid>,
     evidence_file_id: Option<Uuid>,
     verdict: &'static str,
     reading: Option<(f64, String)>,
@@ -229,12 +236,13 @@ fn validate_finding<'a>(
         item.input.evidence,
         item.input.note,
         item.has_file,
-        limits.reason,
+        limits,
     )?;
     Ok(ValidatedFinding {
         check: item.check,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_version_id: item.evidence_version_id,
         evidence_file_id: item.evidence_file_id,
         verdict,
         reading,
@@ -358,6 +366,7 @@ fn build_finding_row(
         failing_since: None,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_version_id: item.evidence_version_id,
         created_at: context.now,
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
@@ -415,6 +424,20 @@ pub(super) async fn insert_findings(
         return Ok(Vec::new());
     }
     let validated = validate_findings(write, caller, row, items).await?;
+    if operation != WriteOperation::ConfirmGoal {
+        let ids = unique_uuids(
+            &validated
+                .iter()
+                .filter_map(|item| item.evidence_version_id)
+                .collect::<Vec<_>>(),
+        );
+        AgentFileVersionRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_ids(ids)
+            .await
+            .map_err(|err| (None, err.into()))?;
+    }
     let mut context = load_write_context(write, caller, row, &validated)
         .await
         .map_err(|err| (None, err))?;
@@ -767,7 +790,7 @@ fn evidence(
     link: Option<String>,
     note: Option<String>,
     has_file: bool,
-    limit: usize,
+    limits: &crate::TextSettings,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && has_file {
         #[expect(
@@ -787,13 +810,19 @@ fn evidence(
     }
     let link = link
         .map(|link| {
-            LinkAddress::try_from(link)
-                .map(String::from)
-                .map_err(|error| invalid("evidence", error.message()))
+            let parsed = LinkAddress::try_from(link)
+                .map_err(|error| invalid("evidence", error.message()))?;
+            crate::check_bytes(parsed.as_str(), limits.link_address).map_err(|over| {
+                invalid(
+                    "evidence",
+                    super::super::AgentFileTextError::TooManyBytes(over).message(),
+                )
+            })?;
+            Ok::<_, GoalError>(String::from(parsed))
         })
         .transpose()?;
     let note = note
-        .map(|mut note| clean(&mut note, "note", limit).map(|()| note))
+        .map(|mut note| clean(&mut note, "note", limits.reason).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() && !has_file {
         return Err(invalid(
@@ -1219,6 +1248,51 @@ fn claimed(claim: &str, reason: Option<String>, reading: bool) -> String {
     format!("Recorded: {claim}. {counts} once someone else {checks} it.")
 }
 
+/// Resolves same-server evidence without refusing a finding for an unavailable target.
+pub(super) async fn evidence_version(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    link: Option<&str>,
+) -> Result<Option<Uuid>, GoalError> {
+    let Some(link) = link else { return Ok(None) };
+    let base = write.state().settings().web_base.trim_end_matches('/');
+    if link
+        .strip_prefix(base)
+        .filter(|path| path.starts_with('/'))
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let space_ref = space.space.id.to_string();
+    let resolver = Resolver {
+        handle: write.handle(),
+        state: write.state(),
+        caller,
+        space,
+        space_ref: &space_ref,
+    };
+    match resolver.add(link, None).boxed().await {
+        Ok(target) if target.kind == PinTargetKind::File => Ok(target.version),
+        Err(PinError::Database(error)) => Err(error.into()),
+        Err(PinError::Access(error)) if error.code() == "server.internal" => Err(error.into()),
+        Err(PinError::Internal(error)) => {
+            let unavailable = error
+                .downcast_ref::<TaskError>()
+                .is_some_and(|error| error.code() != "server.internal")
+                || error
+                    .downcast_ref::<PersonRequestError>()
+                    .is_some_and(|error| error.code() != "server.internal");
+            if unavailable {
+                Ok(None)
+            } else {
+                Err(error.into())
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Starts a person's file upload attached as evidence on a check.
 ///
 /// The finding is created only when the store's report commits.
@@ -1334,6 +1408,7 @@ async fn validate_attach_start(
             input: finding.clone(),
             round_id: None,
             evidence_agent_id: None,
+            evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,
         }],
@@ -1413,12 +1488,11 @@ pub(in crate::domain) async fn preflight_goal_file_report(
             .ok_or(AgentFileError::StoreEnded)?,
     )
     .map_err(anyhow::Error::from)?;
-    let state = row.state.as_str();
-    if state != "active" {
+    if row.state != "active" {
         let key = goal_key(&row);
         return Err(GoalError::StateInvalid(state_invalid_message(
             &key,
-            state,
+            &row.state,
             Some(WriteOperation::AddFinding),
         )?));
     }
@@ -1427,36 +1501,43 @@ pub(in crate::domain) async fn preflight_goal_file_report(
         .build()
         .at_version(row.id, row.terms_version)
         .await?;
-    let Some(worded) = term_checks
+    let worded = term_checks
         .iter()
         .find(|check| check.check_id == call.check_id)
-    else {
-        return Err(GoalError::NotFound);
-    };
+        .ok_or(GoalError::NotFound)?;
     let older =
         load_older_wordings_tx(handle.transaction(), &[(worded, call.wording_version)]).await?;
     validate_finding(
         caller,
         &row,
         &older,
-        FindingInput {
-            number: call.check_number,
-            check: worded,
-            input: NewFinding {
-                verdict: call.verdict,
-                reading: call.reading,
-                evidence: call.evidence,
-                note: call.note,
-                wording_version: call.wording_version,
-            },
-            round_id: None,
-            evidence_agent_id: None,
-            evidence_file_id: Some(parent.id),
-            has_file: true,
-        },
+        preflight_finding_input(parent.id, worded, call),
         &library.settings().core.texts,
     )?;
     Ok(())
+}
+
+fn preflight_finding_input(
+    file_id: Uuid,
+    check: &space_goal_term_check::Model,
+    call: StoredAttachCall,
+) -> FindingInput<'_> {
+    FindingInput {
+        number: call.check_number,
+        check,
+        input: NewFinding {
+            verdict: call.verdict,
+            reading: call.reading,
+            evidence: call.evidence,
+            note: call.note,
+            wording_version: call.wording_version,
+        },
+        round_id: None,
+        evidence_agent_id: None,
+        evidence_version_id: None,
+        evidence_file_id: Some(file_id),
+        has_file: true,
+    }
 }
 
 async fn load_older_wordings_tx(
@@ -1767,6 +1848,8 @@ async fn commit_goal_finding(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_version_id: evidence_version(write, caller, space, call.evidence.as_deref())
+                .await?,
             evidence_file_id: Some(parent.id),
             has_file: true,
         }],
@@ -1810,6 +1893,7 @@ async fn check_goal_commit_ready(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,
         }],

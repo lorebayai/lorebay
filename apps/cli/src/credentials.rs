@@ -224,6 +224,7 @@ pub(crate) enum WriteTargetKind {
     #[default]
     Default,
     Proposal,
+    TaskVerdict,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

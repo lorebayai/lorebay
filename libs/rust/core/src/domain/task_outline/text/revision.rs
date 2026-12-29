@@ -305,6 +305,9 @@ fn apply_request_event(
     } else if kind == KNOWLEDGE_PROPOSED.name {
         batch.proposed_requests.insert(id);
     } else if kind == REQUEST_WITHDRAWN.name {
+        if event.operation == "WithdrawRequest" {
+            return Err(reset_revision());
+        }
         let waits_on = uuid_meta(event, "waits_on_before").ok_or_else(reset_revision)?;
         rebuilt
             .reopened_requests

@@ -14,8 +14,11 @@ lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd allowlist add you@example.com --config /path/to/lorebayd.json
 lorebayd rotate-signing-key --config /path/to/lorebayd.json
+HOLD_ID=$(lorebayd restore hold --config /path/to/lorebayd.json)
+lorebayd restore status --config /path/to/lorebayd.json
+lorebayd restore release "$HOLD_ID" --config /path/to/lorebayd.json
+lorebayd account export|act list --config /path/to/lorebayd.json
 ```
-
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
 optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)
 migrations under one lock; earlier schemas refuse, and an empty database with
@@ -23,6 +26,7 @@ the users file recreates accounts. Absent `server_setting` rows start with
 unlimited quotas, everyone as creator and admins as ownerless takers (no API
 edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
+After restoring a database, run `restore hold` before starting, inspect with `restore status`, and lift it with `restore release "$HOLD_ID"`. Held servers answer health probes and return `503 server.restored` for other requests; restart them after release. If marks cannot be listed, startup exits after answering health probes so the service manager can retry.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 
@@ -71,7 +75,7 @@ changes no process environment. Relative paths use the working directory. The de
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies`, `http.accept_language_entries` | `[]`, `10` | Trusted proxy addresses and CIDRs; `Accept-Language` entries read from a request, 1 to 100 |
 | `live.bus`, `live.replay_seconds`, `live.replay_margin_ms`, `live.advanced.<name>` | `in_process`, `30`, `2000` | `in_process` or `postgres`; share `postgres` across processes on one Postgres database; single-role Postgres with `in_process` refuses start, naming `live.bus`. The `replay_*` keys bound what a page's stream is sent from before it opened, and the `advanced` keys pace a page's reloads and access checks ([live](../../libs/rust/live/README.md#configuration)) |
-| `texts.title`, `texts.note`, `texts.advanced.<name>` | `title=200`, `note=20000`; advanced `reason=2000`, `brief=4000`, `passage=300`, `unit=32` | Character limits on cleaned task, goal and request texts. `title` allows 20 to 1,000; `note` and `brief`, 20 to 100,000; `reason`, 200 to 100,000; `passage`, 20 to 1,000; `unit`, 8 to 100. Only changed text is measured; lowering a limit leaves stored text whole. HTTP body limits also apply |
+| `texts.title`, `texts.note`, `texts.knowledge_entry`, `texts.rules`, `texts.advanced.<name>` | `title=200`, `note=20000`, `knowledge_entry=50000`, `rules=10000`; advanced `name=100`, `about=120`, `summary=500`, `reason=2000`, `brief=4000`, `comment=5000`, `personal_context=2000`, `knowledge_path=200`, `link.address=2KiB`, `link.detail=255B`, `passage=300`, `unit=32` | Character limits on cleaned texts, or UTF-8 byte limits on `link.address` and `link.detail` (up to `2500B` and `1000B`); `org.name` takes `texts.advanced.name`. Only changed text is measured; lowering a limit leaves stored text whole. HTTP body limits also apply |
 | `capacity.<name>`, `capacity.advanced.<name>` | The library's | Pool size, timeouts, limits, pages, shutdown, work paces, batch sizes and retry counts: [the server's `capacity` keys](../../libs/rust/server/README.md#configuration). With `proxy.idle` above `5s`, Node may close a connection just as it is used again, and a request fails. |
 | `history.<name>`, `history.advanced.<name>` | The library's | How long records are kept; a shorter time can delete older rows for good at the next cleanup: [the server's `history` keys](../../libs/rust/server/README.md#configuration) |
 | `sign_in.<name>`, `sign_in.advanced.<name>` | The library's | How long people and command lines stay signed in, and the limits on signing in: [the server's `sign_in` keys](../../libs/rust/server/README.md#configuration) |

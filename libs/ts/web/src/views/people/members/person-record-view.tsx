@@ -5,9 +5,11 @@ import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FactList } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
+import { usePhonePreference } from "@lorebay/ui/popover";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import type { Translate } from "@lorebay/ui/messages";
@@ -16,6 +18,7 @@ import {
   RoleImpactDialog,
   RolePicker,
   RolePickerFullScreen,
+  firstName,
   roleLabel,
   type MemberRoleOption,
   type RoleChangeImpact,
@@ -25,6 +28,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Check, ChevronRight } from "lucide-react";
 import {
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -45,6 +49,7 @@ import {
   memberRole,
   peopleHref,
   peopleText,
+  roleChangeDirections,
   roleImpact,
   type CoreOrgRole,
   type MemberRecord,
@@ -108,6 +113,7 @@ type RoleReview = {
   impact: RoleChangeImpact;
   confirm: () => Promise<WriteResult>;
   sent?: boolean;
+  outcome?: MemberOutcome;
   previewChanged?: boolean;
 };
 type RemovalReview = {
@@ -123,7 +129,7 @@ type RemovalReview = {
 export type MemberOperation = (
   | RoleReview
   | RemovalReview
-  | { kind: "loading"; intent: Intent }
+  | { kind: "loading"; intent: Intent; resumed?: true }
   | { kind: "saving"; intent: RoleIntent }
   | { kind: "done"; intent: Intent }
   | {
@@ -132,6 +138,7 @@ export type MemberOperation = (
       outcome: MemberOutcome;
       sent?: boolean;
       retry?: () => void;
+      dismiss?: () => void;
     }
 ) & { option?: MemberRoleOption };
 
@@ -139,6 +146,7 @@ type RoleReceipt = {
   from: string;
   role: string;
   readyRole?: string;
+  canUndo?: boolean;
 };
 const agentsShown = 3;
 
@@ -348,6 +356,7 @@ function Record({
   ...suppliedNavigation
 }: PersonRecordViewProps) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const format = useFormats();
   const noAnswer = t("web.people.personRecordView.noAnswer");
   const frameBase = useContext(FrameWebBase);
@@ -434,6 +443,7 @@ function Record({
   const outcome = active?.kind === "outcome" ? active : undefined;
   const locked =
     outcome?.outcome.kind === "unknown" ||
+    (active?.kind === "role" && active.outcome?.kind === "unknown") ||
     (active?.kind === "removal" && active.outcome?.kind === "unknown");
   const roleChecking =
     active?.kind === "loading" && active.intent.kind === "role";
@@ -443,7 +453,18 @@ function Record({
   const removalPending =
     active?.kind === "removal" && active.outcome?.kind === "pending";
   const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
-  const canPick = canStart && (hasOtherRole || locked || roleRunning);
+  const waitingSelfRefresh = Boolean(
+    self && roleReceipt && roleReceipt.readyRole === undefined,
+  );
+  const canPick =
+    canStart && !waitingSelfRefresh && (hasOtherRole || locked || roleRunning);
+  const wasAbleToPickRef = useRef(canPick);
+  useEffect(() => {
+    if (self && wasAbleToPickRef.current && !canPick) {
+      title.current?.focus({ preventScroll: true });
+    }
+    wasAbleToPickRef.current = canPick;
+  }, [canPick, self]);
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =
@@ -469,7 +490,7 @@ function Record({
     if (current.kind === "saving") {
       setOperation(current);
     } else {
-      replace(current, { ...current, sent: true });
+      replace(current, { ...current, sent: true, outcome: undefined });
     }
     const result = await answer(run);
     if (result.preview) {
@@ -478,22 +499,33 @@ function Record({
         replace(current, {
           ...current,
           sent: false,
+          outcome: undefined,
           previewChanged: true,
           change: next,
           impact: roleImpact(member, next),
         });
       }
     } else if (result.outcome) {
-      replace(current, {
-        kind: "outcome",
-        intent,
-        outcome: result.outcome,
-        sent: true,
-      });
+      if (current.kind === "role") {
+        replace(current, {
+          ...current,
+          sent: false,
+          previewChanged: undefined,
+          outcome: result.outcome,
+        });
+      } else {
+        replace(current, {
+          kind: "outcome",
+          intent,
+          outcome: result.outcome,
+          sent: true,
+        });
+      }
     } else {
       setRoleReceipt({
         from: intent.from,
         role: result.role ?? intent.to,
+        canUndo: current.kind === "saving",
       });
       replace(current, { kind: "done", intent });
     }
@@ -686,7 +718,7 @@ function Record({
     name: `\u2068${person.name}\u2069`,
     role: roleValue,
   });
-  const facts = [
+  const [roleFact, ...membershipFacts] = [
     {
       label: t("web.people.personRecordView.role"),
       value:
@@ -751,6 +783,24 @@ function Record({
                     <span className={styles.saved}>
                       <Icon icon={Check} />{" "}
                       {t("web.people.personRecordView.saved")}
+                      {canPick &&
+                        roleReceipt?.canUndo &&
+                        roleReceipt.from !== currentRole &&
+                        roleOptions.some(({ id }) => id === roleReceipt.from) &&
+                        !roleRunning &&
+                        !locked && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            type="button"
+                            onClick={() => {
+                              picker.current?.focus({ preventScroll: true });
+                              void pickRole(roleReceipt.from);
+                            }}
+                          >
+                            {t("web.people.personRecordView.undo")}
+                          </Button>
+                        )}
                     </span>
                   )}
               </span>
@@ -789,8 +839,97 @@ function Record({
           },
         ]
       : []),
-  ];
+  ] as const;
 
+  const roleDirections = roleReview
+    ? roleChangeDirections(roleReview.change)
+    : undefined;
+  const showRoleReturns = Boolean(roleDirections?.raised);
+  const showRolePasses = Boolean(
+    roleDirections?.lowered &&
+    roleReview &&
+    roleReview.change.preview.length > 0,
+  );
+  const effectLines = roleReview
+    ? roleReview.change.preview.flatMap((effect) => {
+        const goals =
+          effect.kind === "space" ? effect.goals.length : effect.goals;
+        const { requests, lines } = effect;
+        if (!goals && !requests) return lines;
+        const counts = [
+          goals > 0 && `${String(goals)} ${goals === 1 ? "goal" : "goals"}`,
+          requests > 0 &&
+            `${String(requests)} ${requests === 1 ? "request" : "requests"}`,
+        ].filter(Boolean);
+        const place =
+          effect.kind === "private_spaces"
+            ? ` in ${String(effect.spaces)} ${effect.spaces === 1 ? "private space" : "private spaces"}`
+            : "";
+        const summary = `${counts.join(" and ")}${place} ${goals + requests === 1 ? "passes" : "pass"} on.`;
+        return lines.filter((line) => line !== summary);
+      })
+    : [];
+  const allHostLines = roleReview
+    ? [...new Set([...roleReview.change.hostLines, ...effectLines])]
+    : [];
+  const roleHostLines =
+    allHostLines.length > 0 ? (
+      <p className={styles.effectLines}>
+        {peopleText(t, allHostLines.join("\n"))}
+      </p>
+    ) : undefined;
+  let rolePassGoals = 0;
+  let rolePassRequests = 0;
+  let rolePassSpaces = 0;
+  if (roleReview && roleDirections?.lowered) {
+    for (const effect of roleReview.change.preview) {
+      if (effect.kind === "space") {
+        rolePassGoals += effect.goals.length;
+        rolePassRequests += effect.requests;
+        if (effect.goals.length > 0 || effect.requests > 0) rolePassSpaces += 1;
+      } else {
+        rolePassGoals += effect.goals;
+        rolePassRequests += effect.requests;
+        if (effect.goals > 0 || effect.requests > 0) {
+          rolePassSpaces += effect.spaces;
+        }
+      }
+    }
+  }
+  const rolePassFacts =
+    rolePassGoals > 0 || rolePassRequests > 0
+      ? ([
+          [
+            t("web.people.roleChange.passSummary", {
+              goals: rolePassGoals,
+              requests: rolePassRequests,
+            }),
+            t("web.people.roleChange.passToOwners", {
+              spaces: Math.max(1, rolePassSpaces),
+            }),
+            "role-handoffs",
+          ],
+        ] as const)
+      : undefined;
+  const rolePassPhoneSummary =
+    rolePassGoals > 0 || rolePassRequests > 0
+      ? t("web.people.roleChange.passPhoneSummary", {
+          goals: rolePassGoals,
+          requests: rolePassRequests,
+          spaces: Math.max(1, rolePassSpaces),
+        })
+      : undefined;
+  const roleNowContent =
+    roleReview && roleDirections
+      ? roleReview.change.access?.length
+        ? peopleText(t, roleReview.change.access.join("\n"))
+        : roleDirections.raised && !roleDirections.lowered
+          ? t("web.people.roleChange.restoredAccess", {
+              self: self ? "yes" : "no",
+              name: `\u2068${firstName(person.name)}\u2069`,
+            })
+          : undefined
+      : undefined;
   const showRecord = availability === "ready" || availability === "stale";
   const Title = phone ? "h1" : "h2";
 
@@ -873,25 +1012,27 @@ function Record({
               )}
             </div>
             <FactList
-              facts={facts}
+              facts={removed ? membershipFacts : [roleFact, ...membershipFacts]}
               variant="detail"
               valueStyle="plain"
               phone={phone}
               className={styles.facts}
             />
-            <SponsoredAgents member={member} phone={phone}>
-              {registry && member.agents > 0 && (
-                <Link
-                  className={styles.registryLink}
-                  href={registry}
-                  onClick={(event) => {
-                    followPeopleLink(event, registry, navigation.onNavigate);
-                  }}
-                >
-                  {t("web.people.personRecordView.seeAgentsInTheRegistry")}
-                </Link>
-              )}
-            </SponsoredAgents>
+            {!removed && (
+              <SponsoredAgents member={member} phone={phone}>
+                {registry && member.agents > 0 && (
+                  <Link
+                    className={styles.registryLink}
+                    href={registry}
+                    onClick={(event) => {
+                      followPeopleLink(event, registry, navigation.onNavigate);
+                    }}
+                  >
+                    {t("web.people.personRecordView.seeAgentsInTheRegistry")}
+                  </Link>
+                )}
+              </SponsoredAgents>
+            )}
             {((canStart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine
@@ -943,7 +1084,7 @@ function Record({
       {showRecord && roleReview && selectedRole && (
         <RoleImpactDialog
           open
-          presentation={phone ? "full" : "dialog"}
+          presentation={questionPhone ? "sheet" : "dialog"}
           person={person}
           impact={{
             ...roleReview.impact,
@@ -952,31 +1093,120 @@ function Record({
               name: peopleText(t, agent.name),
             })),
           }}
-          nowContent={
-            roleReview.change.access?.length
-              ? peopleText(t, roleReview.change.access.join("\n"))
-              : undefined
+          nowContent={roleNowContent}
+          passFacts={rolePassFacts}
+          passSummary={rolePassPhoneSummary}
+          consequences={roleHostLines}
+          notice={
+            roleReview.previewChanged || roleReview.outcome ? (
+              <div className={styles.removalAnswer}>
+                {roleReview.previewChanged && (
+                  <Notice tone="warning">
+                    {t("web.people.roleChange.previewChanged")}
+                  </Notice>
+                )}
+                <OutcomeLine outcome={memberOutcome(t, roleReview.outcome)} />
+              </div>
+            ) : undefined
           }
-          passesContent={<RoleChangeEffects change={roleReview.change} />}
+          showStops={Boolean(roleDirections?.stopsAgents)}
+          showPasses={showRolePasses}
+          passesContent={
+            showRolePasses ? (
+              <RoleChangeEffects change={roleReview.change} part="spaces" />
+            ) : undefined
+          }
+          returnsContent={
+            showRoleReturns && roleReview.change.preview.length > 0 ? (
+              <RoleChangeEffects change={roleReview.change} part="spaces" />
+            ) : undefined
+          }
+          confirmDisabled={roleReview.outcome?.kind === "unknown"}
+          confirmLoading={Boolean(roleReview.sent)}
+          dismissible={!roleReview.sent}
           currentLabel={roleValue}
           option={selectedRole}
           finalFocus={() => picker.current ?? title.current}
           onOpenChange={(open, details) => {
-            if (open || details.reason === "action") return;
-            replace(roleReview, undefined);
+            if (open || details.reason === "action" || roleReview.sent) return;
+            replace(
+              roleReview,
+              roleReview.outcome?.kind === "unknown"
+                ? {
+                    kind: "outcome",
+                    intent: roleReview.intent,
+                    outcome: roleReview.outcome,
+                    sent: true,
+                  }
+                : undefined,
+            );
           }}
           onConfirm={() => changeRole(roleReview, roleReview.confirm)}
-        >
-          {roleReview.previewChanged && (
-            <Notice tone="warning">
-              {t("web.people.roleChange.previewChanged")}
-            </Notice>
-          )}
-        </RoleImpactDialog>
+        />
       )}
+      {showRecord && removalChecking && (
+        <ConfirmDialog
+          open
+          presentation={questionPhone ? "sheet" : "dialog"}
+          tone="danger"
+          title={t("web.people.memberEffects.removeFrom", {
+            name: `\u2068${person.name}\u2069`,
+          })}
+          consequences={
+            <div
+              role="status"
+              aria-label={t("web.people.memberEffects.checkingLabel")}
+              aria-busy="true"
+              className={styles.loadingPreview}
+            >
+              <Skeleton />
+              <Skeleton />
+              <Skeleton />
+            </div>
+          }
+          cancelLabel={t("web.people.memberEffects.keepName")}
+          confirmLabel={t("web.people.memberEffects.removeName")}
+          confirmDisabled
+          confirmLoading={active.resumed || undefined}
+          dismissible={!active.resumed}
+          finalFocus={() => remove.current ?? title.current}
+          onOpenChange={(open, details) => {
+            if (!open && details.reason !== "action" && !active.resumed) {
+              replace(active, undefined);
+            }
+          }}
+        />
+      )}
+      {showRecord &&
+        active?.kind === "outcome" &&
+        active.intent.kind === "removal" &&
+        active.outcome.kind === "failed" && (
+          <ConfirmDialog
+            open
+            presentation={questionPhone ? "sheet" : "dialog"}
+            title={t("web.people.memberEffects.removeFrom", {
+              name: `\u2068${person.name}\u2069`,
+            })}
+            description={t("web.people.memberEffects.previewFailedSentence")}
+            cancelLabel={t("web.people.memberEffects.keepName")}
+            confirmLabel={t("web.people.memberEffects.tryAgain")}
+            finalFocus={() => remove.current ?? title.current}
+            onConfirm={() => {
+              if (active.retry) active.retry();
+              else void previewRemoval();
+              return false;
+            }}
+            onOpenChange={(open, details) => {
+              if (!open && details.reason !== "action") {
+                if (active.dismiss) active.dismiss();
+                replace(active, undefined);
+              }
+            }}
+          />
+        )}
       {showRecord && removalReview && (
         <MemberEffects
-          phone={phone}
+          phone={questionPhone}
           viewerId={viewerId}
           name={person.name}
           organization={person.organization}

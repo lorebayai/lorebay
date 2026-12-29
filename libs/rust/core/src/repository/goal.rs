@@ -423,6 +423,7 @@ fn open_achievement() -> SelectStatement {
         .and_where(Expr::col((request::Entity, request::Column::Kind)).is_in([
             "achievement",
             "goal_proposal",
+            "blocked_goal",
             "goal_change",
         ]))
         .and_where(Expr::col((request::Entity, request::Column::Status)).eq("pending"))
@@ -515,7 +516,7 @@ fn record_source<C: ColumnTrait>(
         .to_owned()
 }
 
-fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
+fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 11] {
     use crate::entity::{
         space_goal_finding as finding, space_goal_plan as plan, space_goal_round as round,
         space_goal_spend_report as spend, space_goal_update as update,
@@ -526,6 +527,14 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
     use round::Column as R;
     use spend::Column as S;
     use update::Column as U;
+    let [
+        checkpoints,
+        requests,
+        results,
+        registrations,
+        files,
+        children,
+    ] = task_record_sources(scope);
     [
         record_source(
             round::Entity,
@@ -552,6 +561,12 @@ fn record_sources(tenant: Uuid, goals: &[Uuid]) -> [SelectStatement; 5] {
             (S::GoalId, S::AgentId, S::CreatedAt, S::TenantId),
             scope,
         ),
+        checkpoints,
+        requests,
+        results,
+        registrations,
+        files,
+        children,
     ]
 }
 
@@ -561,4 +576,82 @@ fn deadline_order() -> SimpleExpr {
         Expr::val("9999-12-31"),
     ])
     .into()
+}
+
+fn task_record_sources(scope: (Uuid, &[Uuid])) -> [SelectStatement; 6] {
+    use crate::entity::{
+        space_agent_file_version as file, space_checkpoint as checkpoint,
+        space_person_request as request, space_task as task, space_task_result as result,
+    };
+    use checkpoint::Column as C;
+    use file::Column as F;
+    use request::Column as Q;
+    use result::Column as R;
+    use task::Column as T;
+    [
+        task_record_source(
+            checkpoint::Entity,
+            (C::TaskId, C::AgentId, C::CreatedAt, C::TenantId),
+            scope,
+        ),
+        task_record_source(
+            request::Entity,
+            (
+                Q::FromTaskId,
+                Q::RequesterAgentId,
+                Q::CreatedAt,
+                Q::TenantId,
+            ),
+            scope,
+        ),
+        task_record_source(
+            result::Entity,
+            (R::TaskId, R::AgentId, R::CreatedAt, R::TenantId),
+            scope,
+        ),
+        task_record_source(
+            file::Entity,
+            (F::TaskId, F::AgentId, F::CreatedAt, F::TenantId),
+            scope,
+        ),
+        task_record_source(
+            file::Entity,
+            (F::TaskId, F::AgentId, F::CompletedAt, F::TenantId),
+            scope,
+        ),
+        record_source(
+            task::Entity,
+            (T::GoalId, T::PlannerAgentId, T::CreatedAt, T::TenantId),
+            scope,
+        ),
+    ]
+}
+
+fn task_record_source<C: ColumnTrait>(
+    table: impl IntoTableRef,
+    (task_id, agent, time, tenant): (C, C, C, C),
+    (tenant_id, goals): (Uuid, &[Uuid]),
+) -> SelectStatement {
+    use crate::entity::space_task as task;
+    use task::Column as T;
+    Query::select()
+        .column((task::Entity, T::GoalId))
+        .column(agent.as_column_ref())
+        .expr_as(Expr::col(time.as_column_ref()).max(), Alias::new("at"))
+        .from(task::Entity)
+        .join(
+            JoinType::InnerJoin,
+            table,
+            Expr::col(task_id.as_column_ref())
+                .equals((task::Entity, T::Id))
+                .and(Expr::col(tenant.as_column_ref()).eq(tenant_id)),
+        )
+        .and_where(Expr::col((task::Entity, T::TenantId)).eq(tenant_id))
+        .and_where(Expr::col((task::Entity, T::GoalId)).is_in(goals.iter().copied()))
+        .and_where(Expr::col(agent.as_column_ref()).is_not_null())
+        .and_where(Expr::col(time.as_column_ref()).is_not_null())
+        .group_by_col((task::Entity, T::GoalId))
+        .group_by_col(agent.as_column_ref())
+        .to_owned()
+}
 }

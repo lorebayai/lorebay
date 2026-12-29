@@ -4,12 +4,15 @@ use std::time::Duration;
 use chrono::serde::ts_milliseconds;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::extension::postgres::PgExpr;
+use sea_orm::sea_query::extension::sqlite::SqliteExpr;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, NullOrdering, Order, Query, SimpleExpr};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Select,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -20,10 +23,11 @@ use super::request_hold::{
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
-    member, space, space_agent_approval as approval, space_knowledge as knowledge,
+    event, member, space, space_agent_approval as approval, space_knowledge as knowledge,
     space_knowledge_proposal as proposal, space_request_assignment as assignment,
     space_request_hold as hold, space_slug,
 };
+use crate::events::REQUEST_WITHDRAWN;
 use crate::{InboxOrder, WaitingRequestOrder, WaitingRequestView};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -148,11 +152,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
             .to_owned();
         let membership = Column::SpaceId.in_subquery(memberships);
+        let pending_approval = Condition::all()
+            .add(Column::Status.eq("pending"))
+            .add(Column::Kind.eq("agent_join"))
+            .add(self.approval(true));
         let allowed = match self.access {
             WaitingAccess::EligibleSponsor => Condition::all().add(membership),
             WaitingAccess::Person => Condition::any()
                 .add(membership)
-                .add(self.approval(false))
+                .add(pending_approval)
                 .add(Column::SpaceId.is_null()),
         };
         Entity::find()
@@ -555,6 +563,45 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .add(Condition::all().add(same).add(position)))
     }
 
+    async fn withdrawn_for_person(&self, since: DateTimeWithTimeZone) -> Result<Vec<Uuid>, DbErr> {
+        let (Some(tenant), Some(person)) = (stored_id(self.tenant), stored_id(self.person)) else {
+            return Ok(Vec::new());
+        };
+        let metadata = Expr::col((event::Entity, event::Column::Metadata));
+        let waits_on_before = if self.connection.get_database_backend() == DbBackend::Postgres {
+            PgExpr::cast_json_field(metadata, "waits_on_before")
+        } else {
+            SqliteExpr::cast_json_field(metadata, "waits_on_before")
+        };
+        let rows = event::Entity::find()
+            .filter(event::Column::TenantId.eq(tenant))
+            .filter(event::Column::Kind.eq(REQUEST_WITHDRAWN.name))
+            .filter(event::Column::OccurredAt.gte(since))
+            .filter(waits_on_before.eq(person.to_string()))
+            .select_only()
+            .column(event::Column::Refs)
+            .into_tuple::<Value>()
+            .all(self.connection)
+            .await?;
+        let mut ids = Vec::new();
+        for refs in rows {
+            let Some(record) = refs.get("record") else {
+                continue;
+            };
+            if record.get("kind").and_then(Value::as_str) != Some("request") {
+                continue;
+            }
+            if let Some(id) = record
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|value| Uuid::parse_str(value).ok())
+            {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
     fn waited_on_person(&self) -> Condition {
         let history = Query::select()
             .expr(Expr::val(1))
@@ -575,32 +622,53 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .add(self.approval(false))
     }
 
+    fn visible_closed(&self, status: &SimpleExpr, withdrawn: &[Uuid]) -> Condition {
+        let mut closed = Condition::any().add(
+            Condition::all()
+                .add(Expr::expr(status.clone()).eq("resolved"))
+                .add(self.waited_on_person()),
+        );
+        if !withdrawn.is_empty() {
+            closed = closed.add(
+                Condition::all()
+                    .add(Expr::expr(status.clone()).eq("withdrawn"))
+                    .add(Column::Id.is_in(withdrawn.iter().copied())),
+            );
+        }
+        closed
+    }
+
     pub async fn resolved(
         &self,
         selection: &WaitingSelection<'_>,
         (preview_cutoff, limit): (i64, Option<u64>),
         today: i64,
     ) -> Result<(Vec<Model>, u64), DbErr> {
-        let query = self.selected(selection).filter(self.waited_on_person());
+        let since = stored_time(Ord::min(preview_cutoff, today))?;
+        let withdrawn = self.withdrawn_for_person(since).await?;
+        let mut scope = self.waited_on_person();
+        if !withdrawn.is_empty() {
+            scope = scope.add(Column::Id.is_in(withdrawn.iter().copied()));
+        }
+        let query = self.selected(selection).filter(scope);
         let picks = self.picks(&query).await?;
         let decided_at = effective_decided_at(self.now, &picks);
-        let query = query.filter(effective_request_status(self.now, &picks).eq("resolved"));
+        let status = effective_request_status(self.now, &picks);
         let rows = query
             .clone()
+            .filter(self.visible_closed(&status, &withdrawn))
             .filter(Expr::expr(decided_at.clone()).gte(stored_time(preview_cutoff)?))
             .order_by_desc(decided_at.clone())
             .order_by_desc(Column::Id)
             .limit(limit)
             .all(self.connection)
             .await?;
-        let count = if limit.is_none() && preview_cutoff == today {
-            rows.len() as u64
-        } else {
-            query
-                .filter(Expr::expr(decided_at).gte(stored_time(today)?))
-                .count(self.connection)
-                .await?
-        };
+        let count = query
+            .filter(status.eq("resolved"))
+            .filter(self.waited_on_person())
+            .filter(Expr::expr(decided_at).gte(stored_time(today)?))
+            .count(self.connection)
+            .await?;
         Ok((rows, count))
     }
 
@@ -617,29 +685,32 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         after: Option<&InboxAfter>,
         limit: u64,
     ) -> Result<Vec<(Model, DateTimeWithTimeZone)>, DbErr> {
+        let cutoff = as_of - resolved_shown_for;
+        let withdrawn = self.withdrawn_for_person(cutoff.fixed_offset()).await?;
+        let mut waited_on = self.waited_on_person();
+        if !withdrawn.is_empty() {
+            waited_on = waited_on.add(Column::Id.is_in(withdrawn.iter().copied()));
+        }
         let scope = self
             .selected(selection)
             .filter(Column::CreatedAt.lte(as_of));
         let picks = self
             .picks(
-                &scope.clone().filter(
-                    Condition::any()
-                        .add(self.waiting_scope())
-                        .add(self.waited_on_person()),
-                ),
+                &scope
+                    .clone()
+                    .filter(Condition::any().add(self.waiting_scope()).add(waited_on)),
             )
             .await?;
         let status = effective_request_status(self.now, &picks);
         let decided = effective_decided_at(self.now, &picks);
         let shown_at: SimpleExpr = Expr::case(
             Expr::expr(status.clone())
-                .eq("resolved")
+                .is_in(["resolved", "withdrawn"])
                 .and(Expr::expr(decided.clone()).lte(as_of)),
             Expr::expr(decided.clone()),
         )
         .finally(Expr::col((Entity, Column::CreatedAt)))
         .into();
-        let cutoff = as_of - resolved_shown_for;
         let mut query = scope.filter(
             Condition::any()
                 .add(
@@ -650,9 +721,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 )
                 .add(
                     Condition::all()
-                        .add(Expr::expr(status).eq("resolved"))
-                        .add(Expr::expr(decided).gte(cutoff))
-                        .add(self.waited_on_person()),
+                        .add(self.visible_closed(&status, &withdrawn))
+                        .add(Expr::expr(decided).gte(cutoff)),
                 ),
         );
         if let Some(after) = after {
