@@ -11,13 +11,13 @@ use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, GoalOutlineTasks,
     Objects, Read, Records, history, work_counts,
 };
+use crate::DecisionItem;
 use crate::domain::goals::history::Names;
 use crate::entity::{space_goal_check, space_goal_round, space_goal_term_check};
 use crate::repository::{
     GoalCheckRepository, GoalRoundDecisionRepository, GoalRoundFoundRepository,
     GoalTermCheckRepository,
 };
-use crate::DecisionItem;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
