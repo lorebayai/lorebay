@@ -48,15 +48,18 @@ pub(in crate::domain) async fn not_me_offer(
         .ok_or(PersonRequestError::NotFound)?;
     let restore = restorable_owner(write, caller, (&goal, &row, &relay)).await?;
     let withdraw = relay.operation == "offer_goal" && row.status == "pending";
-    let preview = preview_lines(write, caller, (restore, withdraw)).await?;
+    let transfer = restore.filter(|to| *to != goal.owner_person_id);
+    let preview = preview_lines(write, caller, (transfer, withdraw)).await?;
     let removed =
         finish_preview_not_me(write, caller, (&row, &relay, prep.sign_in), input, preview).await?;
     let mut parent = row.clone();
-    if let Some(to) = restore {
+    if let Some(to) = transfer {
         transfer_owner(write, &goal, to, "acceptance_taken_back")
             .await
             .map_err(anyhow::Error::from)?;
         withdraw_owned_offers(write, &[goal.id]).await?;
+    }
+    if restore.is_some() {
         parent = reopen_offer(write, row.clone(), relay.person_id).await?;
     } else if withdraw {
         withdraw_offer(write, &row, crate::StoredReason::coded("request_withdrawn.goal_offer", message!(messages, "request-withdrawn-goal-offer"))).await?;
