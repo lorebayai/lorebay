@@ -344,17 +344,21 @@ const taskSorts = (t: Translate) => [
 function PresetMenu({
   phone,
   value,
+  hideCanceled,
   onValue,
 }: {
   phone: boolean;
   value: string | undefined;
+  hideCanceled: boolean;
   onValue: (group: TaskGroup | undefined) => void;
 }) {
   const t = useTranslations();
   const presets = [
     { value: "active", label: t("web.tasks.list.active") },
     { value: "done", label: groupLabel(t, "done") },
-    { value: "canceled", label: groupLabel(t, "canceled") },
+    ...(hideCanceled
+      ? []
+      : [{ value: "canceled", label: groupLabel(t, "canceled") }]),
   ];
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
@@ -1141,6 +1145,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             <PresetMenu
               phone={phone}
               value={group ? presetHeld : "active"}
+              hideCanceled={Boolean(served)}
               onValue={setPreset}
             />
           )}
