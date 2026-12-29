@@ -47,6 +47,7 @@ const IGNORED: &[&str] = &[
     "knowledge.declined",
     "knowledge.dismissed",
     "knowledge.erased",
+    "knowledge.version_erased",
     "knowledge.marked_up_to_date",
     "knowledge.out_of_date",
     "knowledge.proposal_ended",
