@@ -869,7 +869,8 @@ Which file to use where is in the [brand README](brand/README.md).
 | --- | --- |
 | Already in the organization | Waving. |
 | Request emails or digest off | Asleep. |
-| Tool connected or added, agent added, CLI signed in, password saved | Laughing with a check. |
+| CLI signed in, password saved | Laughing with a check. |
+| Tool connected or added, agent added | Centered teal check mark (no seal). |
 | Check your email, a link is on its way, request emails or digest on | Letter. |
 | Email preference offline | Worried. |
 | Unavailable address, including no access and not found | Binoculars. |
@@ -983,8 +984,11 @@ here.
   their content inside them.
 - **Consent.** Who acts for whom and where, the warning, where sign-in returns
   to, what the tool can do, what it gets and who reads it stay in sight. The
-  full text sits in "What exactly". Center the tool and organization or agent
-  as a party pair (40px tiles, 24px marks, 18px arrow).
+  full text sits in "What exactly" (above the buttons on a computer, below them
+  on a phone opening a sheet). Center the tool and organization or agent as a
+  party pair (56px tiles, 28px marks, 18px arrow), or a single centered 56px
+  tool tile when choosing the organization, with the tool name and verification
+  status beneath.
 - **Connector diagrams.** Lead with the copyable connector name and
   address. Show two static setup diagrams side by side above 500px of
   content width and stacked below it. Keep each diagram at least 190px
@@ -3161,8 +3165,8 @@ components:
   focused-page-facts: {rounded: "{spacing.xs}"}
   focused-page-code: {typography: "600 1.375rem/1.2 var(--font-ibm-plex-mono)"}
   focused-page-code-tracking: {size: 0.08em}
-  focused-page-party-tile: {rounded: 11px}
-  focused-page-party-mark: {size: 24px}
+  focused-page-party-tile: {size: 56px, rounded: 14px}
+  focused-page-party-mark: {size: 28px}
   focused-page-arrow: {size: 18px}
   focused-page-story-stage: {width: 754px}
   focused-page-story-phone-narrow: {width: 310px}

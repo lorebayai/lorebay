@@ -131,8 +131,8 @@ export {
   type ConsentRequest,
   type ConsentTool,
   type ConsentViewProps,
+  type OrgOption,
 } from "./agents/joining/consent-view";
-export type { OrgOption } from "./agents/joining/org-pick";
 export {
   MyAgentsView,
   type MyAgentsViewProps,

@@ -6,10 +6,7 @@
 .code {
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
+  gap: var(--space-xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   line-height: 1.5;
@@ -20,8 +17,18 @@
 .code strong {
   color: var(--color-on-surface);
   font: var(--focused-page-code-typography);
+  font-size: 2rem;
   letter-spacing: var(--focused-page-code-tracking-size);
   overflow-wrap: anywhere;
+}
+
+.namespaceValue {
+  display: grid;
+  gap: 2px;
+}
+
+.namespaceValue strong {
+  font-weight: 500;
 }
 
 .namespaces {
@@ -37,5 +44,7 @@
 }
 
 .address {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
   overflow-wrap: anywhere;
 }

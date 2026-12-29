@@ -18,8 +18,8 @@ import {
   type ConsentPostDestination,
   type ConsentRequest,
   type ConsentTool,
+  type OrgOption,
 } from "../../views/agents/joining/consent-view";
-import type { OrgOption } from "../../views/agents/joining/org-pick";
 import type { ConsentResult } from "../actions/consent";
 import {
   DocumentContinuation,
@@ -107,6 +107,7 @@ export function ConsentClient({
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
+  const [confirmedNamespace, setConfirmedNamespace] = useState<string>();
   const hasChoices = namespaces.length > 1;
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
@@ -116,24 +117,31 @@ export function ConsentClient({
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;
-  const namespace = chosenNamespace ?? reviewedNamespace ?? initialNamespace;
-  const org = namespaces.find(({ id: candidate }) => candidate === namespace);
   const draftNamespace = namespaces.find(
     ({ id: candidate }) => candidate === result?.draft?.namespace,
   )?.id;
-  const reviewing =
-    hasChoices &&
-    ((!hydrated && !org) ||
-      (chosenNamespace === undefined &&
-        draftNamespace !== undefined &&
-        draftNamespace !== namespace));
+  const selectedNamespace =
+    chosenNamespace ?? reviewedNamespace ?? draftNamespace ?? initialNamespace;
+  const selectedOrg = namespaces.find(
+    ({ id: candidate }) => candidate === selectedNamespace,
+  );
+  const confirmed = hydrated
+    ? (confirmedNamespace ?? reviewedNamespace)
+    : reviewedNamespace;
+  const org = hasChoices
+    ? namespaces.find(({ id: candidate }) => candidate === confirmed)
+    : selectedOrg;
+  const reviewing = hasChoices && !org;
   const choices = {
     options: namespaces.map((option) => ({
       ...option,
       letter: option.initial,
     })),
-    value: reviewing ? (draftNamespace ?? namespace) : namespace,
+    value: selectedNamespace,
     onChange: setNamespace,
+    onContinue: () => {
+      if (selectedOrg) setConfirmedNamespace(selectedOrg.id);
+    },
     review: reviewing,
   };
   let body;
@@ -176,8 +184,14 @@ export function ConsentClient({
         tool={tool}
         request={request}
         org={reviewing ? undefined : org}
-        namespacePick={
-          hasChoices && (hydrated || reviewing) ? choices : undefined
+        namespacePick={reviewing ? choices : undefined}
+        onChangeNamespace={
+          hasChoices && hydrated && !reviewing
+            ? () => {
+                if (org) setNamespace(org.id);
+                setConfirmedNamespace(undefined);
+              }
+            : undefined
         }
         changeNamespaceHref={hasChoices && !hydrated ? returnPath : undefined}
         readOnly={org?.readOnly}

@@ -1,8 +1,3 @@
-.person {
-  display: inline-block;
-  max-inline-size: 100%;
-}
-
 /* The fields are hidden inputs, so the form's own box would only add a gap to the card. */
 .fields {
   display: contents;
@@ -13,71 +8,195 @@
   --button-label-wrap: anywhere;
 }
 
-.review {
-  display: grid;
-  gap: 6px;
-  min-inline-size: 0;
-  font: var(--type-label-sm);
+.consentPage > div {
+  gap: var(--space-lg);
+  padding-block-start: var(--space-md);
+  padding-block-end: var(--space-md);
 }
 
-.review > button {
-  margin-block-start: 6px;
+.consentPage > div > div > div {
+  gap: var(--space-md);
 }
 
-.orgAddress {
-  display: block;
+.identity {
+  margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+  line-height: 1.45;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 
-.posting > summary {
+@container (width <= 520px) {
+  .identity > span {
+    display: block;
+  }
+
+  .identity > .identityDot {
+    display: none;
+  }
+}
+
+.warningBody {
   display: grid;
-  align-content: center;
+  gap: 2px;
+  text-align: start;
+}
+
+.warningLine {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.orgChoice {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.orgChoice legend {
+  margin-block-end: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.address {
+  overflow-wrap: anywhere;
+}
+
+.rowLink {
+  display: inline-flex;
+  align-items: center;
   min-block-size: var(--space-target-min);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  line-height: 1.5;
-  list-style: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: var(--type-label-md);
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
 @media (pointer: coarse) {
-  .posting > summary {
+  .rowLink {
     min-block-size: var(--space-target-touch);
   }
 }
 
-.posting > summary::-webkit-details-marker {
+.rowLink:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.posting {
+  margin-block-start: calc(-1 * var(--space-md));
+}
+
+.postingSummary {
+  display: grid;
+  grid-template-columns: var(--space-icon-md) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--space-target-touch);
+  padding-block: 10px;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  line-height: 1.45;
+  list-style: none;
+  cursor: pointer;
+}
+
+.postingSummary > svg {
+  color: var(--color-on-surface-muted);
+}
+
+.postingSummary::-webkit-details-marker {
   display: none;
 }
 
-.posting > summary:focus-visible {
+.postingSummary:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
 .change {
-  color: var(--color-on-surface);
+  color: var(--color-primary);
+  font: var(--type-label-md);
   text-decoration: underline;
   text-underline-offset: 3px;
+  white-space: nowrap;
 }
 
-/* The radios sit in the page before its script runs, so a shared pick hides the private line with no script. */
-.posting:not([open]) .question,
-.posting[open] .onlyYou,
-.posting:has(input[value="shared"]:checked) .onlyYou {
-  display: none;
+.postingPanel {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
 }
 
-.posting:has(input[value="shared"]:checked) .question {
-  display: block;
+.postingLegend {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
 }
 
-/* Without script only a pointer can be kept from folding a shared answer away. */
-.posting:has(input[value="shared"]:checked) > summary {
-  cursor: default;
-  pointer-events: none;
+.detailsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: 10px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .detailsRow:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+.detailsRow:active {
+  background: var(--color-surface-hover);
+}
+
+.detailsRow:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detailsRow {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) .detailsRow {
+  transition: none;
+}
+
+.disconnect {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.connectedMark {
+  inline-size: var(--focused-page-party-tile-size);
+  block-size: var(--focused-page-party-tile-size);
+  color: var(--color-primary);
 }
 
 .answers {

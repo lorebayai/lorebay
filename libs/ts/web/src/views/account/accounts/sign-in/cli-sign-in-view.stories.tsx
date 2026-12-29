@@ -139,13 +139,19 @@ export const CliWorstCasePhone: Story = {
 
 function SingleNamespaceCli() {
   const [signedIn, setSignedIn] = useState(false);
-  const namespace = { id: world.org.slug, name: world.org.name };
+  const namespace = {
+    id: world.org.id,
+    name: world.org.name,
+    address: `lorebay.example.com/${world.org.slug}`,
+  };
   const fixture = waysInFixture.demo;
   if (signedIn) return <CliSignedInView device={fixture.device} />;
   return (
     <CliSignInView
       code={waysInCliCode}
       device={fixture.device}
+      email={fixture.email}
+      expires="14:35 UTC"
       namespace={namespace.id}
       namespaces={[namespace]}
       onNamespaceChange={action("Choose namespace")}
