@@ -179,14 +179,7 @@ pub async fn search_records(
         .filter(|word| !word.is_empty())
         .take(QUERY_MAX_WORDS)
         .collect::<Vec<_>>();
-    // Taken before the read, so waiting searches hold no connection.
-    let slot = timeout(
-        state.settings().core.paces.search_wait,
-        state.search_slots.clone().acquire_owned(),
-    )
-    .await
-    .map_err(|_| SearchError::Busy)?
-    .map_err(anyhow::Error::from)?;
+    let slot = acquire_search_slot(state).await?;
     let space = query.space.as_deref();
     let (mut found, names, current, sees_open) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {
@@ -224,6 +217,19 @@ pub async fn search_records(
         }
     }
     Ok(found.into_results())
+}
+
+/// Taken before the read, so waiting searches hold no connection.
+pub(super) async fn acquire_search_slot(
+    state: &LibraryState,
+) -> Result<OwnedSemaphorePermit, SearchError> {
+    Ok(timeout(
+        state.settings().core.paces.search_wait,
+        state.search_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| SearchError::Busy)?
+    .map_err(anyhow::Error::from)?)
 }
 
 async fn closest_names(
