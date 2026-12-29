@@ -1385,6 +1385,31 @@ export function MyAgentsView({
       ? space.roleCode !== "viewer"
       : space.role.toLowerCase() !== "viewer",
   )?.name;
+  const setupConnectHref = allowedRouteHref(
+    webBase,
+    navigation,
+    empty?.connectHref,
+    "connector",
+  );
+  const setupGoalHref = allowedRouteHref(webBase, navigation, empty?.goalHref, [
+    "goals",
+    "goal",
+  ]);
+  const setupShowsJoinCard =
+    noAgents &&
+    spaces.length > 0 &&
+    !filled(myAgentsSetupLine) &&
+    (viewerOnly || !setupConnectHref || !setupGoalHref || offline);
+  const shownJoinTool =
+    join?.connected &&
+    join.connectedToolCode &&
+    join.connectedToolCode !== "other" &&
+    join.target.prompt &&
+    !join.loading &&
+    !join.error &&
+    (setupShowsJoinCard || (!noAgents && !phone && !pane))
+      ? join.connectedTool
+      : undefined;
 
   return inFrame(
     <section
@@ -1509,14 +1534,18 @@ export function MyAgentsView({
             </Link>
           </p>
         )}
-        {unjoinedTools?.map(({ id, name, state }) => (
-          <Notice key={id}>
-            {t("web.agents.myAgents.connectedWithoutAgent", {
-              tool: `\u2068${name}\u2069`,
-              state,
-            })}
-          </Notice>
-        ))}
+        {unjoinedTools
+          ?.filter(
+            ({ name, state }) => state !== "live" || name !== shownJoinTool,
+          )
+          .map(({ id, name, state }) => (
+            <Notice key={id}>
+              {t("web.agents.myAgents.connectedWithoutAgent", {
+                tool: `\u2068${name}\u2069`,
+                state,
+              })}
+            </Notice>
+          ))}
         {noAgents ? (
           <AgentSetup
             namespace={namespace}
@@ -1533,18 +1562,8 @@ export function MyAgentsView({
                   "namespace",
                 ),
                 onCreateSpace: empty.onCreateSpace,
-                connectHref: allowedRouteHref(
-                  webBase,
-                  navigation,
-                  empty.connectHref,
-                  "connector",
-                ),
-                goalHref: allowedRouteHref(
-                  webBase,
-                  navigation,
-                  empty.goalHref,
-                  ["goals", "goal"],
-                ),
+                connectHref: setupConnectHref,
+                goalHref: setupGoalHref,
               }
             }
             join={join}
