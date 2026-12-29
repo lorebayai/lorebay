@@ -24,8 +24,8 @@ pub(crate) const SPACES_REQUESTS_RECEIVED: &str = "spaces.requests_received";
 
 const AT: &str = "at";
 const CAUSE: &str = "cause";
-const COUNT: &str = "count";
 const GOAL_KEY: &str = "goal_key";
+const PASSED_REQUESTS: &str = "passed_requests";
 const PERSON_ID: &str = "person_id";
 const ROLE: &str = "role";
 
@@ -55,7 +55,7 @@ pub(super) fn types() -> [NotificationType; 6] {
         ),
         (
             SPACES_REQUESTS_RECEIVED,
-            &["request.passed_in_departure"][..],
+            &["member.left"][..],
             SpaceNotice::RequestsReceived,
         ),
     ]
@@ -154,15 +154,15 @@ impl TypeHandler for SpaceNotice {
             }
         }
         if *self == Self::RequestsReceived {
-            let cause = cause.filter(|c| matches!(*c, "person_left" | "person_removed"))?;
-            fields.insert(CAUSE.into(), json!(cause));
-            fields.insert(PERSON_ID.into(), event.metadata.get("from")?.clone());
-            fields.insert(COUNT.into(), event.metadata.get(COUNT)?.clone());
-            fields.insert(TENANT_ID.into(), json!(event.tenant_id?));
+            insert_departure_request_fields(&mut fields, event, cause, "person_left")?;
         }
         if *self == Self::Removed {
-            let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
-            fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
+            if cause == Some("person_removed") {
+                insert_departure_request_fields(&mut fields, event, cause, "person_removed")?;
+            } else {
+                let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
+                fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
+            }
         }
         Some(Fields(fields))
     }
@@ -176,14 +176,22 @@ impl TypeHandler for SpaceNotice {
                 && person == moments::actor_person(event))
             .then(BTreeSet::new),
             Self::Archived | Self::Changed | Self::GoalsReceived | Self::RequestsReceived => None,
-            Self::Removed => Some(person.into_iter().collect()),
+            Self::Removed => {
+                if event.metadata.get(CAUSE).and_then(Value::as_str) == Some("person_removed") {
+                    None
+                } else {
+                    Some(person.into_iter().collect())
+                }
+            }
         }
     }
 
     fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
-        (*self == Self::GoalsReceived
-            && matches!(fields.text(CAUSE), Some("person_left" | "person_removed")))
-        .then(|| activity_policy(UpdateKind::Org))
+        let org_goal = *self == Self::GoalsReceived
+            && matches!(fields.text(CAUSE), Some("person_left" | "person_removed"));
+        let org_removed_requests =
+            *self == Self::Removed && fields.text(CAUSE) == Some("person_removed");
+        (org_goal || org_removed_requests).then(|| activity_policy(UpdateKind::Org))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -211,6 +219,9 @@ impl TypeHandler for SpaceNotice {
                 Some(RenderedText::sentence(words, Action::button(link)))
             }
             Self::Removed => {
+                if fields.text(CAUSE) == Some("person_removed") {
+                    return render_requests_received(fields, context, (space_id, space));
+                }
                 let actor = actor_id.map(|actor_id| {
                     let missing = message!(messages, "notifications-someone");
                     context.name_or(Some(actor_id), missing)
@@ -333,6 +344,26 @@ fn render_goals_received(
     Some(RenderedText::sentence(sentence, Action::button(link)))
 }
 
+fn insert_departure_request_fields(
+    fields: &mut BTreeMap<String, Value>,
+    event: &Event,
+    cause: Option<&str>,
+    expected: &str,
+) -> Option<()> {
+    if cause != Some(expected) {
+        return None;
+    }
+    let passed = event.metadata.get(PASSED_REQUESTS)?.as_array()?;
+    if passed.is_empty() {
+        return None;
+    }
+    fields.insert(CAUSE.into(), json!(expected));
+    fields.insert(PERSON_ID.into(), json!(moments::person(event)?));
+    fields.insert(PASSED_REQUESTS.into(), Value::Array(passed.clone()));
+    fields.insert(TENANT_ID.into(), json!(event.tenant_id?));
+    Some(())
+}
+
 fn render_requests_received(
     fields: &Fields,
     context: &RenderContext,
@@ -340,7 +371,15 @@ fn render_requests_received(
 ) -> Option<RenderedText> {
     let missing = message!(messages, "notifications-former-member");
     let person = context.name_or(fields.uuid(PERSON_ID), missing);
-    let count = fields.0.get(COUNT)?.as_u64()?;
+    let recipient = context.recipient_person_id?.to_string();
+    let count = fields
+        .0
+        .get(PASSED_REQUESTS)?
+        .as_array()?
+        .iter()
+        .find(|item| item.get("to").and_then(Value::as_str) == Some(&recipient))?
+        .get("count")?
+        .as_u64()?;
     let count = MessageValue::Count(i64::try_from(count).unwrap_or(i64::MAX));
     let org = context.org_name(Some(fields.uuid(TENANT_ID)?));
     let link = context.space_page(space_id, "", open_label(space.clone()));

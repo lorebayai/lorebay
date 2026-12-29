@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::stored::stored_time;
@@ -232,9 +233,7 @@ pub(crate) async fn pass_ineligible_requests(
     spaces: &[Uuid],
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
-) -> anyhow::Result<()> {
-    let (handoffs, arrivals) = (Vec::new(), Vec::new());
-    let (changes, assignments, returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), u64>> {
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write, tenant, spaces, person).await?;
@@ -250,40 +249,34 @@ pub(crate) async fn pass_ineligible_requests(
         .await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    let mut state = DeparturePass {
-        changes,
-        assignments,
-        returned_offers,
-        handoffs,
-        arrivals,
-        departure_summary: BTreeMap::new(),
-        org_departure: matches!(cause, "person_left" | "person_removed"),
-    };
-    let context = DepartureRoutingContext {
-        waiting: &waiting,
-        rosters: &rosters,
-        rule_requests: &rule_requests,
-        approvals: &approvals,
-        goal_owners: &goal_owners,
-        accounts: &accounts,
-        person,
-        removing_lead,
-        cause,
-        now,
-    };
+    let mut state = DeparturePass::builder()
+        .org_departure(matches!(cause, "person_left" | "person_removed"))
+        .build();
+    let context = DepartureRoutingContext::builder()
+        .waiting(&waiting)
+        .rosters(&rosters)
+        .rule_requests(&rule_requests)
+        .approvals(&approvals)
+        .goal_owners(&goal_owners)
+        .accounts(&accounts)
+        .person(person)
+        .removing_lead(removing_lead)
+        .cause(cause)
+        .now(now)
+        .build();
     for row in pending {
         route_departure_row(write, &mut state, &mut holds, row, &context).await?;
     }
-    finish_departure_pass(write, tenant, spaces, (person, cause, now), state).await
+    finish_departure_pass(write, tenant, spaces, (person, now), state).await
 }
 
 async fn finish_departure_pass(
     write: &mut Write<'_>,
     tenant: &str,
     spaces: &[Uuid],
-    (person, cause, now): (Uuid, &str, DateTime<Utc>),
+    (person, now): (Uuid, DateTime<Utc>),
     state: DeparturePass,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), u64>> {
     withdraw_returned_offers(write, tenant, state.returned_offers, now).await?;
     commit_handoffs(
         write,
@@ -293,10 +286,12 @@ async fn finish_departure_pass(
         (state.handoffs, state.arrivals),
     )
     .await?;
-    record_departure_request_summaries(write, tenant, person, cause, state.departure_summary);
-    end_lost_keeping(write, tenant, spaces, person).await
+    end_lost_keeping(write, tenant, spaces, person).await?;
+    Ok(state.departure_summary)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DepartureRoutingContext<'a> {
     waiting: &'a BTreeSet<Uuid>,
     rosters: &'a SpaceRosters,
@@ -356,12 +351,20 @@ async fn route_departure_row(
     record_passing_row(state, row, (space_id, from, to, waiter), context.cause)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DeparturePass {
+    #[builder(default = Vec::new())]
     changes: Vec<(Uuid, Option<Uuid>)>,
+    #[builder(default = Vec::new())]
     assignments: Vec<space_request_assignment::ActiveModel>,
+    #[builder(default = Vec::new())]
     returned_offers: Vec<space_person_request::Model>,
+    #[builder(default = Vec::new())]
     handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+    #[builder(default = Vec::new())]
     arrivals: Vec<NewArrival>,
+    #[builder(default = BTreeMap::new())]
     departure_summary: BTreeMap<(Uuid, Uuid), u64>,
     org_departure: bool,
 }
@@ -572,32 +575,6 @@ async fn commit_handoffs(
     }
     write.queue_arrivals(require_stored_id(tenant)?, arrivals);
     Ok(())
-}
-
-fn record_departure_request_summaries(
-    write: &mut Write<'_>,
-    tenant: &str,
-    person: Uuid,
-    cause: &str,
-    summary: BTreeMap<(Uuid, Uuid), u64>,
-) {
-    for ((space_id, to), count) in summary {
-        write.record_kind_metadata(
-            WriteOperation::PassPersonRequest,
-            crate::REQUEST_PASSED_IN_DEPARTURE,
-            tenant,
-            (
-                vec![object_refs("space", space_id, Some(space_id))],
-                [
-                    ("from".into(), json!(person)),
-                    ("to".into(), json!(to)),
-                    ("cause".into(), json!(cause)),
-                    ("count".into(), json!(count)),
-                ]
-                .into(),
-            ),
-        );
-    }
 }
 
 fn push_handoff_arrivals(

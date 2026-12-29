@@ -299,7 +299,19 @@ pub(crate) async fn depart_memberships(
     } else {
         MEMBER_REMOVED
     };
+    let passed_requests = pass_departed_records(write, tenant, &spaces, person, cause).await?;
     for member in memberships.iter().filter(|row| row.state == "active") {
+        let mut metadata = BTreeMap::from([
+            ("before_state".into(), serde_json::json!("active")),
+            ("cause".into(), serde_json::json!(cause)),
+        ]);
+        let passed: Vec<_> = passed_requests
+            .range((member.space_id, Uuid::nil())..=(member.space_id, Uuid::max()))
+            .map(|(&(_, to), &count)| serde_json::json!({ "to": to, "count": count }))
+            .collect();
+        if !passed.is_empty() {
+            metadata.insert("passed_requests".into(), serde_json::Value::Array(passed));
+        }
         write.record_kind_metadata(
             WriteOperation::RemovePerson,
             kind,
@@ -310,11 +322,10 @@ pub(crate) async fn depart_memberships(
                     member.account_id,
                     Some(member.space_id),
                 )],
-                [("before_state".into(), serde_json::json!("active"))].into(),
+                metadata,
             ),
         );
     }
-    pass_departed_records(write, tenant, &spaces, person, cause).await?;
     Ok(effects)
 }
 
@@ -587,12 +598,6 @@ fn affected_space_ids(
         .collect()
 }
 
-struct OwnerOrderEntry {
-    space_id: Uuid,
-    created_at: DateTimeWithTimeZone,
-    account_id: Uuid,
-}
-
 async fn preview_departure_goals(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
@@ -682,86 +687,39 @@ async fn ordered_post_departure_owners(
             owner_roles(&people_map, id).is_ok_and(|roles| roles.authorized() == SpaceRole::Owner)
         })
         .collect();
-    pick_first_owners(transaction, &roster, owner_promotions, now).await
+    Ok(pick_first_owners(&roster, owner_promotions, now))
 }
 
-async fn pick_first_owners(
-    transaction: &DatabaseTransaction,
+fn pick_first_owners(
     roster: &[member::Model],
     owner_promotions: Vec<(Uuid, Uuid)>,
     now: DateTime<Utc>,
-) -> anyhow::Result<BTreeMap<Uuid, Uuid>> {
-    let mut owners: Vec<OwnerOrderEntry> = roster
+) -> BTreeMap<Uuid, Uuid> {
+    let mut owners: Vec<(Uuid, DateTimeWithTimeZone, Uuid)> = roster
         .iter()
         .filter(|row| row.role == "owner")
-        .map(|row| OwnerOrderEntry {
-            space_id: row.space_id,
-            created_at: row.created_at,
-            account_id: row.account_id,
-        })
+        .map(|row| (row.space_id, row.created_at, row.account_id))
         .collect();
     let active_by_pair: BTreeMap<_, _> = roster
         .iter()
         .map(|row| ((row.space_id, row.account_id), row.created_at))
         .collect();
-    let missing: Vec<_> = owner_promotions
-        .iter()
-        .copied()
-        .filter(|pair| !active_by_pair.contains_key(pair))
-        .collect();
-    let removed = removed_owner_models(transaction, &missing).await?;
     let now_tz = now.fixed_offset();
+    // Reactivated removed rows get a fresh created_at on write, so only existing
+    // active memberships retain their original date when promoted to Owner.
     for (space_id, account_id) in owner_promotions {
         let created_at = active_by_pair
             .get(&(space_id, account_id))
             .copied()
-            .or_else(|| {
-                removed
-                    .get(&(space_id, account_id))
-                    .map(|row| row.created_at)
-            })
             .unwrap_or(now_tz);
-        owners.push(OwnerOrderEntry {
-            space_id,
-            created_at,
-            account_id,
-        });
+        owners.push((space_id, created_at, account_id));
     }
-    owners.sort_by_key(|row| (row.space_id, row.created_at, row.account_id));
+    owners.sort();
     let mut first = BTreeMap::new();
-    for entry in owners {
-        first.entry(entry.space_id).or_insert(entry.account_id);
+    for (space_id, _, account_id) in owners {
+        first.entry(space_id).or_insert(account_id);
     }
-    Ok(first)
-}
-
-async fn removed_owner_models(
-    transaction: &DatabaseTransaction,
-    promotions: &[(Uuid, Uuid)],
-) -> anyhow::Result<BTreeMap<(Uuid, Uuid), member::Model>> {
-    if promotions.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let spaces: Vec<_> = promotions
-        .iter()
-        .map(|(space, _)| *space)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let people: Vec<_> = promotions
-        .iter()
-        .map(|(_, person)| *person)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    Ok(MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .removed_people_in_spaces(&spaces, &people)
-        .await?
-        .into_iter()
-        .map(|row| ((row.space_id, row.account_id), row))
-        .collect())
+    first
 }
 
 async fn preview_space_owners(
@@ -846,13 +804,12 @@ async fn space_owner_visibility(
     .await?)
 }
 
+type SpaceOwnersMap<'a> = BTreeMap<Uuid, Vec<&'a space_person::Model>>;
+
 fn render_space_owners(
     mut spaces: Vec<space::Model>,
     visible: &HashSet<Uuid>,
-    (mut owners, active_pairs): (
-        BTreeMap<Uuid, Vec<&space_person::Model>>,
-        &HashSet<(Uuid, Uuid)>,
-    ),
+    (mut owners, active_pairs): (SpaceOwnersMap<'_>, &HashSet<(Uuid, Uuid)>),
     viewer: Uuid,
 ) -> (Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>) {
     spaces.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -1298,10 +1255,10 @@ async fn pass_departed_records(
     spaces: &[Uuid],
     person: &str,
     cause: &str,
-) -> Result<(), crate::PersonError> {
+) -> Result<BTreeMap<(Uuid, Uuid), u64>, crate::PersonError> {
     let person = require_stored_id(person)?;
-    pass_ineligible_requests(write, tenant, spaces, person, (cause, None)).await?;
+    let passed = pass_ineligible_requests(write, tenant, spaces, person, (cause, None)).await?;
     let asker = OutsideAsker::Person(person);
     withdraw_outside_requests(write, tenant, asker, (cause, None)).await?;
-    Ok(())
+    Ok(passed)
 }

@@ -244,6 +244,9 @@ pub struct RenderContext {
     /// by ID, including proposal entry titles.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
+    /// The receiving person's ID in the update's organization, when the update has one.
+    #[builder(default = None)]
+    pub recipient_person_id: Option<Uuid>,
     /// The current authorized path or reason for this proposal update.
     #[builder(default = None)]
     pub proposal: Option<ProposalFacts>,

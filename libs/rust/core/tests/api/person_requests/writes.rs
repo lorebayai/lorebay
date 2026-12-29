@@ -23,7 +23,9 @@ use lorebay_core::{
     revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
     submit_person_requests, withdraw_person_request,
 };
-use lorebay_core::{RemovalConfirmation, SpaceVisibility, preview_person_departure, set_goal};
+use lorebay_core::{
+    PrivateGoalsPreview, RemovalConfirmation, SpaceVisibility, preview_person_departure, set_goal,
+};
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1302,7 +1304,7 @@ async fn assert_departure_owner_preview(
     assert_eq!(preview.passing_goals[0].recipient.id, owner_id);
     assert_eq!(
         preview.private_goals,
-        Some(lorebay_core::PrivateGoalsPreview {
+        Some(PrivateGoalsPreview {
             goals: 1,
             spaces: 1,
         })

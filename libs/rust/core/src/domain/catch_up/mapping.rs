@@ -67,7 +67,6 @@ const IGNORED: &[&str] = &[
     "request.held",
     "request.hold_taken_back",
     "request.opened",
-    "request.passed_in_departure",
     "request.passed_on",
     "request.reminder_due",
     "request.revised",

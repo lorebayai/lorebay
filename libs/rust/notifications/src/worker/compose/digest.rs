@@ -280,9 +280,11 @@ impl DeliveryWorker {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
         let row = (&*update.row.type_key, update.row.record_id);
         let fields = readable_fields(row, fields, &facts.names);
-        let text = self
-            .registry
-            .render(&update.row.type_key, &fields, context)?;
+        let ctx = RenderContext {
+            recipient_person_id: update.row.person_id,
+            ..context.clone()
+        };
+        let text = self.registry.render(&update.row.type_key, &fields, &ctx)?;
         Some((fields, text))
     }
 

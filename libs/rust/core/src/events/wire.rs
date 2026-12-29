@@ -408,11 +408,6 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
-/// Summary of open requests that passed to one recipient in one space during org departure.
-pub const REQUEST_PASSED_IN_DEPARTURE: EventKind = EventKind {
-    name: "request.passed_in_departure",
-    version: 1,
-};
 /// A relayed verdict that resolved no Result request was taken back.
 pub const TASK_VERDICT_VOIDED: EventKind = EventKind {
     name: "task.verdict_voided",
@@ -666,7 +661,6 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_HELD,
     REQUEST_HOLD_TAKEN_BACK,
     REQUEST_OPENED,
-    REQUEST_PASSED_IN_DEPARTURE,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
@@ -1400,7 +1394,7 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
+        MEMBER_ADDED | MEMBER_LEFT | MEMBER_REMOVED => {
             member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
@@ -1414,7 +1408,6 @@ async fn complete(
             Ok(())
         }
         REQUEST_PASSED_ON => take_passed_on_request(event),
-        REQUEST_PASSED_IN_DEPARTURE => take_owner(event),
         // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
         PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
@@ -1429,6 +1422,9 @@ fn member_change_moment(
     operation: WriteOperation,
     roles: &Roles,
 ) {
+    if kind == MEMBER_LEFT && operation != WriteOperation::RemovePerson {
+        return;
+    }
     if kind == MEMBER_ADDED
         && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
     {
@@ -1601,10 +1597,27 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an agent member has none.
+/// Makes a person member the moment's recipient; an org departure notifies request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
-    // An organization departure already has its own recipient moment.
     if operation == WriteOperation::RemovePerson {
+        let mut recipients = Vec::new();
+        if let Some(items) = event
+            .metadata
+            .get("passed_requests")
+            .and_then(Value::as_array)
+        {
+            for item in items {
+                if let Some(id) = item
+                    .get("to")
+                    .and_then(Value::as_str)
+                    .and_then(|text| Uuid::parse_str(text).ok())
+                    && !recipients.contains(&id)
+                {
+                    recipients.push(id);
+                }
+            }
+        }
+        event.recipients = recipients;
         return;
     }
     event.recipients = event

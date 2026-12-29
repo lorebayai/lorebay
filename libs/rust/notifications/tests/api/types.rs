@@ -124,17 +124,11 @@ async fn spaces_departure_transfers_notify_actor_only_for_org_departure() -> Res
             "key": "G-1",
         }))?;
         raise(db, &directory, &goal_event).await?;
-        let mut req_event = member_event(
-            "request.passed_in_departure",
-            "PassPersonRequest",
-            LARK,
-            Some(LARK),
-        )?;
+        let mut req_event = member_event("member.left", "RemovePerson", PAT, Some(LARK))?;
+        req_event.recipients = vec![LARK];
         req_event.metadata = metadata(json!({
             "cause": "person_left",
-            "from": PAT,
-            "to": LARK,
-            "count": 2,
+            "passed_requests": [{ "to": LARK, "count": 2 }],
         }))?;
         raise(db, &directory, &req_event).await?;
         let mut role_goal = member_event("goal.owner_changed", "ChangeMember", LARK, Some(LARK))?;

@@ -15,8 +15,8 @@ use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::types::{
     ANSWER_NOT_SENT_KEY, DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY,
-    SPACES_GOALS_RECEIVED, SPACES_REQUESTS_RECEIVED, WAITING_KEY, is_owner_succession, is_question,
-    is_waiting_question,
+    SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, WAITING_KEY,
+    is_owner_succession, is_question, is_waiting_question,
 };
 use crate::zone::read_time_zones;
 use crate::{
@@ -369,7 +369,7 @@ fn primary_recipients(
 fn own_action_of(event: &Event, notice: &NotificationType, security: bool) -> Option<Uuid> {
     let org_departure_transfer = matches!(
         notice.key.as_str(),
-        SPACES_GOALS_RECEIVED | SPACES_REQUESTS_RECEIVED
+        SPACES_GOALS_RECEIVED | SPACES_REQUESTS_RECEIVED | SPACES_REMOVED
     ) && matches!(
         event.metadata.get("cause").and_then(Value::as_str),
         Some("person_left" | "person_removed")

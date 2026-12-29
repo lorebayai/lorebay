@@ -55,7 +55,10 @@ person-remove-private-goals-value = { $goals ->
     } in { $spaces ->
     [one] 1 private space
    *[other] { $spaces } private spaces
-    } pass to each space's Owner.
+    } { $goals ->
+    [one] passes
+   *[other] pass
+    } to each space's Owner.
 person-setup-link-changed = This link changed since you opened it. Check it again.
     .title = Setup link changed
 person-username-required = { $name } is new to { $org }, so add them with --username.

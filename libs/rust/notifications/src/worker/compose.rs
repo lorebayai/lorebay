@@ -186,6 +186,7 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
+            recipient_person_id: None,
             proposal: facts.proposal,
             space_paths: BTreeMap::new(),
             request: facts.request,
@@ -250,14 +251,18 @@ impl DeliveryWorker {
             }
             (None, AccountLanguage::default(), context)
         };
+        let recipient_context = RenderContext {
+            recipient_person_id: row.person_id,
+            ..context.clone()
+        };
         let subject = self
             .registry
-            .render(&row.type_key, &fields, context)
+            .render(&row.type_key, &fields, &recipient_context)
             .ok_or_else(unrenderable)?
             .subject;
         let mut text = self
             .registry
-            .email_text(&row.type_key, &fields, context)
+            .email_text(&row.type_key, &fields, &recipient_context)
             .ok_or_else(unrenderable)?;
         if row.recipient_kind == RECORD_RECIPIENT {
             text.action = action;
