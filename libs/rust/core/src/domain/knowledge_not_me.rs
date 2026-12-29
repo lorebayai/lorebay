@@ -284,7 +284,7 @@ async fn take_back_mark(
     )
     .await?;
     let preview = mark_take_back_preview(write, space_auth.role, &entry_row, &mark_row).await?;
-    let noun = decision_noun("knowledge", Some("up_to_date_knowledge"));
+    let noun = decision_noun(("knowledge", None), Some("up_to_date_knowledge"));
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
@@ -366,7 +366,10 @@ async fn load_mark_for_take_back(
             relay
         }
         None if mark_row.marked_by == person_id => {
-            let noun = Value::Message(decision_noun("knowledge", Some("up_to_date_knowledge")));
+            let noun = Value::Message(decision_noun(
+                ("knowledge", None),
+                Some("up_to_date_knowledge"),
+            ));
             return Err(invalid(
                 "mark",
                 message!(messages, "core-validation-failed-own-decision", noun = noun),
