@@ -2930,31 +2930,43 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
     ) -> Result<RequestWords, PersonRequestError> {
         let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
-        Ok(RequestWords::Ownership {
-            goal: super::goals::GoalRequest {
-                id: goal.id,
-                key: format_key(KeyKind::Goal, goal.number),
-            },
-            ask: message!(
+        let offerer = person_name(self.names, row.requested_by)?;
+        let key = format_key(KeyKind::Goal, goal.number);
+        let previous = row
+            .values
+            .as_ref()
+            .and_then(|v| v["previous_owner"].as_str());
+        let owner = if row.status == "resolved"
+            && row.resolution_decision.as_deref() == Some("accept_goal")
+        {
+            previous.and_then(stored_id).unwrap_or(goal.owner_person_id)
+        } else {
+            goal.owner_person_id
+        };
+        let owner = person_name(self.names, owner)?;
+        let ask = if let Some(recipient) = row.waits_on.or(row.decided_by) {
+            message!(
                 messages,
                 "goal-offer-words",
-                offerer = MessageValue::Text(person_name(self.names, row.requested_by)?),
-                goal = MessageValue::Text(format_key(KeyKind::Goal, goal.number)),
+                offerer = MessageValue::Text(offerer),
+                goal = MessageValue::Text(key.clone()),
                 title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(person_name(
-                    self.names,
-                    row.values
-                        .as_ref()
-                        .and_then(|v| v["previous_owner"].as_str())
-                        .and_then(stored_id)
-                        .unwrap_or(goal.owner_person_id)
-                )?),
-                recipient = MessageValue::Text(person_name(
-                    self.names,
-                    row.waits_on.or(row.decided_by).unwrap_or(row.requested_by)
-                )?)
+                owner = MessageValue::Text(owner),
+                recipient = MessageValue::Text(person_name(self.names, recipient)?)
             )
-            .english(),
+        } else {
+            message!(
+                messages,
+                "goal-offer-withdrawn-words",
+                offerer = MessageValue::Text(offerer),
+                goal = MessageValue::Text(key.clone()),
+                title = MessageValue::Text(goal.title.clone()),
+                owner = MessageValue::Text(owner)
+            )
+        };
+        Ok(RequestWords::Ownership {
+            goal: super::goals::GoalRequest { id: goal.id, key },
+            ask: ask.english(),
         })
     }
 

@@ -454,6 +454,7 @@ request-withdrawn-goal-offer-owner = The person offered { $goal } already owns i
 request-withdrawn-already-owns-goal = { $name } already owns the goal.
 goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
 goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
 goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
 goal-history-offered = { $offerer } offered ownership of the goal.
 goal-history-owner-changed = { $person } took over from { $previous }.

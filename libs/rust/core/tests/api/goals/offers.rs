@@ -230,6 +230,11 @@ async fn not_me_acceptance_returns_to_longest_owner_when_previous_owner_left() {
             .unwrap()
             .goal;
         assert_eq!(goal.owner.id.to_string(), successor.person_id());
+        let read = read_person_request(&r.state, &r.sam, SPACE, "R-2")
+            .await
+            .unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        assert!(read["words"]["ask"].as_str().unwrap().contains("ana stays the owner"));
         assert!(
             goal.waiting
                 .iter()
@@ -442,6 +447,11 @@ async fn not_me_acceptance_withdraws_offer_to_restored_owner() {
             withdrawn.details.reason.as_deref(),
             Some("The person offered G-1 already owns it.")
         );
+        let words = serde_json::to_value(withdrawn).unwrap()["words"]["ask"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!words.contains("until"));
     })
     .await;
 }
