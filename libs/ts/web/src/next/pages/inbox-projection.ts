@@ -272,6 +272,14 @@ function isAgentJoin(row: InboxRequest) {
   );
 }
 
+// An entry's own name says little without its folder, so its proposal is named as its page is.
+function proposedEntryName(t: Translate, row: InboxRequest, reader?: string) {
+  const path = row.kind === "proposal" ? row.target?.path : undefined;
+  return path
+    ? knowledgeProposalName(t, { ...row, target: { path } }, reader)
+    : undefined;
+}
+
 function shownTitle(t: Translate, row: InboxRequest, reader?: string) {
   if (row.target) return row.target.title;
   if (isAgentJoin(row)) return agentJoinName(t, row, reader);
@@ -449,7 +457,11 @@ export function requestView(
     assignedTo: row.waits_on?.name ?? "",
     age: formats(locale).age(minutes),
     minutes,
-    question: asked ?? shownTitle(t, row, reader) ?? "",
+    question:
+      asked ??
+      proposedEntryName(t, row, reader) ??
+      shownTitle(t, row, reader) ??
+      "",
     composed: asked === undefined || undefined,
     target,
     targetRequestId: row.key ?? undefined,
@@ -663,6 +675,7 @@ export function requestRowActivity(
   reader?: string,
 ): Activity {
   const item = requestActivity(request, outcome);
+  item.object = proposedEntryName(t, row, reader) ?? item.object;
   const asker =
     row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
