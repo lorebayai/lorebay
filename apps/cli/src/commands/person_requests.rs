@@ -917,25 +917,18 @@ fn relayed_line(item: &Value) -> String {
     let option = item["relay"]["mapped_option"]["label"].as_str();
     let outcome = item["outcome"]
         .as_str()
-        .filter(|outcome| Some(*outcome) != quote && Some(*outcome) != option);
+        .filter(|outcome| Some(*outcome) != quote && Some(*outcome) != option)
+        .unwrap_or(match item["operation"].as_str() {
+            Some("answer_request" | "answer_goal") => "Answered",
+            _ => "",
+        });
     let [key, title] = ["key", "title"].map(|field| display_field(&item["target"], field));
     let target = format!("{key} {title}");
     let mut parts = vec![
         display_value(&item["request"]["key"]),
         ask,
         target.trim().into(),
-        outcome
-            .unwrap_or_else(|| {
-                if matches!(
-                    item["operation"].as_str(),
-                    Some("answer_request" | "answer_goal")
-                ) {
-                    "Answered"
-                } else {
-                    ""
-                }
-            })
-            .to_owned(),
+        outcome.to_owned(),
     ];
     if let Some(quote) = quote {
         parts.push(format!(
