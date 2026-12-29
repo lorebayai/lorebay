@@ -16,7 +16,7 @@ use super::{databases, input};
 use crate::helpers::{Fixture, Gates, SPACE, new_space, target};
 use crate::task_claims::StepClock;
 
-fn report(health: GoalHealthValue) -> NewGoalUpdate {
+pub(super) fn report(health: GoalHealthValue) -> NewGoalUpdate {
     NewGoalUpdate {
         headline: Some("The release is ready for review".into()),
         health: Some(health),
@@ -24,7 +24,7 @@ fn report(health: GoalHealthValue) -> NewGoalUpdate {
     }
 }
 
-async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
+pub(super) async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
     f.space().await;
     let clock = clock();
     let state = f.state_with(Gates {
@@ -46,7 +46,7 @@ async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
     (state, clock)
 }
 
-async fn send(
+pub(super) async fn send(
     state: &LibraryState,
     caller: &Caller,
     input: NewGoalUpdate,
@@ -78,6 +78,13 @@ async fn goal_update_closes_earliest_period_and_joins_it_until_due() {
         assert_eq!(linked.results[0].version, 1);
         assert_eq!(first.period, 1);
         assert_eq!(second.period, 1);
+        let chapter = super::history::history(&state, &f.person, Some(1)).await;
+        assert!(
+            chapter.items[0]
+                .events
+                .iter()
+                .any(|e| e.words.contains("added after the close"))
+        );
         assert_eq!(first.counts.rounds, 0);
         assert_eq!(second.counts.rounds, 1);
         assert_eq!(
