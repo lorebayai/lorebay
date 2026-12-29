@@ -2199,6 +2199,7 @@ export function OrgMembersStory({
               id: "priya-launch-faq",
               name: "Launch FAQ",
               recipient: recipient.name,
+              recipientId: recipient.id,
             },
           ]
         : undefined,
@@ -2208,6 +2209,7 @@ export function OrgMembersStory({
               id: "priya-crew-copy-review",
               name: "Crew copy review",
               recipient: recipient.name,
+              recipientId: recipient.id,
             },
           ]
         : undefined,

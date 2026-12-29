@@ -60,12 +60,18 @@ export interface RemovalImpact {
   tokens?: number;
   cliSignIns?: number;
   webhooks?: number;
-  goals?: readonly { id: string; name: string; recipient: string }[];
+  goals?: readonly {
+    id: string;
+    name: string;
+    recipient: string;
+    recipientId?: string | null;
+  }[];
   requests?: readonly {
     id: string;
     name: string;
     count?: number;
     recipient: string | null;
+    recipientId: string | null;
   }[];
   withdrawnRequests?: readonly {
     id: string;

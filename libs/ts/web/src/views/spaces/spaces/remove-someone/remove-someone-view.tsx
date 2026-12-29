@@ -4,7 +4,11 @@ import { useTranslations } from "#translator";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
-import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogRow,
+  type ConfirmDialogSection,
+} from "@lorebay/ui/confirm-dialog";
 import { Notice } from "@lorebay/ui/notice";
 import {
   Select,
@@ -14,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { Agent, Face, Modal } from "@lorebay/ui/space-list";
+import { Agent, Modal } from "@lorebay/ui/space-list";
 import { useState, type ReactNode } from "react";
 import type {
   MemberChange,
@@ -30,6 +34,7 @@ type Effect = {
 export interface MemberHandoff {
   id: string;
   label: string;
+  count?: number;
   defaultId?: string;
   defaultName?: string;
   note?: string;
@@ -37,10 +42,18 @@ export interface MemberHandoff {
   recipients?: readonly { id: string; name: string }[];
 }
 export interface RemovalData {
-  agents: readonly { agent: RosterAgent; effects: readonly Effect[] }[];
+  agents: readonly {
+    agent: RosterAgent;
+    effects: readonly Effect[];
+    tasksCanceled?: number;
+    plannedTasksReturned?: number;
+    requestsWithdrawn?: number;
+    goalsReleased?: number;
+  }[];
   goals: readonly MemberHandoff[];
   requests?: MemberHandoff;
   requestGroups?: readonly MemberHandoff[];
+  previewUnavailable?: boolean;
   refusal?: string;
 }
 export interface RemoveSomeoneViewProps {
@@ -56,30 +69,6 @@ export interface RemoveSomeoneViewProps {
   onConfirm: (recipients: Readonly<Record<string, string>>) => void;
 }
 
-function ConsequenceGroup({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
-  return (
-    <details className={css.consequenceGroup}>
-      <summary>
-        <span>{label}</span>
-        <span className={css.show}>
-          {t("web.spaceManage.removeSomeone.show")}
-        </span>
-        <span className={css.hide}>
-          {t("web.spaceManage.removeSomeone.hide")}
-        </span>
-      </summary>
-      {children}
-    </details>
-  );
-}
-
 export function RemoveSomeoneView({
   presence,
   space,
@@ -93,7 +82,8 @@ export function RemoveSomeoneView({
   onConfirm,
 }: RemoveSomeoneViewProps) {
   const t = useTranslations();
-  const { agents, goals, requests, requestGroups, refusal } = data;
+  const { agents, goals, requests, requestGroups, previewUnavailable, refusal } =
+    data;
   // Only an agent's own role change lists the subject among its agents.
   const agent = agents.find((entry) => entry.agent.id === person.id)?.agent;
   const listed = agent
@@ -133,7 +123,6 @@ export function RemoveSomeoneView({
         })
       : t("web.spaceManage.removeSomeone.removeTitlePlain", {
           person: `\u2068${person.name}\u2069`,
-          space: `\u2068${space}\u2069`,
         });
   const title = leaving
     ? t.rich("web.spaceManage.removeSomeone.leaveTitle", { space, bdi })
@@ -144,54 +133,25 @@ export function RemoveSomeoneView({
         })
       : t.rich("web.spaceManage.removeSomeone.removeTitle", {
           person: person.name,
-          space,
-          bdi,
-        });
-  const access = leaving
-    ? t("web.spaceManage.removeSomeone.leaveAccess")
-    : demoting
-      ? t.rich("web.spaceManage.removeSomeone.viewerAccess", {
-          person: first,
-          bdi,
-        })
-      : t.rich("web.spaceManage.removeSomeone.removeAccess", {
-          person: first,
           bdi,
         });
   const actionPlain = leaving
-    ? t("web.spaceManage.removeSomeone.leaveActionPlain", {
-        space: `\u2068${space}\u2069`,
-      })
+    ? t("web.spaceManage.removeSomeone.leaveActionPlain")
     : demoting
-      ? t("web.spaceManage.removeSomeone.viewerActionPlain", {
-          person: `\u2068${first}\u2069`,
-        })
-      : t("web.spaceManage.removeSomeone.removeActionPlain", {
-          person: `\u2068${first}\u2069`,
-        });
+      ? t("web.spaceManage.removeSomeone.viewerActionPlain")
+      : t("web.spaceManage.removeSomeone.removeActionPlain");
   const action = leaving
-    ? t.rich("web.spaceManage.removeSomeone.leaveAction", { space, bdi })
+    ? t("web.spaceManage.removeSomeone.leaveAction")
     : demoting
-      ? t.rich("web.spaceManage.removeSomeone.viewerAction", {
-          person: first,
-          bdi,
-        })
-      : t.rich("web.spaceManage.removeSomeone.removeAction", {
-          person: first,
-          bdi,
-        });
+      ? t("web.spaceManage.removeSomeone.viewerAction")
+      : t("web.spaceManage.removeSomeone.removeAction");
   const cancel = leaving
     ? t("web.spaceManage.removeSomeone.leaveCancel")
     : demoting
-      ? t.rich("web.spaceManage.removeSomeone.viewerCancel", {
-          person: first,
-          bdi,
-        })
-      : t.rich("web.spaceManage.removeSomeone.removeCancel", {
-          person: first,
-          bdi,
-        });
-  if (refusal)
+      ? t("web.spaceManage.removeSomeone.viewerCancel")
+      : t("web.spaceManage.removeSomeone.removeCancel");
+
+  if (refusal) {
     return (
       <Modal
         title={titlePlain}
@@ -206,7 +166,19 @@ export function RemoveSomeoneView({
         <Notice tone="warning">{refusal}</Notice>
       </Modal>
     );
-  function recipient(handoff: MemberHandoff) {
+  }
+
+  function selectedRecipient(handoff: MemberHandoff) {
+    const selectedId = recipients[handoff.id];
+    const match = handoff.recipients?.find(({ id }) => id === selectedId);
+    if (match) return match;
+    if (handoff.defaultId && handoff.defaultName) {
+      return { id: handoff.defaultId, name: handoff.defaultName };
+    }
+    return undefined;
+  }
+
+  function recipientControl(handoff: MemberHandoff) {
     if (handoff.recipients?.length) {
       const selected = handoff.recipients.find(
         ({ id }) => id === recipients[handoff.id],
@@ -219,8 +191,9 @@ export function RemoveSomeoneView({
             if (
               typeof value === "string" &&
               handoff.recipients?.some(({ id }) => id === value)
-            )
+            ) {
               setChosen((entries) => ({ ...entries, [handoff.id]: value }));
+            }
           }}
         >
           <SelectTrigger
@@ -243,7 +216,7 @@ export function RemoveSomeoneView({
             <SelectList>
               {handoff.recipients.map(({ id, name }) => (
                 <SelectItem value={id} key={id}>
-                  <Face name={name} size="sm" /> {name}
+                  {name}
                 </SelectItem>
               ))}
             </SelectList>
@@ -251,32 +224,392 @@ export function RemoveSomeoneView({
         </Select>
       );
     }
-    const selectedId = recipients[handoff.id];
-    const name =
-      selectedId === handoff.defaultId && handoff.defaultName
-        ? handoff.defaultName
-        : (handoff.recipients?.find(({ id }) => id === selectedId)?.name ??
-          handoff.defaultName);
+    const chosenPerson = selectedRecipient(handoff);
     return (
       <span>
-        {name
-          ? t.rich("web.spaceManage.removeSomeone.passTo", { name, bdi })
+        {chosenPerson
+          ? t.rich("web.spaceManage.removeSomeone.passTo", {
+              name: chosenPerson.name,
+              bdi,
+            })
           : t("web.spaceManage.removeSomeone.passToPeople")}
       </span>
     );
   }
+
+  const tasksCanceled = agents.reduce(
+    (sum, entry) => sum + (entry.tasksCanceled ?? 0),
+    0,
+  );
+  const requestsWithdrawn = agents.reduce(
+    (sum, entry) => sum + (entry.requestsWithdrawn ?? 0),
+    0,
+  );
+  const goalsReleased = agents.reduce(
+    (sum, entry) => sum + (entry.goalsReleased ?? 0),
+    0,
+  );
+  const plannedTasksReturned = agents.reduce(
+    (sum, entry) => sum + (entry.plannedTasksReturned ?? 0),
+    0,
+  );
+
+  const requestCount = requestList.reduce(
+    (sum, group) => sum + (group.count ?? group.records?.length ?? 1),
+    0,
+  );
+  const handoffTotal = goals.length + requestCount;
+  const recipientNames = new Map<string, string>();
+  let hasFallbackRecipient = false;
+  for (const handoff of options) {
+    const target = selectedRecipient(handoff);
+    if (target) {
+      recipientNames.set(target.id, target.name);
+    } else {
+      hasFallbackRecipient = true;
+    }
+  }
+  const recipientValues = [...recipientNames.values()].map(
+    (name) => `\u2068${name}\u2069`,
+  );
+  const handoffTargetText =
+    recipientValues.length === 0
+      ? t("web.spaceManage.removeSomeone.goToFallback")
+      : recipientValues.length === 1 && !hasFallbackRecipient
+        ? t("web.spaceManage.removeSomeone.goToOne", {
+            total: handoffTotal,
+            name: recipientValues[0],
+          })
+        : recipientValues.length === 1
+          ? t("web.spaceManage.removeSomeone.goToOthers", {
+              total: handoffTotal,
+              name: recipientValues[0],
+            })
+          : t("web.spaceManage.removeSomeone.goToPeople", {
+              total: handoffTotal,
+              count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
+            });
+
+  const handoffTargetInline =
+    recipientValues.length === 0
+      ? t("web.spaceManage.removeSomeone.goToFallbackInline")
+      : recipientValues.length === 1 && !hasFallbackRecipient
+        ? t("web.spaceManage.removeSomeone.goToOneInline", {
+            total: handoffTotal,
+            name: recipientValues[0],
+          })
+        : recipientValues.length === 1
+          ? t("web.spaceManage.removeSomeone.goToOthersInline", {
+              total: handoffTotal,
+              name: recipientValues[0],
+            })
+          : t("web.spaceManage.removeSomeone.goToPeopleInline", {
+              total: handoffTotal,
+              count: recipientValues.length + (hasFallbackRecipient ? 1 : 0),
+            });
+
+  const singleAffected = !agent && listed.length === 1 ? listed[0] : undefined;
+  const agentOutcome = demoting
+    ? t("web.spaceManage.removeSomeone.readsOnly")
+    : t("web.spaceManage.removeSomeone.leavesSpace");
+  const agentRow: ConfirmDialogRow | undefined = singleAffected
+    ? [
+        <span className={css.agentFact} key={singleAffected.agent.id}>
+          <Agent {...singleAffected.agent} />
+        </span>,
+        agentOutcome,
+        `agent:${singleAffected.agent.id}`,
+      ]
+    : !agent && listed.length > 1
+      ? [
+          t("web.spaceManage.removeSomeone.agentCount", {
+            count: listed.length,
+          }),
+          agentOutcome,
+          "agents",
+        ]
+      : undefined;
+
+  const canceledRow: ConfirmDialogRow | undefined =
+    tasksCanceled > 0
+      ? [
+          t("web.spaceManage.removeSomeone.canceledTasksRow", {
+            count: tasksCanceled,
+          }),
+          t("web.spaceManage.removeSomeone.canceled"),
+          "canceled-tasks",
+        ]
+      : requestsWithdrawn > 0
+        ? [
+            t("web.spaceManage.removeSomeone.withdrawnRequestsRow", {
+              count: requestsWithdrawn,
+            }),
+            t("web.spaceManage.removeSomeone.withdrawn"),
+            "withdrawn-requests",
+          ]
+        : undefined;
+
+  const handoffRow: ConfirmDialogRow | undefined =
+    handoffTotal > 0
+      ? [
+          t("web.spaceManage.removeSomeone.handoffCounts", {
+            goals: goals.length,
+            requests: requestCount,
+          }),
+          handoffTargetText,
+          "handoffs",
+        ]
+      : undefined;
+
+  const desktopFacts = [
+    ...(agentRow ? [agentRow] : []),
+    ...(canceledRow ? [canceledRow] : []),
+    ...(handoffRow ? [handoffRow] : []),
+  ].slice(0, 3);
+
+  const description = leaving ? (
+    <>
+      {t("web.spaceManage.removeSomeone.leaveAccess")}
+      {phone && tasksCanceled > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneCanceledTasks", {
+            count: tasksCanceled,
+          })}
+        </>
+      )}
+      {phone && requestsWithdrawn > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneWithdrawn", {
+            count: requestsWithdrawn,
+          })}
+        </>
+      )}
+      {phone && goalsReleased > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phonePursuits", {
+            count: goalsReleased,
+          })}
+        </>
+      )}
+      {phone && plannedTasksReturned > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phonePlanned", {
+            count: plannedTasksReturned,
+          })}
+        </>
+      )}
+      {phone && handoffTotal > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneHandoff", {
+            items: t("web.spaceManage.removeSomeone.handoffCounts", {
+              goals: goals.length,
+              requests: requestCount,
+            }),
+            to: handoffTargetInline,
+          })}
+        </>
+      )}
+    </>
+  ) : demoting ? (
+    <>
+      {phone
+        ? t.rich("web.spaceManage.removeSomeone.viewerAccessPhone", {
+            person: first,
+            bdi,
+          })
+        : t.rich("web.spaceManage.removeSomeone.viewerAccess", {
+            person: first,
+            space,
+            bdi,
+          })}
+      {phone && !agent && listed.length > 0 && (
+        <>
+          {" "}
+          {t.rich("web.spaceManage.removeSomeone.phoneAgentReadsOnly", {
+            count: listed.length,
+            agent: listed[0]?.agent.name ?? "",
+            bdi,
+          })}
+        </>
+      )}
+      {phone && tasksCanceled > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneCanceledTasks", {
+            count: tasksCanceled,
+          })}
+        </>
+      )}
+      {phone && requestsWithdrawn > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneWithdrawn", {
+            count: requestsWithdrawn,
+          })}
+        </>
+      )}
+      {phone && handoffTotal > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneHandoff", {
+            items: t("web.spaceManage.removeSomeone.handoffCounts", {
+              goals: goals.length,
+              requests: requestCount,
+            }),
+            to: handoffTargetInline,
+          })}
+        </>
+      )}
+    </>
+  ) : (
+    <>
+      {!agent && listed.length === 1 && listed[0]
+        ? t.rich("web.spaceManage.removeSomeone.removeAccessWithAgent", {
+            person: first,
+            agent: listed[0].agent.name,
+            space,
+            bdi,
+          })
+        : !agent && listed.length > 1
+          ? t.rich("web.spaceManage.removeSomeone.removeAccessWithAgents", {
+              person: first,
+              count: listed.length,
+              space,
+              bdi,
+            })
+          : t.rich("web.spaceManage.removeSomeone.removeAccess", {
+              person: first,
+              space,
+              bdi,
+            })}
+      {phone && tasksCanceled > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneCanceledTasks", {
+            count: tasksCanceled,
+          })}
+        </>
+      )}
+      {phone && requestsWithdrawn > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneWithdrawn", {
+            count: requestsWithdrawn,
+          })}
+        </>
+      )}
+      {phone && goalsReleased > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phonePursuits", {
+            count: goalsReleased,
+          })}
+        </>
+      )}
+      {phone && plannedTasksReturned > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phonePlanned", {
+            count: plannedTasksReturned,
+          })}
+        </>
+      )}
+      {phone && handoffTotal > 0 && (
+        <>
+          {" "}
+          {t("web.spaceManage.removeSomeone.phoneHandoff", {
+            items: t("web.spaceManage.removeSomeone.handoffCounts", {
+              goals: goals.length,
+              requests: requestCount,
+            }),
+            to: handoffTargetInline,
+          })}
+        </>
+      )}
+    </>
+  );
+
+  const details: ConfirmDialogSection[] = [];
+  if (phone && desktopFacts.length > 0) {
+    details.push({ id: "summary", heading: "", rows: desktopFacts });
+  }
+  for (const { agent: affected, effects } of listed) {
+    const rows: ConfirmDialogRow[] = [];
+    if (!agent && !demoting) {
+      rows.push([
+        t("web.spaceManage.removeSomeone.otherSpacesStay"),
+        "",
+        `other:${affected.id}`,
+      ]);
+    }
+    for (const [index, effect] of effects.entries()) {
+      rows.push([
+        effect.label,
+        "",
+        `eff:${affected.id}:${String(index)}`,
+      ]);
+      for (const record of effect.records ?? []) {
+        rows.push([record.title, "", `rec:${affected.id}:${record.id}`]);
+      }
+    }
+    if (rows.length > 0) {
+      details.push({
+        id: `agent:${affected.id}`,
+        heading: agent
+          ? t("web.spaceManage.removeSomeone.effects")
+          : affected.name,
+        rows,
+      });
+    }
+  }
+  if (goals.length > 0) {
+    details.push({
+      id: "goals",
+      heading: t("web.spaceManage.removeSomeone.goalsPassingOnCount", {
+        count: goals.length,
+      }),
+      rows: goals.map((goal) => [
+        goal.label,
+        recipientControl(goal),
+        `goal:${goal.id}`,
+      ]),
+    });
+  }
+  if (requestList.length > 0) {
+    const reqRows: ConfirmDialogRow[] = [];
+    for (const handoff of requestList) {
+      reqRows.push([
+        handoff.label,
+        recipientControl(handoff),
+        `req:${handoff.id}`,
+      ]);
+      for (const record of handoff.records ?? []) {
+        reqRows.push([record.title, "", `req-rec:${handoff.id}:${record.id}`]);
+      }
+      if (handoff.note) {
+        reqRows.push([handoff.note, "", `req-note:${handoff.id}`]);
+      }
+    }
+    details.push({
+      id: "requests",
+      heading: t("web.spaceManage.removeSomeone.openRequestsPassingOn"),
+      rows: reqRows,
+    });
+  }
+
   return (
     <ConfirmDialog
       {...presence}
       title={title}
-      description={
-        <span className={css.access}>
-          {agent ? <Agent {...agent} /> : <Face name={person.name} />}
-          <span>{access}</span>
-        </span>
-      }
-      layout={demoting ? "membership-departure" : undefined}
-      presentation={phone ? (demoting ? "sheet" : "full") : "dialog"}
+      description={description}
+      facts={phone ? [] : desktopFacts}
+      details={details}
+      presentation={phone ? "sheet" : "dialog"}
       confirmLabel={action}
       cancelLabel={cancel}
       tone={demoting ? "default" : "danger"}
@@ -294,176 +627,10 @@ export function RemoveSomeoneView({
         onConfirm(recipients);
       }}
     >
-      {options.length + listed.length > 0 && (
-        <div
-          className={css.preview}
-          data-phone={phone || undefined}
-          role="region"
-          aria-label={t("web.spaceManage.removeSomeone.consequences")}
-          tabIndex={0}
-        >
-          {listed.length > 0 && (
-            <section
-              className={css.consequences}
-              aria-label={
-                agent
-                  ? t("web.spaceManage.removeSomeone.effects")
-                  : t("web.spaceManage.removeSomeone.agentsAffected")
-              }
-            >
-              {!agent && (
-                <h3>
-                  {t("web.spaceManage.removeSomeone.agentCount", {
-                    count: agents.length,
-                  })}
-                </h3>
-              )}
-              {listed.map(({ agent: affected, effects }) => (
-                <div key={affected.id}>
-                  {!agent && (
-                    <div className={css.agentEffect}>
-                      <Agent {...affected} label />
-                      <span className={css.agentRoleOutcome}>
-                        {demoting
-                          ? t("web.spaceManage.removeSomeone.readsOnly")
-                          : leaving
-                            ? t("web.spaceManage.removeSomeone.leavesSpace")
-                            : t(
-                                "web.spaceManage.removeSomeone.removedFromSpace",
-                              )}
-                      </span>
-                    </div>
-                  )}
-                  {(effects.length > 0 || (!agent && !demoting)) && (
-                    <div className={css.agentEffects}>
-                      {!agent && !demoting && (
-                        <p className={css.effectLine}>
-                          {t("web.spaceManage.removeSomeone.otherSpacesStay")}
-                        </p>
-                      )}
-                      {effects.map(({ label, records }, index) =>
-                        records?.length ? (
-                          <ConsequenceGroup key={index} label={label}>
-                            <ul className={css.list}>
-                              {records.map(({ id, title }) => (
-                                <li key={id}>{title}</li>
-                              ))}
-                            </ul>
-                          </ConsequenceGroup>
-                        ) : (
-                          <p key={index} className={css.effectLine}>
-                            {label}
-                          </p>
-                        ),
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </section>
-          )}
-          {!!goals.length && (
-            <section
-              className={css.consequences}
-              aria-label={t("web.spaceManage.removeSomeone.goalsPassingOn")}
-            >
-              {goals.some(
-                (goal) =>
-                  Boolean(goal.records?.length) ||
-                  Boolean(goal.recipients?.length),
-              ) ? (
-                <ConsequenceGroup
-                  label={t(
-                    "web.spaceManage.removeSomeone.goalsPassingOnCount",
-                    {
-                      count: goals.length,
-                    },
-                  )}
-                >
-                  <dl>
-                    {goals.map((goal) => (
-                      <div key={goal.id}>
-                        <dt>{goal.label}</dt>
-                        <dd>{recipient(goal)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </ConsequenceGroup>
-              ) : (
-                <>
-                  <h3>
-                    {t("web.spaceManage.removeSomeone.goalsPassingOnCount", {
-                      count: goals.length,
-                    })}
-                  </h3>
-                  <ul className={css.requestLines}>
-                    {goals.map((goal) => (
-                      <li key={goal.id}>
-                        {goal.defaultName
-                          ? t.rich("web.spaceManage.removeSomeone.goalPassTo", {
-                              goal: goal.label,
-                              name: goal.defaultName,
-                              bdi,
-                            })
-                          : goal.label}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </section>
-          )}
-          {requestList.length > 0 && (
-            <section
-              className={css.consequences}
-              aria-label={t(
-                "web.spaceManage.removeSomeone.openRequestsPassingOn",
-              )}
-            >
-              {requestList.some(
-                (handoff) =>
-                  Boolean(handoff.records?.length) ||
-                  Boolean(handoff.recipients?.length),
-              ) ? (
-                requestList.map((handoff) => (
-                  <ConsequenceGroup key={handoff.id} label={handoff.label}>
-                    {!!handoff.records?.length && (
-                      <ul className={css.list}>
-                        {handoff.records.map(({ id, title }) => (
-                          <li key={id}>{title}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {recipient(handoff)}
-                    {handoff.note && <p>{handoff.note}</p>}
-                  </ConsequenceGroup>
-                ))
-              ) : (
-                <>
-                  <h3>
-                    {t("web.spaceManage.removeSomeone.openRequestsPassingOn")}
-                  </h3>
-                  <ul className={css.requestLines}>
-                    {requestList.map((handoff) => (
-                      <li key={handoff.id}>
-                        {handoff.defaultName
-                          ? t.rich(
-                              "web.spaceManage.removeSomeone.requestPassTo",
-                              {
-                                request: handoff.label,
-                                name: handoff.defaultName,
-                                bdi,
-                              },
-                            )
-                          : handoff.label}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </section>
-          )}
-        </div>
+      {previewUnavailable && (
+        <Notice tone="warning">
+          {t("web.spaceManage.removeSomeone.previewUnavailableWarning")}
+        </Notice>
       )}
       {confirmError && !confirmPending && (
         <Notice role="alert" tone="danger" variant="tinted">

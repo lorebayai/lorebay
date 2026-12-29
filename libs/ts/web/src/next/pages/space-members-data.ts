@@ -479,7 +479,14 @@ export function buildRemovalData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(t, item) };
+    return {
+      agent,
+      effects: agentEffects(t, item),
+      tasksCanceled: item.tasks_canceled,
+      plannedTasksReturned: item.planned_tasks_returned,
+      requestsWithdrawn: item.requests_withdrawn,
+      goalsReleased: item.goals_released,
+    };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -497,15 +504,14 @@ export function buildRemovalData(
         count: group.count,
         recipient: `\u2068${group.recipient.name}\u2069`,
       }),
+      count: group.count,
+      defaultId: group.recipient.id,
+      defaultName: group.recipient.name,
     }));
-
-  const singleRequest =
-    requestGroups.length === 1 ? requestGroups[0] : undefined;
 
   return {
     agents,
     goals,
-    ...(singleRequest ? { requests: singleRequest } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
   };
 }
@@ -536,7 +542,14 @@ export function buildLeaveData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(t, item) };
+    return {
+      agent,
+      effects: agentEffects(t, item),
+      tasksCanceled: item.tasks_canceled,
+      plannedTasksReturned: item.planned_tasks_returned,
+      requestsWithdrawn: item.requests_withdrawn,
+      goalsReleased: item.goals_released,
+    };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -563,14 +576,24 @@ export function buildLeaveData(
   const defaultRecipient =
     positiveRequests.find((group) => ownerIds.has(group.recipient.id))
       ?.recipient ?? positiveRequests[0]?.recipient;
+  const distinctRequestRecipients = new Set(
+    positiveRequests.map((group) => group.recipient.id),
+  );
   const requestGroups =
     totalRequests > 0 && defaultRecipient
       ? [
           {
             id: "requests",
             label: requestsCopy.label(totalRequests),
-            defaultId: defaultRecipient.id,
-            defaultName: defaultRecipient.name,
+            count: totalRequests,
+            defaultId:
+              distinctRequestRecipients.size === 1
+                ? defaultRecipient.id
+                : undefined,
+            defaultName:
+              distinctRequestRecipients.size === 1
+                ? defaultRecipient.name
+                : undefined,
             note: requestsCopy.fallback,
             recipients,
           },

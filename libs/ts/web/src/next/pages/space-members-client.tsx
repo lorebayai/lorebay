@@ -330,6 +330,24 @@ export function SpaceMembersClient({
     person: RosterPerson,
     member: { member: string; sponsor?: string },
   ) {
+    if (member.sponsor) {
+      // The server writes agent role changes immediately even without confirm.
+      confirmKeyRef.current = undefined;
+      setConfirmPending(false);
+      setConfirmError(undefined);
+      setReceipt(undefined);
+      setRefusal(undefined);
+      const agent = rows
+        .flatMap((entry) => entry.agents)
+        .find((entry) => entry.id === member.member);
+      setRemoval({
+        agents: agent ? [{ agent, effects: [] }] : [],
+        goals: [],
+        previewUnavailable: true,
+      });
+      setDialog({ kind: "viewer", id: person.id });
+      return;
+    }
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     confirmKeyRef.current = undefined;
@@ -627,14 +645,8 @@ export function SpaceMembersClient({
           return;
         }
         confirmKeyRef.current = undefined;
-        setConfirmError(undefined);
-        setRemoval((current) => ({
-          agents: current?.agents ?? [],
-          goals: current?.goals ?? [],
-          ...(current?.requestGroups
-            ? { requestGroups: current.requestGroups }
-            : {}),
-          refusal: memberActionRefusal(
+        setConfirmError(
+          memberActionRefusal(
             t,
             answer,
             t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
@@ -643,7 +655,7 @@ export function SpaceMembersClient({
               spaceName: space.name,
             },
           ),
-        }));
+        );
       } catch (error) {
         if (isRedirect(error)) {
           redirecting = true;
@@ -702,11 +714,8 @@ export function SpaceMembersClient({
           return;
         }
         confirmKeyRef.current = undefined;
-        setConfirmError(undefined);
-        setRemoval({
-          agents: [],
-          goals: [],
-          refusal: memberActionRefusal(
+        setConfirmError(
+          memberActionRefusal(
             t,
             answer,
             t("web.spaceManage.membersClient.changeRoleError", {
@@ -719,7 +728,7 @@ export function SpaceMembersClient({
               agent: isAgent(person.id),
             },
           ),
-        });
+        );
         return;
       }
 
@@ -763,15 +772,8 @@ export function SpaceMembersClient({
         return;
       }
       confirmKeyRef.current = undefined;
-      setConfirmError(undefined);
-      setRemoval((current) => ({
-        agents: current?.agents ?? [],
-        goals: current?.goals ?? [],
-        ...(current?.requests ? { requests: current.requests } : {}),
-        ...(current?.requestGroups
-          ? { requestGroups: current.requestGroups }
-          : {}),
-        refusal: memberActionRefusal(
+      setConfirmError(
+        memberActionRefusal(
           t,
           answer,
           t("web.spaceManage.membersClient.removeError", { brand: t("brand") }),
@@ -781,7 +783,7 @@ export function SpaceMembersClient({
             spaceName: space.name,
           },
         ),
-      }));
+      );
     } catch (error) {
       if (isRedirect(error)) {
         keepPending = true;

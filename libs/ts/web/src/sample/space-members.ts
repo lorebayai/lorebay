@@ -630,7 +630,14 @@ export function memberRemoval(
         records: withdrawn,
       },
     ].filter(({ records }) => records.length > 0);
-    return { agent, effects };
+    return {
+      agent,
+      effects,
+      tasksCanceled: canceled.length,
+      plannedTasksReturned: returned.length,
+      requestsWithdrawn: withdrawn.length,
+      goalsReleased: pursuits.length,
+    };
   });
   const requestTransfers = taskRequestsWaitingOn(
     tasks,
@@ -680,6 +687,7 @@ export function memberRemoval(
       ? {
           id: "requests",
           label: `${String(passing.length)} open ${passing.length === 1 ? "request" : "requests"} passing on`,
+          count: passing.length,
           defaultId: kind === "viewer" ? undefined : recipient?.id,
           defaultName: kind === "viewer" ? undefined : recipient?.name,
           recipients:
