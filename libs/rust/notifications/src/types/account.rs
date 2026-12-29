@@ -15,13 +15,16 @@ use crate::email::action_url;
 use crate::messages;
 use crate::zone::zoned_time;
 
+pub const ACCOUNT_EXPORTED_TYPE_KEY: &str = "account.exported";
+const OPERATOR_ACT: &str = "operator_act";
+
 pub(super) fn types() -> Vec<NotificationType> {
     use AccountEvent::{
         EmailChanged, NewBrowserSignIn, PasskeyAdded, PasskeyRemoved, PasswordChanged,
         SignInLinked, SignInUnlinked,
     };
 
-    [
+    let mut types: Vec<_> = [
         (
             "account.new_browser_sign_in",
             "account.signed_in",
@@ -59,21 +62,71 @@ pub(super) fn types() -> Vec<NotificationType> {
         ),
     ]
     .into_iter()
-    .map(|(key, moment, event)| {
-        NotificationType::builder()
-            .key(key)
-            .class(NotificationClass::Security)
-            .update_kind(Some(UpdateKind::Security))
-            .email(EmailRule::Always {
-                footer: message!(messages, "notifications-always-security"),
-                listed: None,
-                pace: EmailPace::AtOnce,
-            })
-            .moments(BTreeMap::from([(moment.into(), vec![1])]))
-            .handler(Arc::new(AccountNotice { event }))
-            .build()
-    })
-    .collect()
+    .map(|(key, moment, event)| security_type(key, moment, event))
+    .collect();
+    types.push(exported_type());
+    types
+}
+
+fn security_type(key: &'static str, moment: &'static str, event: AccountEvent) -> NotificationType {
+    NotificationType::builder()
+        .key(key)
+        .class(NotificationClass::Security)
+        .update_kind(Some(UpdateKind::Security))
+        .email(EmailRule::Always {
+            footer: message!(messages, "notifications-always-security"),
+            listed: None,
+            pace: EmailPace::AtOnce,
+        })
+        .moments(BTreeMap::from([(moment.into(), vec![1])]))
+        .handler(Arc::new(AccountNotice { event }))
+        .build()
+}
+
+fn exported_type() -> NotificationType {
+    NotificationType::builder()
+        .key(ACCOUNT_EXPORTED_TYPE_KEY)
+        .class(NotificationClass::Transactional)
+        .update_kind(Some(UpdateKind::Security))
+        .email(EmailRule::Never)
+        .moments(BTreeMap::from([(
+            ACCOUNT_EXPORTED_TYPE_KEY.into(),
+            vec![1],
+        )]))
+        .handler(Arc::new(AccountExported))
+        .build()
+}
+
+struct AccountExported;
+
+impl TypeHandler for AccountExported {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let act = event
+            .metadata
+            .get(OPERATOR_ACT)?
+            .as_str()?
+            .parse::<uuid::Uuid>()
+            .ok()?;
+        Some(Fields(BTreeMap::from([(OPERATOR_ACT.into(), json!(act))])))
+    }
+
+    fn record_id(&self, _event: &Event) -> Option<uuid::Uuid> {
+        None
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        fields.uuid(OPERATOR_ACT)?;
+        let reason = context.operator_reason.as_deref()?;
+        let words = message!(
+            messages,
+            "notifications-account-exported",
+            reason = MessageValue::Text(reason.to_owned()),
+        );
+        Some(RenderedText::sentence(
+            words,
+            Action::button(context.home_link()),
+        ))
+    }
 }
 
 const SIGN_IN_SECURITY_PATH: &str = "/settings/security";

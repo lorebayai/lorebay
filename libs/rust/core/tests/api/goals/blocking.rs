@@ -1,19 +1,119 @@
+use std::sync::Arc;
+
 use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, LibraryState,
-    PersonRequestTarget, Position, REQUEST_REMINDER_DUE, ack_goal, add_request_reminders,
-    answer_goal, block_goal, goal_updates_due, not_me_request, read_events, read_person_request,
-    record_request_opening_if_needed, withdraw_person_request,
+    PersonRequestTarget, Position, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
+    add_request_reminders, answer_goal, block_goal, goal_updates_due, list_relayed_decisions,
+    not_me_request, read_events, read_person_request, record_request_opening_if_needed,
+    withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
 use crate::catch_up::shared_channel_state;
-use crate::helpers::change_space_member_role;
+use crate::helpers::{Gates, RefuseRead, change_space_member_role};
 use crate::request_reads::RequestReadExt;
 
-use super::confirming::{RelayTeam, confirm_not_me};
+use super::confirming::{RelayTeam, confirm_not_me, relay_setup};
 use super::health::tick;
 use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
 use super::*;
+
+#[tokio::test]
+async fn relayed_blocked_goal_answer_requires_goal_read_access() {
+    databases(async |f| {
+        let team = relayed_block_answer(f).await;
+        block_for(&team.state, &team.quill, &team.sam).await;
+        acknowledge(
+            &team.state,
+            &team.juno,
+            "2099-12-31T12:00:00Z",
+            Some("Will reply Friday."),
+        )
+        .await
+        .unwrap();
+        let visible = list_relayed_decisions(&team.state, &team.sam, page(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(visible.total, 2);
+        let state = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let result = list_relayed_decisions(&state, &team.sam, page(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(result.total, 0);
+        assert!(result.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn relayed_blocked_goal_answer_shows_recorded_words_and_pursuer() {
+    databases(async |f| {
+        let team = relayed_block_answer(f).await;
+        let result = list_relayed_decisions(
+            &team.state,
+            &team.sam,
+            page(),
+            WaitingRequestFilters {
+                kind: Some("blocked_goal".into()),
+                agent: Some("Quill".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let decision = result.items[0].expect_full();
+        assert_eq!(decision.outcome, "Use the team vault");
+        assert_eq!(decision.relay.quote, "The login lives in our vault.");
+        assert_eq!(
+            decision.relay.attribution.as_deref(),
+            Some("relayed by Quill, working on G-1")
+        );
+    })
+    .await;
+}
+
+async fn relayed_block_answer(f: &Fixture) -> RelayTeam {
+    let team = relay_setup(f, input().checks, (true, false)).await;
+    let blocked = team
+        .state
+        .run_write(async |write| {
+            block_goal(
+                write,
+                &team.quill,
+                at("G-1"),
+                GoalBlock {
+                    on: team.sam.person_id().into(),
+                    needs: "Vendor login".into(),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    team.state
+        .run_write(async |write| {
+            answer_goal(
+                write,
+                &team.quill,
+                at("G-1"),
+                GoalAnswer {
+                    request: Some(blocked.waiting[0].expect_full().request.key.clone()),
+                    answer: "Use the team vault".into(),
+                    quote: Some("The login lives in our vault.".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    team
+}
 
 #[tokio::test]
 async fn block_waits_for_named_person_and_answer_reaches_pursuer() {

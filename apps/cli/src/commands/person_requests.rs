@@ -65,12 +65,6 @@ pub(super) async fn run(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
-        PersonRequestCommand::Ack {
-            space,
-            person_request,
-            by,
-            quote,
-        } => acknowledge(store, (space, person_request), (by, quote)).await,
         PersonRequestCommand::Answer {
             space,
             person_request,
@@ -105,10 +99,18 @@ pub(super) async fn run(
             decline(store, (space.as_deref(), &person_request), input).await
         }
         PersonRequestCommand::List {
+            relayed: true,
+            space,
+            agent,
+            page,
+            ..
+        } => relayed(store, space.as_deref(), agent, page).await,
+        PersonRequestCommand::List {
             space: Some(space),
             status,
             keyword,
             page,
+            ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
         PersonRequestCommand::NotMe {
@@ -142,6 +144,12 @@ async fn run_rest(
     mode: OutputMode,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Ack {
+            space,
+            person_request,
+            by,
+            quote,
+        } => acknowledge(store, (space, person_request), (by, quote)).await,
         PersonRequestCommand::Confirm {
             space,
             person_request,
@@ -437,7 +445,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
+    .filter(|(_, field)| show_request_field(body, field))
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
@@ -469,6 +477,18 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         }
     }
     Outcome::new(response, Fields::builder().values(values).build())
+}
+
+fn show_request_field(body: &Value, field: &str) -> bool {
+    match field {
+        "decisions" => body["proposals"][0].is_null(),
+        "waits_on" => {
+            !(body["status"] == "stale"
+                && body["target"]["kind"] == "goal"
+                && body["waits_on"].is_null())
+        }
+        _ => true,
+    }
 }
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
@@ -820,6 +840,153 @@ async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<O
         .with_human_header(verb_counts(head, total, name)))
 }
 
+async fn relayed(
+    store: &Store,
+    space: Option<&str>,
+    agent: Option<String>,
+    page: Page,
+) -> Result<Outcome> {
+    let (session, space_filter) = match space {
+        Some(reference) => {
+            let space = Space::resolve(store, reference, REQUEST_GROUP).await?;
+            let reference = space.reference().to_owned();
+            (space.session, Some(reference))
+        }
+        None => (resolve_sign_in(store, REQUEST_GROUP)?, None),
+    };
+    let mut query = vec![("view", "relayed".to_owned())];
+    query.extend(space_filter.iter().cloned().map(|value| ("space", value)));
+    let narrowed_agent = agent.is_some();
+    query.extend(agent.map(|value| ("agent", value)));
+    let listing = Listing::builder()
+        .path(api_path(&[
+            NAMESPACES,
+            &session.sign_in.namespace,
+            PERSON_REQUESTS,
+        ])?)
+        .command("request list --relayed")
+        .query(query)
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let body = read_page(&session, &page, &listing).await?;
+    let namespace = namespaces::read(&session).await?;
+    let name = namespace["name"].as_str().ok_or_else(invalid_response)?;
+    let total = body["total"].as_u64().ok_or_else(invalid_response)?;
+    let head = match total {
+        0 => format!("Nothing was recorded in your name in {name}."),
+        1 => format!("1 decision was recorded in your name in {name}"),
+        _ => format!("{total} decisions were recorded in your name in {name}"),
+    };
+    let mut items = body["items"]
+        .as_array()
+        .ok_or_else(invalid_response)?
+        .clone();
+    let mut lines: Vec<_> = items.iter().map(relayed_line).collect();
+    let next = body["next_cursor"]
+        .as_str()
+        .zip(items.first())
+        .map(|(cursor, first)| {
+            relayed_next_page(
+                &session.sign_in.slug,
+                first,
+                cursor,
+                (space_filter.as_deref(), narrowed_agent),
+            )
+        });
+    if next.is_some() {
+        lines.push(super::shown_of_total(None, items.len(), total));
+    }
+    items.push(json!({"head": {"total": total, "namespace": name, "text": head}}));
+    lines.insert(0, head);
+    let mut outcome = Outcome::list(items, output::PlainText(lines.join("\n")));
+    outcome.next = next;
+    outcome.delivery = output::extract_delivery(&body);
+    Ok(outcome)
+}
+
+fn relayed_next_page(
+    ns: &str,
+    first: &Value,
+    cursor: &str,
+    (space, agent): (Option<&str>, bool),
+) -> String {
+    let mut args = vec![
+        "request list --relayed --namespace".into(),
+        output::shell_word(ns),
+    ];
+    if let Some(space) = space {
+        args.extend([
+            "--space".into(),
+            output::shell_word(first["space"]["id"].as_str().unwrap_or(space)),
+        ]);
+    }
+    if agent {
+        args.extend([
+            "--agent".into(),
+            output::shell_word(&display_value(&first["relay"]["agent"]["id"])),
+        ]);
+    }
+    next_page(&args.join(" "), cursor)
+}
+
+fn relayed_line(item: &Value) -> String {
+    if let Some(say) = item["say"].as_str() {
+        return say.to_owned();
+    }
+    let space = display_value(&item["space"]["name"]);
+    let ask = match (
+        item["asker"]["name"].as_str(),
+        item["request_kind"].as_str(),
+    ) {
+        (Some(asker), Some(kind)) if !asker.is_empty() => {
+            format!("{asker}'s {} in {space}", kind.replace('_', " "))
+        }
+        _ => space,
+    };
+    let quote = item["relay"]["quote"]
+        .as_str()
+        .filter(|quote| !quote.is_empty());
+    let option = item["relay"]["mapped_option"]["label"].as_str();
+    let outcome = item["outcome"]
+        .as_str()
+        .filter(|outcome| Some(*outcome) != quote && Some(*outcome) != option)
+        .unwrap_or(match item["operation"].as_str() {
+            Some("answer_request" | "answer_goal") => "Answered",
+            _ => "",
+        });
+    let [key, title] = ["key", "title"].map(|field| display_field(&item["target"], field));
+    let target = format!("{key} {title}");
+    let mut parts = vec![
+        display_value(&item["request"]["key"]),
+        ask,
+        target.trim().into(),
+        outcome.to_owned(),
+    ];
+    if let Some(quote) = quote {
+        parts.push(format!(
+            "{} said “{quote}”",
+            display_value(&item["relay"]["sponsor"]["name"])
+        ));
+    }
+    if let Some(option) = option.filter(|option| Some(*option) != quote) {
+        parts.push(format!(
+            "{} read it as “{option}”",
+            display_value(&item["relay"]["agent"]["name"])
+        ));
+    }
+    parts.extend([
+        display_field(item, "channel"),
+        display_time(&item["decided_at"]),
+    ]);
+    if let Some(name) = item["not_me"]["voided_by"]["name"].as_str() {
+        parts.push(format!("taken back by {name} (Not me)"));
+    }
+    parts.push(display_field(item, "not_me_command"));
+    parts.retain(|part| !part.is_empty());
+    parts.join(" · ")
+}
+
 fn verb_counts(head: &Value, total: u64, name: &str) -> String {
     let counts: Vec<_> = WAITING_VERBS
         .into_iter()
@@ -860,19 +1027,11 @@ fn waiting_field(request: &Value, field: &str) -> String {
 
 fn person_request_field(request: &Value, field: &str) -> String {
     if field == "status"
-        && request["status"] == "withdrawn"
-        && request["cause"] == "task_ended"
-        && let Some(key) = request["task"]["key"].as_str()
+        && let Some(status) = special_status(request)
     {
-        return format!("withdrawn: {key} ended");
+        return status;
     }
     match field {
-        "status"
-            if request["status"] == "stale"
-                && (request.get("action").is_some() || request["kind"] == "proposal") =>
-        {
-            "Entry was removed".into()
-        }
         "outdated" if request["outdated"] == true => format!(
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
@@ -907,6 +1066,29 @@ fn person_request_field(request: &Value, field: &str) -> String {
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
+}
+
+fn special_status(request: &Value) -> Option<String> {
+    if request["status"] == "withdrawn"
+        && request["cause"] == "task_ended"
+        && let Some(key) = request["task"]["key"].as_str()
+    {
+        return Some(format!("withdrawn: {key} ended"));
+    }
+    if request["status"] == "stale" {
+        if request["target"]["kind"] == "goal" {
+            return Some(
+                match request["reason"].as_str().filter(|text| !text.is_empty()) {
+                    Some(reason) => format!("stale: {reason}"),
+                    None => "stale".into(),
+                },
+            );
+        }
+        if request.get("action").is_some() || request["kind"] == "proposal" {
+            return Some("Entry was removed".into());
+        }
+    }
+    None
 }
 
 fn ask_text(request: &Value) -> String {

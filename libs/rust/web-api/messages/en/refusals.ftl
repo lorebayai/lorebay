@@ -73,7 +73,8 @@ web-api-validation-failed-view-choice-twin-order = Choose newest or oldest.
 web-api-validation-failed-view-choice-view = Choose canvas or outline.
 web-api-validation-failed-view-choice-zoom = Choose overview, chapters or detail.
 web-api-validation-failed-waiting-order = Send `due`, `oldest`, `space` or `kind`.
-web-api-validation-failed-waiting-view = Send `waiting` or `also_decide`.
+web-api-validation-failed-waiting-view = Send `waiting`, `also_decide` or `relayed`.
+web-api-validation-failed-relayed-view = Send `all` or `relayed`.
 
 web-api-validation-failed-member-join-preview = { $space }'s Owners and Admins are told you joined as an Owner.
 web-api-validation-failed-member-kind = Send `person` or `agent`.
