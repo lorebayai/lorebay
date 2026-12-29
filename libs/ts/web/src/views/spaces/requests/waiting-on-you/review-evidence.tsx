@@ -1126,13 +1126,12 @@ export function KnowledgeProposal({
       ) : undefined))
     : undefined;
   const sheetLabels = listedRuleSheet ? sheetDetailLabels(t) : undefined;
-  const wholeTextOnCard = Boolean(
+  const wholeTextOnCard =
     listedRuleSheet &&
     !tooLarge &&
     (showsRemovalBody ||
       stackedRuleDiff ||
-      (showsNewText && (!entry || typeof entry.body === "string"))),
-  );
+      (showsNewText && (!entry || typeof entry.body === "string")));
   const addressShownAbove = Boolean(
     before && entry && before.path !== entry.path,
   );
