@@ -250,10 +250,11 @@ export function SignInView({
   };
   const takesUsername = methods.password && !emailOnly;
   const cannotSubmit = offline || busy !== undefined;
+  const credentialsRefusal = refusal?.kind === "wrong-credentials";
   const refusalNotice =
     refusal &&
     signInNotice(
-      refusal.kind === "wrong-credentials"
+      credentialsRefusal
         ? { ...refusal, login: refusal.login ?? attemptedLogin }
         : refusal,
       onResendConfirmation,
@@ -303,7 +304,8 @@ export function SignInView({
         step,
         ended || refusal?.kind === "ended",
       )}
-      notice={refusalNotice ?? notice}
+      notice={credentialsRefusal ? notice : (refusalNotice ?? notice)}
+      fieldAlert={credentialsRefusal ? refusalNotice : undefined}
       newAccountNotice={
         !fresh && providers.length ? newAccountNotice : undefined
       }
@@ -342,16 +344,18 @@ export function SignInView({
           : undefined
       }
       providers={
-        <AccountProviders
-          choices={providers}
-          form={providerForm}
-          busy={busy}
-          disabled={offline}
-          divider={showForm || methods.passkey}
-          onPick={(provider) => {
-            onProvider(provider, currentEntry);
-          }}
-        />
+        providers.length > 0 ? (
+          <AccountProviders
+            choices={providers}
+            form={providerForm}
+            busy={busy}
+            disabled={offline}
+            divider={showForm || methods.passkey}
+            onPick={(provider) => {
+              onProvider(provider, currentEntry);
+            }}
+          />
+        ) : undefined
       }
       alternative={
         <>

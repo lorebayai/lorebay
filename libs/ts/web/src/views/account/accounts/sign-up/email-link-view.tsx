@@ -465,9 +465,11 @@ export function ExpiredEmailLinkView({
   ].filter(Boolean) as string[];
   const [label, target] = continueHref
     ? [t("web.account.emailLink.continue"), continueHref]
-    : signInHref
-      ? [t("web.account.emailLink.signIn"), signInHref]
-      : [t("web.account.emailLink.sendNewLink"), href];
+    : href || onSendNewLink
+      ? [t("web.account.emailLink.sendNewLink"), href]
+      : [t("web.account.emailLink.signIn"), signInHref];
+  const secondarySignIn =
+    !continueHref && (href || onSendNewLink) && signInHref;
   return (
     <AccountFocused
       align="center"
@@ -488,6 +490,13 @@ export function ExpiredEmailLinkView({
           >
             {label}
           </Button>
+        )
+      }
+      secondaryAction={
+        secondarySignIn && (
+          <AccountLink href={secondarySignIn}>
+            {t("web.account.forgotPassword.backToSignIn")}
+          </AccountLink>
         )
       }
     />

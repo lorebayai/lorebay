@@ -7,7 +7,7 @@ import { OtpInput } from "@lorebay/ui/otp-input";
 import { BackupCodesPanel } from "@lorebay/ui/secret-once-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { useTranslations } from "#translator";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AccountAlert,
   AccountFocused,
@@ -141,20 +141,23 @@ export function SaveBackupCodesView({
       title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
       actionLayout="stack"
-      primaryAction={
-        <Button
-          size="page-action"
-          variant="primary"
-          render={<a href={nextHref} />}
-        >
-          {t("web.account.secondStep.backupCodesSaved")}
-        </Button>
-      }
     >
       <p className={styles.lead} dir="auto">
         {t("web.account.secondStep.backupCodesLead")}
       </p>
-      <BackupCodesPanel codes={codes} copyable={copyable} />
+      <BackupCodesPanel
+        codes={codes}
+        copyable={copyable}
+        primaryAction={
+          <Button
+            size="page-action"
+            variant="primary"
+            render={<a href={nextHref} />}
+          >
+            {t("web.account.secondStep.backupCodesSaved")}
+          </Button>
+        }
+      />
     </AccountFocused>
   );
 }
@@ -245,6 +248,7 @@ function SecondStepForm({
   );
   const pending = useRef<Promise<void>>(undefined);
   const autoSubmitted = useRef<string | undefined>(undefined);
+  const pendingFormSubmit = useRef<string | undefined>(undefined);
   const usingBackup = method === "backup";
   const useSixDigits = !usingBackup && authenticatorFormat === "six-digits";
   const setCode = usingBackup ? setBackup : setAuthenticator;
@@ -264,6 +268,15 @@ function SecondStepForm({
           : "web.account.secondStep.wrongAuthenticator",
       ))
     : undefined;
+
+  useEffect(() => {
+    if (!controls || !useSixDigits) return;
+    const queued = pendingFormSubmit.current;
+    if (!queued || value !== queued || checking) return;
+    pendingFormSubmit.current = undefined;
+    const form = document.getElementById(formId);
+    if (form instanceof HTMLFormElement) form.requestSubmit();
+  }, [checking, controls, formId, useSixDigits, value]);
 
   function submit(rawCode: string) {
     if (checking || pending.current) return;
@@ -358,12 +371,16 @@ function SecondStepForm({
                 onEdit();
                 if (next.length < 6) {
                   autoSubmitted.current = undefined;
+                  pendingFormSubmit.current = undefined;
                   return;
                 }
                 if (autoSubmitted.current === next || checking) return;
                 autoSubmitted.current = next;
-                const form = document.getElementById(formId);
-                if (form instanceof HTMLFormElement) form.requestSubmit();
+                if (controls) {
+                  pendingFormSubmit.current = next;
+                } else {
+                  submit(next);
+                }
               }}
             />
           ) : (

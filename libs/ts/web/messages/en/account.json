@@ -142,7 +142,7 @@
     "loading": "Saving…",
     "submit": "Confirm",
     "label": "Username",
-    "emptyPrompt": "Type a username. {rule}",
+    "emptyPrompt": "Type a username.",
     "saveFailed": "We couldn’t save your username. Try again."
   },
   "deleted": {

@@ -133,6 +133,9 @@ export function SignInClient({
       {receipt && login ? (
         <SignInConfirmationSentView
           email={login}
+          onSignIn={() => {
+            window.location.assign(window.location.href);
+          }}
           resend={{
             form: resendForm,
             status: pending

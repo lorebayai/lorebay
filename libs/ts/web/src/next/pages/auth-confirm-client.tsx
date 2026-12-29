@@ -177,7 +177,7 @@ function DeadLink({
     <ExpiredEmailLinkView
       newerEmail
       href={href}
-      signInHref={href ? undefined : newAccount.signInHref}
+      signInHref={newAccount.signInHref}
       setupLink={!href && newAccount.inviteOnly}
     />
   );
