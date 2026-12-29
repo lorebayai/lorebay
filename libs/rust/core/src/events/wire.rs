@@ -672,6 +672,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ACKNOWLEDGED,
     REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
@@ -1845,7 +1846,8 @@ fn take_owner(event: &mut Event) -> Result<()> {
 fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if matches!(
         kind,
-        REQUEST_RESOLVED
+        REQUEST_ACKNOWLEDGED
+            | REQUEST_RESOLVED
             | TASK_ACCEPTED
             | TASK_DECLINED
             | TASK_RETURNED
