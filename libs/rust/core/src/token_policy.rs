@@ -124,13 +124,13 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DeclineAgent
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
+        | WriteOperation::DeleteFile
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DeleteExpiredSignIns
-        | WriteOperation::DeleteFile
         | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteReadyExports
         | WriteOperation::DeleteReplacedRefreshTokens

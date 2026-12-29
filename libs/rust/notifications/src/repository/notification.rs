@@ -338,8 +338,8 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
                     .add(Column::SpaceId.is_null())
                     .add(Column::TypeKey.is_in([
                         SPACES_REMOVED,
-                        "tokens.stopped",
                         ANSWER_NOT_SENT_KEY,
+                        "tokens.stopped",
                     ]));
             s = s.filter(if vis.is_empty() {
                 cond
