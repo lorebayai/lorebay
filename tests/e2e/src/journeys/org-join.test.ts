@@ -131,7 +131,7 @@ async function copyAccountJoinPrompt(page: Page) {
   await expect(prompt).not.toContainText("code ");
   await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   await expect(
-    page.getByText(/Copied|Paste it into a new/, { exact: false }),
+    page.getByRole("button", { name: "Copied", exact: true }),
   ).toBeVisible();
 }
 

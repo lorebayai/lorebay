@@ -540,7 +540,8 @@ export const ConnectToAnotherServer: Story = {
     await userEvent.clear(input);
     await userEvent.type(input, "team.example");
     for (const name of ["Claude", "Codex"]) {
-      await userEvent.click(page.getByRole("button", { name }));
+      await userEvent.click(page.getByRole("combobox", { name: "Tool" }));
+      await userEvent.click(page.getByRole("option", { name }));
       await expect(
         page.getByText("Copy the address from that server’s own page."),
       ).toBeVisible();
@@ -605,9 +606,9 @@ export const OtherToolAddressCopyRefused: Story = {
     const tool = joinTools(agentServer).find(({ id }) => id === "other");
     if (tool?.kind !== "other") throw new Error("Missing the other tool.");
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "More" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Tool" }));
     await userEvent.click(
-      await page.findByRole("button", { name: tool.label }),
+      await page.findByRole("option", { name: tool.label }),
     );
     await userEvent.click(
       await page.findByRole("button", { name: "Copy address" }),
