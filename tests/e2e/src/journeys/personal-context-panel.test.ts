@@ -334,7 +334,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
     const dialog = owner.page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
     await expect(dialog).not.toContainText(/Personal context/iu);
-    await members.keepMember(viewerMember.name);
+    await members.keepMember();
   });
 
   const keptText = "Name the owner of each next step.";

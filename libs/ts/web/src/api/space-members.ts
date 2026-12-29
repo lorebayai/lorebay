@@ -248,6 +248,7 @@ export type SpaceMemberPreviewRequests = z.output<
 >;
 
 export type SpaceMemberPreview = {
+  lines: string[];
   goals: SpaceMemberPreviewGoal[];
   agents: SpaceMemberPreviewAgent[];
   requests: SpaceMemberPreviewRequests[];
@@ -262,17 +263,22 @@ const previewKinds = new Set<string>(
 
 export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
   const entries = memberPreviewWire.parse(value);
+  const lines: string[] = [];
   const goals: SpaceMemberPreviewGoal[] = [];
   const agents: SpaceMemberPreviewAgent[] = [];
   const requests: SpaceMemberPreviewRequests[] = [];
   for (const item of entries) {
-    if (typeof item === "string" || !previewKinds.has(item.kind)) continue;
+    if (typeof item === "string") {
+      if (item.trim()) lines.push(item);
+      continue;
+    }
+    if (!previewKinds.has(item.kind)) continue;
     const parsed = spaceMemberPreviewItem.parse(item);
     if (parsed.kind === "goal") goals.push(parsed);
     else if (parsed.kind === "agent") agents.push(parsed);
     else requests.push(parsed);
   }
-  return { goals, agents, requests };
+  return { lines, goals, agents, requests };
 }
 export const removeMember = endpoint({
   method: "DELETE",

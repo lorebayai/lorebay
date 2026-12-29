@@ -125,6 +125,34 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
+    pub async fn live_in_spaces_by_ids(
+        &self,
+        tenant_id: Uuid,
+        space_ids: &[Uuid],
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let unique_spaces = super::unique_uuids(space_ids);
+        let unique_ids = super::unique_uuids(ids);
+        if unique_spaces.is_empty() || unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for space_chunk in unique_spaces.chunks(super::RESULT_BATCH) {
+            for id_chunk in unique_ids.chunks(super::RESULT_BATCH) {
+                rows.extend(
+                    Entity::find()
+                        .filter(Column::TenantId.eq(tenant_id))
+                        .filter(Column::SpaceId.is_in(space_chunk.iter().copied()))
+                        .filter(Column::Id.is_in(id_chunk.iter().copied()))
+                        .filter(Column::DeletedAt.is_null())
+                        .all(self.connection)
+                        .await?,
+                );
+            }
+        }
+        Ok(rows)
+    }
+
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::LinkToken.eq(token))

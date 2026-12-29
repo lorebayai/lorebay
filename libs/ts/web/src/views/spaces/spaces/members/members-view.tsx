@@ -19,6 +19,7 @@ import { useWebSettings } from "../../../../shell/web-settings";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Button } from "@lorebay/ui/button";
+import { usePhonePreference } from "@lorebay/ui/popover";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -172,6 +173,12 @@ export interface MembersViewProps {
   refusal?: string;
   confirmPending?: boolean;
   confirmError?: string;
+  previewPending?: boolean;
+  previewError?: string;
+  previewReset?: {
+    id: number;
+    recipients: Readonly<Record<string, string>>;
+  };
   answer?: {
     requestId: string;
     submittedVersion?: number;
@@ -187,6 +194,9 @@ export interface MembersViewProps {
     change: MemberChange,
     recipients: Readonly<Record<string, string>>,
   ) => void;
+  onRefreshPreview?: (recipients: Readonly<Record<string, string>>) => void;
+  onRetryPreview?: () => void;
+  onRestorePreview?: () => void;
   onDecideJoin: (id: string, approve: boolean) => void;
   onAnswer: (id: string, ...decision: Parameters<Decide>) => ReturnType<Decide>;
   onCopyPrompt?: (text: string) => void;
@@ -533,6 +543,9 @@ function Roster({
   refusal,
   confirmPending,
   confirmError,
+  previewPending,
+  previewError,
+  previewReset,
   answer,
   personal,
   readerId,
@@ -541,12 +554,16 @@ function Roster({
   onRole,
   onAdd,
   onChange,
+  onRefreshPreview,
+  onRetryPreview,
+  onRestorePreview,
   onDecideJoin,
   onAnswer,
   onCopyPrompt,
   onRetry,
 }: MembersViewProps) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const format = useFormats();
   const webSettings = useWebSettings();
   const pageSize = webSettings.lists.rows;
@@ -1908,7 +1925,7 @@ function Roster({
         )}
         <ConfirmDialogPresence
           presentation={({ data }) =>
-            phone && !data.refusal ? "full" : "dialog"
+            questionPhone && !data.refusal ? "sheet" : "dialog"
           }
           selection={
             (!personal || changingAgent) &&
@@ -1948,12 +1965,18 @@ function Roster({
               presence={presence}
               confirmPending={confirmPending}
               confirmError={confirmError}
+              previewPending={previewPending}
+              previewError={previewError}
+              previewReset={previewReset}
               onClose={() => {
                 onDialog();
               }}
               onConfirm={(recipients) => {
                 confirm(dialog, recipients);
               }}
+              onRefreshPreview={onRefreshPreview}
+              onRetryPreview={onRetryPreview}
+              onRestorePreview={onRestorePreview}
             />
           )}
         </ConfirmDialogPresence>

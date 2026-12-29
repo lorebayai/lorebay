@@ -35,11 +35,13 @@ export const manyEffects: RemovalImpact = {
         ? "Reconcile October refunds for Tidewater Print and three partner accounts"
         : `Partner follow-up ${String(index)}`,
     recipient: index % 2 ? "Elena Ortiz" : "Aleksandra Wiśniewska-Kowalczyk",
+    recipientId: index % 2 ? "elena" : "aleksandra",
   })),
   requests: Array.from({ length: 4 }, (_, index) => ({
     id: `many-request-${String(index)}`,
     name: `Copy review ${String(index + 1)}`,
     recipient: "Elena Ortiz",
+    recipientId: "elena",
   })),
   privateTasks: { tasks: 2, spaces: 1 },
   privateGoals: { goals: 1, spaces: 1 },
@@ -87,6 +89,27 @@ export function sampleOperation(
       };
     case "removal-loading":
       return { kind: "loading", intent: removal };
+    case "removal-canceled-only": {
+      const firstAgent = impact.agents?.[0];
+      return {
+        kind: "removal",
+        intent: removal,
+        impact: {
+          agents: firstAgent
+            ? [
+                {
+                  agent: firstAgent.agent,
+                  pursuits: 0,
+                  tasks: 2,
+                  plannedTasks: 0,
+                  taskRequests: 0,
+                },
+              ]
+            : [],
+        },
+        confirm,
+      };
+    }
     case "many-effects":
       return {
         kind: "removal",
