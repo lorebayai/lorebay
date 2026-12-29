@@ -8,7 +8,8 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskPassageError,
-    TaskStateError, TaskTextError, TenantError, ViewChoiceError, mark_general_role_refusal,
+    TaskStateError, TaskTextError, TenantError, ViewChoiceError, WebTaskGroupError,
+    mark_general_role_refusal,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -650,6 +651,12 @@ impl From<TaskFilterError> for ApiProblem {
 impl From<TaskGroupError> for ApiProblem {
     fn from(error: TaskGroupError) -> Self {
         Self::invalid(TaskGroupError::FIELD, "invalid", error.message())
+    }
+}
+
+impl From<WebTaskGroupError> for ApiProblem {
+    fn from(error: WebTaskGroupError) -> Self {
+        Self::invalid(WebTaskGroupError::FIELD, "invalid", error.message())
     }
 }
 

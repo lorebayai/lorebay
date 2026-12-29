@@ -41,6 +41,10 @@ use lorebay_core::{
     return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
+    ActorChannel, WebTaskGroup, WebTaskGroupPage, WebTaskGroupQuery, WebTaskGroups, WebTaskItem,
+    list_web_task_groups,
+};
+use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
 };
 use lorebay_http::WriteOutcome;
@@ -1185,6 +1189,11 @@ pub(crate) struct TaskGroupResponse {
     /// The next page of this group, or null at the end.
     #[schema(required = true)]
     next_cursor: Option<String>,
+    /// Whether `needs_a_look` includes at least one failed task matching the filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    #[builder(default = None)]
+    has_failed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -2191,40 +2200,60 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
     }
 }
 
+fn parse_list_filters(
+    query: ListTasksQuery,
+) -> Result<(TaskFilters, Option<String>, bool), ApiProblem> {
+    let state = query
+        .state
+        .as_deref()
+        .map(TaskState::try_from)
+        .transpose()?;
+    let keyword = query
+        .keyword
+        .map(TaskKeyword::try_from)
+        .transpose()
+        .map_err(|error| text_problem("keyword", error))?;
+    let filters = TaskFilters::builder()
+        .person(query.person)
+        .agent(query.agent)
+        .goal(query.goal)
+        .state(state)
+        .own(query.own)
+        .claimable(query.claimable)
+        .keyword(keyword)
+        .build();
+    filters.validate()?;
+    Ok((filters, query.group, query.without_prompt))
+}
+
 impl TryFrom<ListTasksQuery> for TaskGroupQuery {
     type Error = ApiProblem;
 
     fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
-        let state = query
-            .state
+        let (filters, raw_group, without_prompt) = parse_list_filters(query)?;
+        let group = raw_group.as_deref().map(TaskGroup::try_from).transpose()?;
+        Ok(Self {
+            filters,
+            group,
+            without_prompt,
+        })
+    }
+}
+
+impl TryFrom<ListTasksQuery> for WebTaskGroupQuery {
+    type Error = ApiProblem;
+
+    fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
+        let (filters, raw_group, without_prompt) = parse_list_filters(query)?;
+        let group = raw_group
             .as_deref()
-            .map(TaskState::try_from)
+            .map(WebTaskGroup::try_from)
             .transpose()?;
-        let keyword = query
-            .keyword
-            .map(TaskKeyword::try_from)
-            .transpose()
-            .map_err(|error| text_problem("keyword", error))?;
-        let filters = TaskFilters::builder()
-            .person(query.person)
-            .agent(query.agent)
-            .goal(query.goal)
-            .state(state)
-            .own(query.own)
-            .claimable(query.claimable)
-            .keyword(keyword)
-            .build();
-        filters.validate()?;
-        let group = query
-            .group
-            .as_deref()
-            .map(TaskGroup::try_from)
-            .transpose()?;
-        Ok(Self::builder()
-            .filters(filters)
-            .group(group)
-            .without_prompt(query.without_prompt)
-            .build())
+        Ok(Self {
+            filters,
+            group,
+            without_prompt,
+        })
     }
 }
 
@@ -2341,6 +2370,18 @@ impl TryFrom<TaskSummary> for SpaceTaskSummaryResponse {
     }
 }
 
+impl TryFrom<WebTaskItem> for SpaceTaskSummaryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(item: WebTaskItem) -> Result<Self, Self::Error> {
+        Ok(Self {
+            group: Some(item.group.as_str()),
+            state_changed_at: api_time(item.summary.state_changed_at)?,
+            summary: item.summary.try_into()?,
+        })
+    }
+}
+
 impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
     type Error = ApiProblem;
 
@@ -2416,6 +2457,41 @@ impl From<TaskGroupPage> for TaskGroupResponse {
             .group(page.group.as_str())
             .count(page.count)
             .next_cursor(page.next_cursor)
+            .build()
+    }
+}
+
+impl TryFrom<WebTaskGroups> for TaskGroupsResponse {
+    type Error = ApiProblem;
+
+    fn try_from(page: WebTaskGroups) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .space(page.space.map(Into::into))
+            .items(
+                page.items
+                    .into_iter()
+                    .map(SpaceTaskSummaryResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .next_cursor(page.next_cursor)
+            .groups(page.groups.map(|groups| {
+                groups
+                    .into_iter()
+                    .map(TaskGroupResponse::from)
+                    .collect::<Vec<_>>()
+            }))
+            .prompt(page.prompt.map(TaskListPromptResponse::from))
+            .build())
+    }
+}
+
+impl From<WebTaskGroupPage> for TaskGroupResponse {
+    fn from(page: WebTaskGroupPage) -> Self {
+        Self::builder()
+            .group(page.group.as_str())
+            .count(page.count)
+            .next_cursor(page.next_cursor)
+            .has_failed(page.has_failed)
             .build()
     }
 }
@@ -2835,6 +2911,22 @@ pub(crate) async fn list<S: WebApiState>(
         .page_size(u64::from(page.limit_or(tool)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
+    if !caller.is_agent() && caller.channel == Some(ActorChannel::Web) {
+        let mut page = list_web_task_groups(
+            state.library(),
+            &caller,
+            &path.space,
+            options,
+            query.try_into()?,
+        )
+        .await?;
+        let space = page
+            .space
+            .as_ref()
+            .map_or(path.space.as_str(), |space| space.id.as_str());
+        fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
+        return Ok(Json(page.try_into()?));
+    }
     let mut page = list_task_groups(
         state.library(),
         &caller,
