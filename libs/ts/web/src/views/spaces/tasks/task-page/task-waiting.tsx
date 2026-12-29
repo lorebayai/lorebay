@@ -3,6 +3,11 @@ import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
@@ -31,7 +36,12 @@ import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
 import { ChecksSummary } from "./tested-popover";
-import { ReadOnlyTaskRequestDetail } from "./task-request-controls";
+import {
+  QuestionFallback,
+  ReadOnlyTaskRequestDetail,
+  TaskQuestionControls,
+} from "./task-request-controls";
+import { PhoneAskHeader } from "./phone-task-screen";
 import type { SponsorQuestionTopic, TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -814,6 +824,129 @@ export function ReviewDock({ view }: { view: TaskView }) {
     >
       <ReviewDockBody view={view} />
     </Dock>
+  );
+}
+
+/** Centered desktop question card matching the drawing: no chip, no bottom chat hint, details behind disclosure. */
+export function DesktopQuestionCard({
+  view,
+  pager,
+}: {
+  view: TaskView;
+  pager?: ReactNode;
+}) {
+  const t = useTranslations();
+  const ask = view.decisionAsk;
+  if (!ask || ask.kind !== "answer") return null;
+  const { scene } = view;
+  const spaceName = scene.spaceName ?? scene.space;
+  const subtitle =
+    ask.blocking !== false
+      ? t("web.tasks.taskPage.phoneSpaceHoldsUp", { space: spaceName })
+      : spaceName;
+  const hasDetails = Boolean(
+    ask.answerer ||
+    ask.note ||
+    ask.meanwhile ||
+    ask.chatHint ||
+    ask.requestKey ||
+    ask.from ||
+    ask.age,
+  );
+  return (
+    <div className={css.desktopQuestionSlot}>
+      {view.taskConflictNotice && (
+        <WaitingNotice
+          heading={t(
+            view.requestOutcomeKind === "pending"
+              ? "web.tasks.taskPage.stillWaiting"
+              : "web.tasks.taskPage.alreadyUpdated",
+          )}
+        >
+          <OutcomeLine
+            outcome={{
+              kind: view.requestOutcomeKind ?? "refused",
+              message: view.taskConflictNotice,
+            }}
+          />
+        </WaitingNotice>
+      )}
+      <section
+        className={css.questionCard}
+        aria-label={t("web.tasks.taskPage.phoneAsks", {
+          who: ask.name ?? ask.who,
+        })}
+        data-waiting-card=""
+      >
+        <div className={css.questionCardHead}>
+          <PhoneAskHeader
+            name={ask.who}
+            bareName={ask.bareName}
+            harness={ask.harness}
+            title={t("web.tasks.taskPage.phoneAsks", {
+              who: ask.name ?? ask.who,
+            })}
+            subtitle={subtitle}
+            markSize="lg"
+          />
+          {pager}
+        </div>
+        <h2
+          className={css.questionCardTitle}
+          tabIndex={-1}
+          data-waiting-title=""
+        >
+          {ask.title}
+        </h2>
+        {!view.answerRecord && <QuestionFallback ask={ask} />}
+        {hasDetails && (
+          <Disclosure>
+            <DisclosureTrigger
+              variant="detail"
+              className={css.questionDetailsTrigger}
+            >
+              {t("web.tasks.taskPage.seeDetails")}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <div className={css.questionDetailsBody}>
+                {ask.answerer && (
+                  <p>
+                    {t.rich("web.tasks.taskPage.waitingOnPersonRich", {
+                      name: ask.answerer,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </p>
+                )}
+                {ask.note && <p dir="auto">{ask.note}</p>}
+                {ask.meanwhile && (
+                  <p dir="auto">
+                    {t.rich("web.tasks.taskPage.meanwhileColon", {
+                      meanwhile: ask.meanwhile,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </p>
+                )}
+                {ask.chatHint && <p dir="auto">{ask.chatHint}</p>}
+                {(ask.requestKey || ask.from || ask.age) && (
+                  <p className={css.questionDetailsMeta}>
+                    <RequestKeyLink ask={ask} view={view} />
+                    {ask.from && (
+                      <Link href={ask.from.href}>{ask.from.title}</Link>
+                    )}
+                    {ask.age && (
+                      <bdi>
+                        {t("web.tasks.taskPage.askedAgo", { age: ask.age })}
+                      </bdi>
+                    )}
+                  </p>
+                )}
+              </div>
+            </DisclosurePanel>
+          </Disclosure>
+        )}
+        <TaskQuestionControls view={view} ask={ask} hideFallback />
+      </section>
+    </div>
   );
 }
 

@@ -11,7 +11,15 @@ import {
 } from "./result-page";
 import { SeeDetailsLine, TaskFolds } from "./task-sheet";
 import type { TaskView } from "./use-task";
-import { CanceledView, FailedView, NowView, PlannedView } from "./views";
+import {
+  CanceledView,
+  FailedActivityDetails,
+  failedActivityCount,
+  FailedView,
+  NowActivityDetails,
+  NowView,
+  PlannedView,
+} from "./views";
 import css from "./page.module.css";
 
 function ResultComments({ view }: { view: TaskView }) {
@@ -32,6 +40,7 @@ export function TaskBody({
   wide = false,
   strip,
   phoneFull = false,
+  questionWaiting = false,
   claimOffer,
   offerConnect,
   retry,
@@ -41,6 +50,7 @@ export function TaskBody({
   wide?: boolean;
   strip?: ReactNode;
   phoneFull?: boolean;
+  questionWaiting?: boolean;
   claimOffer?: WaitingAction;
   offerConnect?: ReactNode;
   retry?: ReactNode;
@@ -128,41 +138,56 @@ export function TaskBody({
     );
   }
   if (view.historyRequest) return <TaskHistory view={view} />;
-  const body =
-    kind === "now" ? (
-      <NowView
-        view={view}
-        content={view.content.now}
-        compact={compact}
-        phoneFull={phoneFull}
-      />
-    ) : kind === "failed" ? (
-      <FailedView
-        view={view}
-        content={view.content.failed}
-        phoneFull={phoneFull}
-        retry={retry}
-      />
-    ) : kind === "canceled" ? (
-      <CanceledView
-        view={view}
-        content={view.content.canceled}
-        phoneFull={phoneFull}
-      />
-    ) : (
-      <PlannedView
-        view={view}
-        content={view.content.planned}
-        phoneFull={phoneFull}
-        claimOffer={claimOffer}
-        offerConnect={offerConnect}
-      />
-    );
+  const failedRowCount =
+    !view.phone && kind === "failed"
+      ? failedActivityCount(t, view.content.failed, compact ? 3 : 2)
+      : 0;
+  const activityExtra =
+    questionWaiting && view.content.now ? (
+      <NowActivityDetails view={view} content={view.content.now} />
+    ) : failedRowCount > 0 ? (
+      <FailedActivityDetails view={view} content={view.content.failed} />
+    ) : undefined;
+  const body = questionWaiting ? null : kind === "now" ? (
+    <NowView
+      view={view}
+      content={view.content.now}
+      compact={compact}
+      phoneFull={phoneFull}
+    />
+  ) : kind === "failed" ? (
+    <FailedView
+      view={view}
+      content={view.content.failed}
+      phoneFull={phoneFull}
+      retry={retry}
+    />
+  ) : kind === "canceled" ? (
+    <CanceledView
+      view={view}
+      content={view.content.canceled}
+      phoneFull={phoneFull}
+    />
+  ) : (
+    <PlannedView
+      view={view}
+      content={view.content.planned}
+      phoneFull={phoneFull}
+      claimOffer={claimOffer}
+      offerConnect={offerConnect}
+    />
+  );
   return (
     <>
       {body}
       {kind === "canceled" && !phoneFull && <ResultComments view={view} />}
-      {!view.phone && <TaskFolds view={view} />}
+      {!view.phone && (
+        <TaskFolds
+          view={view}
+          activityExtra={activityExtra}
+          activityExtraCount={failedRowCount}
+        />
+      )}
       {!phoneFull && <SeeDetailsLine view={view} />}
     </>
   );

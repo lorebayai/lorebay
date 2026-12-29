@@ -549,6 +549,7 @@
     "latestVerdictSummary": "Version {version, number}{state, select, voided { taken back} accepted { accepted} changes_requested { returned} declined { declined} other {}}",
     "loadingEarlierVerdicts": "Loading earlier verdicts…",
     "noChecksAgreed": "No checks were agreed",
+    "more": "More",
     "noneStated": "None stated",
     "notMe": "Not me",
     "notRun": "not run",

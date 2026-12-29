@@ -311,16 +311,12 @@ export function ResultReader({
     reading?.places.filter((place) => place.fileId === doc?.id) ?? [];
   const asked = (blockId: string) =>
     places.findIndex((place) => place.blockId === blockId);
-  const openingPlace =
-    doc?.id === request?.id && request?.place
-      ? request.place
-      : places[0]?.blockId;
   const requestedPlace = doc?.id === request?.id ? request?.place : undefined;
   const fromStart =
     beginning?.token === request?.token &&
     beginning?.fileId === doc?.id &&
     beginning?.mode === mode;
-  const start = !changes && !fromStart ? openingPlace : undefined;
+  const start = !changes && !fromStart ? requestedPlace : undefined;
 
   function numberOf(blockId: string) {
     const index = reading?.places.findIndex(

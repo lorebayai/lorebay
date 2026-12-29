@@ -233,10 +233,12 @@ export function TaskQuestionControls({
   view,
   ask,
   onCloseSheet,
+  hideFallback = false,
 }: {
   view: TaskView;
   ask: Ask;
   onCloseSheet?: () => void;
+  hideFallback?: boolean;
 }) {
   const t = useTranslations();
   const answer = view.answerRecord;
@@ -282,7 +284,7 @@ export function TaskQuestionControls({
         }
       />
       <OutcomeLine outcome={view.answerNote} />
-      {!answer && <QuestionFallback ask={ask} />}
+      {!answer && !hideFallback && <QuestionFallback ask={ask} />}
       <div className={css.questionOptions}>
         <div
           ref={options}
