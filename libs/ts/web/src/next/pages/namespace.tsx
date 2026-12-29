@@ -30,6 +30,7 @@ import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { readInbox } from "./inbox-data";
 import {
+  relayedDecisionActivity,
   requestRowActivity,
   requestView,
   resolutionOutcome,
@@ -219,14 +220,23 @@ async function PersonalUpdates({
             t,
             namespace.person_id,
           )
-        : updateActivity(
-            item.update,
-            data.readAt,
-            host.bases.web,
-            undefined,
-            t,
-            namespace.person_id,
-          ),
+        : "relayed" in item
+          ? relayedDecisionActivity(
+              item.relayed,
+              data.readAt,
+              host.bases.web,
+              undefined,
+              t,
+              namespace.person_id,
+            )
+          : updateActivity(
+              item.update,
+              data.readAt,
+              host.bases.web,
+              undefined,
+              t,
+              namespace.person_id,
+            ),
     );
     return {
       rows,

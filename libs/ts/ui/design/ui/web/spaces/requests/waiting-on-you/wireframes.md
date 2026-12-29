@@ -115,10 +115,14 @@ Stories in Storybook, under Full review
 ## Resolved, with Not me
 
 The Resolved band opens a selected decision in the same pane as an open
-request. The outcome shows who decided, when and through which channel.
-For a decision made in the person's name, the pane shows Not me.
-On a computer, a one-step take-back puts "Taken back · Undo" on the row for
-ten seconds; on a phone it sits in the opened record.
+request. It offers the "Recorded by agents" filter beside the Resolved header,
+including when nothing was resolved today. The outcome shows who decided, when
+and through which channel. For a decision made in the person's name, the pane
+shows Not me. On a computer, a one-step take-back puts "Taken back · Undo" on
+the row for ten seconds; on a phone it sits in the opened record.
+
+With no matching relayed decisions, the band shows "Nothing was recorded in
+your name in <name>." (with Clear filter when a filter is set).
 
 On a phone, each row shows its ask in full without ellipsis, puts its kind
 before the words for screen readers, and shows its asker, target and age on
@@ -128,6 +132,10 @@ Stories in Storybook
 
 - Resolved
 - Resolved on a phone
+- Recorded by agents
+- Recorded by agents on a phone
+- Recorded by agents · empty
+- Recorded by agents · empty on a phone
 
 ## Not me with effects
 

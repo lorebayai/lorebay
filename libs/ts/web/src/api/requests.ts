@@ -9,6 +9,9 @@ import {
 import type { Endpoint } from "./endpoint";
 
 const id = z.uuidv7();
+export const reversalTaskId = z
+  .string()
+  .regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u);
 const time = z.iso.datetime({ precision: 3 });
 const count = z.int().nonnegative();
 const positive = z.int().positive();
@@ -77,6 +80,12 @@ const reversal = z.union([
     entry: keyed,
     version: z.never().optional(),
     mark: z.string(),
+  }),
+  z.object({
+    operation: z.literal("not_me_task"),
+    task: z.object({ task_id: reversalTaskId, key: z.string() }),
+    decision: id,
+    mode: z.literal("preview"),
   }),
 ]);
 export const notMe = z.union([
@@ -446,6 +455,50 @@ export const listAlsoDecide = {
     items: true,
     next_cursor: true,
   }),
+  surface: "inbox",
+} as const;
+
+const relayedDecisionTarget = z.object({
+  kind: z.enum(["entry", "goal", "task"]),
+  id: z.string().min(1),
+  key: z.string(),
+  title: z.string(),
+  short_link: z.string().nullable(),
+  version: positive.nullable(),
+});
+const relayedDecisionItem = z.object({
+  id,
+  operation: z.string(),
+  request_kind: z.string().nullable(),
+  space,
+  request: z
+    .object({ id, key: z.string(), short_link: z.string().nullable() })
+    .nullable(),
+  asker: asker.nullable(),
+  target: relayedDecisionTarget.nullable(),
+  outcome: z.string(),
+  ...decisionChannel,
+  relay: requestRelay,
+  decided_at: time,
+  not_me: notMe.nullable(),
+  not_me_command: z.string().nullable(),
+});
+export type RelayedDecisionItem = z.output<typeof relayedDecisionItem>;
+
+const relayedDecisionsPage = z.object({
+  server_time: time,
+  total: count,
+  items: readable(relayedDecisionItem, 100),
+  next_cursor: z.string().min(1).nullable(),
+});
+export type RelayedDecisionsPage = z.output<typeof relayedDecisionsPage>;
+
+export const listRelayedDecisions = {
+  ...listRequests,
+  input: input.omit({ order: true }).extend({
+    view: z.literal("relayed"),
+  }),
+  answer: relayedDecisionsPage,
   surface: "inbox",
 } as const;
 

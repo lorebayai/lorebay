@@ -430,14 +430,24 @@ export function InboxStory({
   const [tab, setTab] = useState<InboxTab>(
     preset.all || openAll ? "all" : "waiting",
   );
+  const isRelayedState = state === "relayed" || state === "relayed-empty";
+  const [resolvedFilter, setResolvedFilter] = useState<"recent" | "relayed">(
+    isRelayedState ? "relayed" : "recent",
+  );
   const [selected, setSelected] = useState<InboxSelection>({
     id:
       initialRequest ??
-      (preset.all
-        ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
-        : preset.receipt || preset.target),
+      (state === "relayed-empty"
+        ? ""
+        : preset.all
+          ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
+          : preset.receipt || preset.target),
     section:
-      preset.all || openAll ? "all" : preset.receipt ? "resolved" : "queue",
+      preset.all || openAll
+        ? "all"
+        : isRelayedState || preset.receipt
+          ? "resolved"
+          : "queue",
   });
   const [filters, setFilters] = useState(() => filtersFor(state));
   const [closed, setClosed] = useState<{ row: string; message: string }>();
@@ -840,6 +850,45 @@ export function InboxStory({
         : [];
     }),
   ];
+  const quill =
+    world.agents.find(({ id }) => id === "quill") ?? world.agents[0];
+  const sampleRelayed: Activity[] =
+    state === "relayed-empty"
+      ? []
+      : [
+          ...resolved.filter((item) => Boolean(item.receipt?.takeBack)),
+          ...(quill
+            ? [
+                {
+                  id: "relayed-knowledge-mark",
+                  actor: quill.name,
+                  actorType: "agent" as const,
+                  actorInitial: quill.name[0],
+                  by: quill.name,
+                  text: "Marked launch checklist up to date.",
+                  title: "Marked launch checklist up to date.",
+                  object: "Launch checklist",
+                  note: `in chat, relayed by ${quill.name}`,
+                  kind: "Knowledge" as const,
+                  group: "Requests" as const,
+                  space: "handbook",
+                  spaceName: spaceNames.handbook,
+                  minutes: 42,
+                  state: "Marked up to date",
+                  receipt: {
+                    verb: "Marked up to date",
+                    text: "",
+                    channel: `in chat, relayed by ${quill.name}`,
+                    takeBack: {
+                      operation: "not_me_knowledge",
+                      targetId: "01948b10-0000-7000-8000-000000000099",
+                      version: "mark-1",
+                    },
+                  },
+                },
+              ]
+            : []),
+        ];
   const records = (
     !fixtureHistory
       ? []
@@ -1161,6 +1210,9 @@ export function InboxStory({
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
+        resolvedFilter={resolvedFilter}
+        onResolvedFilterChange={setResolvedFilter}
+        relayed={sampleRelayed}
         unread={new Set([...visibleUnread, ...newWork.map(({ id }) => id)])}
         newWork={newWork}
         spaces={currentSpaces}
@@ -1227,7 +1279,9 @@ export function InboxStory({
         management={management}
         answerDays={answerDays}
         initiallyOpen={
-          Boolean(initialRequest || cutOff || demo) || preset.hasPane
+          Boolean(initialRequest || cutOff || demo) ||
+          preset.hasPane ||
+          state === "relayed"
         }
         recordDialog={
           confirmation && confirming
@@ -1259,7 +1313,7 @@ export function InboxStory({
         initialDecisionForm={demo?.reason}
         initialKnowledgeDecline={demo?.knowledgeDecline}
         initialWriteAnswer={demo?.write}
-        initiallyResolved={Boolean(preset.receipt)}
+        initiallyResolved={Boolean(preset.receipt) || isRelayedState}
         initiallyAlsoDecide={state === "also-decide"}
         initiallyManage={
           state === "hand-off" || state === "answer-later" ? state : undefined
