@@ -130,6 +130,7 @@ knowledge-erase-confirm = Erase this entry for good? What agents already hold in
 knowledge-confirm-mismatch = The name doesn't match the entry's name exactly.
     .title = Name does not match
 knowledge-erased-reason = The Knowledge it changed was erased.
+knowledge-erasure-scope-expanded = Erasing this version would now erase the whole entry. Ask for approval again so an Owner can review the whole-entry erasure.
 knowledge-erase-versions = Versions: { $count }
 knowledge-erase-proposals = Proposals: { $count }
 knowledge-erase-comments = Comments and replies: { $count }

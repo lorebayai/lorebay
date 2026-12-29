@@ -53,13 +53,14 @@ pub(super) async fn selected_version(
     Ok(Some(row))
 }
 
-async fn remaining_content(
+pub(super) async fn remaining_content(
     tx: &DatabaseTransaction,
-    selected: &version::Model,
+    entry: Uuid,
+    number: i64,
 ) -> Result<Option<version::Model>, KnowledgeError> {
     Ok(version::Entity::find()
-        .filter(version::Column::KnowledgeId.eq(selected.knowledge_id))
-        .filter(version::Column::Id.ne(selected.id))
+        .filter(version::Column::KnowledgeId.eq(entry))
+        .filter(version::Column::Version.ne(number))
         .filter(version::Column::Kind.eq("content"))
         .filter(version::Column::ErasedAt.is_null())
         .order_by_desc(version::Column::Version)
@@ -75,7 +76,10 @@ pub(super) async fn preview_version(
     let selected = selected_version(tx, entry, Some(number))
         .await?
         .ok_or(KnowledgeError::NotFound)?;
-    if remaining_content(tx, &selected).await?.is_none() {
+    if remaining_content(tx, selected.knowledge_id, selected.version)
+        .await?
+        .is_none()
+    {
         let mut preview = entry_preview(tx, entry).await?;
         preview.version = Some(number);
         return Ok(preview);
@@ -112,7 +116,7 @@ pub(super) async fn erase_version(
         .one(write.transaction())
         .await?
         .ok_or(KnowledgeError::NotFound)?;
-    if remaining_content(write.transaction(), &selected)
+    if remaining_content(write.transaction(), selected.knowledge_id, selected.version)
         .await?
         .is_none()
     {
@@ -166,7 +170,7 @@ pub(super) async fn erase_version_rows(
     entry: &entry::Model,
     (by, at): (Uuid, DateTime<Utc>),
 ) -> Result<Option<Message>, KnowledgeError> {
-    let remaining = remaining_content(tx, selected)
+    let remaining = remaining_content(tx, selected.knowledge_id, selected.version)
         .await?
         .ok_or(KnowledgeError::NotFound)?;
     let notice = if entry.deleted_at.is_none() && entry.latest_version == Some(selected.version) {

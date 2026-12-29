@@ -1,4 +1,5 @@
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,13 +13,15 @@ use super::knowledge::readable_entry;
 use super::knowledge_erase::{
     confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
 };
+use super::knowledge_erase_version::remaining_content;
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
 use crate::entity::space_knowledge;
+use crate::messages;
 use crate::repository::{KnowledgeRepository, MemberRepository, PinLockRepository};
 use crate::{
     ApprovalValue, CallTarget, Caller, EraseKnowledgeInput, KnowledgeError, KnowledgeTarget,
-    PersonRequestEntry, PersonRequestError, TextSanitizer, Write, WriteOperation,
+    PersonRequestEntry, PersonRequestError, StoredReason, TextSanitizer, Write, WriteOperation,
 };
 
 pub(super) struct EraseKnowledge;
@@ -32,6 +35,18 @@ struct EraseArguments {
     #[serde(default)]
     #[builder(default = None)]
     version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredEraseArguments {
+    entry: String,
+    name: String,
+    #[builder(default = None)]
+    version: Option<i64>,
+    #[serde(default)]
+    #[builder(default = false)]
+    erases_entry: bool,
 }
 
 impl ControlOperation for EraseKnowledge {
@@ -110,7 +125,10 @@ impl ControlOperation for EraseKnowledge {
                 })
                 .collect();
             Ok(ResolvedAsk::builder()
-                .arguments(json!({"entry":entry.id,"name":args.name,"version":args.version}))
+                .arguments(
+                    json!({"entry":entry.id,"name":args.name,"version":args.version,
+                    "erases_entry":preview.erases_entry}),
+                )
                 .prompt(format!(
                     "Erase {} for good",
                     erasure_subject(&args.name, args.version)
@@ -153,19 +171,26 @@ impl ControlOperation for EraseKnowledge {
             let args = stored_arguments(row)?;
             let target =
                 KnowledgeTarget::from_reference(args.entry).map_err(KnowledgeError::from)?;
-            Ok(
-                if find_entry(tx, &row_space(row)?.to_string(), &target, args.version)
-                    .await?
-                    .is_some()
-                {
-                    Verdict::Ready(None)
-                } else {
-                    Verdict::Gone {
-                        cause: "knowledge_erased",
-                        words: erased_reason(),
-                    }
-                },
-            )
+            let Some(entry) =
+                find_entry(tx, &row_space(row)?.to_string(), &target, args.version).await?
+            else {
+                return Ok(Verdict::Gone {
+                    cause: "knowledge_erased",
+                    words: erased_reason(),
+                });
+            };
+            if let Some(number) = args.version.filter(|_| !args.erases_entry)
+                && remaining_content(tx, entry.id, number).await?.is_none()
+            {
+                return Ok(Verdict::Gone {
+                    cause: "knowledge.erasure_scope_expanded",
+                    words: StoredReason::coded(
+                        "knowledge.erasure_scope_expanded",
+                        message!(messages, "knowledge-erasure-scope-expanded"),
+                    ),
+                });
+            }
+            Ok(Verdict::Ready(None))
         }
         .boxed()
     }
@@ -196,10 +221,12 @@ impl ControlOperation for EraseKnowledge {
     }
 }
 
-fn stored_arguments(row: &ControlRequest) -> Result<EraseArguments, PersonRequestError> {
-    serde_json::from_value(row.arguments.clone().unwrap_or_default())
-        .map_err(anyhow::Error::from)
-        .map_err(Into::into)
+fn stored_arguments(row: &ControlRequest) -> Result<StoredEraseArguments, PersonRequestError> {
+    let mut args: StoredEraseArguments =
+        serde_json::from_value(row.arguments.clone().unwrap_or_default())
+            .map_err(anyhow::Error::from)?;
+    args.erases_entry |= args.version.is_none();
+    Ok(args)
 }
 
 async fn find_entry(
