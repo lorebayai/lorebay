@@ -6,6 +6,7 @@ use crate::requests::person_requests::helpers as request_helpers;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::task::yield_now;
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
@@ -1168,7 +1169,7 @@ async fn move_knowledge_reports_redirecting_entries_and_distinct_event() {
             if items.iter().any(|item| item["kind"] == "knowledge.edited") {
                 break page;
             }
-            tokio::task::yield_now().await;
+            yield_now().await;
         }
     })
     .await
