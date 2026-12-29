@@ -25,6 +25,7 @@ export type KnowledgeSearch =
   | { state: "failed"; onRetry: () => void }
   | {
       state: "ready";
+      words: string;
       hits: readonly KnowledgeSearchHit[];
       /** The hits shown are about to be replaced. */
       busy?: boolean;
@@ -39,6 +40,7 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 export interface KnowledgeResultsProps {
   search: KnowledgeSearch;
   root: Folder;
+  place: string;
   baseHref: string;
   phone: boolean;
   columnOptions: ColumnOptions;
@@ -77,6 +79,7 @@ export function KnowledgeResults(props: KnowledgeResultsProps) {
 function Found({
   found,
   root,
+  place,
   baseHref,
   phone,
   columnOptions,
@@ -98,7 +101,10 @@ function Found({
   if (!hits.length && page === 1)
     return (
       <NoListMatches
-        message={t("web.library.view.noMatch")}
+        message={t("web.library.view.noMatch", {
+          words: isolate(found.words),
+          place: isolate(place),
+        })}
         onClear={onClear}
       />
     );

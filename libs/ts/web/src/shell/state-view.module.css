@@ -33,6 +33,11 @@
   font: var(--type-body-sm);
 }
 
+.noMatches [role="status"] {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (width <= 640px) {
   .offline {
     display: grid;

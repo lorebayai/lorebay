@@ -2898,6 +2898,7 @@ function KnowledgeRecordStory({
             query={query}
             search={{
               state: "ready",
+              words: query.trim(),
               page: 1,
               hits: searchSample(
                 levelsAt(projected, location.path).at(-1) ?? projected,

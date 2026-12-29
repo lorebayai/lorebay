@@ -48,6 +48,85 @@ export function focusPageSearch(root: HTMLElement | null): boolean {
   return true;
 }
 
+function fillSearchInput(input: HTMLInputElement, words: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  );
+  if (!descriptor?.set) return;
+  // A plain input.value assignment is invisible to React's onChange tracking.
+  descriptor.set.call(input, words);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.select();
+}
+
+function openKnowledgeInput(
+  control: HTMLButtonElement,
+  origin: HTMLElement,
+): { targetId: string; input?: HTMLInputElement } | undefined {
+  const targetId = control.getAttribute("aria-controls");
+  if (!targetId) return undefined;
+  const panel = control.ownerDocument.getElementById(targetId);
+  const input =
+    panel && origin.contains(panel)
+      ? panel.querySelector<HTMLInputElement>('input[type="search"]')
+      : null;
+  return {
+    targetId,
+    input: input && canReceiveFocus(input) ? input : undefined,
+  };
+}
+
+export function focusKnowledgeSearch(
+  root: HTMLElement | null,
+  origin: HTMLElement,
+  words: string,
+  onCancel: (cancel: () => void) => void,
+): boolean {
+  if (!words || !origin.isConnected || !root?.contains(origin)) return false;
+  const control = findPageSearch(origin);
+  if (!control) return false;
+  control.focus({ preventScroll: true });
+  if (control.ownerDocument.activeElement !== control) return false;
+  control.scrollIntoView({ block: "nearest" });
+  if (control instanceof HTMLInputElement) {
+    fillSearchInput(control, words);
+    return true;
+  }
+  const target = openKnowledgeInput(control, origin);
+  if (!target) return false;
+  if (target.input) {
+    target.input.focus({ preventScroll: true });
+    fillSearchInput(target.input, words);
+    return true;
+  }
+  control.click();
+  let canceled = false;
+  let frame = 0;
+  let tries = 0;
+  const fillWhenReady = () => {
+    if (canceled || !origin.isConnected || !root.contains(origin)) return;
+    const panel = origin.ownerDocument.getElementById(target.targetId);
+    const input =
+      panel && origin.contains(panel)
+        ? panel.querySelector<HTMLInputElement>('input[type="search"]')
+        : null;
+    if (input && canReceiveFocus(input)) {
+      input.focus({ preventScroll: true });
+      fillSearchInput(input, words);
+      return;
+    }
+    tries += 1;
+    if (tries < 2) frame = requestAnimationFrame(fillWhenReady);
+  };
+  frame = requestAnimationFrame(fillWhenReady);
+  onCancel(() => {
+    canceled = true;
+    cancelAnimationFrame(frame);
+  });
+  return true;
+}
+
 function listEntries(list: HTMLElement) {
   const itemSelector = list.getAttribute("data-list-keys");
   if (!itemSelector) return [];

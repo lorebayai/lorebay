@@ -1137,6 +1137,10 @@ function KnowledgeLibrary(
         <KnowledgeResults
           search={search}
           root={root}
+          place={[
+            spaceName ?? root.name,
+            ...levels.slice(1).map(({ name }) => name),
+          ].join(" / ")}
           baseHref={baseHref}
           phone={phone}
           columnOptions={columnOptions}

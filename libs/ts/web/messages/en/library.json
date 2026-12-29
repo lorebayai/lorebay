@@ -35,7 +35,7 @@
     "tryAgain": "Try again",
     "searchResults": "Search results",
     "foundCount": "{count, plural, other {# found}}",
-    "noMatch": "No match",
+    "noMatch": "No entries match “{words}” in {place}",
     "everything": "Everything",
     "emptyTitle": "No entries yet",
     "emptyLine": "Agents read what’s written here.",

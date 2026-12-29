@@ -104,6 +104,7 @@ import {
 import {
   canReceiveFocus,
   findPageSearch,
+  focusKnowledgeSearch,
   focusPageSearch,
   moveListFocus,
 } from "./list-keys";
@@ -653,14 +654,40 @@ export function AppFrame({
     },
     [],
   );
+  const pendingSearch = useRef<(() => void) | undefined>(undefined);
+  const cancelPendingSearch = useCallback(() => {
+    pendingSearch.current?.();
+    pendingSearch.current = undefined;
+  }, []);
+  useEffect(() => {
+    return () => {
+      cancelPendingSearch();
+    };
+  }, [cancelPendingSearch, pageKey, namespace.id, spaceId]);
   const captureLocalSearch = useCallback(() => {
     const control = findPageSearch(frameRoot.current);
     const label = control?.getAttribute("aria-label");
+    const origin =
+      control?.closest<HTMLElement>("[data-knowledge-view]") ?? undefined;
     setLocalSearch(
       control && label
         ? {
             label,
-            onSelect: () => {
+            onSelect: (words) => {
+              const trimmed = words.trim();
+              if (
+                trimmed &&
+                origin &&
+                focusKnowledgeSearch(
+                  frameRoot.current,
+                  origin,
+                  trimmed,
+                  (cancel) => {
+                    pendingSearch.current = cancel;
+                  },
+                )
+              )
+                return;
               // Resolve live at activation in case layout resized while Search was open.
               if (!focusPageSearch(frameRoot.current)) {
                 if (control instanceof HTMLButtonElement) control.click();
@@ -1690,11 +1717,16 @@ export function AppFrame({
                   sectionSearch={
                     fallbackSearch && {
                       label: fallbackSearch.label,
-                      onSelect: () => {
+                      onSelect: (words) => {
+                        cancelPendingSearch();
                         // Move focus after the palette has restored its origin.
-                        requestAnimationFrame(() => {
-                          fallbackSearch.onSelect();
+                        const raf = requestAnimationFrame(() => {
+                          pendingSearch.current = undefined;
+                          fallbackSearch.onSelect(words);
                         });
+                        pendingSearch.current = () => {
+                          cancelAnimationFrame(raf);
+                        };
                       },
                     }
                   }

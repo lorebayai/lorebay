@@ -702,6 +702,7 @@ function KnowledgeScenario({
             query={query}
             search={{
               state: "ready",
+              words: query.trim(),
               page: 1,
               hits: searchSample(folder, levels, query),
             }}
