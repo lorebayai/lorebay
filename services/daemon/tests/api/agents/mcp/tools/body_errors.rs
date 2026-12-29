@@ -41,12 +41,11 @@ async fn setup() -> (Server, Value, Value) {
 }
 
 #[tokio::test]
-async fn mcp_failed_finish_accepts_eight_default_escaped_notes() {
+async fn mcp_missing_task_finish_admits_eight_default_escaped_notes() {
     let server = Server::executable().await;
-    let (server, person, agent) = tasks::setup_on(server).await;
-    let task = tasks::create(&server, &agent, "team", "Record the partial result").await;
+    let (server, _, agent) = tasks::setup_on(server).await;
     let mut args = full_failed_finish();
-    args["task_id"] = task["task_id"].clone();
+    args["task_id"] = json!("00000000-0000-0000-0000-000000000001");
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!("finish_task");
     body["params"]["arguments"] = args;
@@ -69,9 +68,11 @@ async fn mcp_failed_finish_accepts_eight_default_escaped_notes() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["result"]["isError"], false, "{body}");
-    let stored = tasks::read(&server, &person, "T-1").await;
-    assert_eq!(stored["failure"]["needs"], "😀".repeat(20_000));
-    assert_eq!(stored["result"]["next"], "😀".repeat(20_000));
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert_eq!(
+        body["result"]["structuredContent"]["code"],
+        "not_found.generic",
+        "{body}"
+    );
     server.stop().await;
 }

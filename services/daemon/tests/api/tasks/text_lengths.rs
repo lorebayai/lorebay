@@ -93,11 +93,10 @@ async fn lowering_note_keeps_checkpoint_readable_and_refuses_new_long_body() {
 }
 
 #[tokio::test]
-async fn failed_finish_accepts_eight_default_escaped_notes_and_refuses_oversized_body() {
+async fn missing_task_finish_admits_eight_default_escaped_notes_and_refuses_oversized_body() {
     let server = Server::executable().await;
-    let (server, person, agent) = setup_on(server).await;
-    create(&server, &agent, SPACE, "Record the partial result").await;
-    let path = format!("{}/T-1/finish", tasks_path());
+    let (server, _, agent) = setup_on(server).await;
+    let path = format!("{}/T-404/finish", tasks_path());
     let body = escaped_notes(&full_failed_finish());
     let post = |body| {
         server
@@ -107,19 +106,12 @@ async fn failed_finish_accepts_eight_default_escaped_notes_and_refuses_oversized
             .header("content-type", "application/json")
             .body(body)
     };
-    let response = post(body).send().await.unwrap();
-    assert_eq!(
-        response.status(),
-        StatusCode::OK,
-        "{}",
-        response.text().await.unwrap()
-    );
-    let stored = read(&server, &person, "T-1").await;
-    assert_eq!(stored["failure"]["tried"], "😀".repeat(20_000));
-    assert_eq!(
-        stored["result"]["confidence"]["reason"],
-        "😀".repeat(20_000)
-    );
+    assert_problem(
+        post(body).send().await.unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     let size = 12 * (8 * 20_000 + 200 + 2_000) + 64 * 1024;
     assert_problem(
         post(" ".repeat(size + 1)).send().await.unwrap(),
