@@ -331,6 +331,15 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
         let history = super::history::history(&state, &f.person, None).await;
         assert_eq!(history.items.len(), 2);
         assert_eq!(
+            history
+                .items
+                .iter()
+                .flat_map(|c| &c.events)
+                .filter(|e| e.kind == "dropped")
+                .count(),
+            1
+        );
+        assert_eq!(
             history.items[1].heading.ended_at,
             Some(history.items[1].heading.due_at)
         );

@@ -167,7 +167,11 @@ impl Records {
                 .english(),
             ));
         }
-        if let Some(period) = chapter.periods.iter().find(|p| p.finish_state.is_some()) {
+        if let Some(period) = chapter
+            .periods
+            .iter()
+            .find(|p| p.finish_state.is_some() && p.ended_at.is_some_and(|at| chapter.contains(at)))
+        {
             finish_event(period, goal, names, &mut events);
         }
         events.sort_by(|a, b| (&a.at.0, &a.id, &a.kind).cmp(&(&b.at.0, &b.id, &b.kind)));
