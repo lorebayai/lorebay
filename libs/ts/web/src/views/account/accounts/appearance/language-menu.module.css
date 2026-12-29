@@ -1,0 +1,10 @@
+.root {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+}
+
+.trigger {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

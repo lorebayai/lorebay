@@ -34,6 +34,7 @@ import {
   type RosterAgent,
   type RosterPerson,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "../../views/spaces/spaces/members/members-model";
 import {
   MembersAddDock,
@@ -84,6 +85,8 @@ export function SpaceMembersClient({
   webBase,
   connectCheck,
   rows,
+  waiting,
+  waitingIncomplete,
   query,
   add,
   spaceBanner,
@@ -103,7 +106,6 @@ export function SpaceMembersClient({
     name: string;
     closed?: WritesClosed;
     holdSentence?: string;
-    visibility?: "Open" | "Private";
     /** The reader's own role. */
     role: AgentMemberSpace["role"];
   };
@@ -112,6 +114,8 @@ export function SpaceMembersClient({
   webBase: string;
   connectCheck: ConnectCheck;
   rows: readonly RosterPerson[];
+  waiting?: readonly WaitingMemberItem[];
+  waitingIncomplete?: boolean;
   query: MembersQuery;
   add?: {
     candidates: readonly AddPersonCandidate[];
@@ -144,8 +148,6 @@ export function SpaceMembersClient({
   });
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
-  const [agentOffsets, setAgentOffsets] =
-    useState<Readonly<Record<string, number>>>();
   const [dialog, setDialog] = useState<MemberDialog>();
   const [removal, setRemoval] = useState<RemovalData>();
   const [confirmPending, setConfirmPending] = useState(false);
@@ -160,15 +162,17 @@ export function SpaceMembersClient({
   const addKeysRef = useRef(new Map<string, string>());
   const roleKeysRef = useRef(new Map<string, { role: string; key: string }>());
 
+  const canAddAgent = !space.closed && namespace.kind !== "personal";
+  const onAgentsTab = shownQuery.show === "agents";
   const showPhoneAddDock = Boolean(
     compact &&
     phone &&
     !space.closed &&
     namespace.kind !== "personal" &&
-    add &&
-    navigation.permissions?.has("write_content") &&
-    rows.length > 0 &&
-    !record,
+    !record &&
+    (onAgentsTab
+      ? canAddAgent
+      : add && navigation.permissions?.has("write_content") && rows.length > 0),
   );
 
   function clearConfirmationState() {
@@ -190,7 +194,6 @@ export function SpaceMembersClient({
 
   function handleAddress(next: MembersAddress) {
     setRecord(next.record);
-    setAgentOffsets(next.agentOffsets);
     changeQuery(queryPatchFromAddress(next, shownQuery));
   }
 
@@ -856,7 +859,7 @@ export function SpaceMembersClient({
           : undefined
       }
       leaveId={leaveId}
-      visibility={space.visibility}
+      readerId={reader}
       organization={namespace.name}
       personal={
         namespace.kind === "personal" && reader
@@ -869,10 +872,13 @@ export function SpaceMembersClient({
       spaceMembersEnd={spaceMembersEnd}
       workspaceDock={showPhoneAddDock}
       rows={rows}
-      address={membersAddress(shownQuery, { record, agentOffsets })}
+      waiting={waiting}
+      waitingIncomplete={waitingIncomplete}
+      address={membersAddress(shownQuery, { record })}
       dialog={targetGoneRefusal ? undefined : dialog}
       removal={removal}
       add={add}
+      onAddAgent={canAddAgent ? join.open : undefined}
       receipt={receipt}
       refusal={refusal ?? targetGoneRefusal}
       confirmPending={confirmPending}
@@ -905,8 +911,14 @@ export function SpaceMembersClient({
       {showPhoneAddDock && (
         <PhoneWorkspaceFooter>
           <MembersAddDock
+            label={
+              onAgentsTab
+                ? t("web.spaceManage.members.addAgent")
+                : t("web.spaceManage.members.addPeople")
+            }
             onAdd={() => {
-              handleDialog({ kind: "add" });
+              if (onAgentsTab) join.open();
+              else handleDialog({ kind: "add" });
             }}
           />
         </PhoneWorkspaceFooter>

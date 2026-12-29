@@ -7,7 +7,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{
-    CallerError, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput, TenantError,
+    CallerError, OverLimit, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput,
+    TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -33,7 +34,6 @@ use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
 use crate::domain::password_change::PasswordChangeError;
 use crate::domain::person_sign_in::LoginError;
-use crate::domain::profile::MAX_NAME_CHARS;
 use crate::domain::session::SessionError;
 use crate::{AuthState, InboundError, messages};
 
@@ -443,7 +443,7 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
-            AuthorizationError::AgentNameTooLong => {
+            AuthorizationError::AgentNameTooLong(_) => {
                 field_problem("agent_name", "too_long", error.message()).into()
             }
             AuthorizationError::Idempotency(error) => idempotency_problem(error),
@@ -645,6 +645,9 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
             field_problem(field, "invalid", detail).into()
         }
         PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
+        PersonError::NameTooLong(over) => {
+            field_problem("name", "invalid", name_too_long_message(over)).into()
+        }
         PersonError::InvalidPageSize(error) => invalid_limit(error.largest),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)
@@ -792,11 +795,16 @@ pub(crate) fn field_not_accepted_message(field: &str) -> Message {
     )
 }
 
-pub(crate) fn name_length_message() -> Message {
+pub(crate) fn person_name_message() -> Message {
+    message!(messages, "auth-validation-failed-person-name")
+}
+
+pub(crate) fn name_too_long_message(over: OverLimit) -> Message {
     message!(
         messages,
         "auth-validation-failed-name-length",
-        max = MessageValue::Count(i64::try_from(MAX_NAME_CHARS).unwrap_or(i64::MAX))
+        actual = MessageValue::Count(i64::try_from(over.actual).unwrap_or(i64::MAX)),
+        max = MessageValue::Count(i64::try_from(over.limit).unwrap_or(i64::MAX))
     )
 }
 

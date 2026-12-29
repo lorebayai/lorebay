@@ -1136,7 +1136,7 @@ async fn compare_proposals(
             .iter()
             .filter_map(|(child, entry)| {
                 let compared = (versions.as_slice(), limits);
-                let difference = proposal_difference(child, entry.as_ref()?, compared);
+                let (difference, _) = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })
             .collect();
@@ -2588,7 +2588,7 @@ impl RequestProjection<'_> {
             let entry = entry
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
-            proposals.push(self.child(child, entry, row.reverses_decision)?);
+            proposals.push(self.child(child, entry, row)?);
         }
         Ok(proposals)
     }
@@ -2666,7 +2666,7 @@ impl RequestProjection<'_> {
         &self,
         child: &proposal::Model,
         entry: &entry::Model,
-        reverses: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let base_version = self
             .versions
@@ -2690,7 +2690,7 @@ impl RequestProjection<'_> {
             .iter()
             .find(|entry| Some(entry.id) == child.decline_duplicate_of);
 
-        let mut result = self.child_record(child, entry, (&hash, &proposed_title), reverses)?;
+        let mut result = self.child_record(child, entry, (&hash, &proposed_title), row)?;
         result.reject_reason = format_decline_reason(
             reason,
             duplicate.map(|entry| entry.path.as_str()),
@@ -2722,18 +2722,43 @@ impl RequestProjection<'_> {
         person_name(self.names, relay.voided_by?).ok()
     }
 
+    /// The name and former flag of whoever decided a proposal.
+    fn proposal_decider(
+        &self,
+        child: &proposal::Model,
+        row: &space_person_request::Model,
+    ) -> Result<(Option<String>, bool), PersonRequestError> {
+        let Some(id) = child.decided_by else {
+            return Ok((None, false));
+        };
+        // A system withdrawal stamps the request and its changes alike; any other is the agent's,
+        // though the row records its sponsor.
+        let by_agent = child.status == "withdrawn"
+            && (row.cause.is_none() || child.decided_at != row.decided_at);
+        let agent = child
+            .requester_agent_id
+            .filter(|_| by_agent)
+            .and_then(|agent| self.agents.get(Some(child.space_id), agent));
+        if let Some(name) = agent {
+            return Ok((Some(name.clone()), false));
+        }
+        let former = self.former.contains(&id.to_string());
+        Ok((Some(person_name(self.names, id)?), former))
+    }
+
     fn child_record(
         &self,
         child: &proposal::Model,
         entry: &entry::Model,
         (hash, proposed_title): (&str, &str),
-        reverses: Option<Uuid>,
+        row: &space_person_request::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
+        let reverses = row.reverses_decision;
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         let person = |id: Option<Uuid>| id.map(|id| person_name(self.names, id)).transpose();
         let agent =
             |id: Option<Uuid>| id.and_then(|id| self.agents.get(Some(child.space_id), id).cloned());
-        let decided_by = person(child.decided_by)?;
+        let (decided_by, decided_by_former) = self.proposal_decider(child, row)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
             taken_back_by: self.proposal_taken_back_by(child),
@@ -2771,9 +2796,7 @@ impl RequestProjection<'_> {
             base_name: proposal_base_name(child, entry),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,
-            decided_by_former: child
-                .decided_by
-                .is_some_and(|id| self.former.contains(&id.to_string())),
+            decided_by_former,
             decided_at: child.decided_at.map(wire_time),
             approval_mark,
             edited: if child.edited {

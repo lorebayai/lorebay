@@ -41,6 +41,18 @@ import {
   refusalText,
   signInUnreachableKey,
 } from "../../shell/action-result";
+import {
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  readResume,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
+import {
+  isInboxApprovalResume,
+  type InboxApprovalResume,
+} from "./inbox-approval-resume";
 import type { WebMessageKey } from "../../../messages";
 import type { NotificationGroup } from "../../slots";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
@@ -225,7 +237,9 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state === "resolved"
+            : "row" in source &&
+                (source.row.state === "resolved" ||
+                  source.row.state === "withdrawn")
               ? "resolved"
               : "queue",
       },
@@ -683,6 +697,7 @@ export function InboxClient({
     { accepted: Accepted; detail: ClientText }[]
   >([]);
   const acceptedWrites = useRef(new Set<Accepted>());
+  const resumedKey = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState<Preview>();
   const [goalConsent, setGoalConsent] = useState<GoalConsent>();
   const [sendingPreview, setSendingPreview] = useState(false);
@@ -1418,6 +1433,32 @@ export function InboxClient({
           );
           return false;
         }
+        if (
+          response.code === "session.fresh_sign_in_required" &&
+          intent.kind === "decision" &&
+          intent.operation === "approve_request" &&
+          resumedKey.current !== key
+        ) {
+          const entry: InboxApprovalResume = {
+            action: "approveInboxRequest",
+            key,
+            viewerId: scope.viewer,
+            namespaceId: scope.namespaceId,
+            request: intent.request,
+            targetId: intent.targetId,
+            bound: intent.bound,
+            made: Date.now(),
+          };
+          const saved = saveResume(entry);
+          const returnUrl = new URL(window.location.href);
+          returnUrl.searchParams.set("request", intent.request.id);
+          window.history.replaceState(null, "", returnUrl);
+          window.location.assign(
+            freshSignInUrl(webBase, saved ? { resumeKey: key } : undefined),
+          );
+          return false;
+        }
+        finishApprovalResume(key);
         const problem: ClientText = {
           kind: "refusal",
           messageKey: response.messageKey,
@@ -1449,6 +1490,7 @@ export function InboxClient({
       setFailedWrites((previous) =>
         previous.filter((item) => item.accepted !== accepted),
       );
+      finishApprovalResume(key);
       accepted.respond(response.value);
       return true;
     } catch (error) {
@@ -1461,6 +1503,74 @@ export function InboxClient({
       accepted.pending = false;
     }
   }
+
+  function finishApprovalResume(key: string) {
+    dropResume(key);
+    if (new URL(window.location.href).searchParams.get("resume") === key)
+      stripResumeParam();
+  }
+
+  const resumeApproval = useEffectEvent(() => {
+    pruneResumes();
+    const key = new URL(window.location.href).searchParams.get("resume");
+    if (!key || resumedKey.current === key) return;
+    resumedKey.current = key;
+    const entry = readResume(key, isInboxApprovalResume);
+    if (!entry) {
+      stripResumeParam();
+      return;
+    }
+    if (
+      entry.viewerId !== scope.viewer ||
+      entry.namespaceId !== scope.namespaceId
+    ) {
+      finishApprovalResume(key);
+      setReceipt({
+        row: entry.request.id,
+        message: {
+          kind: "key",
+          key:
+            entry.viewerId !== scope.viewer
+              ? "web.catchUp.inbox.resumeAccountChanged"
+              : "web.catchUp.inbox.decisionChanged",
+        },
+        refused: true,
+      });
+      return;
+    }
+    const accepted: Accepted = {
+      intent: {
+        kind: "decision",
+        operation: "approve_request",
+        request: entry.request,
+        targetId: entry.targetId,
+        bound: entry.bound,
+        fields: {},
+      },
+      key,
+      row: entry.request.id,
+      pending: false,
+      respond: () => {
+        setReceipt({
+          row: entry.request.id,
+          message: { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
+          refused: false,
+        });
+        void refresh(latest.current.filters);
+      },
+    };
+    acceptedWrites.current.add(accepted);
+    void send(accepted);
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      resumeApproval();
+    });
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [scope.viewer, scope.namespaceId]);
 
   function accept(
     intent: InboxIntent,
@@ -2204,7 +2314,10 @@ export function InboxClient({
     return showRequest(row);
   });
   for (const item of allRows)
-    if ("row" in item && item.row.state === "resolved")
+    if (
+      "row" in item &&
+      (item.row.state === "resolved" || item.row.state === "withdrawn")
+    )
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const focusedProvenance: ProvenanceSegment[] = focusedRow
@@ -2378,7 +2491,10 @@ export function InboxClient({
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (focusedRequest?.row.state === "resolved")
+  if (
+    focusedRequest?.row.state === "resolved" ||
+    focusedRequest?.row.state === "withdrawn"
+  )
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [

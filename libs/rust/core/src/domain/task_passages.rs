@@ -171,7 +171,7 @@ pub async fn resolve_result_passages(
     }
     let pending = state
         .run_read(caller, operation, target.into(), async |handle| {
-            let access = OperationAccess::Read(handle);
+            let access = OperationAccess::TaskRead(state, handle);
             let (task, _) =
                 check_task_party(access, caller, target.check(TaskAction::Change)).await?;
             if !can_lookup_passages(state, handle.transaction(), caller, &task).await? {

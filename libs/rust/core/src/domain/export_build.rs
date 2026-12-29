@@ -16,6 +16,7 @@ use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
+use lorebay_messages::{Value as MsgValue, message};
 use lorebay_storage::{
     ByteStream, Location, ObjectHeader, ObjectKind, PART_LEN, Part, PartBounds, PurgeClass,
     ScopeChain, ScopeKey, ScopeKind, StorageError, Upload, covering_tombstones,
@@ -49,11 +50,13 @@ use super::key::{KeyKind, format_key};
 use super::knowledge_hash::resolved_proposal_title;
 use super::people::people_names;
 use super::person_request_list::{
-    RequestAgentNames, approval_values, duplicate_entries, format_decline_reason,
-    knowledge_decision_outcome, request_agents,
+    RequestAgentNames, approval_values, duplicate_entries, effective_requests,
+    format_decline_reason, knowledge_decision_outcome, request_agents,
 };
 use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, decision_label, decision_outcome, live_database_now};
+use super::task_review::TaskReviewState;
+use super::task_verified::VerifiedItemState;
 use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
@@ -67,10 +70,10 @@ use crate::repository::{
     TenantRepository, contents_match, current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
-    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
-    DeclineReason, EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
-    ResultDeliverable, Task, TaskResultVersion, TenantError, Write, WriteOperation,
-    display_name_or_derived, lock_tenant_for_write, require_live_tenant,
+    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, CommentRecordKind, DeclineReason,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
+    ResultDeliverable, Task, TaskFailure, TaskResultVersion, TaskState, TenantError, Write,
+    WriteOperation, display_name_or_derived, lock_tenant_for_write, messages, require_live_tenant,
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
@@ -981,6 +984,7 @@ async fn populate(
         attempt,
         progress,
         paths: Paths::default(),
+        space_files: SpaceFiles::default(),
     };
     writer.paths.used.insert("manifest.json".to_owned());
     let requests = if row.space_id.is_none() {
@@ -1016,11 +1020,38 @@ async fn populate(
         .await
 }
 
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceFiles {
+    #[builder(default = HashMap::new())]
+    paths: HashMap<(Uuid, u64), String>,
+    #[builder(default = HashMap::new())]
+    by_task: HashMap<Uuid, Vec<(String, String)>>,
+}
+
+impl SpaceFiles {
+    fn clear(&mut self) {
+        self.paths.clear();
+        self.by_task.clear();
+    }
+
+    fn record(&mut self, task_id: Option<Uuid>, (id, number): (Uuid, u64), entry: (&str, &str)) {
+        self.paths.insert((id, number), entry.1.to_owned());
+        if let Some(task_id) = task_id {
+            self.by_task
+                .entry(task_id)
+                .or_default()
+                .push((format!("{} (v{number})", entry.0), entry.1.to_owned()));
+        }
+    }
+}
+
 struct ExportWriter<'a> {
     state: &'a LibraryState,
     attempt: &'a BuildAttempt<'a>,
     progress: Progress,
     paths: Paths,
+    space_files: SpaceFiles,
 }
 
 impl ExportWriter<'_> {
@@ -1029,6 +1060,7 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         (id, title, slug): (Uuid, String, String),
     ) -> Result<ManifestSpace> {
+        self.space_files.clear();
         self.index(archive.context, &[(ScopeKind::Space, id).into()])
             .await?;
         let root = if self.attempt.row.space_id.is_none() {
@@ -1041,14 +1073,14 @@ impl ExportWriter<'_> {
         let entries = self
             .group(archive, scope, Contents::Knowledge, &mut targets)
             .await?;
+        let files = self
+            .group(archive, scope, Contents::Files, &mut targets)
+            .await?;
         let tasks = self
             .group(archive, scope, Contents::Tasks, &mut targets)
             .await?;
         let requests = self
             .group(archive, scope, Contents::Requests, &mut targets)
-            .await?;
-        let files = self
-            .group(archive, scope, Contents::Files, &mut targets)
             .await?;
         let comments = if self.state.settings().released.contains(COMMENTS_SURFACE) {
             self.write_space_comments(archive, scope, targets).await?
@@ -1127,8 +1159,14 @@ impl ExportWriter<'_> {
             let (batch, next) = archive
                 .context
                 .step(self.state.run_server_read(async |handle| {
-                    let scope = (id, self.attempt.row.started_by);
-                    read_batch(handle, self.state, scope, contents, after).await
+                    read_batch(
+                        handle,
+                        self.state,
+                        (id, self.attempt.row.started_by),
+                        (contents, after),
+                        &self.space_files,
+                    )
+                    .await
                 }))
                 .await?;
             let scopes = batch
@@ -1257,6 +1295,11 @@ impl ExportWriter<'_> {
                 .filter(|clean| !matches!(clean.trim(), "" | "." | ".."))
                 .unwrap_or_else(|| name.clone()),
         );
+        self.space_files.record(
+            file.version.task_id,
+            (item.id, u64::try_from(number)?),
+            (&item.title, &path),
+        );
         item.path = path;
         Ok(Some(item))
     }
@@ -1294,8 +1337,8 @@ async fn read_batch(
     handle: OperationHandle<'_>,
     state: &LibraryState,
     (scope, starter): (Uuid, Uuid),
-    contents: Contents,
-    after: Option<Uuid>,
+    (contents, after): (Contents, Option<Uuid>),
+    space_files: &SpaceFiles,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
     let tx = handle.transaction();
     match contents {
@@ -1311,7 +1354,10 @@ async fn read_batch(
                 state.settings().core.export_batch,
             )
             .await?;
-            let entries = rows.into_iter().map(task_entry).collect::<Result<_>>()?;
+            let entries = rows
+                .into_iter()
+                .map(|task| task_entry(task, space_files))
+                .collect::<Result<_>>()?;
             Ok((entries, next))
         }
         Contents::Requests => {
@@ -1337,6 +1383,32 @@ async fn read_batch(
         }
         Contents::Files => read_files(tx, scope, after, state.settings().core.export_batch).await,
     }
+}
+
+async fn apply_effective_task_requests(
+    tx: &DatabaseTransaction,
+    rows: Vec<request::Model>,
+) -> Result<Vec<request::Model>> {
+    let scoped: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row.from_task_id.is_some() && matches!(row.kind.as_str(), "question" | "approval")
+        })
+        .cloned()
+        .collect();
+    if scoped.is_empty() {
+        return Ok(rows);
+    }
+    let db_now = live_database_now(tx).await?;
+    let effective: HashMap<_, _> = effective_requests(tx, &scoped, db_now)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|row| effective.get(&row.id).cloned().unwrap_or(row))
+        .collect())
 }
 
 fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
@@ -1368,6 +1440,8 @@ async fn read_requests(
         return Ok((Vec::new(), None));
     };
     let next = Some(last.id);
+    let tenant_id = last.tenant_id;
+    let rows = apply_effective_task_requests(tx, rows).await?;
     let task_keys = live_tasks(tx, rows.iter().filter_map(|row| row.from_task_id))
         .await?
         .into_iter()
@@ -1375,7 +1449,7 @@ async fn read_requests(
         .collect();
     let goals = goal_names(tx, &rows).await?;
     let proposals = knowledge_request_proposals(state, tx, &rows).await?;
-    let names = RequestNames::load(handle, last.tenant_id, &rows, &proposals).await?;
+    let names = RequestNames::load(handle, tenant_id, &rows, &proposals).await?;
     let catalogs = handle.catalogs();
     let entries = rows
         .into_iter()
@@ -1653,8 +1727,9 @@ fn strip_task_reason_codes(task: &mut serde_json::Value) {
     }
 }
 
-fn task_entry(
-    ExportTask {
+fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
+    let markdown = task_markdown(&entry, space_files)?;
+    let ExportTask {
         db_id,
         deliverable_scopes,
         id,
@@ -1663,9 +1738,8 @@ fn task_entry(
         task,
         checkpoints,
         results,
-    }: ExportTask,
-) -> Result<Entry> {
-    let markdown = task_markdown(&task, &checkpoints, &results)?;
+        ..
+    } = entry;
     let mut exported = json!({
         "task": task,
         "checkpoints": checkpoints,
@@ -1704,59 +1778,307 @@ fn task_entry(
     })))
 }
 
-fn task_markdown(
-    task: &Task,
-    history: &[Checkpoint],
-    results: &[TaskResultVersion],
-) -> Result<String> {
-    let mut markdown = format!(
-        "# {} · {}\n\nState: {}\n\n",
-        task.key,
-        task.title,
-        task.state.as_str()
-    );
-    if let Some(failure) = &task.failure {
-        writeln!(markdown, "Failure: {}\n", failure.reason)?;
+fn format_ms(ms: i64) -> String {
+    DateTime::from_timestamp_millis(ms)
+        .map(|at| at.to_rfc3339())
+        .unwrap_or_else(|| ms.to_string())
+}
+
+macro_rules! msg {
+    ($id:literal $(, $k:ident = $v:expr)* $(,)?) => {
+        message!(messages, $id $(, $k = MsgValue::Text(($v).into()))*).english()
+    };
+}
+
+fn task_state_label(task: &Task) -> String {
+    match (task.state, task.review) {
+        (TaskState::Done, Some(TaskReviewState::Declined)) => msg!("export-task-state-declined"),
+        (TaskState::Done, Some(TaskReviewState::ChangesRequested)) => {
+            msg!("export-task-state-returned")
+        }
+        (TaskState::Done, Some(TaskReviewState::Unreviewed)) if task.review_request.is_some() => {
+            msg!("export-task-state-waiting-for-review")
+        }
+        _ => task.state.as_str().to_owned(),
     }
-    for checkpoint in history {
+}
+
+fn md_code(text: &str) -> String {
+    let (mut ticks, mut run) = (1, 0);
+    for ch in text.chars() {
+        run = if ch == '`' { run + 1 } else { 0 };
+        ticks = ticks.max(run + 1);
+    }
+    let fence = "`".repeat(ticks);
+    if text.starts_with('`') || text.ends_with('`') {
+        format!("{fence} {text} {fence}")
+    } else {
+        format!("{fence}{text}{fence}")
+    }
+}
+
+fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String> {
+    let ExportTask {
+        db_id,
+        task,
+        checkpoints,
+        results,
+        open_questions,
+        links,
+        ..
+    } = entry;
+    let task_files = space_files
+        .by_task
+        .get(db_id)
+        .map_or(&[][..], Vec::as_slice);
+    let state = msg!("export-task-state", state = task_state_label(task));
+    let mut md = format!("# {} · {}\n\n{state}\n", task.key, task.title);
+    write_task_header(&mut md, entry)?;
+    if !open_questions.is_empty() {
+        writeln!(md, "{}\n", msg!("export-task-open-questions"))?;
+        open_questions
+            .iter()
+            .try_for_each(|q| writeln!(md, "- {q}"))?;
+        writeln!(md)?;
+    }
+    let open_or_empty =
+        results.is_empty() || matches!(task.state, TaskState::Working | TaskState::Waiting);
+    if open_or_empty && (!task_files.is_empty() || !links.is_empty()) {
+        writeln!(md, "{}\n", msg!("export-task-files"))?;
+        task_files
+            .iter()
+            .try_for_each(|(label, path)| writeln!(md, "- {label} ({})", md_code(path)))?;
+        links.iter().try_for_each(|(label, url)| {
+            writeln!(md, "{}", msg!("export-task-link", label = label, url = url))
+        })?;
+        writeln!(md)?;
+    }
+    for checkpoint in checkpoints {
         writeln!(
-            markdown,
+            md,
             "## {}\n\n{}\n",
             checkpoint.headline,
             checkpoint.body.as_deref().unwrap_or_default()
         )?;
     }
     for result in results {
-        writeln!(
-            markdown,
-            "## Result {}\n\n{}\n",
-            result.version,
-            result.result.headline.as_deref().unwrap_or_default()
-        )?;
-        for deliverable in &result.result.deliverables {
-            let name = match deliverable {
-                ResultDeliverable::File(file) => &file.name,
-                ResultDeliverable::Tombstone(file) => &file.name,
+        write_task_result(&mut md, result, &space_files.paths)?;
+    }
+    Ok(md)
+}
+
+fn write_task_actors(md: &mut String, entry: &ExportTask) -> Result<()> {
+    let task = &entry.task;
+    if task.state == TaskState::Planned {
+        let line = match &task.planner_agent_name {
+            Some(agent) => msg!(
+                "export-task-agent",
+                agent = agent,
+                person = entry
+                    .planner_agent_sponsor
+                    .as_deref()
+                    .or(task.planner.as_deref())
+                    .unwrap_or(&task.person)
+            ),
+            None => msg!(
+                "export-task-person",
+                person = task.planner.as_deref().unwrap_or(&task.person)
+            ),
+        };
+        writeln!(md, "{line}")?;
+        if task.holder.is_none()
+            && let Some(agent) = &task.agent_name
+        {
+            let prev = match &entry.agent_sponsor {
+                Some(person) => msg!(
+                    "export-task-previous-agent-for",
+                    agent = agent,
+                    person = person
+                ),
+                None => msg!("export-task-previous-agent", agent = agent),
             };
-            writeln!(markdown, "- Deliverable: {name}")?;
+            writeln!(md, "{prev}")?;
         }
-        for decision in &result.result.decisions {
-            writeln!(markdown, "- Decision: {}", decision.choice)?;
-        }
-        for item in &result.result.verified {
-            writeln!(markdown, "- Verified: {}", item.what)?;
-        }
-        for note in &result.result.open {
-            writeln!(markdown, "- Open: {}", note.text)?;
-        }
-        if let Some(next) = &result.result.next {
-            writeln!(markdown, "- Next: {next}")?;
-        }
-        for verdict in &result.verdicts {
-            writeln!(markdown, "- {}: {}", verdict.by.name, verdict.words)?;
+        return Ok(());
+    }
+    let line = match &task.agent_name {
+        Some(agent) => msg!(
+            "export-task-agent",
+            agent = agent,
+            person = entry.agent_sponsor.as_deref().unwrap_or(&task.person)
+        ),
+        None => msg!("export-task-person", person = &task.person),
+    };
+    writeln!(md, "{line}")?;
+    Ok(())
+}
+
+fn write_task_header(md: &mut String, entry: &ExportTask) -> Result<()> {
+    let task = &entry.task;
+    write_task_actors(md, entry)?;
+    writeln!(
+        md,
+        "{}",
+        msg!("export-task-created", at = format_ms(task.created_at))
+    )?;
+    if let Some(started) = task.started_at {
+        writeln!(
+            md,
+            "{}",
+            msg!("export-task-started", at = format_ms(started))
+        )?;
+    }
+    if let Some(ended) = task.ended_at {
+        let line = match task
+            .state_changed_agent_name
+            .as_deref()
+            .or(task.state_changed_by.as_deref())
+        {
+            Some(by) => msg!("export-task-ended-by", at = format_ms(ended), by = by),
+            None => msg!("export-task-ended", at = format_ms(ended)),
+        };
+        writeln!(md, "{line}")?;
+    }
+    let cancel = task
+        .cancel_reason
+        .as_ref()
+        .map(|c| c.words.as_str())
+        .or_else(|| {
+            (task.state == TaskState::Canceled)
+                .then_some(task.state_reason.as_deref())
+                .flatten()
+        });
+    if let Some(words) = cancel {
+        writeln!(md, "{}", msg!("export-task-canceled", reason = words))?;
+    }
+    if let Some(reason) = &task.return_reason {
+        writeln!(
+            md,
+            "{}",
+            msg!("export-task-returned-reason", reason = reason)
+        )?;
+    }
+    writeln!(md)?;
+    write_task_failure(md, task.failure.as_ref())
+}
+
+fn write_task_failure(md: &mut String, failure: Option<&TaskFailure>) -> Result<()> {
+    let Some(failure) = failure else {
+        return Ok(());
+    };
+    writeln!(
+        md,
+        "{}",
+        msg!("export-task-failure", reason = &failure.reason)
+    )?;
+    for line in [
+        failure
+            .tried
+            .as_deref()
+            .map(|text| msg!("export-task-failure-tried", text = text)),
+        failure
+            .needs
+            .as_deref()
+            .map(|text| msg!("export-task-failure-needed", text = text)),
+        failure
+            .next
+            .as_deref()
+            .map(|text| msg!("export-task-failure-next", text = text)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        writeln!(md, "{line}")?;
+    }
+    writeln!(md)?;
+    Ok(())
+}
+
+fn write_deliverables(
+    md: &mut String,
+    deliverables: &[ResultDeliverable],
+    file_paths: &HashMap<(Uuid, u64), String>,
+) -> Result<()> {
+    for deliverable in deliverables {
+        let line = match deliverable {
+            ResultDeliverable::File(f) => match (&f.file.link, f.file.version) {
+                (Some(link), _) => msg!(
+                    "export-task-deliverable-link",
+                    name = &f.name,
+                    url = &link.address
+                ),
+                (None, Some(v)) => match Uuid::parse_str(&f.file.id)
+                    .ok()
+                    .and_then(|id| file_paths.get(&(id, v)))
+                {
+                    Some(p) => msg!("export-task-deliverable", name = &f.name, path = md_code(p)),
+                    None => msg!("export-task-deliverable-missing", name = &f.name),
+                },
+                (None, None) => msg!("export-task-deliverable-missing", name = &f.name),
+            },
+            ResultDeliverable::Tombstone(f) => msg!(
+                "export-task-deliverable",
+                name = &f.name,
+                path = &f.tombstone
+            ),
+        };
+        writeln!(md, "{line}")?;
+    }
+    Ok(())
+}
+
+fn write_task_result(
+    md: &mut String,
+    result: &TaskResultVersion,
+    file_paths: &HashMap<(Uuid, u64), String>,
+) -> Result<()> {
+    let heading = msg!(
+        "export-task-result-heading",
+        version = result.version.to_string(),
+        agent = &result.agent_name,
+        person = &result.person,
+        at = format_ms(result.created_at)
+    );
+    writeln!(
+        md,
+        "{heading}\n\n{}\n",
+        result.result.headline.as_deref().unwrap_or_default()
+    )?;
+    write_deliverables(md, &result.result.deliverables, file_paths)?;
+    for decision in &result.result.decisions {
+        writeln!(md, "- Decision: {}", decision.choice)?;
+    }
+    for item in &result.result.verified {
+        let label = match item.state {
+            VerifiedItemState::Checked => msg!("export-task-verified-checked"),
+            VerifiedItemState::ClaimedPass => msg!("export-task-verified-not-checked"),
+            VerifiedItemState::Failed => msg!("export-task-verified-failed"),
+            VerifiedItemState::NotRun => msg!("export-task-verified-not-run"),
+        };
+        writeln!(md, "- {label}: {} ({})", item.what, item.state_line)?;
+    }
+    for note in &result.result.open {
+        writeln!(md, "- Open: {}", note.text)?;
+    }
+    if let Some(next) = &result.result.next {
+        writeln!(md, "- Next: {next}")?;
+    }
+    for verdict in &result.verdicts {
+        writeln!(md, "- {}: {}", verdict.by.name, verdict.words)?;
+        writeln!(
+            md,
+            "  {}",
+            msg!("export-task-result-decided-at", at = format_ms(verdict.at))
+        )?;
+        if let Some(reason) = &verdict.reason {
+            writeln!(
+                md,
+                "  {}",
+                msg!("export-task-result-reason", reason = reason)
+            )?;
         }
     }
-    Ok(markdown)
+    Ok(())
 }
 
 struct RequestNames {

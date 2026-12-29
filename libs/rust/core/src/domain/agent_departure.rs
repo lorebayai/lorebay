@@ -248,20 +248,8 @@ pub async fn agent_departure_approval_values(
     let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
-    let summary = format!(
-        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        effects.spaces,
-        effects.released_goals,
-        effects.working_tasks,
-        effects.planned_assignments,
-        effects.requests
-    );
-    let groups = [
-        ("Tasks canceled", effects.canceled_task_keys),
-        ("Planned tasks returned", effects.returned_task_keys),
-        ("Requests withdrawn", effects.withdrawn_request_keys),
-        ("Goals released", effects.released_goal_keys),
-    ];
+    let summary = departure_approval_summary(&effects);
+    let groups = departure_approval_groups(effects);
     let ids = groups
         .iter()
         .flat_map(|(_, keys)| keys.iter())
@@ -278,8 +266,8 @@ pub async fn agent_departure_approval_values(
         .await?;
     let mut values = vec![
         crate::ApprovalValue::builder()
-            .name("Effects")
-            .value(summary)
+            .name(message!(messages, "request-agent-departure-label").english())
+            .value(summary.english())
             .build(),
     ];
     for (name, keys) in groups {
@@ -287,19 +275,64 @@ pub async fn agent_departure_approval_values(
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                Some(format!("{} in {}", key.key, space.name))
+                Some(
+                    message!(
+                        messages,
+                        "request-agent-departure-key",
+                        key = MessageValue::Text(key.key.clone()),
+                        space = MessageValue::Text(space.name.clone())
+                    )
+                    .english(),
+                )
             })
             .collect::<Vec<_>>();
         if !named.is_empty() {
             values.push(
                 crate::ApprovalValue::builder()
-                    .name(name)
+                    .name(name.english())
                     .value(named.join(", "))
                     .build(),
             );
         }
     }
     Ok(values)
+}
+
+fn departure_approval_summary(effects: &AgentDeparture) -> Message {
+    message!(
+        messages,
+        "request-agent-departure-effects",
+        spaces = approval_count(effects.spaces),
+        goals = approval_count(effects.released_goals),
+        tasks = approval_count(effects.working_tasks),
+        planned = approval_count(effects.planned_assignments),
+        requests = approval_count(effects.requests)
+    )
+}
+
+fn departure_approval_groups(effects: AgentDeparture) -> [(Message, Vec<AgentDepartureKey>); 4] {
+    [
+        (
+            message!(messages, "request-agent-departure-tasks"),
+            effects.canceled_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-planned"),
+            effects.returned_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-requests"),
+            effects.withdrawn_request_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-goals"),
+            effects.released_goal_keys,
+        ),
+    ]
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
@@ -749,6 +782,62 @@ async fn close_unblocked_host_requests(
     Ok(())
 }
 
+fn reason_without_space(reason: &StoredReason) -> StoredReason {
+    let not_needed = || {
+        StoredReason::coded(
+            "work_end.not_needed",
+            message!(messages, "work-end-not-needed"),
+        )
+    };
+    let StoredReason::Coded { code, values } = reason else {
+        return reason.clone();
+    };
+    let text = |key: &str| {
+        values
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|value| MessageValue::Text(value.to_owned()))
+    };
+    match code.as_str() {
+        "work_end.member_left" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.member_left_no_space",
+                message!(messages, "work-end-member-left-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        "work_end.member_removed" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.member_removed_no_space",
+                message!(messages, "work-end-member-removed-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        "work_end.member_removed_by" => match (text("name"), text("actor")) {
+            (Some(name), Some(actor)) => StoredReason::coded(
+                "work_end.member_removed_by_no_space",
+                message!(
+                    messages,
+                    "work-end-member-removed-by-no-space",
+                    name = name,
+                    actor = actor
+                ),
+            ),
+            _ => not_needed(),
+        },
+        "work_end.became_viewer" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.became_viewer_no_space",
+                message!(messages, "work-end-became-viewer-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        SPACE_ARCHIVED_REASON => not_needed(),
+        _ if values.contains_key("place") || values.contains_key("space") => not_needed(),
+        _ => reason.clone(),
+    }
+}
+
 async fn withdraw_unblocked_host_request(
     write: &mut Write<'_>,
     tenant: &str,
@@ -756,11 +845,12 @@ async fn withdraw_unblocked_host_request(
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
+    let reason = reason_without_space(&input.reason);
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .withdraw_with_reasons(
-            &BTreeMap::from([(&input.reason, vec![host_req.id])]),
+            &BTreeMap::from([(&reason, vec![host_req.id])]),
             actor,
             input.now,
             &input.cause,
@@ -772,7 +862,7 @@ async fn withdraw_unblocked_host_request(
         host_req.reason,
         host_req.reason_code,
         host_req.reason_values,
-    ) = input.reason.columns();
+    ) = reason.columns();
     let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
     metadata.insert("cause".into(), serde_json::json!(input.cause));
     metadata.insert("recipients".into(), serde_json::json!([]));
@@ -801,13 +891,18 @@ async fn withdraw_departure_requests(
     actor: Option<Uuid>,
     (space_reasons, request_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<(), AgentMembershipError> {
+    let base_reason = request_reason.unwrap_or(&input.reason);
+    let org_reason = reason_without_space(base_reason);
     let mut groups = BTreeMap::<&StoredReason, Vec<_>>::new();
     for row in &rows.requests {
-        let reason = row
-            .from_task_id
-            .and_then(|id| rows.cascaded.get(&id))
-            .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
-            .unwrap_or(request_reason.unwrap_or(&input.reason));
+        let reason = if row.space_id.is_none() {
+            &org_reason
+        } else {
+            row.from_task_id
+                .and_then(|id| rows.cascaded.get(&id))
+                .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
+                .unwrap_or(base_reason)
+        };
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()

@@ -207,7 +207,7 @@ fn clean_round(
     let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer, limits.note)?;
     let mut total_chars = headline.chars().count() + char_len(plan_read_back.as_deref());
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
-    let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
+    let found = clean_found(found, &mut total_chars, &mut sanitizer, limits.link_address)?;
     if total_chars > limits.note {
         let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
@@ -321,6 +321,7 @@ fn clean_found(
     items: Vec<NewRoundFound>,
     total_chars: &mut usize,
     sanitizer: &mut TextSanitizer,
+    link_limit: usize,
 ) -> Result<Vec<NewRoundFound>, GoalError> {
     let mut cleaned = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
@@ -328,9 +329,16 @@ fn clean_found(
         let evidence_link = item
             .evidence_link
             .map(|link| {
-                LinkAddress::try_from(link)
-                    .map(String::from)
-                    .map_err(|error| invalid(format!("found.{idx}.evidence_link"), error.message()))
+                let field = format!("found.{idx}.evidence_link");
+                let parsed = LinkAddress::try_from(link)
+                    .map_err(|error| invalid(field.clone(), error.message()))?;
+                crate::check_bytes(parsed.as_str(), link_limit).map_err(|over| {
+                    invalid(
+                        field,
+                        super::super::AgentFileTextError::TooManyBytes(over).message(),
+                    )
+                })?;
+                Ok::<_, GoalError>(String::from(parsed))
             })
             .transpose()?;
         *total_chars += words.chars().count() + char_len(evidence_link.as_deref());
