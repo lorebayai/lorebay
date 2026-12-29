@@ -1249,15 +1249,15 @@ fn suggestion_receipts(
 fn fallback_addressed_target(row: &suggestion::Model) -> Option<SuggestionReceiptTarget> {
     row.addressed_by_kind.as_deref().map(|kind| {
         let label = if kind == "checkpoint" {
-            "checkpoint"
+            message!(messages, "core-suggestion-target-checkpoint").english()
         } else {
-            "decision"
+            message!(messages, "core-suggestion-target-decision").english()
         };
         SuggestionReceiptTarget {
             kind: kind.to_owned(),
             id: row.addressed_by_id.map(|id| id.to_string()),
             key: None,
-            label: label.to_owned(),
+            label,
             chapter: None,
         }
     })
