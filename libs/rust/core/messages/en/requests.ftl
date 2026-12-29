@@ -306,3 +306,10 @@ request-take-back-withdraws-result = Withdraws { $request }, since nobody waits 
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
 
 request-relayed-acknowledgment = Acknowledged
+request-agent-departure-label = Effects
+request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+request-agent-departure-tasks = Tasks canceled
+request-agent-departure-planned = Planned tasks returned
+request-agent-departure-requests = Requests withdrawn
+request-agent-departure-goals = Goals released
+request-agent-departure-key = { $key } in { $space }

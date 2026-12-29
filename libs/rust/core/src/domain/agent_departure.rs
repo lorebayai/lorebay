@@ -248,20 +248,8 @@ pub async fn agent_departure_approval_values(
     let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
-    let summary = format!(
-        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        effects.spaces,
-        effects.released_goals,
-        effects.working_tasks,
-        effects.planned_assignments,
-        effects.requests
-    );
-    let groups = [
-        ("Tasks canceled", effects.canceled_task_keys),
-        ("Planned tasks returned", effects.returned_task_keys),
-        ("Requests withdrawn", effects.withdrawn_request_keys),
-        ("Goals released", effects.released_goal_keys),
-    ];
+    let summary = departure_approval_summary(&effects);
+    let groups = departure_approval_groups(effects);
     let ids = groups
         .iter()
         .flat_map(|(_, keys)| keys.iter())
@@ -278,8 +266,8 @@ pub async fn agent_departure_approval_values(
         .await?;
     let mut values = vec![
         crate::ApprovalValue::builder()
-            .name("Effects")
-            .value(summary)
+            .name(message!(messages, "request-agent-departure-label").english())
+            .value(summary.english())
             .build(),
     ];
     for (name, keys) in groups {
@@ -287,19 +275,64 @@ pub async fn agent_departure_approval_values(
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                Some(format!("{} in {}", key.key, space.name))
+                Some(
+                    message!(
+                        messages,
+                        "request-agent-departure-key",
+                        key = MessageValue::Text(key.key.clone()),
+                        space = MessageValue::Text(space.name.clone())
+                    )
+                    .english(),
+                )
             })
             .collect::<Vec<_>>();
         if !named.is_empty() {
             values.push(
                 crate::ApprovalValue::builder()
-                    .name(name)
+                    .name(name.english())
                     .value(named.join(", "))
                     .build(),
             );
         }
     }
     Ok(values)
+}
+
+fn departure_approval_summary(effects: &AgentDeparture) -> Message {
+    message!(
+        messages,
+        "request-agent-departure-effects",
+        spaces = approval_count(effects.spaces),
+        goals = approval_count(effects.released_goals),
+        tasks = approval_count(effects.working_tasks),
+        planned = approval_count(effects.planned_assignments),
+        requests = approval_count(effects.requests)
+    )
+}
+
+fn departure_approval_groups(effects: AgentDeparture) -> [(Message, Vec<AgentDepartureKey>); 4] {
+    [
+        (
+            message!(messages, "request-agent-departure-tasks"),
+            effects.canceled_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-planned"),
+            effects.returned_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-requests"),
+            effects.withdrawn_request_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-goals"),
+            effects.released_goal_keys,
+        ),
+    ]
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {

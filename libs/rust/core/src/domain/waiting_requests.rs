@@ -8,7 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace,
@@ -560,7 +560,7 @@ pub(super) fn validate_request_filters(
         "result",
     ];
     if kind.is_some_and(|kind| !kinds.contains(&kind))
-        || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+        || agent.is_some_and(|agent| stored_id(agent).is_none())
     {
         return Err(PersonRequestError::InvalidFilter);
     }
