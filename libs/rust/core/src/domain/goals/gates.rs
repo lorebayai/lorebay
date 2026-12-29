@@ -300,10 +300,12 @@ fn changed_gate_reason(
         Some(gate)
             if text_words(&gate["wording"])? != text_words(&snapshot["wording"])?
                 || gate["person_id"] != snapshot["person_id"] =>
-        (
-            "request_stale.goal_gate_changed",
-            message!(messages, "request-stale-goal-gate-changed"),
-        ),
+        {
+            (
+                "request_stale.goal_gate_changed",
+                message!(messages, "request-stale-goal-gate-changed"),
+            )
+        }
         Some(_) => return Ok(None),
     };
     Ok(Some(StoredReason::coded(code, message)))

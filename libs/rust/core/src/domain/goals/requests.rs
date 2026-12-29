@@ -217,7 +217,10 @@ pub(super) async fn waiting(
     let mut waits = HashMap::<Uuid, Vec<GoalWaiting>>::new();
     for row in rows {
         let goal = row.goal_id.ok_or(GoalError::NotFound)?;
-        waits.entry(goal).or_default().push(waiting_row(row, &names)?);
+        waits
+            .entry(goal)
+            .or_default()
+            .push(waiting_row(row, &names)?);
     }
     Ok(waits)
 }
@@ -312,16 +315,16 @@ pub(super) fn waiting_row(
 ) -> Result<GoalWaiting, GoalError> {
     let on = row.waits_on.ok_or(GoalError::NotFound)?;
     Ok(GoalWaiting {
-            request: GoalRequest {
-                id: row.id,
-                key: row
-                    .number
-                    .map(|number| format_key(KeyKind::Request, number))
-                    .unwrap_or_default(),
-            },
-            kind: row.kind.clone(),
-            waits_on: super::words::person(names, on)?,
-            since: super::words::api_time(row.created_at),
-            needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
-        })
+        request: GoalRequest {
+            id: row.id,
+            key: row
+                .number
+                .map(|number| format_key(KeyKind::Request, number))
+                .unwrap_or_default(),
+        },
+        kind: row.kind.clone(),
+        waits_on: super::words::person(names, on)?,
+        since: super::words::api_time(row.created_at),
+        needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+    })
 }

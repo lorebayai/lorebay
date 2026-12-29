@@ -151,7 +151,6 @@ fn gate_approval_line(approval: &Value) -> String {
     )
 }
 
-
 pub(super) fn health_line(health: &Value) -> String {
     match health["health"].as_str() {
         Some(name) => format!(
