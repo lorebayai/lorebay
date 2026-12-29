@@ -435,15 +435,16 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       : "# Release\n\nTag, announce, and archive.";
     if (editsOnWeb) {
       await session.page.getByText("Edit first", { exact: true }).click();
-      const field = await new KnowledgePage(session.page, web).write();
+      const knowledge = new KnowledgePage(session.page, web);
+      const field = await knowledge.write();
       await field.fill(approvedText);
       await session.page
         .getByRole("button", { name: "Review my edits" })
         .click();
       await revealAndClick(session.page, "Approve with my edits");
-      await expect(
-        session.page.getByText("archive the release notes", { exact: false }),
-      ).toBeVisible();
+      await knowledge.expectEntryText(
+        "Tag, announce, and archive the release notes.",
+      );
       await session.page.getByRole("button", { name: /Approved on/ }).click();
       await expect(
         session.page.getByText(/Edited by .+ before approving\./),
