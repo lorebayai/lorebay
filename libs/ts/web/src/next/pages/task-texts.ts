@@ -50,7 +50,7 @@ export function useTaskFiles(
       files,
       result,
       hidden_runs: hiddenRunsRecord,
-      hidden_runs_unavailable: hiddenRunsUnavailable = [],
+      hidden_runs_unavailable: hiddenRunsUnavailable,
     } = (await response.json()) as TaskFilesRead;
     const texts = new Map<string, string>();
     const refused = new Map<string, number>();

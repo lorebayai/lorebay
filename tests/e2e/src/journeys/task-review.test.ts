@@ -89,7 +89,7 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(2);
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -102,69 +102,76 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
   }
 
   const owner = personAt(org, 0);
+  const reviewer = personAt(org, 1);
   const session = await signIn(org, owner);
-  const space = await spaceWith(session, `Two files ${owner.username}`);
+  const space = await spaceWith(session, `Two files ${owner.username}`, [
+    reviewer,
+  ]);
   const agent = await connect(org, owner, "Builder");
   await joinSpace(session, agent, space, "Builder");
-  const first = toolRecord<{ file_id: string }>(
-    await toolWrite(agent, "save_file", {
-      space_id: space.id,
-      name: "summary.md",
-      content: Array.from(
-        { length: 80 },
-        (_, i) => `Paragraph ${String(i + 1)}.`,
-      ).join("\n\n"),
-    }),
-  );
-  const second = toolRecord<{ file_id: string }>(
-    await toolWrite(agent, "save_file", {
-      space_id: space.id,
-      name: "appendix.md",
-      content: Array.from(
-        { length: 80 },
-        (_, i) => `Appendix ${String(i + 1)}.`,
-      ).join("\n\n"),
-    }),
-  );
   const { task_id, key } = toolRecord<{ task_id: string; key: string }>(
     await toolWrite(agent, "start_task", {
       space_id: space.id,
       title: "Review two result files",
     }),
   );
+  for (const [name, label] of [
+    ["summary.md", "Paragraph"],
+    ["appendix.md", "Appendix"],
+  ] as const) {
+    toolRecord(
+      await toolWrite(agent, "upload_file", {
+        task_id,
+        name,
+        description: `Review ${name}`,
+        role: "requested",
+        encoding: "utf-8",
+        content: Array.from(
+          { length: 80 },
+          (_, i) => `${label} ${String(i + 1)}.`,
+        ).join("\n\n"),
+      }),
+    );
+  }
   toolRecord(
     await toolWrite(agent, "finish_task", {
       task_id,
       state: "done",
       review: true,
-      result: {
-        headline: "Two documents are ready.",
-        deliverables: [
-          { file_id: first.file_id, role: "requested" },
-          { file_id: second.file_id, role: "requested" },
-        ],
-      },
+      result: { headline: "Two documents are ready." },
     }),
   );
 
-  const view = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  const reviewerSession = await signIn(org, reviewer);
+  const view = new TaskPage(
+    reviewerSession.page,
+    org.web ?? discovery.bases.web,
+  );
   await view.open(org.slug, space.slug, key);
   if (!test.needs("surface.space_pages")) {
-    await expectLinkNotice(session.page);
+    await expectLinkNotice(reviewerSession.page);
     return;
   }
-  const bar = session.page.locator("[data-result-decision-bar]");
-  await expect(bar.getByRole("button", { name: "Looks good" })).toHaveCount(0);
-  await expect(
-    bar.getByRole("button", { name: "Read the rest" }),
-  ).toBeVisible();
+  const bar = reviewerSession.page.locator("[data-result-decision-bar]");
+  const readRest = bar.getByRole("button", { name: "Read the rest" });
+  const looksGood = bar.getByRole("button", { name: "Looks good" });
+  await expect(looksGood).toHaveCount(0);
+  await expect(readRest).toBeVisible();
+  for (let step = 0; step < 12; step += 1) {
+    if (await looksGood.isVisible()) break;
+    await readRest.click();
+  }
+  await expect(looksGood).toBeVisible();
   const before = cliRecord<{ review: string | null }>(
-    await session.cli.run("task", "show", key, "--space", space.slug),
+    await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );
   expect(before.review).not.toBe("accepted");
-  await view.acceptVersion(1);
+  await expect(async () => {
+    await looksGood.click();
+    await expect(bar).toBeHidden({ timeout: 500 });
+  }).toPass({ timeout: 5000 });
   const after = cliRecord<{ review: string | null }>(
-    await session.cli.run("task", "show", key, "--space", space.slug),
+    await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );
   expect(after.review).toBe("accepted");
 });

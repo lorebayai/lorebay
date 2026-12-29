@@ -826,12 +826,17 @@ export function NowView({
         {(content.result ||
           Boolean(content.notices?.length) ||
           drafts.length > 0) && (
-          <Drafts
-            result={content.result}
-            notices={content.notices}
-            items={drafts}
-            navigate={view.navigate}
-          />
+          <TaskFold
+            label={t("web.tasks.taskPage.filesTab")}
+            count={drafts.length || undefined}
+          >
+            <Drafts
+              result={content.result}
+              notices={content.notices}
+              items={drafts}
+              navigate={view.navigate}
+            />
+          </TaskFold>
         )}
       </div>
     </div>

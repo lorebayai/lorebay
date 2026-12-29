@@ -6,9 +6,13 @@ The Outline and History screen's text wireframes, one state per heading. [Live v
 
 The task Outline for Crew FAQ and emails opens on the latest
 checkpoint and its records. Earlier chapters follow in the selected order.
-Latest files gives the review covers, versions and supporting files.
+Latest files sits as a closed line (`Latest files N`) with the review covers,
+versions and supporting files.
 
-On a phone, rows have no per-row More button (`⋯`). Tapping a chapter expands its records in place, and tapping any record, child task, file or proposal row opens its detail sheet with every action and age it offers on a computer.
+On a phone, rows have no per-row More button (`⋯`). Expanding a chapter shows
+its records plus `All records`, `Previous chapter` and `Next chapter` controls,
+and tapping any record, child task, file or proposal row opens its detail sheet
+with every action and age it offers on a computer.
 
 Stories in Storybook
 

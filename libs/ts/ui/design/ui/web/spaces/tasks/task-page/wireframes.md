@@ -69,13 +69,13 @@ Story: Task page, a result waiting for review.
 
 ## Check a Verified item
 
-The checks summary (the pips and how many items were checked) opens Tested under it: a popover on a computer, a tall sheet on a phone. Tested shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and None stated when empty. While nothing was tested, the page shows the summary and Tested only for a review waiting on the reader. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
+The checks line (pips and how many items were checked) opens the checks inline above the decision buttons on desktop and phone, and opens by itself when a check fails. It shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and `No checks were agreed` when empty. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
 
 Story: Check a Verified item.
 
 ## Tested from the review bar
 
-The checks summary in the review bar opens Tested in place, with the reader still in view behind it. A long list scrolls inside the popover.
+The checks line opens the checks inline above the decision buttons with the result still in view.
 
 Story: Tested open · an item open.
 
@@ -93,7 +93,7 @@ Story: Decline.
 
 ## Task page, delivered with no review
 
-Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. A finished task reads Done, here and on the list. Under the title, in place of the review bar, a reader who may accept gets `Looks good` (`Accept version N` once there is more than one version) and `Ask for review`, with no heading over them, while `More` retains allowed verdict actions (including `Accept result…` on deliveries without an eligible reviewer and unassigned `To review` tasks). When nobody else can review, a line above the actions reads `No one else can review here yet`. The checks summary sits under the status line when something was tested, and reads `Not checked yet`, with no pips or count, while nothing of a finished task's was checked; a fact with nothing to say is left out. Once the result is accepted, `Not checked yet` there reads `See what was tested` and opens the same list, still headed `Not checked yet`. The page has one Back: on a phone, Back to Tasks, also in the side panel.
+Lark delivers the launch week summary to Elena, and the summary is the page. When the result also brings files, Summary leads the files row and is chosen at first, so the summary comes back after any file. A finished task reads Done, here and on the list. Under the result sits the same guarded decision bar (`Ask for changes` and `Read the rest` → `Looks good`, checks line and hidden-text warning), while `Ask for review` stays available when another reviewer exists and `More` retains allowed verdict actions. When nobody else can review, a line above the actions reads `No one else can review here yet`. The page has one Back: on a phone, Back to Tasks, also in the side panel.
 
 Story: Task page, delivered with no review.
 
@@ -132,13 +132,13 @@ On the Goal row of a Working, Waiting or Done task, the task's person, Owner or 
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens under its own sticky header row: Back to Tasks, Details as ⓘ and the task menu, with no shell header or space section tabs. The title sits on one line where it fits; the facts line shows the agent and the version, and the files sit as chips above the text. The ask sits under its passage. The dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above the dock without covering its last line.
+Crew FAQ opens under its own sticky header row: Back to Tasks and the task menu, with no shell header or space section tabs. Above the chips sits `1 of 3` when more than one file exists; an overflowing preview clips and fades with its own `Read the rest` control independent of acceptance rights. Directly below sits the checks line, stacked full-width buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath.
 
 Story: Phone, a result waiting for review.
 
 ## Phone, Tested
 
-The checks summary in the dock opens Tested as a tall sheet. Tested lists each item with its evidence, and while a review waits ends with a full-width `Review version N` that opens the review sheet.
+The checks line opens Tested inline above the decision buttons with each item and its evidence.
 
 Story: Phone · Tested.
 

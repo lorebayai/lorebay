@@ -173,6 +173,7 @@ export function ReviewSheetBody({
   const duplicateId = useId();
   const blockedId = useId();
   const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const latestAction = useRef<HTMLButtonElement>(null);
   const staleShown = Boolean(stale);
   const hasDraft = Boolean(
@@ -190,6 +191,15 @@ export function ReviewSheetBody({
     if ((staleShown || accepted) && document.activeElement === document.body)
       latestAction.current?.focus();
   }, [staleShown, accepted]);
+  useLayoutEffect(() => {
+    if (!focusedChanges || picked !== "changes") return;
+    const frame = requestAnimationFrame(() => {
+      formRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [focusedChanges, picked]);
 
   const changeWords = changeValue.text.trim();
   const duplicate = declineValue.selectedId === "duplicate";
@@ -346,17 +356,6 @@ export function ReviewSheetBody({
       )}
     </div>
   );
-
-  const formRef = useRef<HTMLFormElement>(null);
-  useLayoutEffect(() => {
-    if (!focusedChanges || picked !== "changes") return;
-    const frame = requestAnimationFrame(() => {
-      formRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [focusedChanges, picked]);
 
   const footer =
     !phone || picked || accepted ? (

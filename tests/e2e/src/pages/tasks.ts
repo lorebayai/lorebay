@@ -318,10 +318,15 @@ export class TaskPage {
       name: "Details",
       exact: true,
     });
+    const controls = await toggle.getAttribute("aria-controls");
     if ((await toggle.getAttribute("aria-expanded")) !== "true") {
       await toggle.click();
     }
-    return this.page.locator("main");
+    const panel = controls
+      ? this.page.locator(`[id="${controls}"]`)
+      : this.page.locator("main");
+    await expect(panel).toBeVisible();
+    return panel;
   }
 
   async closeDetails(drawer: Locator): Promise<void> {
@@ -377,23 +382,11 @@ export class TaskPage {
     await expect(this.page.getByText(text, { exact: true })).toBeVisible();
   }
 
-  async openHistory(title: string, count: number): Promise<void> {
+  async openHistory(_title: string, count: number): Promise<void> {
     const activity = this.page.getByRole("button", {
-      name: new RegExp(`^Activity\\s+${String(count)}$`),
+      name: new RegExp(`^Activity(?:\\s|\\u00b7)+${String(count)}$`),
     });
-    if (await activity.isVisible()) {
-      await activity.click();
-      return;
-    }
-    const name = `History ${String(count)}`;
-    const history = this.page.getByRole("button", { name, exact: true });
-    if (await history.isVisible()) await history.click();
-    else {
-      await this.openMenu(title);
-      await this.page
-        .getByRole("menuitem", { name: "History", exact: true })
-        .click();
-    }
+    await activity.click();
     await expect(
       this.page.getByRole("heading", { name: "How it got here" }),
     ).toBeVisible();

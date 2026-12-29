@@ -11,6 +11,7 @@ import {
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
+import { TaskFold } from "../../tasks/tasks-list/task-fold";
 import { OutlineCardMenu } from "../outline-menu";
 import { ChapterBody } from "./chapter-body";
 import {
@@ -32,6 +33,7 @@ export function TaskOutline({
   active,
   atEarlier,
   onChapter,
+  onOpenChapter,
   order,
   onOrderChange,
   more,
@@ -60,15 +62,62 @@ export function TaskOutline({
     phone && active ? latest?.id === active : expanded || latest?.id === active;
   const anchor = latest?.records[0];
 
+  const chapterActions = (chapter: TaskLiveChapter) => {
+    const index = scene.chapters.findIndex(({ id }) => id === chapter.id);
+    const previous = index > 0 ? scene.chapters[index - 1] : undefined;
+    const next =
+      index >= 0 && index < scene.chapters.length - 1
+        ? scene.chapters[index + 1]
+        : undefined;
+    return (
+      <div className={css.chapterNav}>
+        <Button
+          variant="ghost"
+          size={phone ? "touch" : "page-action"}
+          onClick={() => {
+            open({ kind: "chapter", id: chapter.id });
+          }}
+        >
+          {t("web.outlines.menu.openChapter")}
+        </Button>
+        {previous && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "page-action"}
+            onClick={() => {
+              onOpenChapter(previous.id);
+            }}
+          >
+            {t("web.outlines.menu.previousChapter")}
+          </Button>
+        )}
+        {next && (
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "page-action"}
+            onClick={() => {
+              onOpenChapter(next.id);
+            }}
+          >
+            {t("web.outlines.menu.nextChapter")}
+          </Button>
+        )}
+      </div>
+    );
+  };
+
   const chapterBody = (chapter: TaskLiveChapter) => (
-    <ChapterBody
-      chapter={chapter}
-      actor={actor}
-      open={open}
-      childrenAtChapter={scene.children.filter(
-        ({ chapter: id }) => id === chapter.id,
-      )}
-    />
+    <>
+      <ChapterBody
+        chapter={chapter}
+        actor={actor}
+        open={open}
+        childrenAtChapter={scene.children.filter(
+          ({ chapter: id }) => id === chapter.id,
+        )}
+      />
+      {phone && chapterActions(chapter)}
+    </>
   );
 
   return (
@@ -134,14 +183,20 @@ export function TaskOutline({
             ? checkpointTally(t, record) || t("web.outlines.task.noRecordsYet")
             : "";
         },
-        shelf: (
-          <TaskShelf
-            scene={scene}
-            actor={actor(scene.agent)}
-            open={open}
-            outline
-          />
-        ),
+        shelf:
+          scene.files.length > 0 ? (
+            <TaskFold
+              label={t("web.outlines.menu.latestFiles")}
+              count={scene.files.length}
+            >
+              <TaskShelf
+                scene={scene}
+                actor={actor(scene.agent)}
+                open={open}
+                outline
+              />
+            </TaskFold>
+          ) : undefined,
       }}
     />
   );
