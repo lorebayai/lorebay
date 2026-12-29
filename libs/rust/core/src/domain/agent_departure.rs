@@ -18,7 +18,9 @@ use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
-use super::request_decide::HoldAction;
+use super::request_decide::{
+    HoldAction, holds_by_deadline, pick_holder_accounts, settle_or_take_back_hold_with,
+};
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
@@ -735,7 +737,7 @@ async fn close_unblocked_host_requests(
             write,
             &mut host_req,
             now,
-            super::request_decide::HoldAction::TakeBack,
+            HoldAction::Cancel("withdrawn"),
         )
         .await
         .map_err(anyhow::Error::from)?;
@@ -857,10 +859,21 @@ async fn take_back_departure_holds(
         .active_for_requests(&ids)
         .await?;
     // Settling a due hold runs that request's decision and host effects.
-    for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
-        super::request_decide::settle_or_take_back_hold(write, request, now, HoldAction::End, hold)
+    let accounts = match requests.first() {
+        Some(first) => pick_holder_accounts(write, first.tenant_id, &holds)
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(anyhow::Error::from)?,
+        None => HashMap::new(),
+    };
+    for (request, hold) in holds_by_deadline(requests, &mut holds) {
+        settle_or_take_back_hold_with(
+            write,
+            request,
+            (now, HoldAction::End),
+            (hold, Some(&accounts)),
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
     }
     requests.retain(|row| row.status == "pending");
     Ok(())
@@ -1675,16 +1688,17 @@ impl SpaceDeparture {
         space_name: &str,
     ) -> anyhow::Result<AgentDeparture> {
         // Every hold ends before a task reconciles, which would settle a sibling still read here.
+        let accounts = match self.rows.requests.first() {
+            Some(first) => pick_holder_accounts(write, first.tenant_id, &self.holds).await?,
+            None => HashMap::new(),
+        };
         let mut held = Vec::new();
-        for (row, hold) in
-            super::request_decide::holds_by_deadline(&mut self.rows.requests, &mut self.holds)
-        {
-            super::request_decide::settle_or_take_back_hold(
+        for (row, hold) in holds_by_deadline(&mut self.rows.requests, &mut self.holds) {
+            settle_or_take_back_hold_with(
                 write,
                 row,
-                now,
-                HoldAction::Freeze,
-                hold,
+                (now, HoldAction::Freeze),
+                (hold, Some(&accounts)),
             )
             .await?;
             held.push(row.id);
@@ -3317,7 +3331,9 @@ fn count_sponsored_withdrawals(
     }
 }
 
-fn agent_removal_previews(members: &[member::Model]) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
+pub(super) fn agent_removal_previews(
+    members: &[member::Model],
+) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
     members
         .iter()
         .filter_map(|row| {

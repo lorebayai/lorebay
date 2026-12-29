@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, verbatim};
 
 #[tokio::test]
 async fn get_discovery_publishes_the_wired_adapters_capabilities() {
@@ -372,7 +372,7 @@ impl Entitlements for ShownLimits {
                     return Ok(Allowance::Refused(Refusal {
                         kind: RefusalKind::Limit,
                         code: "space.capacity",
-                        sentence: "There is no room for another Private space.".into(),
+                        sentence: verbatim("There is no room for another Private space."),
                         members: Default::default(),
                     }));
                 }

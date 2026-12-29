@@ -274,18 +274,16 @@ export function ReviewSheetBody({
         <Notice tone="info" role="status">
           {accepted}
         </Notice>
-        {!phone && (
-          <div className={css.staleActions}>
-            <Button
-              ref={latestAction}
-              variant="secondary"
-              size="lg"
-              onClick={onCancel}
-            >
-              {t("web.tasks.taskPage.closeAction")}
-            </Button>
-          </div>
-        )}
+        <div className={css.staleActions}>
+          <Button
+            ref={latestAction}
+            variant="secondary"
+            size={phone ? "touch" : "lg"}
+            onClick={onCancel}
+          >
+            {t("web.tasks.taskPage.closeAction")}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -344,7 +342,7 @@ export function ReviewSheetBody({
   );
 
   const footer =
-    !phone || picked ? (
+    !phone || picked || accepted ? (
       <div className={css.footer} data-phone={phone || undefined}>
         <div className={css.footerActions}>
           {!phone && (
@@ -384,6 +382,16 @@ export function ReviewSheetBody({
             >
               {submitLabel}
             </ReadFirstButton>
+          )}
+          {phone && accepted && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="touch"
+              onClick={onCancel}
+            >
+              {t("web.tasks.taskPage.closeAction")}
+            </Button>
           )}
         </div>
         {blockedReason && (

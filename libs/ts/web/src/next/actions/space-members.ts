@@ -48,7 +48,7 @@ const changeSchema = z.strictObject({
   /** The sponsor's ID when `member` is an agent's ID. */
   sponsor: z.uuid().optional(),
   role: spaceRole,
-  confirm: z.literal(true).optional(),
+  confirm: z.boolean().optional(),
   idempotencyKey: z.uuidv7(),
 });
 

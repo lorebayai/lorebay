@@ -54,7 +54,7 @@ use super::helpers::{
     create_browser_session, create_password_account, default_bases, delete_account_record,
     delete_tenant_record, future_org_id, hold_row, join_agent_setup, password_sign_in, past_org_id,
     person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
-    response_json, token, token_sid, until, verify_token, wait_for_database_lock_waiters,
+    response_json, token, token_sid, until, verbatim, verify_token, wait_for_database_lock_waiters,
     wait_for_events, with_database, with_database_fixture,
 };
 use super::org_people::make_org;
@@ -2410,10 +2410,10 @@ impl PeopleEntitlements {
                 Refusal::builder()
                     .kind(kind)
                     .code("test.people_refused")
-                    .sentence("People change refused by entitlements.")
+                    .sentence(verbatim("People change refused by entitlements."))
                     .build()
             }),
-            line: "The server records this departure.".into(),
+            line: verbatim("The server records this departure."),
             asks: Arc::default(),
         }
     }

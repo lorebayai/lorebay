@@ -194,7 +194,7 @@ async fn assert_agent_refused(server: &Server, ren: &Credentials) {
         body["detail"]
             .as_str()
             .unwrap_or_default()
-            .contains("removed from Team"),
+            .contains("removed from the organization"),
         "{body}"
     );
 }
