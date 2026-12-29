@@ -268,9 +268,13 @@ export function AllFilesView(props: AllFilesViewProps) {
           <ul className={css.matches}>
             {props.matches.map((match) => (
               <li key={match.id}>
-                <Link variant="ink" href={`#${id}-${match.id}`}>
-                  {match.title}
-                </Link>
+                {props.groups.some((group) => group.id === match.id) ? (
+                  <Link variant="ink" href={`#${id}-${match.id}`}>
+                    {match.title}
+                  </Link>
+                ) : (
+                  <span>{match.title}</span>
+                )}
                 <span>{match.count}</span>
               </li>
             ))}

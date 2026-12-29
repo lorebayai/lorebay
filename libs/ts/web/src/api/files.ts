@@ -191,6 +191,71 @@ export const listSpaceFiles = endpoint({
   caller: "web_session",
 });
 
+export const fileSearchSortSchema = z.enum(["best", "newest"]);
+export type FileSearchSort = z.output<typeof fileSearchSortSchema>;
+
+export const fileMatchSchema = z.object({
+  place: z.enum([
+    "agent",
+    "description",
+    "key",
+    "link",
+    "link_title",
+    "name",
+    "names",
+    "rendition",
+    "task",
+    "text",
+  ]),
+  version: z.number().int().positive().nullable(),
+  by: z.string().nullable(),
+  snippet: z.string(),
+  searched_bytes: z.number().int().positive().nullable(),
+});
+
+export const fileHitSchema = spaceFileSummarySchema.extend({
+  match: fileMatchSchema,
+});
+
+export const fileHitGroupSchema = z.object({
+  task: fileTaskSchema,
+  files: z.array(fileHitSchema).readonly(),
+});
+
+export const fileMatchCountSchema = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  count: z.number().int().nonnegative(),
+});
+
+export const fileSearchAnswerSchema = z.object({
+  items: z.array(fileHitGroupSchema).readonly(),
+  matches: z.array(fileMatchCountSchema).readonly(),
+  next_cursor: z.string().nullable(),
+});
+
+export type FileMatch = z.output<typeof fileMatchSchema>;
+export type FileHit = z.output<typeof fileHitSchema>;
+export type FileHitGroup = z.output<typeof fileHitGroupSchema>;
+export type FileMatchCount = z.output<typeof fileMatchCountSchema>;
+export type FileSearchAnswer = z.output<typeof fileSearchAnswerSchema>;
+
+export const searchSpaceFiles = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
+  input: scope.extend({
+    q: z.string(),
+    sort: fileSearchSortSchema.optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+    name: z.string().optional(),
+    task: z.string().optional(),
+  }),
+  answer: fileSearchAnswerSchema,
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const getFileStorage = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/storage",
