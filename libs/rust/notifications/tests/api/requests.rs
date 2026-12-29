@@ -525,3 +525,51 @@ async fn email_cuts_title_and_inbox_keeps_it_whole() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn answered_email_cuts_host_title_and_inbox_keeps_it_whole() -> Result<()> {
+    with_database(async |db| {
+        let title = "Launch milestones for the first customer group and their teams";
+        let decision = DecisionFacts {
+            target_key: None,
+            target_title: Some(title.to_owned()),
+            words: None,
+            ..sample_decision_facts()?
+        };
+        let event = resolved_event(
+            "AnswerRequest",
+            "question",
+            Some(LARK),
+            Some(Uuid::now_v7()),
+            "resolved",
+        )?;
+        let registry = TypeRegistry::new(core_types())?;
+        let notice = registry
+            .get(REQUESTS_ANSWERED_TYPE_KEY)
+            .context("answered type")?;
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut context = render_context()?;
+        context.names = names();
+        context.decision = Some(Box::new(decision.clone()));
+        let inbox = notice.handler.render(&fields, &context).context("inbox")?;
+        assert!(inbox.subject.english().contains(title));
+        let current = CurrentNotification::Ready(
+            NotificationFacts::builder()
+                .names(names())
+                .decision(Some(Box::new(decision)))
+                .build(),
+        );
+        let (sent, _) = mail(db, vec![(event, current)], AT.parse()?, 50).await?;
+        let email = sent.first().context("sent email")?;
+        let kept: String = title.chars().take(50).collect();
+        assert!(
+            email.subject.contains(&format!("{}…", kept.trim_end())),
+            "{}",
+            email.subject
+        );
+        assert!(!email.subject.contains(title));
+        assert!(email.text.contains(title));
+        Ok(())
+    })
+    .await
+}

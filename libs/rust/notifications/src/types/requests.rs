@@ -878,8 +878,15 @@ impl<'a> AnswerView<'a> {
         let target_key = decision.target_key.as_deref();
         let target_title = decision.target_title.as_deref();
         let target = target_key
-            .or(target_title)
-            .map(|value| MessageValue::Text(value.into()));
+            .map(str::to_owned)
+            .or_else(|| {
+                target_title.map(|title| {
+                    context
+                        .cut_title
+                        .map_or_else(|| title.to_owned(), |limit| cut(title, limit))
+                })
+            })
+            .map(MessageValue::Text);
         let link = decision.link.clone().map(|url| Link {
             label: message!(messages, "notifications-request-open"),
             url,
