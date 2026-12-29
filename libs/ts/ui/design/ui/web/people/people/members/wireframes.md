@@ -47,17 +47,18 @@ head.
 ## Remove a member
 
 Jordan opens Priya Shah's record and chooses Remove. The 460px dialog (bottom
-sheet below 600px) asks "Remove Priya Nair?" with two short sentences at most:
-the server's access line (or losing access now) and which agents stop / how many
-tasks are canceled. Below that sits the shared "Passes on" list: newly-read
+sheet below 600px) asks "Remove Priya Nair?" with short lead sentences:
+the server's access line (or losing access now), which agents stop / how many
+tasks are canceled, and any pending requests that are withdrawn or left
+unassigned. Below that sits the shared "Passes on" list: newly-read
 private spaces first (lock icon, "can read it now" only for gaining Owners of
 that space), other spaces, goals with their space in gray, at most one open
-questions row, and hidden items ("You" for the viewer, "to an Owner" otherwise).
+requests row, and hidden items ("You" for the viewer, "to an Owner" otherwise).
 Rows that grant new private-space access (named or "1 private space | You")
 always show. A quiet "Show N more" button aligned with the list's start edge
 reveals remaining "Passes on" rows and a second "Also ends" list (planned tasks
-returned, goals losing their agent, requests withdrawn, unassigned requests,
-tokens, CLI sign-ins, webhooks — label at start, count at end) and moves focus
+returned, goals losing their agent, tokens, CLI sign-ins, webhooks — label at
+start, count at end) and moves focus
 to the first newly revealed row. On a phone below 600px, rows stay one line
 when both parts fit; only pairs that don't fit wrap the person onto a second
 line, and numbers never wrap. Any server line stays in sight on every width.

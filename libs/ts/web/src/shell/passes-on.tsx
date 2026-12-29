@@ -40,8 +40,8 @@ export type PassesOnRow =
       recipient: PassesOnPerson;
     }
   | {
-      kind: "questions";
-      id: "questions";
+      kind: "requests";
+      id: "requests";
       count: number;
     }
   | {
@@ -84,7 +84,7 @@ function rowRank(row: PassesOnRow): number {
   }
   if (row.kind === "space") return 1;
   if (row.kind === "goal") return 2;
-  if (row.kind === "questions") return 3;
+  if (row.kind === "requests") return 3;
   return 4;
 }
 
@@ -133,7 +133,7 @@ export function PassesOn({
 
   const ordered = rows
     .filter((row) =>
-      row.kind === "questions" ||
+      row.kind === "requests" ||
       row.kind === "hidden-space" ||
       row.kind === "hidden-goal" ||
       row.kind === "hidden-request"
@@ -234,14 +234,14 @@ export function PassesOn({
                   </li>
                 );
               }
-              if (row.kind === "questions") {
+              if (row.kind === "requests") {
                 return (
                   <li key={key} className={styles.row} {...rowProps}>
                     <span className={styles.item}>
-                      {t("web.shell.passesOn.questions", { count: row.count })}
+                      {t("web.shell.passesOn.requests", { count: row.count })}
                     </span>
                     <span className={styles.target}>
-                      {t("web.shell.passesOn.questionsOwner", {
+                      {t("web.shell.passesOn.requestsOwner", {
                         count: row.count,
                       })}
                     </span>

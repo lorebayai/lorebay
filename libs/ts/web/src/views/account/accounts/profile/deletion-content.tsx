@@ -84,18 +84,14 @@ export function deletionAlwaysVisible(
           ))}
         </div>
       )}
-      <PassesOn
-        rows={rows}
-        alsoEnds={alsoEnds}
-        headingLevel={headingLevel}
-      />
+      <PassesOn rows={rows} alsoEnds={alsoEnds} headingLevel={headingLevel} />
     </>
   );
 }
 
 export function deletionPassesOnRows(deletion: DeleteAccount): PassesOnRow[] {
   const rows: PassesOnRow[] = [];
-  let questions = 0;
+  let requests = 0;
   for (const org of deletion.organizations) {
     for (const space of org.spaceOwners ?? []) {
       const gaining = new Set(space.private ? space.gainingOwnerIds : []);
@@ -126,11 +122,11 @@ export function deletionPassesOnRows(deletion: DeleteAccount): PassesOnRow[] {
       });
     }
     for (const group of org.passingRequests ?? []) {
-      if (group.recipient) questions += group.count;
+      if (group.recipient) requests += group.count;
     }
   }
-  if (questions > 0) {
-    rows.push({ kind: "questions", id: "questions", count: questions });
+  if (requests > 0) {
+    rows.push({ kind: "requests", id: "requests", count: requests });
   }
   return rows;
 }

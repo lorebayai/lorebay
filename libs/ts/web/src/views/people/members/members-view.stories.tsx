@@ -170,10 +170,17 @@ export const RemoveAMemberOnAPhone: Story = {
       }),
     ).toBeVisible();
     await expect(dialog.getByText("1 private space")).toBeVisible();
+    await expect(
+      dialog.getByText(/1 request is withdrawn\./u, {
+        normalizer: visibleText,
+      }),
+    ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: /^Show \d+ more$/u }),
     );
-    const firstNew = dialog.getByText("1 question").closest("li");
+    const firstNew = dialog
+      .getByText("1 request", { exact: true })
+      .closest("li");
     await expect(firstNew).toBeVisible();
     await expect(firstNew).toHaveFocus();
     await expect(dialog.getByText("Also ends")).toBeVisible();
@@ -217,6 +224,7 @@ export const RemoveMember: Story = {
     for (const part of [
       /Priya Nair loses access to Rowanfield now/u,
       /Quill stops and 1 task is canceled\./u,
+      /1 request is withdrawn\./u,
     ]) {
       await expect(
         dialog.getByText(part, { normalizer: visibleText }),
@@ -234,14 +242,15 @@ export const RemoveMember: Story = {
     await context.userEvent.click(
       dialog.getByRole("button", { name: /^Show \d+ more$/u }),
     );
-    const firstNew = dialog.getByText("1 question").closest("li");
+    const firstNew = dialog
+      .getByText("1 request", { exact: true })
+      .closest("li");
     await expect(firstNew).toBeVisible();
     await expect(firstNew).toHaveFocus();
     await expect(dialog.getByText("1 private goal")).toBeVisible();
     await expect(dialog.getByText("Also ends")).toBeVisible();
     await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
     await expect(dialog.getByText("Goals losing their agent")).toBeVisible();
-    await expect(dialog.getByText("Requests withdrawn")).toBeVisible();
   },
 };
 

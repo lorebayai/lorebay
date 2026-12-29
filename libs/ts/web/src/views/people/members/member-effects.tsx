@@ -102,6 +102,23 @@ function buildSummaryAndAlsoEnds(
     );
   }
 
+  if (withdrawn > 0 && unassigned > 0) {
+    sentences.push(
+      t("web.people.memberEffects.requestsWithdrawnAndUnassigned", {
+        withdrawn,
+        unassigned,
+      }),
+    );
+  } else if (withdrawn > 0) {
+    sentences.push(
+      t("web.people.memberEffects.requestsWithdrawn", { count: withdrawn }),
+    );
+  } else if (unassigned > 0) {
+    sentences.push(
+      t("web.people.memberEffects.requestsUnassigned", { count: unassigned }),
+    );
+  }
+
   const alsoEnds: AlsoEndsRow[] = [];
   if (plannedTasks > 0) {
     alsoEnds.push({
@@ -115,20 +132,6 @@ function buildSummaryAndAlsoEnds(
       id: "goals-released",
       label: t("web.people.memberEffects.goalsReleasedLabel"),
       value: String(pursuits),
-    });
-  }
-  if (withdrawn > 0) {
-    alsoEnds.push({
-      id: "requests-withdrawn",
-      label: t("web.people.memberEffects.requestsWithdrawnLabel"),
-      value: String(withdrawn),
-    });
-  }
-  if (unassigned > 0) {
-    alsoEnds.push({
-      id: "unassigned-requests",
-      label: t("web.people.memberEffects.unassignedLabel"),
-      value: String(unassigned),
     });
   }
   if (impact.tokens) {
@@ -195,14 +198,14 @@ function buildPassesOnRows(
       },
     });
   }
-  const assignedQuestions = (impact.requests ?? [])
+  const assignedRequests = (impact.requests ?? [])
     .filter((req) => req.recipient !== null)
     .reduce((sum, req) => sum + (req.count ?? 1), 0);
-  if (assignedQuestions > 0) {
+  if (assignedRequests > 0) {
     rows.push({
-      kind: "questions",
-      id: "questions",
-      count: assignedQuestions,
+      kind: "requests",
+      id: "requests",
+      count: assignedRequests,
     });
   }
   const privateYours = impact.privateSpaceOwners?.yours ?? 0;
