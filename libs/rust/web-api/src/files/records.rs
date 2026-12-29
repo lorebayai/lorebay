@@ -4,11 +4,12 @@ use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
     AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
-    FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, SpaceFileFilters,
-    SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage, list_space_files,
-    read_space_file,
+    FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, RankedSpaceFile,
+    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage,
+    list_space_files, list_space_files_ranked, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::parse_file_version;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ use super::search::{FileSearchResponse, search};
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
+use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -170,10 +172,31 @@ pub(crate) struct FileGroupResponse {
     files: Vec<SpaceFileResponse>,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RankedSpaceFileResponse {
+    task: FileTaskResponse,
+    to_review: bool,
+    #[serde(flatten)]
+    file: SpaceFileResponse,
+}
+
+impl TryFrom<RankedSpaceFile> for RankedSpaceFileResponse {
+    type Error = ApiProblem;
+    fn try_from(item: RankedSpaceFile) -> Result<Self, Self::Error> {
+        Ok(Self {
+            task: item.task.into(),
+            to_review: item.to_review,
+            file: item.file.try_into()?,
+        })
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(untagged)]
 pub(crate) enum FileListResponse {
     List(Page<FileGroupResponse>),
+    Ranked(Page<RankedSpaceFileResponse>),
     Search(FileSearchResponse),
 }
 
@@ -470,18 +493,39 @@ pub(crate) async fn list<S: WebApiState>(
         .await?;
         return Ok(Json(FileListResponse::Search(found)));
     }
-    let page = list_space_files(
-        state.library(),
-        &caller,
-        &path.space,
-        page_options(&page),
-        SpaceFileFilters {
-            name: filters.name,
-            task: filters.task,
-        },
-    )
-    .await?;
-    Ok(Json(FileListResponse::List(api_page(page)?)))
+    let space_filters = SpaceFileFilters {
+        name: filters.name,
+        task: filters.task,
+    };
+    match filters.group.as_deref() {
+        Some("none") => {
+            let page = list_space_files_ranked(
+                state.library(),
+                &caller,
+                &path.space,
+                page_options(&page),
+                space_filters,
+            )
+            .await?;
+            Ok(Json(FileListResponse::Ranked(api_page(page)?)))
+        }
+        None | Some("task") => {
+            let page = list_space_files(
+                state.library(),
+                &caller,
+                &path.space,
+                page_options(&page),
+                space_filters,
+            )
+            .await?;
+            Ok(Json(FileListResponse::List(api_page(page)?)))
+        }
+        Some(_) => Err(ApiProblem::invalid(
+            "group",
+            "invalid",
+            message!(messages, "web-api-file-list-group"),
+        )),
+    }
 }
 
 #[utoipa::path(

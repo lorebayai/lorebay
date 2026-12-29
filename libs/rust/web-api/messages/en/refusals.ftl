@@ -7,6 +7,7 @@ previews-grant-refused = This preview has ended. Open the file again in Lorebay.
 previews-purpose-not-offered = This file has no preview of that kind.
 setup-card-hide-body = Send what to hide, and for whom.
 web-api-auth-unauthorized = Sign in to continue.
+web-api-file-list-group = Group files by task or none.
 web-api-file-search-group = Group file search by task.
 web-api-file-search-sort = Sort file search by best match or newest.
 web-api-figures-check-needs-goal = Send the goal that has this check.

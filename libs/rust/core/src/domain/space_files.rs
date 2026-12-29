@@ -4,7 +4,11 @@ use std::slice::from_ref;
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, Tombstone, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use sea_orm::sea_query::{Expr, ExprTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType, QueryFilter,
+    QuerySelect, RelationTrait,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
@@ -17,7 +21,7 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_gone::{erased_values_with_by, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
-use super::key::{ItemRef, KeyKind, format_key};
+use super::key::{ItemRef, KeyKind, format_key, parse_key};
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
@@ -25,20 +29,25 @@ use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
 use super::task_marks::{add_agent_marks, agent_mark, file_slot, vendor_marks};
+use super::task_state::TaskState;
 use super::turned_down::TurnedDown;
-use crate::domain::stored::{valid_wire_time, wire_time};
-use crate::entity::{space_agent_file, space_agent_file_version, space_task};
+use crate::domain::stored::{require_stored_id, valid_wire_time, wire_time};
+use crate::entity::{
+    space_agent_file, space_agent_file_version, space_task, space_task_result as result,
+    space_task_result_deliverable as line,
+};
 use crate::events::tombstone_read_error;
 use crate::operation::OperationAccess;
 use crate::repository::agent_file_version::FileVersionHistoryRow;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalCheckRepository, GoalFindingRepository,
-    GoalRepository, RESULT_BATCH, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
-    TaskRepository, task_file_rank,
+    GoalRepository, PersonRequestRepository, RESULT_BATCH, RankedFileAfter, RankedFileListRequest,
+    SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, TaskRepository, task_file_rank,
 };
 use crate::{
-    AgentFile, AgentFileError, AgentFileRead, AgentVendorMark, CallTarget, Caller, FileAt,
-    FileStreams, FileVersionState, LibraryState, OperationHandle, Page, PageOptions, SpaceIdentity,
+    AgentFile, AgentFileError, AgentFileRead, AgentFileRole, AgentVendorMark, CallTarget, Caller,
+    FileAt, FileStreams, FileVersionState, LibraryState, OperationHandle, Page, PageOptions,
+    SpaceIdentity, TaskReviewState,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -90,6 +99,14 @@ pub struct SpaceFileSummary {
 pub struct TaskFileGroup {
     pub task: FileTaskIdentity,
     pub files: Vec<SpaceFileSummary>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RankedSpaceFile {
+    pub task: FileTaskIdentity,
+    pub file: SpaceFileSummary,
+    pub to_review: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
@@ -202,47 +219,57 @@ pub async fn list_space_files(
     filters: SpaceFileFilters,
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
     options.validate(state.settings().core.pages.largest)?;
-    if let Some(name) = &filters.name {
-        let (task, name) = name
-            .split_once('/')
-            .ok_or(AgentFileError::InvalidFilter("name"))?;
-        if !matches!(ItemRef::parse(KeyKind::Task, task), ItemRef::Key(_))
-            || name.is_empty()
-            || name.contains('\0')
-        {
-            return Err(AgentFileError::InvalidFilter("name"));
-        }
-    }
-    if let Some(task) = &filters.task {
-        let valid = match ItemRef::parse(KeyKind::Task, task) {
-            ItemRef::Key(_) => true,
-            ItemRef::Id(id) => decode_task_id(id).is_some(),
-        };
-        if !valid {
-            return Err(AgentFileError::InvalidFilter("task"));
-        }
-    }
-    let scope = serde_json::to_string(&(&caller.tenant_id, space, &filters))
-        .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("space-files:{}", sha256_hex(&scope)), 1, caller);
-    let after = space_file_after(&binding, options.cursor.as_deref())?;
     state
         .run_read(
             caller,
             "list_files",
             CallTarget::Space(space),
             async |handle| {
-                let read = FileRead {
-                    options: &options,
-                    filters: &filters,
-                    after,
-                    binding: &binding,
-                };
-                let mut page =
-                    list_file_page(handle, state.settings(), caller, space, read).await?;
+                let mut page = list_file_page(
+                    handle,
+                    state.settings(),
+                    caller,
+                    space,
+                    (&options, &filters),
+                )
+                .await?;
                 let files = page.items.iter_mut().flat_map(|group| &mut group.files);
                 let slots = files
                     .filter_map(|summary| file_slot(&mut summary.file))
+                    .collect();
+                add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
+                Ok(page)
+            },
+        )
+        .await
+}
+
+pub async fn list_space_files_ranked(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+    filters: SpaceFileFilters,
+) -> Result<Page<RankedSpaceFile>, AgentFileError> {
+    options.validate(state.settings().core.pages.largest)?;
+    state
+        .run_read(
+            caller,
+            "list_files",
+            CallTarget::Space(space),
+            async |handle| {
+                let mut page = list_ranked_file_page(
+                    handle,
+                    state.settings(),
+                    caller,
+                    space,
+                    (&options, &filters),
+                )
+                .await?;
+                let slots = page
+                    .items
+                    .iter_mut()
+                    .filter_map(|item| file_slot(&mut item.file.file))
                     .collect();
                 add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
                 Ok(page)
@@ -881,13 +908,263 @@ async fn list_task_file_page(
     Ok(Page { items, next_cursor })
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct FileRead<'a> {
-    options: &'a PageOptions,
-    filters: &'a SpaceFileFilters,
-    after: Option<SpaceFileAfter>,
-    binding: &'a CursorBinding,
+type ResolvedFilters = (Option<Uuid>, Option<Vec<Uuid>>);
+
+async fn resolve_task_selector(
+    tasks: &TaskRepository<'_, DatabaseTransaction>,
+    (tenant, space): (Uuid, Uuid),
+    selector: &str,
+    field: &'static str,
+) -> Result<Option<Uuid>, AgentFileError> {
+    let space_text = space.to_string();
+    let found = match ItemRef::parse(KeyKind::Task, selector) {
+        ItemRef::Key(number) => tasks.by_number(&space_text, number).await?,
+        ItemRef::Id(id) if decode_task_id(id).is_some() => tasks.by_random_id(id).await?,
+        _ => return Err(AgentFileError::InvalidFilter(field)),
+    };
+    Ok(found
+        .filter(|row| row.tenant_id == tenant && row.space_id == space)
+        .map(|row| row.id))
+}
+
+async fn resolve_file_filters(
+    tx: &DatabaseTransaction,
+    scope: (Uuid, Uuid),
+    filters: &SpaceFileFilters,
+) -> Result<Option<ResolvedFilters>, AgentFileError> {
+    let tasks = TaskRepository::builder().connection(tx).build();
+    let mut task = None;
+    if let Some(selector) = &filters.task {
+        task = resolve_task_selector(&tasks, scope, selector, "task").await?;
+        if task.is_none() {
+            return Ok(None);
+        }
+    }
+    let Some(selector) = &filters.name else {
+        return Ok(Some((task, None)));
+    };
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let files = if let Some((owner, name)) = selector.split_once('/') {
+        if name.is_empty() || name.contains('\0') {
+            return Err(AgentFileError::InvalidFilter("name"));
+        }
+        let Some(owner) = resolve_task_selector(&tasks, scope, owner, "name").await? else {
+            return Ok(None);
+        };
+        repo.search_files_named(scope, owner, name).await?
+    } else if Uuid::try_parse(selector).is_ok() || parse_key(KeyKind::File, selector).is_some() {
+        repo.in_space(
+            &scope.1.to_string(),
+            ItemRef::parse(KeyKind::File, selector),
+        )
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        return Err(AgentFileError::InvalidFilter("name"));
+    };
+    let scoped = files
+        .iter()
+        .filter(|row| row.tenant_id == scope.0 && row.space_id == scope.1 && row.task_id.is_some());
+    let Some(owner) = scoped.clone().next().and_then(|file| file.task_id) else {
+        return Ok(None);
+    };
+    if task.is_some_and(|task| task != owner) {
+        return Err(AgentFileError::InvalidFilter("name"));
+    }
+    Ok(Some((
+        Some(owner),
+        Some(scoped.map(|file| file.id).collect()),
+    )))
+}
+
+fn ranked_file_after(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<RankedFileAfter>, AgentFileError> {
+    let Some(position) = decode_keyset(binding, cursor, AgentFileError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(key) = position.sort_key else {
+        return Err(AgentFileError::InvalidCursor);
+    };
+    let (priority, completed_at) = key.split_once(':').ok_or(AgentFileError::InvalidCursor)?;
+    let priority = priority
+        .parse::<i32>()
+        .ok()
+        .filter(|value| *value == 0 || *value == 1)
+        .ok_or(AgentFileError::InvalidCursor)?;
+    let completed_at = completed_at
+        .parse::<i64>()
+        .ok()
+        .filter(|value| valid_wire_time(*value))
+        .ok_or(AgentFileError::InvalidCursor)?;
+    Ok(Some(RankedFileAfter {
+        priority,
+        completed_at,
+        file: position.id,
+    }))
+}
+
+async fn waiting_review_file_ids(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (tenant, space): (Uuid, Uuid),
+) -> Result<HashSet<Uuid>, AgentFileError> {
+    if caller.person().is_err() {
+        return Ok(HashSet::new());
+    }
+    let person = require_stored_id(caller.person_id())?;
+    let requests = PersonRequestRepository::builder().connection(tx).build();
+    let open = requests.open_results_for_space(tenant, space).await?;
+    if open.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<_> = open.iter().map(|row| row.id).collect();
+    let now = live_database_now(tx).await?;
+    let yours: HashSet<_> = requests
+        .pending_ids_at(&ids, now)
+        .await?
+        .into_iter()
+        .filter_map(|(id, waits_on)| (waits_on == Some(person)).then_some(id))
+        .collect();
+    let tasks: Vec<_> = open
+        .iter()
+        .filter(|row| yours.contains(&row.id))
+        .filter_map(|row| row.from_task_id)
+        .collect();
+    if tasks.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rows = line::Entity::find()
+        .join(JoinType::InnerJoin, line::Relation::SpaceTaskResult.def())
+        .join(JoinType::InnerJoin, result::Relation::SpaceTask.def())
+        .join(JoinType::InnerJoin, line::Relation::SpaceAgentFile.def())
+        .filter(result::Column::TenantId.eq(tenant))
+        .filter(result::Column::TaskId.is_in(tasks))
+        .filter(result::Column::ReviewState.eq(TaskReviewState::Unreviewed.as_str()))
+        .filter(space_task::Column::State.ne(TaskState::Canceled.as_str()))
+        .filter(
+            Expr::col((result::Entity, result::Column::Version))
+                .equals((space_task::Entity, space_task::Column::ResultVersion)),
+        )
+        .filter(line::Column::FileId.is_not_null())
+        .filter(
+            space_agent_file::Column::LinkAddress
+                .is_not_null()
+                .or(line::Column::Role.eq(AgentFileRole::Requested.as_str())),
+        )
+        .select_only()
+        .column(line::Column::FileId)
+        .into_tuple::<Option<Uuid>>()
+        .all(tx)
+        .await?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+async fn build_ranked_items(
+    tx: &DatabaseTransaction,
+    (settings, caller, identity): (&crate::LibrarySettings, &Caller, &SpaceIdentity),
+    (space, waiting): (Uuid, &HashSet<Uuid>),
+    files: Vec<space_agent_file::Model>,
+) -> Result<Vec<RankedSpaceFile>, AgentFileError> {
+    let task_ids: Vec<_> = files.iter().filter_map(|file| file.task_id).collect();
+    let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let names = agent_names_for_caller(tx, &[space], caller).await?;
+    let versions = FileVisibility::load(tx, &files).await?;
+    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let turned_down = TurnedDown::load(tx, &files).await?;
+    files
+        .into_iter()
+        .filter(|file| versions.visible(file))
+        .map(|file| {
+            let task = file
+                .task_id
+                .and_then(|id| task_rows.get(&id))
+                .ok_or(AgentFileError::NotFound)?;
+            let to_review = waiting.contains(&file.id);
+            let mut summary = file_summary(
+                file.clone(),
+                versions.version(file.id),
+                task.number,
+                (&names, &people),
+                settings,
+            )?;
+            summary.space = Some(identity.clone());
+            turned_down.mark(file.id, &mut summary.file);
+            Ok(RankedSpaceFile {
+                task: FileTaskIdentity::from_model(task.clone(), settings),
+                file: summary,
+                to_review,
+            })
+        })
+        .collect()
+}
+
+async fn list_ranked_file_page(
+    handle: OperationHandle<'_>,
+    settings: &crate::LibrarySettings,
+    caller: &Caller,
+    space: &str,
+    (options, filters): (&PageOptions, &SpaceFileFilters),
+) -> Result<Page<RankedSpaceFile>, AgentFileError> {
+    let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    let identity = authorized.identity(handle).await?;
+    let scope = (authorized.space.tenant_id, authorized.space.id);
+    let tx = handle.transaction();
+    let resolved = resolve_file_filters(tx, scope, filters).await?;
+    let bind_scope = serde_json::to_string(&(scope, &resolved)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("space-files-ranked:{}", sha256_hex(&bind_scope)),
+        1,
+        caller,
+    );
+    let after = ranked_file_after(&binding, options.cursor.as_deref())?;
+    let Some((task_filter, file_filter)) = resolved else {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    };
+    let waiting = waiting_review_file_ids(tx, caller, scope).await?;
+    let waiting_list: Vec<_> = waiting.iter().copied().collect();
+    let mut files = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .ranked_space_files(RankedFileListRequest {
+            space: scope.1,
+            task: task_filter,
+            files: file_filter.as_deref(),
+            waiting: &waiting_list,
+            after,
+            limit: options.page_size + 1,
+        })
+        .await?;
+    let more = files.len() > options.page_size as usize;
+    files.truncate(options.page_size as usize);
+    let next_cursor = files.last().filter(|_| more).map(|file| {
+        let priority = i32::from(waiting.contains(&file.id));
+        let key = format!(
+            "{priority}:{}",
+            wire_time(file.completed_at.unwrap_or(file.created_at))
+        );
+        encode_keyset(&binding, SortKey::Text(key), file.id)
+    });
+    let items = build_ranked_items(
+        tx,
+        (settings, caller, &identity),
+        (scope.1, &waiting),
+        files,
+    )
+    .await?;
+    Ok(Page { items, next_cursor })
 }
 
 fn space_file_after(
@@ -913,30 +1190,45 @@ async fn list_file_page(
     settings: &crate::LibrarySettings,
     caller: &Caller,
     space: &str,
-    read: FileRead<'_>,
+    (options, filters): (&PageOptions, &SpaceFileFilters),
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let identity = authorized.identity(handle).await?;
-    let space = authorized.space.id.to_string();
+    let scope = (authorized.space.tenant_id, authorized.space.id);
     let tx = handle.transaction();
+    let resolved = resolve_file_filters(tx, scope, filters).await?;
+    let bind_scope = serde_json::to_string(&(scope, &resolved)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("space-files:{}", sha256_hex(&bind_scope)),
+        1,
+        caller,
+    );
+    let after = space_file_after(&binding, options.cursor.as_deref())?;
+    let Some((task_filter, file_filter)) = resolved else {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    };
     let repository = AgentFileRepository::builder().connection(tx).build();
     let mut tasks = repository
         .space_file_tasks(SpaceFileListRequest {
-            space: &space,
-            filters: read.filters,
-            after: read.after,
-            limit: read.options.page_size + 1,
+            space: scope.1,
+            task: task_filter,
+            files: file_filter.as_deref(),
+            after,
+            limit: options.page_size + 1,
         })
         .await?;
-    let more = tasks.len() > read.options.page_size as usize;
-    tasks.truncate(read.options.page_size as usize);
+    let more = tasks.len() > options.page_size as usize;
+    tasks.truncate(options.page_size as usize);
     let next_cursor = tasks
         .last()
         .filter(|_| more)
-        .map(|(id, at)| encode_keyset(read.binding, SortKey::Integer(wire_time(*at)), *id));
+        .map(|(id, at)| encode_keyset(&binding, SortKey::Integer(wire_time(*at)), *id));
     let ids = tasks.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     let files = repository
-        .files_in_tasks(&space, read.filters, &ids)
+        .files_in_tasks(scope.1, file_filter.as_deref(), &ids)
         .await?;
     let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
         .connection(tx)

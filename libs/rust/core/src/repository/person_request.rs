@@ -430,6 +430,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn open_results_for_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::FromTaskId.is_not_null())
+            .filter(Column::Kind.eq("result"))
+            .filter(Column::Status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn result_ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()

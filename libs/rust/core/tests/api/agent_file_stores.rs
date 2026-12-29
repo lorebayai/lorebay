@@ -12,15 +12,15 @@ use lorebay_core::{
     CommentError, CommentRecordRef, CommentTarget, CreatedTask, FILE_LINKED, FileAt, FileSettings,
     FileStreams, FileVersionState, LibraryState, LinkAddress, LinkAudience, LinkRole, LinkText,
     NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewSpace, NotePassageInput, OpenNoteInput,
-    PART_MIN_SIZE, PageOptions, ResultDeliverable, Space, SpaceFileFilters, StartedAgentFile,
-    StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TenantDetails, TenantKind, TombstoneDeliverableRole, WriteOperation,
-    authorize_repeat, change_tenant, create_space, create_space_as_owner, create_task, delete_task,
-    delete_tenant, finish_task, get_file_storage, link_agent_file, list_comments, list_space_files,
-    list_task_files, parse_link_status_at, put_agent_file_part, read_agent_file,
-    read_agent_file_content, read_linked_agent_file, read_space, read_space_file,
-    read_started_agent_file, read_task, report_agent_file, resolve_result_passages,
-    start_agent_file_store, tenants_by_id,
+    PART_MIN_SIZE, PageOptions, ResultDeliverable, ReviewerRef, Space, SpaceFileFilters,
+    StartedAgentFile, StorePart, StoreReport, TargetKind, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TenantDetails, TenantKind, TombstoneDeliverableRole,
+    WriteOperation, authorize_repeat, change_tenant, create_space, create_space_as_owner,
+    create_task, delete_task, delete_tenant, finish_task, get_file_storage, link_agent_file,
+    list_comments, list_space_files, list_space_files_ranked, list_task_files,
+    parse_link_status_at, put_agent_file_part, read_agent_file, read_agent_file_content,
+    read_linked_agent_file, read_space, read_space_file, read_started_agent_file, read_task,
+    report_agent_file, resolve_result_passages, start_agent_file_store, tenants_by_id,
 };
 use lorebay_core::{
     AgentStorage, EventLog, FILE_BYTES_FREED, PersonStorage, Position, SpaceAccessError,
@@ -1982,6 +1982,78 @@ async fn file_lists_page_and_count_only_visible_files() {
             .await
             .unwrap();
         assert_eq!(space.counts.files, 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_space_files_puts_waiting_old_task_file_first() {
+    with_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let older = fixture.task("Older waiting task").await;
+        let waiting_file = uploaded_named(store, &older, "old-review.txt", b"Wait").await;
+        let finish = TaskFinishInput::builder()
+            .result(
+                TaskResultInput::try_new(
+                    TaskResultDraft::builder()
+                        .headline(Some("Needs review".to_owned()))
+                        .build(),
+                )
+                .unwrap(),
+            )
+            .reviewer(ReviewerRef::Id(fixture.person.person_id().to_owned()))
+            .ending(TaskEnding::Done)
+            .build();
+        fixture
+            .state
+            .run_write(async |write| {
+                finish_task(write, &fixture.agent, target(&older), finish).await
+            })
+            .await
+            .unwrap();
+        super::helpers::wait_until_after(fixture.read(&older).await.files[0].completed_at).await;
+        let newer = fixture.task("Newer task").await;
+        let newer_file = uploaded_named(store, &newer, "newer.txt", b"New").await;
+        let options = PageOptions::new(Some(1), None, PageSizes::default()).unwrap();
+        let page1 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            options,
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page1.items.len(), 1);
+        assert_eq!(page1.items[0].file.file.id, waiting_file.file_id);
+        assert!(page1.items[0].to_review);
+        let page2 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(1), page1.next_cursor, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page2.items.len(), 1);
+        assert_eq!(page2.items[0].file.file.id, newer_file.file_id);
+        assert!(!page2.items[0].to_review);
+        let by_id = list_space_files(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            SpaceFileFilters {
+                name: Some(waiting_file.file_id.clone()),
+                task: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(by_id.items.len(), 1);
+        assert_eq!(by_id.items[0].files[0].file.id, waiting_file.file_id);
     })
     .await;
 }
