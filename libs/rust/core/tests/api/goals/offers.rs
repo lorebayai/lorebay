@@ -412,12 +412,15 @@ async fn accepting_offer_passes_pending_change_to_new_owner() {
             reason: "Keep the scope".into(),
             quote: None,
         };
-        for _ in 0..2 {
-            f.state
-                .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
-                .await
-                .unwrap();
-        }
+        f.state
+            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
+            .await
+            .unwrap();
+        let error = f.state
+            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.problem().unwrap().code.code, "goal.state_invalid");
     })
     .await;
 }
