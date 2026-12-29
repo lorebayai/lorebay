@@ -1232,11 +1232,13 @@ here.
   browsing, reading, and editing sheet ends 48px below its longest column,
   is at least 480px tall, and scrolls with the page as it grows. Show Knowledge,
   the immediate parent, and up to two preceding 24px edges with names on
-  hover and focus. Home and folders show one
-  waiting line, then "Agents read most" (five bars) and 14-day reads in folder
-  colors. Nested folders inherit their parent's color. From a pane width of
-  1000px the two figures sit side by side at equal width and height, below
-  one waiting line. The cover and the rest of the pane share the same edges.
+  hover and focus. On desktop folder pages, keep the Knowledge toolbar above
+  the sheet and put New folder in the cover's menu for editors. Home and
+  folders show a waiting line when there are changes the reader can review.
+  When read activity is available, "Agents read most" (five bars) and 14-day
+  reads follow in folder colors. Nested folders inherit their parent's color.
+  From a pane width of 1000px the figures sit side by side at equal width and
+  height. The cover and the rest of the pane share the same edges.
   On phones, opening a folder or entry replaces the space tabs with the
   current level's colored back header. The bottom bar remains available.
 - **Knowledge entry rows.** Two separate groups in the 276px column (320px

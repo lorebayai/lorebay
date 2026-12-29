@@ -6,6 +6,8 @@ The Folder page screen's text wireframes, one state per heading. [Knowledge scre
 ## Folder page
 
 The raised sheet keeps a colored cover and a single active column.
+On desktop the Knowledge toolbar stays above the sheet, and the folder
+cover's menu offers New folder to editors.
 Folders and Entries have separate headings, with Rules first at the root.
 Knowledge and the parent have names on their strips. Up to two folders
 before the parent have edge strips with names on hover and focus.

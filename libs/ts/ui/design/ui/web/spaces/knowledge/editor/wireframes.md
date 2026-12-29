@@ -67,6 +67,9 @@ Send for approval sits at the foot. Contributor, rule, and
 restriction notes sit in the scrolling body above it. Confirmations open
 over the editor.
 
+Choosing New folder in an existing entry's options closes the sheet and
+focuses New folder name in the form.
+
 Stories in Storybook
 
 - Editor on a phone
