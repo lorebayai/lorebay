@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, StatusCode};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -13,8 +13,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, mcp_team_path, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    Fixture, browser_session, join_space_agent, json_call, mcp_team_path, network_cli_credentials,
+    oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, serve};
 
@@ -35,10 +35,16 @@ async fn web_api_and_mcp_share_persons_large_body_room() {
         Uuid::now_v7()
     );
     let web = request(&path, &person, Body::from_stream(bytes));
-    let held = tokio::spawn(router.clone().oneshot(web));
-    timeout(Duration::from_secs(60), entered.notified())
-        .await
-        .unwrap();
+    let mut held = tokio::spawn(router.clone().oneshot(web));
+    tokio::select! {
+        entered = timeout(Duration::from_secs(60), entered.notified()) => entered.unwrap(),
+        response = &mut held => {
+            let response = response.unwrap().unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            panic!("held request ended before reading its body: {status}: {body:?}");
+        }
+    }
     let mcp = mcp_team_path(&agent);
     let small = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
     let large = format!("{small}{}", " ".repeat(2_600_000));
@@ -109,6 +115,12 @@ async fn setup() -> (Fixture, Router, String, String) {
         ("Planner", prompt["join_code"].as_str().unwrap(), 200),
     )
     .await;
+    let bases = fixture.config.bases.resolve().unwrap();
+    let person =
+        network_cli_credentials(public, internal, bases.api.as_str()).await["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
     serving.abort();
     let _ = serving.await;
     let router = users_file_builder(fixture.config.clone())
