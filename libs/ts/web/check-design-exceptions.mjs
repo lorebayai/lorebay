@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const webDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(webDir, "../../..");
 const repoPath = "libs/ts/web/design-exceptions.json";
 const knownRules = [
   "font-size",
@@ -95,12 +96,12 @@ const baseRef = resolveBase(parseBaseArg(process.argv.slice(2)));
 const listed = execFileSync(
   "git",
   ["ls-tree", "--name-only", baseRef, "--", repoPath],
-  { cwd: webDir, encoding: "utf8" },
+  { cwd: repoRoot, encoding: "utf8" },
 ).trim();
 
 if (listed === repoPath) {
   const baseText = execFileSync("git", ["show", `${baseRef}:${repoPath}`], {
-    cwd: webDir,
+    cwd: repoRoot,
     encoding: "utf8",
   });
   const base = readExceptions(baseText, `${baseRef}:${repoPath}`);
