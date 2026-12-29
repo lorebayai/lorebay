@@ -860,7 +860,7 @@ async fn suggest_task_web_reaches_next_mcp_call_and_shows_pickup() {
         &server,
         &person,
         Method::GET,
-        &format!("{}/links/{token}", namespace_path()),
+        &namespace_path(&format!("/links/{token}")),
         Value::Null,
     )
     .await;

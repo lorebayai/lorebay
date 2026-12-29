@@ -86,6 +86,9 @@ async fn suggest_task_delivers_in_order_and_records_pickup() {
             agent_sign_in_id: Some(Uuid::now_v7().to_string()),
             ..f.agent.clone()
         };
+        lorebay_core::record_agent_call(&state, &agent)
+            .await
+            .unwrap();
         let task = new_task(&state, &agent, "Choose rollout order").await;
         let mut anchored = input("Start with one region");
         anchored.on.push(
@@ -139,6 +142,9 @@ async fn suggest_task_preserves_pickup_receipt_on_list_arrivals_retry() {
             agent_sign_in_id: Some(Uuid::now_v7().to_string()),
             ..f.agent.clone()
         };
+        lorebay_core::record_agent_call(&state, &agent)
+            .await
+            .unwrap();
         let task = new_task(&state, &agent, "Check a rollout").await;
         send(&state, &f.person, &task, "Compare the baseline").await;
         let first = list_arrivals(&state, &agent, None).await.unwrap();
@@ -167,6 +173,9 @@ async fn suggest_task_stays_unpicked_when_task_ends_and_refuses_done_task() {
             agent_sign_in_id: Some(Uuid::now_v7().to_string()),
             ..f.agent.clone()
         };
+        lorebay_core::record_agent_call(&state, &agent)
+            .await
+            .unwrap();
         let task = new_task(&state, &agent, "Finish rollout review").await;
         send(&state, &f.person, &task, "Compare another region").await;
         let finish = TaskFinishInput::builder()
