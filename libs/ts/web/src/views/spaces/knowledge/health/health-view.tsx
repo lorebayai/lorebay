@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { AgeLine } from "@lorebay/ui/age-line";
 import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
 import { Button } from "@lorebay/ui/button";
@@ -11,7 +11,12 @@ import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
@@ -22,11 +27,18 @@ import {
 import { StackedBar } from "@lorebay/ui/stacked-bar";
 import {
   ChoiceChip,
-  FilterChip,
   MoreFiltersChip,
   ToggleChips,
 } from "@lorebay/ui/toggle-chips";
-import { ArrowLeft, Ellipsis, FileText, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Ellipsis,
+  FileText,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   KnowledgeFlagCode,
@@ -74,6 +86,10 @@ export interface HealthViewProps extends SceneNavigation {
   onBack: () => void;
   onFlagChange: (flag?: KnowledgeFlagCode) => void;
   onFolderChange: (folder?: string) => void;
+  onFiltersChange?: (next: {
+    flag?: KnowledgeFlagCode;
+    folder?: string;
+  }) => void;
   onLoadMore?: (cursor: string) => Promise<{
     health: KnowledgeHealth;
     waits: HealthWaits;
@@ -98,6 +114,16 @@ function batchSubmissionKey(
   ]);
 }
 
+function mergeRefreshedPage(
+  current: KnowledgeHealth["items"],
+  page1: KnowledgeHealth["items"],
+): KnowledgeHealth["items"] {
+  const byId = new Map(page1.map((item) => [item.id, item]));
+  const updatedIds = new Set(page1.map((item) => item.id));
+  const tail = current.filter((item) => !updatedIds.has(item.id));
+  return [...page1.map((item) => byId.get(item.id) ?? item), ...tail];
+}
+
 export function HealthView(props: HealthViewProps) {
   const frameBase = useContext(FrameWebBase);
   const scope = { ...props, webBase: props.webBase ?? frameBase };
@@ -114,13 +140,14 @@ export function HealthView(props: HealthViewProps) {
     props.reader,
     props.namespaceId,
     props.spaceId,
-    props.activeFlag ?? "all",
-    props.activeFolder ?? "all",
+    props.activeFlag ?? "",
+    props.activeFolder ?? "",
   );
-  return <HealthContents key={viewKey} {...scope} />;
+  return <HealthContents {...scope} viewKey={viewKey} />;
 }
 
 function HealthContents({
+  viewKey,
   reader,
   namespaceId,
   spaceId,
@@ -136,15 +163,18 @@ function HealthContents({
   onBack,
   onFlagChange,
   onFolderChange,
+  onFiltersChange,
   onLoadMore,
   onMark,
-}: HealthViewProps) {
+}: HealthViewProps & { viewKey: string }) {
+  const locale = useLocale();
   const t = useTranslations();
   const format = useFormats();
   const [items, setItems] = useState<KnowledgeHealth["items"]>(health.items);
   const [nextCursor, setNextCursor] = useState<string | null>(
     health.next_cursor,
   );
+  const [loadedExtra, setLoadedExtra] = useState(false);
   const [waits, setWaits] = useState<HealthWaits>(initialWaits);
   const [loadState, setLoadState] = useState<LoadMoreState>(
     health.next_cursor ? "more" : "end",
@@ -158,39 +188,62 @@ function HealthContents({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const mayWrite =
     canWrite && navigation.permissions?.has("write_content") === true;
-  const [prevHealth, setPrevHealth] = useState(health);
-  const [prevMayWrite, setPrevMayWrite] = useState(mayWrite);
+  const driftVisible = hasHealthDrift(health.counts);
+  const [prevState, setPrevState] = useState({
+    viewKey,
+    health,
+    mayWrite,
+    driftVisible,
+  });
   const readGenRef = useRef(0);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const lastAttemptRef = useRef<string | undefined>(undefined);
   const submittingRef = useRef(false);
 
-  // Replace appended pages and prune stale selections whenever the server refreshes the first page.
-  if (prevHealth !== health || prevMayWrite !== mayWrite) {
-    setPrevHealth(health);
-    setPrevMayWrite(mayWrite);
-    setItems(health.items);
-    setNextCursor(health.next_cursor);
+  if (
+    prevState.viewKey !== viewKey ||
+    prevState.health !== health ||
+    prevState.mayWrite !== mayWrite ||
+    prevState.driftVisible !== driftVisible
+  ) {
+    const scopeChanged =
+      prevState.viewKey !== viewKey ||
+      prevState.mayWrite !== mayWrite ||
+      prevState.driftVisible !== driftVisible;
+    setPrevState({ viewKey, health, mayWrite, driftVisible });
     setWaits(initialWaits);
-    setLoadState(health.next_cursor ? "more" : "end");
-    setSelected(
-      !mayWrite
-        ? []
-        : selected.filter((picked) =>
-            health.items.some(
-              (item) =>
-                item.id === picked.id &&
-                item.version === picked.version &&
-                item.can_mark,
-            ),
-          ),
-    );
-    if (!mayWrite) setSelecting(false);
+    if (scopeChanged) {
+      setItems(health.items);
+      setNextCursor(health.next_cursor);
+      setLoadedExtra(false);
+      setLoadState(health.next_cursor ? "more" : "end");
+      setSelected([]);
+      setSelecting(false);
+      setExpanded(new Set());
+      setFiltersOpen(false);
+    } else {
+      const nextItems = loadedExtra
+        ? mergeRefreshedPage(items, health.items)
+        : health.items;
+      setItems(nextItems);
+      if (!loadedExtra) {
+        setNextCursor(health.next_cursor);
+        setLoadState(health.next_cursor ? "more" : "end");
+      }
+      const page1ById = new Map(health.items.map((item) => [item.id, item]));
+      setSelected(
+        selected.filter((picked) => {
+          const fresh = page1ById.get(picked.id);
+          if (!fresh) return loadedExtra;
+          return fresh.version === picked.version && fresh.can_mark;
+        }),
+      );
+    }
   }
 
   useEffect(() => {
     readGenRef.current += 1;
-  }, [health]);
+  }, [viewKey, health, driftVisible]);
 
   const counts = health.counts;
   const driftItems = visibleDriftFlags(counts);
@@ -198,7 +251,7 @@ function HealthContents({
     activeFlag !== undefined &&
     !coreHealthFlags.some(({ id }) => id === activeFlag);
   const effectiveFlag =
-    isDriftActive && !hasHealthDrift(counts) ? undefined : activeFlag;
+    isDriftActive && !driftVisible ? undefined : activeFlag;
   const canBulkHere = mayWrite && isBulkMarkableFlag(effectiveFlag);
   const eligibleItems = canBulkHere
     ? items.filter((item) => item.can_mark)
@@ -206,27 +259,69 @@ function HealthContents({
   const hasEligible = eligibleItems.length > 0;
   const showSelection = canBulkHere && (!phone || selecting);
   const selectedIds = new Set(selected.map(({ id }) => id));
-  const cappedEligible = eligibleItems.slice(0, MAX_LIST_PAGE);
-  const allSelected =
-    cappedEligible.length > 0 &&
-    cappedEligible.every((item) => selectedIds.has(item.id));
-  const activeFolderObj = activeFolder
-    ? health.folders.find(
-        (folder) => folder.path.toLowerCase() === activeFolder.toLowerCase(),
-      )
-    : undefined;
+  const atCap = selected.length >= MAX_LIST_PAGE;
+  const allEligibleSelected =
+    eligibleItems.length > 0 &&
+    eligibleItems.every((item) => selectedIds.has(item.id));
+  const canAddMore =
+    !atCap && eligibleItems.some((item) => !selectedIds.has(item.id));
+  const activeFolderObj =
+    activeFolder !== undefined
+      ? health.folders.find(
+          (folder) => folder.path.toLowerCase() === activeFolder.toLowerCase(),
+        )
+      : undefined;
   const activeFolderName = activeFolderObj?.name ?? activeFolder;
   const maxFolderTotal = health.folders.reduce(
     (max, folder) => Math.max(max, totalHealthOccurrences(folder.counts)),
     1,
   );
-  const hasFilter = Boolean(effectiveFlag || activeFolder);
+  const hasFilter = Boolean(effectiveFlag || activeFolder !== undefined);
   const genuinelyEmpty =
     health.flagged === 0 &&
     waits.total === 0 &&
     health.folders.length === 0 &&
     items.length === 0 &&
     !hasFilter;
+
+  const filterChoices: {
+    id?: KnowledgeFlagCode;
+    label: string;
+    count: number;
+  }[] = [
+    {
+      id: undefined,
+      label: t("web.library.health.filterAll"),
+      count: health.flagged,
+    },
+    ...coreHealthFlags.map(({ id }) => ({
+      id,
+      label: healthFlagLabel(t, id),
+      count: counts[id],
+    })),
+    ...driftItems.map(({ id, count }) => ({
+      id,
+      label: healthFlagLabel(t, id),
+      count,
+    })),
+  ];
+
+  function updateFilters(next: {
+    flag?: KnowledgeFlagCode;
+    folder?: string;
+  }) {
+    setSelected([]);
+    setSelecting(false);
+    setFiltersOpen(false);
+    setOutcome(undefined);
+    setCompletion(undefined);
+    if (onFiltersChange) {
+      onFiltersChange(next);
+      return;
+    }
+    if (next.flag !== activeFlag) onFlagChange(next.flag);
+    if (next.folder !== activeFolder) onFolderChange(next.folder);
+  }
 
   function toggleRow(item: KnowledgeHealthItem, checked: boolean) {
     if (!canBulkHere || !item.can_mark) return;
@@ -245,13 +340,17 @@ function HealthContents({
   function toggleAll() {
     setOutcome(undefined);
     setCompletion(undefined);
-    if (allSelected) {
+    if (allEligibleSelected || !canAddMore) {
       setSelected([]);
       return;
     }
-    setSelected(
-      cappedEligible.map((item) => ({ id: item.id, version: item.version })),
-    );
+    const existing = new Set(selected.map(({ id }) => id));
+    const room = MAX_LIST_PAGE - selected.length;
+    const additions = eligibleItems
+      .filter((item) => !existing.has(item.id))
+      .slice(0, room)
+      .map((item) => ({ id: item.id, version: item.version }));
+    setSelected([...selected, ...additions]);
   }
 
   function cancelSelection() {
@@ -283,6 +382,7 @@ function HealthContents({
       }
       setItems((current) => mergeHealthItems(current, next.health.items));
       setNextCursor(next.health.next_cursor);
+      setLoadedExtra(true);
       setWaits(next.waits);
       setLoadState(next.health.next_cursor ? "more" : "end");
     } catch {
@@ -328,14 +428,12 @@ function HealthContents({
       if (result.kind === "done") {
         setCompletion(result.message);
         setSelecting(false);
-      } else if (result.kind === "partly_done") {
-        setOutcome({ kind: "refused", message: result.message });
-      } else if (result.kind === "refused") {
-        setOutcome({ kind: "refused", message: result.message });
       } else if (result.kind === "unknown") {
         setOutcome({ kind: "unknown", message: result.message });
-      } else {
+      } else if (result.kind === "failed") {
         setOutcome({ kind: "failed", message: result.message });
+      } else {
+        setOutcome({ kind: "refused", message: result.message });
       }
     } catch {
       if (lastAttemptRef.current !== submissionKey) return;
@@ -349,30 +447,8 @@ function HealthContents({
     }
   }
 
-  function applyFlag(flag?: KnowledgeFlagCode) {
-    setSelected([]);
-    setSelecting(false);
-    setFiltersOpen(false);
-    setOutcome(undefined);
-    setCompletion(undefined);
-    onFlagChange(flag);
-  }
-
-  function applyFolder(folder?: string) {
-    setSelected([]);
-    setSelecting(false);
-    setFiltersOpen(false);
-    setOutcome(undefined);
-    setCompletion(undefined);
-    onFolderChange(folder);
-  }
-
-  const activeFlagLabel = effectiveFlag
-    ? healthFlagLabel(t, effectiveFlag)
-    : t("web.library.health.filterAll");
-  const activeFlagCount = effectiveFlag
-    ? (counts[effectiveFlag] ?? 0)
-    : health.flagged;
+  const activeFlagChoice =
+    filterChoices.find(({ id }) => id === effectiveFlag) ?? filterChoices[0];
 
   const listMarkup = items.length ? (
     <>
@@ -381,7 +457,18 @@ function HealthContents({
           const [primaryFlag, ...extraFlags] = item.flags;
           const isExpanded = expanded.has(item.id);
           const rowEligible = canBulkHere && item.can_mark;
+          const isChecked = selectedIds.has(item.id);
           const extraId = `health-flags-${item.id}`;
+          const primaryText = primaryFlag
+            ? healthFlagReason(t, primaryFlag, locale, item.review_date)
+            : undefined;
+          const reasonText =
+            primaryText && extraFlags.length > 0
+              ? t("web.library.health.moreFlagsInline", {
+                  reason: primaryText,
+                  count: extraFlags.length,
+                })
+              : primaryText;
           return (
             <li key={item.id} className={css.item}>
               <div className={css.itemMain}>
@@ -392,8 +479,8 @@ function HealthContents({
                         aria-label={t("web.library.health.selectEntry", {
                           name: `\u2068${item.name}\u2069`,
                         })}
-                        checked={selectedIds.has(item.id)}
-                        disabled={submitting}
+                        checked={isChecked}
+                        disabled={submitting || (!isChecked && atCap)}
                         onCheckedChange={(checked) => {
                           toggleRow(item, checked === true);
                         }}
@@ -414,13 +501,13 @@ function HealthContents({
                   <Icon icon={FileText} />
                   <span className={css.rowBody}>
                     <strong className={css.rowTitle}>{item.name}</strong>
-                    {primaryFlag && (
+                    {reasonText && primaryFlag && (
                       <span
                         className={css.reason}
                         data-flag={healthFlagTone(primaryFlag.flag)}
                       >
                         <i aria-hidden="true" />
-                        <span>{healthFlagReason(t, primaryFlag)}</span>
+                        <span>{reasonText}</span>
                       </span>
                     )}
                   </span>
@@ -432,43 +519,48 @@ function HealthContents({
                     </span>
                   )}
                 </button>
-                {extraFlags.length > 0 && (
+              </div>
+              {extraFlags.length > 0 && (
+                <div className={css.disclosureRow}>
                   <button
                     type="button"
                     className={css.moreFlags}
                     aria-expanded={isExpanded}
                     aria-controls={extraId}
-                    aria-label={t("web.library.health.moreFlagsAria", {
-                      name: `\u2068${item.name}\u2069`,
-                      count: extraFlags.length,
-                    })}
                     onClick={() => {
                       toggleExpanded(item.id);
                     }}
                   >
-                    {t("web.library.health.moreFlagsCount", {
-                      count: extraFlags.length,
-                    })}
+                    {isExpanded
+                      ? t("web.library.health.hideMoreFlags")
+                      : t("web.library.health.showMoreFlags", {
+                          count: extraFlags.length,
+                        })}
+                    {isExpanded ? (
+                      <ChevronUp aria-hidden="true" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" />
+                    )}
                   </button>
-                )}
-              </div>
-              {extraFlags.length > 0 && (
-                <ul
-                  id={extraId}
-                  className={css.extraFlags}
-                  hidden={!isExpanded}
-                >
-                  {extraFlags.map((flag) => (
-                    <li
-                      key={`${flag.flag}:${flag.label}`}
-                      className={css.reason}
-                      data-flag={healthFlagTone(flag.flag)}
-                    >
-                      <i aria-hidden="true" />
-                      <span>{healthFlagReason(t, flag)}</span>
-                    </li>
-                  ))}
-                </ul>
+                  <ul
+                    id={extraId}
+                    className={css.extraFlags}
+                    hidden={!isExpanded}
+                  >
+                    {extraFlags.map((flag) => (
+                      <li
+                        key={`${flag.flag}:${flag.label}`}
+                        className={css.reason}
+                        data-flag={healthFlagTone(flag.flag)}
+                      >
+                        <i aria-hidden="true" />
+                        <span>
+                          {healthFlagReason(t, flag, locale, item.review_date)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </li>
           );
@@ -498,26 +590,52 @@ function HealthContents({
       onClear={
         hasFilter
           ? () => {
-              applyFlag(undefined);
-              applyFolder(undefined);
+              updateFilters({ flag: undefined, folder: undefined });
             }
           : undefined
       }
     />
   );
 
-  const markAction = (
-    <BulkAction
-      variant="primary"
-      size={phone ? "touch" : "md"}
-      disabled={!selected.length || submitting}
-      loading={submitting}
-      onClick={() => {
-        void submitBulkMark();
-      }}
+  const bulkActions = (
+    <>
+      {!phone && (
+        <BulkAction
+          variant="ghost"
+          size="md"
+          disabled={submitting}
+          onClick={cancelSelection}
+        >
+          {t("web.library.health.cancelSelection")}
+        </BulkAction>
+      )}
+      <BulkAction
+        variant="primary"
+        size={phone ? "touch" : "md"}
+        disabled={!selected.length || submitting}
+        loading={submitting}
+        onClick={() => {
+          void submitBulkMark();
+        }}
+      >
+        {t("web.library.health.markUpToDate")}
+      </BulkAction>
+    </>
+  );
+
+  const removableChip = (label: string, value: string, onRemove: () => void) => (
+    <Button
+      variant="secondary"
+      size={phone ? "touch" : "sm"}
+      trailingIcon={X}
+      className={css.activeChip}
+      aria-label={t("web.library.health.removeFilterAria", {
+        label: `${label} (${value})`,
+      })}
+      onClick={onRemove}
     >
-      {t("web.library.health.markUpToDate")}
-    </BulkAction>
+      {t("web.library.health.flagWithCount", { label, count: value })}
+    </Button>
   );
 
   return (
@@ -525,174 +643,205 @@ function HealthContents({
       className={css.page}
       data-health-view=""
       data-phone={phone || undefined}
+      data-empty={genuinelyEmpty || undefined}
     >
-      {phone && (
-        <div className={css.phoneBar}>
-          <Button
-            className={css.back}
-            variant="ghost"
-            size="touch"
-            leadingIcon={ArrowLeft}
-            onClick={onBack}
-          >
-            {t("web.library.health.backToKnowledge")}
+      {phone && selecting && canBulkHere ? (
+        <div className={css.phoneSelectionHeader}>
+          <Button variant="ghost" size="touch" onClick={cancelSelection}>
+            {t("web.library.health.cancelSelection")}
           </Button>
-          {canBulkHere && hasEligible && !selecting && (
-            <Menu presentation="sheet">
-              <MenuTrigger
-                render={
-                  <IconButton
-                    icon={Ellipsis}
-                    label={t("web.library.health.moreActions")}
-                  />
-                }
-              />
-              <MenuContent>
-                <MenuItem
-                  onSelect={() => {
-                    setSelecting(true);
-                  }}
-                >
-                  {t("web.library.health.selectEntries")}
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          )}
+          <strong role="status">
+            {selected.length
+              ? format.number(selected.length)
+              : t("web.library.health.selectEntries")}
+          </strong>
+          <Button variant="ghost" size="touch" onClick={toggleAll}>
+            {allEligibleSelected || !canAddMore
+              ? t("web.library.health.selectNone")
+              : t("web.library.health.selectAll")}
+          </Button>
         </div>
-      )}
-      <header className={css.header}>
-        <h1>{t("web.library.health.title")}</h1>
-        {!phone && (
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={ArrowLeft}
-            onClick={onBack}
-          >
-            {t("web.library.health.backToKnowledge")}
-          </Button>
-        )}
-      </header>
-      {spaceBanner}
-      <FrameOfflineNotice />
-      {genuinelyEmpty ? (
-        <EmptyState
-          reason="seal"
-          title={t("web.library.health.emptyTitle")}
-          description={t("web.library.health.emptyLine")}
-          action={
-            <Button
-              variant="primary"
-              size={phone ? "touch" : "lg"}
-              onClick={onBack}
-            >
-              {t("web.library.health.backToKnowledge")}
-            </Button>
-          }
-        />
       ) : (
         <>
-          <div className={css.filterRow}>
-            {phone ? (
-              <div className={css.phoneFilters}>
-                <Button
-                  ref={filterButtonRef}
-                  variant="secondary"
-                  size="touch"
-                  leadingIcon={SlidersHorizontal}
-                  className={css.phoneFilterButton}
-                  onClick={() => {
-                    setFiltersOpen(true);
-                  }}
-                >
-                  {t("web.library.health.flagWithCount", {
-                    label: activeFlagLabel,
-                    count: format.number(activeFlagCount),
-                  })}
-                </Button>
-                {activeFolder && (
-                  <FilterChip
-                    size="phone"
-                    label={t("web.library.health.filterFolder")}
-                    value={activeFolderName}
-                    onClear={() => {
-                      applyFolder(undefined);
-                    }}
+          {phone && !genuinelyEmpty && (
+            <div className={css.phoneBar}>
+              <Button
+                className={css.back}
+                variant="ghost"
+                size="touch"
+                leadingIcon={ArrowLeft}
+                onClick={onBack}
+              >
+                {t("web.library.health.backToKnowledge")}
+              </Button>
+              {canBulkHere && hasEligible && (
+                <Menu presentation="sheet">
+                  <MenuTrigger
+                    render={
+                      <IconButton
+                        icon={Ellipsis}
+                        label={t("web.library.health.moreActions")}
+                      />
+                    }
                   />
-                )}
-              </div>
-            ) : (
-              <ToggleChips variant="wrap" className={css.chips}>
-                <ChoiceChip
-                  pressed={effectiveFlag === undefined}
-                  count={health.flagged}
-                  onPressedChange={() => {
-                    applyFlag(undefined);
-                  }}
-                >
-                  {t("web.library.health.filterAll")}
-                </ChoiceChip>
-                {coreHealthFlags.map(({ id }) => (
-                  <ChoiceChip
-                    key={id}
-                    pressed={effectiveFlag === id}
-                    count={counts[id]}
-                    onPressedChange={() => {
-                      applyFlag(effectiveFlag === id ? undefined : id);
+                  <MenuContent>
+                    <MenuItem
+                      onSelect={() => {
+                        setSelecting(true);
+                      }}
+                    >
+                      {t("web.library.health.selectEntries")}
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              )}
+            </div>
+          )}
+          <header className={css.header}>
+            <h1>{t("web.library.health.title")}</h1>
+            {!phone && !genuinelyEmpty && (
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon={ArrowLeft}
+                onClick={onBack}
+              >
+                {t("web.library.health.backToKnowledge")}
+              </Button>
+            )}
+          </header>
+        </>
+      )}
+      {spaceBanner}
+      <FrameOfflineNotice />
+      {completion && (
+        <Notice tone="success" role="status">
+          {completion}
+        </Notice>
+      )}
+      <OutcomeLine outcome={outcome} />
+      {genuinelyEmpty ? (
+        <div className={css.emptyWrap}>
+          <EmptyState
+            reason="seal"
+            title={t("web.library.health.emptyTitle")}
+            description={t("web.library.health.emptyLine")}
+            action={
+              <Button
+                variant="primary"
+                size={phone ? "touch" : "lg"}
+                onClick={onBack}
+              >
+                {t("web.library.health.backToKnowledge")}
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <>
+          {!(phone && selecting && canBulkHere) && (
+            <div className={css.filterRow}>
+              {phone ? (
+                <div className={css.phoneFilters}>
+                  <Button
+                    ref={filterButtonRef}
+                    variant="secondary"
+                    size="touch"
+                    leadingIcon={SlidersHorizontal}
+                    className={css.phoneFilterButton}
+                    onClick={() => {
+                      setFiltersOpen(true);
                     }}
                   >
-                    {healthFlagLabel(t, id)}
-                  </ChoiceChip>
-                ))}
-                {driftItems.length > 0 && (
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <MoreFiltersChip
-                          label={t("web.library.health.moreFilters")}
-                          count={isDriftActive ? undefined : driftItems.length}
-                        />
-                      }
-                    />
-                    <MenuContent>
-                      {driftItems.map(({ id, count }) => (
-                        <MenuItem
-                          key={id}
-                          value={id}
-                          onSelect={() => {
-                            applyFlag(id);
-                          }}
-                        >
-                          {t("web.library.health.flagWithCount", {
-                            label: healthFlagLabel(t, id),
-                            count: format.number(count),
-                          })}
-                        </MenuItem>
-                      ))}
-                    </MenuContent>
-                  </Menu>
-                )}
-                {isDriftActive && effectiveFlag && (
-                  <FilterChip
-                    label={healthFlagLabel(t, effectiveFlag)}
-                    value={format.number(counts[effectiveFlag] ?? 0)}
-                    onClear={() => {
-                      applyFlag(undefined);
-                    }}
-                  />
-                )}
-                {activeFolder && (
-                  <FilterChip
-                    label={t("web.library.health.filterFolder")}
-                    value={activeFolderName}
-                    onClear={() => {
-                      applyFolder(undefined);
-                    }}
-                  />
-                )}
-              </ToggleChips>
-            )}
-          </div>
+                    {t("web.library.health.flagWithCount", {
+                      label: activeFlagChoice?.label ?? "",
+                      count: format.number(activeFlagChoice?.count ?? 0),
+                    })}
+                  </Button>
+                  {activeFolder !== undefined &&
+                    removableChip(
+                      t("web.library.health.filterFolder"),
+                      activeFolderName ?? activeFolder,
+                      () => {
+                        updateFilters({
+                          flag: activeFlag,
+                          folder: undefined,
+                        });
+                      },
+                    )}
+                </div>
+              ) : (
+                <ToggleChips variant="wrap" className={css.chips}>
+                  {filterChoices
+                    .filter(
+                      ({ id }) =>
+                        id === undefined ||
+                        coreHealthFlags.some((core) => core.id === id),
+                    )
+                    .map(({ id, label, count }) => (
+                      <ChoiceChip
+                        key={id ?? "all"}
+                        pressed={effectiveFlag === id}
+                        count={count}
+                        onPressedChange={() => {
+                          updateFilters({
+                            flag: effectiveFlag === id ? undefined : id,
+                            folder: activeFolder,
+                          });
+                        }}
+                      >
+                        {label}
+                      </ChoiceChip>
+                    ))}
+                  {driftItems.length > 0 && (
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <MoreFiltersChip
+                            label={t("web.library.health.moreFilters")}
+                            count={isDriftActive ? undefined : driftItems.length}
+                          />
+                        }
+                      />
+                      <MenuContent>
+                        {driftItems.map(({ id, count }) => (
+                          <MenuItem
+                            key={id}
+                            value={id}
+                            onSelect={() => {
+                              updateFilters({ flag: id, folder: activeFolder });
+                            }}
+                          >
+                            {t("web.library.health.flagWithCount", {
+                              label: healthFlagLabel(t, id),
+                              count: format.number(count),
+                            })}
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  )}
+                  {isDriftActive &&
+                    effectiveFlag &&
+                    removableChip(
+                      healthFlagLabel(t, effectiveFlag),
+                      format.number(counts[effectiveFlag] ?? 0),
+                      () => {
+                        updateFilters({ flag: undefined, folder: activeFolder });
+                      },
+                    )}
+                  {activeFolder !== undefined &&
+                    removableChip(
+                      t("web.library.health.filterFolder"),
+                      activeFolderName ?? activeFolder,
+                      () => {
+                        updateFilters({ flag: activeFlag, folder: undefined });
+                      },
+                    )}
+                </ToggleChips>
+              )}
+            </div>
+          )}
           {phone && (
             <PhoneSheet open={filtersOpen} onOpenChange={setFiltersOpen}>
               <PhoneSheetContent
@@ -700,49 +849,18 @@ function HealthContents({
                 finalFocus={() => filterButtonRef.current}
               >
                 <div className={css.sheetList}>
-                  <Button
-                    variant={
-                      effectiveFlag === undefined ? "secondary" : "ghost"
-                    }
-                    size="touch"
-                    className={css.sheetChoice}
-                    onClick={() => {
-                      applyFlag(undefined);
-                    }}
-                  >
-                    {t("web.library.health.flagWithCount", {
-                      label: t("web.library.health.filterAll"),
-                      count: format.number(health.flagged),
-                    })}
-                  </Button>
-                  {coreHealthFlags.map(({ id }) => (
+                  {filterChoices.map(({ id, label, count }) => (
                     <Button
-                      key={id}
+                      key={id ?? "all"}
                       variant={effectiveFlag === id ? "secondary" : "ghost"}
                       size="touch"
                       className={css.sheetChoice}
                       onClick={() => {
-                        applyFlag(id);
+                        updateFilters({ flag: id, folder: activeFolder });
                       }}
                     >
                       {t("web.library.health.flagWithCount", {
-                        label: healthFlagLabel(t, id),
-                        count: format.number(counts[id]),
-                      })}
-                    </Button>
-                  ))}
-                  {driftItems.map(({ id, count }) => (
-                    <Button
-                      key={id}
-                      variant={effectiveFlag === id ? "secondary" : "ghost"}
-                      size="touch"
-                      className={css.sheetChoice}
-                      onClick={() => {
-                        applyFlag(id);
-                      }}
-                    >
-                      {t("web.library.health.flagWithCount", {
-                        label: healthFlagLabel(t, id),
+                        label,
                         count: format.number(count),
                       })}
                     </Button>
@@ -754,36 +872,22 @@ function HealthContents({
               </PhoneSheetContent>
             </PhoneSheet>
           )}
-          {completion && (
-            <Notice tone="success" role="status">
-              {completion}
-            </Notice>
+          {showSelection && atCap && (
+            <p className={css.capNote} role="status">
+              {t("web.library.health.selectionLimit", { max: MAX_LIST_PAGE })}
+            </p>
           )}
-          <OutcomeLine outcome={outcome} />
           <section
             className={css.entries}
             aria-label={t("web.library.health.flaggedEntries")}
           >
-            {phone && selecting && canBulkHere ? (
-              <BulkActionBar
-                variant="phone"
-                selectedCount={selected.length}
-                allSelected={allSelected}
-                onCancel={cancelSelection}
-                onToggleAll={toggleAll}
-                actions={markAction}
-              >
-                {listMarkup}
-              </BulkActionBar>
-            ) : (
-              listMarkup
-            )}
+            {listMarkup}
           </section>
-          {!phone && canBulkHere && (
+          {canBulkHere && (!phone || selected.length > 0) && (
             <BulkActionBar
               variant="docked"
               selectedCount={selected.length}
-              actions={markAction}
+              actions={bulkActions}
             />
           )}
           {(health.folders.length > 0 || waits.total > 0) && (
@@ -802,21 +906,37 @@ function HealthContents({
                       const parts = folderBarParts(t, folder.counts);
                       const folderTotal = totalHealthOccurrences(folder.counts);
                       const isPicked =
-                        activeFolder?.toLowerCase() ===
-                        folder.path.toLowerCase();
+                        activeFolder !== undefined &&
+                        activeFolder.toLowerCase() ===
+                          folder.path.toLowerCase();
                       return (
-                        <button
+                        <div
                           key={folder.path}
-                          type="button"
                           className={css.folder}
                           data-selected={isPicked || undefined}
-                          onClick={() => {
-                            applyFolder(isPicked ? undefined : folder.path);
-                          }}
                         >
-                          <span className={css.folderName}>{folder.name}</span>
-                          <span className={css.folderTrack}>
-                            <span
+                          <div className={css.folderHead}>
+                            <button
+                              type="button"
+                              className={css.folderButton}
+                              aria-pressed={isPicked}
+                              onClick={() => {
+                                updateFilters({
+                                  flag: activeFlag,
+                                  folder: isPicked ? undefined : folder.path,
+                                });
+                              }}
+                            >
+                              {folder.name}
+                            </button>
+                            <span className={css.folderCount}>
+                              {t("web.library.health.folderFlagCount", {
+                                count: folderTotal,
+                              })}
+                            </span>
+                          </div>
+                          <div className={css.folderTrack}>
+                            <div
                               className={css.folderFill}
                               style={{
                                 inlineSize: `${String(Math.max(8, (folderTotal / maxFolderTotal) * 100))}%`,
@@ -828,17 +948,12 @@ function HealthContents({
                                 })}
                                 variant="state"
                                 parts={parts}
-                                legend={false}
+                                legend
                                 cells={false}
                               />
-                            </span>
-                          </span>
-                          <span className={css.folderCount}>
-                            {t("web.library.health.folderFlagCount", {
-                              count: folderTotal,
-                            })}
-                          </span>
-                        </button>
+                            </div>
+                          </div>
+                        </div>
                       );
                     })}
                   </div>

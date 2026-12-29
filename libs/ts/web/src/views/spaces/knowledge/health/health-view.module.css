@@ -11,16 +11,37 @@
   overflow-wrap: anywhere;
 }
 
-.page[data-phone] {
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-md) 96px;
+.page[data-empty] {
+  min-block-size: 100%;
+  grid-template-rows: auto 1fr;
 }
 
-.phoneBar {
+.page[data-phone] {
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md) calc(var(--space-3xl) + var(--space-2xl));
+}
+
+.emptyWrap {
+  display: grid;
+  place-items: center;
+  min-block-size: 42vh;
+}
+
+.phoneBar,
+.phoneSelectionHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
+}
+
+.phoneSelectionHeader {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--color-surface);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding-block: var(--space-3xs);
 }
 
 .header {
@@ -43,10 +64,7 @@
   padding-inline: 0;
 }
 
-.filterRow {
-  min-inline-size: 0;
-}
-
+.filterRow,
 .chips {
   min-inline-size: 0;
 }
@@ -57,19 +75,26 @@
   gap: var(--space-xs);
 }
 
-.phoneFilterButton {
+.phoneFilterButton,
+.activeChip {
   max-inline-size: 100%;
 }
 
 .sheetList {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-3xs);
   margin-block-end: var(--space-md);
 }
 
 .sheetChoice {
   justify-content: flex-start;
   inline-size: 100%;
+}
+
+.capNote {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .entries {
@@ -109,14 +134,14 @@
   flex: 1 1 auto;
   min-inline-size: 0;
   min-block-size: var(--space-row-list);
-  padding: var(--space-xs) var(--space-2xs);
+  padding: var(--space-xs) var(--space-3xs);
   border: 0;
   background: transparent;
   color: var(--color-on-surface);
   text-align: start;
   font: var(--type-body-md);
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -130,29 +155,30 @@
 }
 
 .row > svg {
-  inline-size: 14px;
+  inline-size: var(--space-icon-sm);
   color: var(--color-on-surface-muted);
 }
 
 .page[data-phone] .row {
   grid-template-columns: var(--space-icon-sm) minmax(0, 1fr);
-  min-block-size: 56px;
+  min-block-size: var(--space-target-touch);
 }
 
 .rowBody {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
 }
 
 .page[data-phone] .rowBody {
   display: grid;
-  gap: 2px;
+  gap: var(--space-3xs);
 }
 
 .rowTitle {
+  flex: 0 1 auto;
   font-weight: 600;
   min-inline-size: 0;
   overflow: hidden;
@@ -162,17 +188,18 @@
 
 .reason {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   min-inline-size: 0;
 }
 
 .reason i {
   flex: none;
-  inline-size: 6px;
-  block-size: 6px;
+  inline-size: var(--space-2xs);
+  block-size: var(--space-2xs);
   border-radius: var(--radius-full);
 }
 
@@ -194,16 +221,27 @@
   white-space: nowrap;
 }
 
+.disclosureRow {
+  padding-inline-start: calc(var(--space-icon-sm) + var(--space-sm));
+}
+
 .moreFlags {
-  flex: none;
-  min-block-size: 32px;
-  padding: 0 var(--space-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-block-size: var(--space-control-sm);
+  padding: 0 var(--space-3xs);
   border: 0;
   background: transparent;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: color var(--duration-fast) var(--easing-out);
+}
+
+.moreFlags > svg {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -214,14 +252,17 @@
 }
 
 .page[data-phone] .moreFlags {
+  display: flex;
+  inline-size: 100%;
+  justify-content: space-between;
   min-block-size: var(--space-target-touch);
+  padding-inline: 0 var(--space-xs);
 }
 
 .extraFlags {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-sm) var(--space-xs)
-    calc(var(--space-icon-sm) + var(--space-sm));
+  padding: 0 var(--space-sm) var(--space-xs) 0;
   display: grid;
   gap: var(--space-2xs);
 }
@@ -244,55 +285,48 @@
 
 .folders {
   display: grid;
-  gap: var(--space-2xs);
+  gap: var(--space-sm);
 }
 
 .folder {
   display: grid;
-  grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) auto;
-  gap: var(--space-sm);
-  align-items: center;
-  min-block-size: 40px;
-  padding: var(--space-2xs) var(--space-xs);
-  border: 0;
+  gap: var(--space-2xs);
+  padding: var(--space-xs);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-on-surface);
-  text-align: start;
-  font: var(--type-body-md);
-  cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 .folder[data-selected] {
   background: var(--color-surface-hover);
 }
 
+.folderHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.folderButton {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .folder:hover {
-    background: var(--color-surface-hover);
+  .folderButton:hover {
+    color: var(--color-primary);
+    text-decoration: underline;
   }
 }
 
-.folder:active {
-  background: var(--color-surface-sunken);
-}
-
-.page[data-phone] .folder {
-  grid-template-columns: minmax(0, 1fr) auto;
-  min-block-size: 48px;
-}
-
-.page[data-phone] .folderTrack {
-  grid-column: 1 / -1;
-}
-
-.folderName {
-  font-weight: 500;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.page[data-phone] .folderButton {
+  min-block-size: var(--space-target-touch);
 }
 
 .folderTrack {
@@ -301,7 +335,7 @@
 
 .folderFill {
   display: block;
-  min-inline-size: 8px;
+  min-inline-size: var(--space-xs);
 }
 
 .folderCount {

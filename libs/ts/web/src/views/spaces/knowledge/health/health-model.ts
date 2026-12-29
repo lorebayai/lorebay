@@ -11,6 +11,7 @@ import {
   allowedRouteHref,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
+import { displayCalendarDate } from "../library/model";
 
 export const coreHealthFlags = [
   { id: "change_waiting", tone: "info" },
@@ -24,10 +25,7 @@ export const driftHealthFlags = [
   { id: "unused", tone: "neutral" },
 ] as const;
 
-export const allHealthFlags = [
-  ...coreHealthFlags,
-  ...driftHealthFlags,
-] as const;
+export const allHealthFlags = [...coreHealthFlags, ...driftHealthFlags] as const;
 
 export type HealthFlagTone = "info" | "warning" | "neutral";
 
@@ -59,13 +57,6 @@ export function isBulkMarkableFlag(flag?: string): boolean {
   );
 }
 
-export function healthFlagCount(
-  counts: KnowledgeHealthCounts,
-  code: KnowledgeFlagCode,
-): number | undefined {
-  return counts[code];
-}
-
 export function hasHealthDrift(counts: KnowledgeHealthCounts): boolean {
   return counts.changed_since_marked_up_to_date !== undefined;
 }
@@ -74,13 +65,17 @@ export function visibleDriftFlags(counts: KnowledgeHealthCounts) {
   if (!hasHealthDrift(counts)) return [];
   return driftHealthFlags.flatMap((flag) => {
     const count = counts[flag.id];
-    return typeof count === "number" && count > 0 ? [{ ...flag, count }] : [];
+    return typeof count === "number" && count > 0
+      ? [{ ...flag, count }]
+      : [];
   });
 }
 
 export function healthFlagReason(
   t: Translate,
   flag: Pick<KnowledgeFlag, "flag" | "count" | "label">,
+  locale: string,
+  reviewDate?: string | null,
 ): string {
   switch (flag.flag) {
     case "change_waiting":
@@ -92,6 +87,11 @@ export function healthFlagReason(
         count: flag.count ?? 1,
       });
     case "review_date_passed":
+      if (reviewDate) {
+        return t("web.library.health.reasonReviewDatePassedOn", {
+          date: displayCalendarDate(locale, reviewDate),
+        });
+      }
       return flag.label || t("web.library.health.reasonReviewDatePassed");
     case "changed_since_marked_up_to_date":
       return t("web.library.health.reasonChanged");
@@ -104,7 +104,10 @@ export function healthFlagReason(
   }
 }
 
-export function healthFlagLabel(t: Translate, code: KnowledgeFlagCode): string {
+export function healthFlagLabel(
+  t: Translate,
+  code: KnowledgeFlagCode,
+): string {
   switch (code) {
     case "change_waiting":
       return t("web.library.health.flagChangeWaiting");
@@ -121,7 +124,10 @@ export function healthFlagLabel(t: Translate, code: KnowledgeFlagCode): string {
   }
 }
 
-export function folderBarParts(t: Translate, counts: KnowledgeHealthCounts) {
+export function folderBarParts(
+  t: Translate,
+  counts: KnowledgeHealthCounts,
+) {
   return allHealthFlags.flatMap(({ id, tone }) => {
     const count = counts[id];
     if (typeof count !== "number" || count <= 0) return [];
