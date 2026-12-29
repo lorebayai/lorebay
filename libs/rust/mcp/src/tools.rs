@@ -766,6 +766,7 @@ fn target(task_id: &str) -> TaskTarget<'_> {
 
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
+    result["suggestions"] = value(read.suggestions)?;
     result["waiting_requests"] = value(read.waiting_requests)?;
     result["offer"] = value(read.offer)?;
     result["files"] = value(read.files)?;
