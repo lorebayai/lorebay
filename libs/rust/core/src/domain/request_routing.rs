@@ -249,6 +249,7 @@ pub(crate) async fn pass_ineligible_requests(
         .await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let affected_goals = pending.clone();
     let mut state = DeparturePass::builder()
         .org_departure(matches!(cause, "person_left" | "person_removed"))
         .build();
@@ -267,7 +268,9 @@ pub(crate) async fn pass_ineligible_requests(
     for row in pending {
         route_departure_row(write, &mut state, &mut holds, row, &context).await?;
     }
-    finish_departure_pass(write, tenant, spaces, (person, now), state).await
+    let summary = finish_departure_pass(write, tenant, spaces, (person, now), state).await?;
+    super::goals::refresh_request_goals(write, &affected_goals).await?;
+    Ok(summary)
 }
 
 async fn finish_departure_pass(
@@ -974,11 +977,6 @@ async fn take_back_lost_holds(
     person: Uuid,
     (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
 ) -> Result<(), PersonRequestError> {
-    let was_resolved: HashSet<Uuid> = pending
-        .iter()
-        .filter(|row| row.status == "resolved" && row.goal_id.is_some())
-        .map(|row| row.id)
-        .collect();
     let held: Vec<_> = pending
         .iter()
         .filter(|row| row.status == "resolved")
@@ -997,14 +995,6 @@ async fn take_back_lost_holds(
         }
     })
     .await?;
-    let reopened: Vec<Uuid> = pending
-        .iter()
-        .filter(|row| {
-            row.kind == "achievement" && was_resolved.contains(&row.id) && row.status == "pending"
-        })
-        .filter_map(|row| row.goal_id)
-        .collect();
-    super::goals::refresh_reopened_many(write, &reopened).await?;
     Ok(())
 }
 
@@ -1029,7 +1019,21 @@ async fn pending_rosters(
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);
     }
-    let mut goals: Vec<_> = pending.iter().filter_map(|row| row.goal_id).collect();
+    let request_tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            &pending
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut goals: Vec<_> = pending
+        .iter()
+        .filter_map(|row| row.goal_id)
+        .chain(request_tasks.iter().filter_map(|t| t.goal_id))
+        .collect();
     goals.sort();
     goals.dedup();
     GoalRepository::builder()
