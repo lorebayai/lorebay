@@ -782,6 +782,62 @@ async fn close_unblocked_host_requests(
     Ok(())
 }
 
+fn reason_without_space(reason: &StoredReason) -> StoredReason {
+    let not_needed = || {
+        StoredReason::coded(
+            "work_end.not_needed",
+            message!(messages, "work-end-not-needed"),
+        )
+    };
+    let StoredReason::Coded { code, values } = reason else {
+        return reason.clone();
+    };
+    let text = |key: &str| {
+        values
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|value| MessageValue::Text(value.to_owned()))
+    };
+    match code.as_str() {
+        "work_end.member_left" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.member_left_no_space",
+                message!(messages, "work-end-member-left-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        "work_end.member_removed" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.member_removed_no_space",
+                message!(messages, "work-end-member-removed-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        "work_end.member_removed_by" => match (text("name"), text("actor")) {
+            (Some(name), Some(actor)) => StoredReason::coded(
+                "work_end.member_removed_by_no_space",
+                message!(
+                    messages,
+                    "work-end-member-removed-by-no-space",
+                    name = name,
+                    actor = actor
+                ),
+            ),
+            _ => not_needed(),
+        },
+        "work_end.became_viewer" => match text("name") {
+            Some(name) => StoredReason::coded(
+                "work_end.became_viewer_no_space",
+                message!(messages, "work-end-became-viewer-no-space", name = name),
+            ),
+            None => not_needed(),
+        },
+        SPACE_ARCHIVED_REASON => not_needed(),
+        _ if values.contains_key("place") || values.contains_key("space") => not_needed(),
+        _ => reason.clone(),
+    }
+}
+
 async fn withdraw_unblocked_host_request(
     write: &mut Write<'_>,
     tenant: &str,
@@ -789,11 +845,12 @@ async fn withdraw_unblocked_host_request(
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
 ) -> Result<(), AgentMembershipError> {
+    let reason = reason_without_space(&input.reason);
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .withdraw_with_reasons(
-            &BTreeMap::from([(&input.reason, vec![host_req.id])]),
+            &BTreeMap::from([(&reason, vec![host_req.id])]),
             actor,
             input.now,
             &input.cause,
@@ -805,7 +862,7 @@ async fn withdraw_unblocked_host_request(
         host_req.reason,
         host_req.reason_code,
         host_req.reason_values,
-    ) = input.reason.columns();
+    ) = reason.columns();
     let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
     metadata.insert("cause".into(), serde_json::json!(input.cause));
     metadata.insert("recipients".into(), serde_json::json!([]));
@@ -834,13 +891,18 @@ async fn withdraw_departure_requests(
     actor: Option<Uuid>,
     (space_reasons, request_reason): (&BTreeMap<Uuid, StoredReason>, Option<&StoredReason>),
 ) -> Result<(), AgentMembershipError> {
+    let base_reason = request_reason.unwrap_or(&input.reason);
+    let org_reason = reason_without_space(base_reason);
     let mut groups = BTreeMap::<&StoredReason, Vec<_>>::new();
     for row in &rows.requests {
-        let reason = row
-            .from_task_id
-            .and_then(|id| rows.cascaded.get(&id))
-            .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
-            .unwrap_or(request_reason.unwrap_or(&input.reason));
+        let reason = if row.space_id.is_none() {
+            &org_reason
+        } else {
+            row.from_task_id
+                .and_then(|id| rows.cascaded.get(&id))
+                .or_else(|| row.space_id.and_then(|space| space_reasons.get(&space)))
+                .unwrap_or(base_reason)
+        };
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()
