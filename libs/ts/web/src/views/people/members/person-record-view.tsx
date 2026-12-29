@@ -796,12 +796,13 @@ function Record({
   const roleDirections = roleReview
     ? roleChangeDirections(roleReview.change)
     : undefined;
+  const showRoleReturns = Boolean(roleDirections?.raised);
   const showRolePasses =
     roleDirections !== undefined &&
     roleReview !== undefined &&
     (roleDirections.lowered ||
-      (!roleDirections.raised && roleReview.change.hostLines.length > 0));
-  const showRoleReturns = Boolean(roleDirections?.raised);
+      (!showRoleReturns && roleDirections.hasPrivateLines) ||
+      roleReview.change.hostLines.length > 0);
   const roleNowContent =
     roleReview && roleDirections
       ? roleReview.change.access?.length
@@ -981,17 +982,13 @@ function Record({
             showRolePasses ? (
               <RoleChangeEffects
                 change={roleReview.change}
-                direction="lowered"
+                part={showRoleReturns ? "host" : "all"}
               />
             ) : undefined
           }
           returnsContent={
             showRoleReturns ? (
-              <RoleChangeEffects
-                change={roleReview.change}
-                direction="raised"
-                includeHostLines={!showRolePasses}
-              />
+              <RoleChangeEffects change={roleReview.change} part="spaces" />
             ) : undefined
           }
           currentLabel={roleValue}

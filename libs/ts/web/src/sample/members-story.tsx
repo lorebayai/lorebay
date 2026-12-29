@@ -2350,7 +2350,7 @@ export function OrgMembersStory({
           lines: [],
         },
       ],
-      hostLines: ["They rejoin the Weekly digest list."],
+      hostLines: [],
     };
   }
   const hostChangeRole: NonNullable<

@@ -2,7 +2,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import type { RoleChange, RoleChangeEffect } from "../../../host";
 import { spaceRoleName } from "../../spaces/spaces/members/members-model";
-import { peopleText, spaceRoleDirection } from "./model";
+import { peopleText } from "./model";
 import styles from "./members.module.css";
 
 function effectLines(t: Translate, lines: readonly string[]) {
@@ -73,51 +73,59 @@ function SpaceEffect({
 
 export function RoleChangeEffects({
   change,
-  direction,
-  includeHostLines = true,
+  part = "all",
 }: {
   change: RoleChange;
-  direction?: "lowered" | "raised";
-  includeHostLines?: boolean;
+  part?: "all" | "spaces" | "host";
 }) {
   const t = useTranslations();
-  const groups = change.preview.flatMap((effect) => {
-    if (effect.kind === "space") {
-      const kind = spaceRoleDirection(effect.from, effect.to);
-      if (direction === "raised" && kind !== "raised") return [];
-      if (direction === "lowered" && kind === "raised") return [];
-      return <SpaceEffect key={effect.space.id} effect={effect} />;
-    }
+  const groups =
+    part === "host"
+      ? []
+      : change.preview.flatMap((effect) => {
+          if (effect.kind === "space") {
+            return <SpaceEffect key={effect.space.id} effect={effect} />;
+          }
 
-    const { goals, requests, spaces, lines } = effect;
-    if (goals === 0 && requests === 0 && lines.length === 0) return [];
-    const hasLoss = goals > 0 || requests > 0;
-    if (direction === "raised" && hasLoss) return [];
-    if (direction === "lowered" && !hasLoss) return [];
-    return (
-      <li key="private_spaces">
-        {goals > 0 && requests > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateGoalsAndRequests", {
-              goals,
-              requests,
-              spaces,
-            })}
-          </div>
-        ) : goals > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateGoals", { goals, spaces })}
-          </div>
-        ) : requests > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateRequests", { requests, spaces })}
-          </div>
-        ) : null}
-        {handoffLines(t, effect)}
-      </li>
-    );
-  });
-  const hostLines = includeHostLines ? change.hostLines : [];
+          const { goals, requests, spaces, lines } = effect;
+          if (
+            goals === 0 &&
+            requests === 0 &&
+            spaces === 0 &&
+            lines.length === 0
+          )
+            return [];
+          return (
+            <li key="private_spaces">
+              {goals > 0 && requests > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateGoalsAndRequests", {
+                    goals,
+                    requests,
+                    spaces,
+                  })}
+                </div>
+              ) : goals > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateGoals", { goals, spaces })}
+                </div>
+              ) : requests > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateRequests", {
+                    requests,
+                    spaces,
+                  })}
+                </div>
+              ) : spaces > 0 ? (
+                <div className={styles.roleEffectHeading}>
+                  {t("web.people.roleChange.privateSpaces", { spaces })}
+                </div>
+              ) : null}
+              {handoffLines(t, effect)}
+            </li>
+          );
+        });
+  const hostLines = part === "spaces" ? [] : change.hostLines;
   if (!groups.length && !hostLines.length)
     return t("web.people.roleChange.nothing");
   return (
