@@ -1,0 +1,693 @@
+use std::collections::HashMap;
+use std::time::SystemTime;
+
+use anyhow::{Result, anyhow, ensure};
+use chrono::{DateTime, Utc};
+use lorebay_core::{
+    ACCOUNT_EXPORTED, LibraryState, RecordRef, Refs, WriteOperation, tenants_by_id,
+};
+use lorebay_database::Database;
+use lorebay_messages::AccountLanguage;
+use lorebay_types::HashKey;
+use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde::Serialize;
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::domain::account::account_scoped_record;
+use crate::domain::write::{PreparedWrite, finish_write};
+use crate::entity::{account, operator_act};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
+use crate::repository::account_email_change::AccountEmailChangeRepository;
+use crate::repository::account_identity::AccountIdentityRepository;
+use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::account_previous_email::AccountPreviousEmailRepository;
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::appearance::AppearanceRepository;
+use crate::repository::device::DeviceRepository;
+use crate::repository::operator_act::OperatorActRepository;
+pub use crate::repository::operator_act::{OperatorActState, OperatorCommand};
+use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::session::SessionRepository;
+use crate::sign_up_policy::{address_key, normalized_address};
+
+/// A recorded operator act returned by `act list`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct OperatorAct {
+    pub id: Uuid,
+    pub command: String,
+    pub account_id: Uuid,
+    pub proof_one: String,
+    pub proof_two: String,
+    pub by_name: String,
+    pub reason: String,
+    pub state: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Verified account identity pinned when an export starts and rechecked in B and C.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AccountExportBinding {
+    pub account_id: Uuid,
+    pub email: String,
+    pub email_key: String,
+}
+
+/// Input to record an export attempt before reading or writing the file.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordExportInput {
+    pub account_id: Uuid,
+    pub expected_email_key: Option<String>,
+    pub proof_one: String,
+    pub proof_two: String,
+    pub by_name: String,
+    pub reason: String,
+    pub now: SystemTime,
+}
+
+/// Allowlisted auth records exported for one account.
+#[derive(Clone, Debug)]
+pub struct AccountExportCore {
+    pub account: ExportedAccount,
+    pub addresses: Vec<ExportedAddress>,
+    pub linked_sign_ins: Vec<ExportedLinkedSignIn>,
+    pub sessions: Vec<ExportedSession>,
+    pub devices: Vec<ExportedDevice>,
+    pub cli_sign_ins: Vec<ExportedCliSignIn>,
+    pub agent_sign_ins: Vec<ExportedAgentSignIn>,
+    pub appearance: Option<ExportedAppearance>,
+    pub orgs: Vec<ExportedOrg>,
+    pub language: AccountLanguage,
+    pub time_zone: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedAccount {
+    pub id: Uuid,
+    pub name: String,
+    pub namespace_id: Uuid,
+    pub username: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub username_confirmed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedAddress {
+    pub address: String,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedLinkedSignIn {
+    pub id: Uuid,
+    pub issuer: String,
+    pub subject: String,
+    pub provider: Option<String>,
+    pub address: Option<String>,
+    pub linked_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedSession {
+    pub id: Uuid,
+    pub method: String,
+    pub signed_in_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub end_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedDevice {
+    pub browser: Option<String>,
+    pub system: Option<String>,
+    pub first_signed_in_at: DateTime<Utc>,
+    pub last_signed_in_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedCliSignIn {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
+    pub device_name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedAgentSignIn {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub client_id: Option<Uuid>,
+    pub client_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedAppearance {
+    pub theme: String,
+    pub motion: String,
+    pub text: String,
+    pub underline_links: bool,
+    pub single_key_shortcuts: bool,
+    pub time_zone_offered: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExportedOrg {
+    pub tenant_id: Uuid,
+    pub slug: Option<String>,
+    pub person_id: Uuid,
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub state: &'static str,
+}
+
+/// Resolves an account UUID or verified email address; refuses anything else.
+pub async fn resolve_account_target(
+    database: &Database,
+    hash_key: &HashKey,
+    target: &str,
+) -> Result<(Uuid, Option<String>)> {
+    let trimmed = target.trim();
+    if let Ok(id) = Uuid::parse_str(trimmed) {
+        return Ok((id, None));
+    }
+    if trimmed.contains('@') {
+        let normalized = normalized_address(trimmed)
+            .ok_or_else(|| anyhow!("account target is not a valid email address"))?;
+        let key = address_key(hash_key, &normalized);
+        let account = AccountRepository::builder()
+            .connection(database.connection())
+            .build()
+            .by_verified_email_key(&key)
+            .await?
+            .ok_or_else(|| anyhow!("no verified account matches that email address"))?;
+        return Ok((account.id, Some(key)));
+    }
+    Err(anyhow!(
+        "account target must be a UUID or verified email address"
+    ))
+}
+
+#[derive(Debug, Error)]
+enum WriteFailure {
+    #[error(transparent)]
+    Db(#[from] DbErr),
+    #[error("{0}")]
+    Refused(#[from] anyhow::Error),
+}
+
+/// Write A: locks the account and changes, verifies eligibility, and records a `started` act.
+pub async fn record_export(
+    database: &Database,
+    input: RecordExportInput,
+) -> Result<(Uuid, AccountExportBinding)> {
+    let now = DateTime::<Utc>::from(input.now).fixed_offset();
+    database
+        .write(async move |tx| -> Result<_, WriteFailure> {
+            let account = lock_eligible_account(
+                tx,
+                input.account_id,
+                input.expected_email_key.as_deref(),
+                None,
+            )
+            .await?;
+            let (email, email_key) = verified_email(&account)?;
+            let id = Uuid::now_v7();
+            OperatorActRepository::builder()
+                .connection(tx)
+                .build()
+                .insert(operator_act::ActiveModel {
+                    id: Set(id),
+                    command: Set(OperatorCommand::AccountExport.to_value()),
+                    account_id: Set(account.id),
+                    proof_one: Set(input.proof_one),
+                    proof_two: Set(input.proof_two),
+                    by_name: Set(input.by_name),
+                    reason: Set(input.reason),
+                    state: Set(OperatorActState::Started.to_value()),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                })
+                .await?;
+            Ok((
+                id,
+                AccountExportBinding {
+                    account_id: account.id,
+                    email,
+                    email_key,
+                },
+            ))
+        })
+        .await
+        .map_err(Into::into)
+}
+
+/// Read B: rechecks eligibility and binding, then collects allowlisted records in the snapshot.
+pub async fn read_account_export_in(
+    tx: &DatabaseTransaction,
+    binding: &AccountExportBinding,
+) -> Result<AccountExportCore> {
+    let account = AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(binding.account_id)
+        .await?
+        .ok_or_else(|| anyhow!("account no longer exists"))?;
+    let deleting = AccountChangeRepository::builder()
+        .connection(tx)
+        .build()
+        .deletion_by_account(binding.account_id)
+        .await?
+        .is_some();
+    ensure!(!deleting, "account is being deleted");
+    check_eligibility(&account, None, Some(binding))?;
+    let language = AccountLanguage {
+        language: account
+            .language
+            .as_deref()
+            .and_then(lorebay_messages::Locale::from_tag),
+        language_detected: account
+            .language_detected
+            .as_deref()
+            .and_then(lorebay_messages::Locale::from_tag),
+    };
+    let time_zone = account.time_zone.clone();
+    let addresses = read_addresses(tx, &account).await?;
+    let linked_sign_ins = read_linked_sign_ins(tx, account.id).await?;
+    let sessions = read_sessions(tx, account.id).await?;
+    let devices = read_devices(tx, account.id).await?;
+    let cli_sign_ins = read_cli_sign_ins(tx, account.id).await?;
+    let agent_sign_ins = read_agent_sign_ins(tx, account.id).await?;
+    let appearance = read_appearance(tx, account.id).await?;
+    let (username, orgs) = read_orgs(tx, account.id, account.namespace_tenant_id).await?;
+    Ok(AccountExportCore {
+        account: ExportedAccount {
+            id: account.id,
+            name: account.name,
+            namespace_id: account.namespace_tenant_id,
+            username,
+            created_at: account.created_at.to_utc(),
+            username_confirmed_at: account.username_confirmed_at.map(|t| t.to_utc()),
+        },
+        addresses,
+        linked_sign_ins,
+        sessions,
+        devices,
+        cli_sign_ins,
+        agent_sign_ins,
+        appearance,
+        orgs,
+        language,
+        time_zone,
+    })
+}
+
+/// Write C: rechecks eligibility and binding, marks the act `done`, and appends `account.exported`.
+pub async fn finish_export(
+    database: &Database,
+    library: &LibraryState,
+    act_id: Uuid,
+    binding: &AccountExportBinding,
+    now: SystemTime,
+) -> Result<()> {
+    let now = DateTime::<Utc>::from(now).fixed_offset();
+    let tx = database.begin_write().await?;
+    let outcome = async {
+        lock_eligible_account(&tx, binding.account_id, None, Some(binding)).await?;
+        let acts = OperatorActRepository::builder().connection(&tx).build();
+        let row = acts
+            .lock_for_update(act_id)
+            .await?
+            .ok_or_else(|| anyhow!("operator act no longer exists"))?;
+        ensure!(
+            row.account_id == binding.account_id,
+            "operator act belongs to a different account"
+        );
+        let started = OperatorActState::Started.to_value();
+        ensure!(row.state == started, "operator act is not in started state");
+        let mut active = row.into_active_model();
+        active.state = Set(OperatorActState::Done.to_value());
+        active.updated_at = Set(now);
+        acts.update(active).await?;
+
+        let mut record = account_scoped_record(
+            WriteOperation::AddAccountEvent,
+            binding.account_id,
+            "operator_act",
+            act_id,
+        );
+        record.event_kind = Some(ACCOUNT_EXPORTED);
+        record.refs = vec![
+            Refs::builder()
+                .record(Some(
+                    RecordRef::builder().kind("operator_act").id(act_id).build(),
+                ))
+                .build(),
+        ];
+        record
+            .metadata
+            .insert("operator_act".into(), serde_json::json!(act_id));
+        record.occurred_at = Some(now.to_utc());
+        Ok::<_, anyhow::Error>(PreparedWrite::records((), vec![record]))
+    }
+    .await;
+    finish_write(library, tx, outcome, "operator export").await
+}
+
+/// Lists all recorded operator acts in ID order.
+pub async fn list_operator_acts(database: &Database) -> Result<Vec<OperatorAct>> {
+    let rows = OperatorActRepository::builder()
+        .connection(database.connection())
+        .build()
+        .list_all()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| OperatorAct {
+            id: row.id,
+            command: row.command,
+            account_id: row.account_id,
+            proof_one: row.proof_one,
+            proof_two: row.proof_two,
+            by_name: row.by_name,
+            reason: row.reason,
+            state: row.state,
+            created_at: row.created_at.to_utc(),
+            updated_at: row.updated_at.to_utc(),
+        })
+        .collect())
+}
+
+/// Batch-loads operator act reasons scoped to `account_id` for rendering Inbox notices.
+pub async fn operator_act_reasons_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>> {
+    Ok(OperatorActRepository::builder()
+        .connection(tx)
+        .build()
+        .reasons_for_account(account_id, ids)
+        .await?)
+}
+
+async fn lock_eligible_account(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    expected_email_key: Option<&str>,
+    binding: Option<&AccountExportBinding>,
+) -> Result<account::Model> {
+    let account = AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_for_no_key_update(account_id)
+        .await?
+        .ok_or_else(|| anyhow!("account does not exist"))?;
+    let changes = AccountChangeRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_account(account_id)
+        .await?;
+    let deletion = AccountChangeKind::Deletion.to_value();
+    ensure!(
+        !changes.iter().any(|change| change.kind == deletion),
+        "account is being deleted"
+    );
+    check_eligibility(&account, expected_email_key, binding)?;
+    Ok(account)
+}
+
+fn check_eligibility(
+    account: &account::Model,
+    expected_email_key: Option<&str>,
+    binding: Option<&AccountExportBinding>,
+) -> Result<()> {
+    ensure!(account.stopped_at.is_none(), "account is stopped");
+    let (email, email_key) = verified_email(account)?;
+    if let Some(expected) = expected_email_key {
+        ensure!(
+            email_key == expected,
+            "account verified address changed before export started"
+        );
+    }
+    if let Some(binding) = binding {
+        ensure!(
+            account.id == binding.account_id
+                && email == binding.email
+                && email_key == binding.email_key,
+            "account verified address changed during export"
+        );
+    }
+    Ok(())
+}
+
+fn verified_email(account: &account::Model) -> Result<(String, String)> {
+    ensure!(
+        account.email_verified_at.is_some(),
+        "account has no verified email address"
+    );
+    let email = account
+        .email
+        .clone()
+        .ok_or_else(|| anyhow!("account has no email address"))?;
+    let email_key = account
+        .email_key
+        .clone()
+        .ok_or_else(|| anyhow!("account has no email key"))?;
+    Ok((email, email_key))
+}
+
+async fn read_addresses(
+    tx: &DatabaseTransaction,
+    account: &account::Model,
+) -> Result<Vec<ExportedAddress>> {
+    let mut out = Vec::new();
+    if let Some(address) = &account.email {
+        out.push(ExportedAddress {
+            address: address.clone(),
+            kind: "current",
+            started_at: None,
+            expires_at: None,
+            recorded_at: account.email_verified_at.map(|t| t.to_utc()),
+        });
+    }
+    if let Some(pending) = AccountEmailChangeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_account(account.id)
+        .await?
+    {
+        out.push(ExportedAddress {
+            address: pending.new_address,
+            kind: "pending",
+            started_at: Some(pending.started_at.to_utc()),
+            expires_at: Some(pending.expires_at.to_utc()),
+            recorded_at: None,
+        });
+    }
+    for prev in AccountPreviousEmailRepository::builder()
+        .connection(tx)
+        .build()
+        .all_by_account(account.id)
+        .await?
+    {
+        out.push(ExportedAddress {
+            address: prev.address,
+            kind: "previous",
+            started_at: None,
+            expires_at: None,
+            recorded_at: Some(prev.created_at.to_utc()),
+        });
+    }
+    Ok(out)
+}
+
+async fn read_linked_sign_ins(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<ExportedLinkedSignIn>> {
+    let rows = AccountIdentityRepository::builder()
+        .connection(tx)
+        .build()
+        .by_account(account_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ExportedLinkedSignIn {
+            id: row.id,
+            issuer: row.issuer,
+            subject: row.subject,
+            provider: row.provider,
+            address: row.address,
+            linked_at: row.linked_at.to_utc(),
+        })
+        .collect())
+}
+
+async fn read_sessions(tx: &DatabaseTransaction, account_id: Uuid) -> Result<Vec<ExportedSession>> {
+    let rows = SessionRepository::builder()
+        .connection(tx)
+        .build()
+        .all_by_account(account_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ExportedSession {
+            id: row.id,
+            method: row.method,
+            signed_in_at: row.signed_in_at.to_utc(),
+            last_used_at: row.last_used_at.to_utc(),
+            ended_at: row.ended_at.map(|t| t.to_utc()),
+            end_reason: row.end_reason,
+        })
+        .collect())
+}
+
+async fn read_devices(tx: &DatabaseTransaction, account_id: Uuid) -> Result<Vec<ExportedDevice>> {
+    let rows = DeviceRepository::builder()
+        .connection(tx)
+        .build()
+        .all_by_account(account_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ExportedDevice {
+            browser: row.browser,
+            system: row.system,
+            first_signed_in_at: row.first_signed_in_at.to_utc(),
+            last_signed_in_at: row.last_signed_in_at.to_utc(),
+        })
+        .collect())
+}
+
+async fn read_cli_sign_ins(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<ExportedCliSignIn>> {
+    let rows = PersonSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .all_by_account(account_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ExportedCliSignIn {
+            id: row.id,
+            tenant_id: row.tenant_id,
+            person_id: row.person_id,
+            device_name: row.device_name,
+            created_at: row.created_at.to_utc(),
+            last_used_at: row.last_used_at.to_utc(),
+            expires_at: row.expires_at.to_utc(),
+            ended_at: row.ended_at.map(|t| t.to_utc()),
+        })
+        .collect())
+}
+
+async fn read_agent_sign_ins(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<ExportedAgentSignIn>> {
+    let rows = AgentSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .for_account_with_client(account_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(row, client)| ExportedAgentSignIn {
+            id: row.id,
+            tenant_id: row.tenant_id,
+            client_id: client.as_ref().map(|c| c.client_id),
+            client_name: client.map(|c| c.client_name),
+            created_at: row.created_at.to_utc(),
+            last_used_at: row.last_used_at.map(|t| t.to_utc()),
+            ended_at: row.ended_at.map(|t| t.to_utc()),
+        })
+        .collect())
+}
+
+async fn read_appearance(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Option<ExportedAppearance>> {
+    let row = AppearanceRepository::builder()
+        .connection(tx)
+        .build()
+        .by_account(account_id)
+        .await?;
+    Ok(row.map(|row| ExportedAppearance {
+        theme: row.theme,
+        motion: row.motion,
+        text: row.text,
+        underline_links: row.underline_links,
+        single_key_shortcuts: row.single_key_shortcuts,
+        time_zone_offered: row.time_zone_offered,
+        created_at: row.created_at.to_utc(),
+        updated_at: row.updated_at.to_utc(),
+    }))
+}
+
+async fn read_orgs(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    namespace_id: Uuid,
+) -> Result<(Option<String>, Vec<ExportedOrg>)> {
+    let links = AccountPersonRepository::builder()
+        .connection(tx)
+        .build()
+        .account_org_people(account_id)
+        .await?;
+    let mut tenant_ids = vec![namespace_id.to_string()];
+    for link in &links {
+        if link.tenant_id != namespace_id {
+            tenant_ids.push(link.tenant_id.to_string());
+        }
+    }
+    let tenants = tenants_by_id(tx, &tenant_ids).await?;
+    let username = tenants
+        .get(&namespace_id.to_string())
+        .map(|tenant| tenant.slug.clone());
+    let orgs = links
+        .into_iter()
+        .filter(|link| link.tenant_id != namespace_id)
+        .map(|link| {
+            let tenant = tenants.get(&link.tenant_id.to_string());
+            let (state, active) = if tenant.is_none() {
+                ("tenant_deleting", false)
+            } else if link.removed_at.is_some() {
+                ("removed", false)
+            } else {
+                ("active", true)
+            };
+            ExportedOrg {
+                tenant_id: link.tenant_id,
+                slug: tenant.map(|t| t.slug.clone()),
+                person_id: link.person_id,
+                name: link.name,
+                role: active.then_some(link.role).flatten(),
+                state,
+            }
+        })
+        .collect();
+    Ok((username, orgs))
+}

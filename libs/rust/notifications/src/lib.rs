@@ -23,6 +23,7 @@ pub use purge::*;
 pub use relay::*;
 pub use retention::*;
 pub use routes::*;
+pub use settings::{ExportEmailSettings, read_export_settings_in};
 pub use state::*;
 pub use types::*;
 pub use unsubscribe::*;

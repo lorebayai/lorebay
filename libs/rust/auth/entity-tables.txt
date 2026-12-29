@@ -17,6 +17,7 @@ device_sign_in_request
 hand_off
 oauth_client
 oauth_code
+operator_act
 person_sign_in
 refresh_token_history
 session

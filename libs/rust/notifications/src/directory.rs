@@ -321,6 +321,9 @@ pub struct NotificationFacts {
     /// A request's names already word its agent with the person, so its answer may omit this.
     #[builder(default = None)]
     pub agent_sponsor: Option<(Uuid, String)>,
+    /// Reason recorded on the operator act for `account.exported`, never stored in events or fields.
+    #[builder(default = None)]
+    pub operator_reason: Option<String>,
 }
 
 impl NotificationFacts {

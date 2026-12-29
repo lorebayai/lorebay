@@ -178,6 +178,32 @@ pub(crate) fn require_email_support(state: &NotificationsState) -> Result<(), Au
     Err(feature_unsupported("email").into())
 }
 
+/// Effective email notification settings read inside a caller-supplied snapshot.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ExportEmailSettings {
+    pub digest_frequency: DigestFrequency,
+    pub digest_hour: u8,
+    pub digest_skip_quiet_days: bool,
+    pub waiting_on_you: Choice,
+}
+
+/// Reads notification preferences and effective digest settings in an open transaction.
+pub async fn read_export_settings_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    default_digest_hour: u8,
+) -> Result<ExportEmailSettings, DbErr> {
+    let prefs = notification_preferences(tx, account_id).await?;
+    let row = DigestSettingRows::new(tx).find(account_id).await?;
+    let digest = effective_snapshot(row.as_ref(), prefs.digest, default_digest_hour)?;
+    Ok(ExportEmailSettings {
+        digest_frequency: digest.frequency,
+        digest_hour: digest.hour,
+        digest_skip_quiet_days: digest.quiet_days == QuietDays::Skip,
+        waiting_on_you: prefs.waiting_on_you,
+    })
+}
+
 pub(crate) async fn read_settings(
     state: &NotificationsState,
     account_id: Uuid,

@@ -67,6 +67,19 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    /// The account's sign-ins in every namespace, paired with each OAuth client.
+    pub async fn for_account_with_client(
+        &self,
+        account_id: Uuid,
+    ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .order_by_asc(Column::Id)
+            .find_also_related(oauth_client::Entity)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn count_non_ended_for_account_tenant(
         &self,
         account_id: Uuid,

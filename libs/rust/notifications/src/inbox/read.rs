@@ -593,6 +593,7 @@ struct Resolved {
     goal: Option<Box<GoalNoticeFacts>>,
     kind: UpdateKind,
     names: BTreeMap<Uuid, MessageValue>,
+    operator_reason: Option<String>,
     proposal: Option<ProposalFacts>,
     update: StoredUpdate,
 }
@@ -948,6 +949,7 @@ impl<'a> InboxReader<'a> {
                     fields: &r.fields,
                     goal: r.goal,
                     kept: &kept,
+                    operator_reason: r.operator_reason,
                     proposal: r.proposal,
                     update: &r.update,
                 },
@@ -1046,6 +1048,7 @@ impl<'a> InboxReader<'a> {
                 fields: &resolved.fields,
                 goal: resolved.goal.clone(),
                 kept: &kept,
+                operator_reason: resolved.operator_reason,
                 proposal: resolved.proposal,
                 update: &resolved.update,
             },
@@ -1099,6 +1102,7 @@ impl<'a> InboxReader<'a> {
                     goal: f.goal.clone(),
                     kind,
                     names: f.names.clone(),
+                    operator_reason: f.operator_reason.clone(),
                     proposal: f.proposal.clone(),
                     update,
                 }),
@@ -1174,6 +1178,7 @@ impl<'a> InboxReader<'a> {
         let record = parse_refs(&u.row.object_refs)
             .unwrap_or_default()
             .record
+            .filter(|rec| rec.kind != "operator_act")
             .filter(|rec| proposal.is_none_or(|(request, _)| rec.id != request));
         if let Some(rec) = record {
             let target = InboxRecordRef {
