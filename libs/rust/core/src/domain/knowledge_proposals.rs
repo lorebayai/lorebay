@@ -1576,13 +1576,13 @@ fn build_change(
             files: Vec::new(),
         })
     };
-    let (difference, text_changed) = proposal_difference(child, entry, (versions, limits));
+    let diff = proposal_difference(child, entry, (versions, limits));
     KnowledgeProposalChange {
         hash,
         entry: entry_after,
-        difference,
+        difference: diff.rows,
         folder,
-        text_changed,
+        text_changed: diff.text_changed,
     }
 }
 
