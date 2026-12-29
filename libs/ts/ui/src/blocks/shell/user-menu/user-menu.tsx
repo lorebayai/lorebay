@@ -14,6 +14,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  MoreHorizontal,
   Palette,
   Settings,
   ShieldCheck,
@@ -38,6 +39,11 @@ import {
   AvatarImage,
 } from "../../../primitives/avatar";
 import { Card } from "../../../primitives/card";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "../../../primitives/disclosure";
 import { IconButton } from "../../../primitives/icon-button";
 import { Kbd } from "../../../primitives/kbd";
 import {
@@ -166,6 +172,9 @@ export type UserMenuMeProps = UserMenuMePropsBase &
           profileLabel: string;
           profileHref: string;
           appearanceHref?: string;
+          allSettingsLabel?: string;
+          orgHeading?: string;
+          orgRows?: readonly { id: string; label: string; href: string }[];
           /** The server's own settings, after Core's rows. */
           entries?: readonly { id: string; label: string; href: string }[];
           /** Developer links after the server's entries. */
@@ -604,27 +613,31 @@ export function UserMenuMe({
   const t = useTranslations();
   const baseSummaryId = useId();
   if (settingsIndex) {
-    const rows: {
+    type IndexRow = {
       id?: string;
       label: string;
       icon: LucideIcon;
       href?: string;
       disabled?: boolean;
       summary?: string;
-    }[] = [
+      waiting?: boolean;
+      external?: boolean;
+    };
+    const agentsRow: IndexRow = {
+      id: "agents",
+      label: labels.agents,
+      icon: Bot,
+      href: actions?.agents?.href,
+      disabled: actions?.agents?.disabled,
+      summary: summaries?.agents,
+      waiting: Boolean(summaries?.agents),
+    };
+    const mainRows: IndexRow[] = [
       {
         id: "profile",
         label: settingsIndex.profileLabel,
         icon: UserRound,
         href: settingsIndex.profileHref,
-      },
-      {
-        id: "agents",
-        label: labels.agents,
-        icon: Bot,
-        href: actions?.agents?.href,
-        disabled: actions?.agents?.disabled,
-        summary: summaries?.agents,
       },
       {
         id: "sign-in-and-security",
@@ -642,162 +655,218 @@ export function UserMenuMe({
         disabled: actions?.notifications?.disabled,
         summary: summaries?.notifications,
       },
-      {
-        id: "appearance",
-        label: labels.appearance,
-        icon: SunMoon,
-        href: settingsIndex.appearanceHref,
-      },
+    ].filter(({ href }) => Boolean(href));
+    const secondaryRows: IndexRow[] = [
+      ...(settingsIndex.appearanceHref
+        ? [
+            {
+              id: "appearance",
+              label: labels.appearance,
+              icon: SunMoon,
+              href: settingsIndex.appearanceHref,
+            },
+          ]
+        : []),
       ...(settingsIndex.entries ?? []).map(({ id, label, href }) => ({
         id,
         label,
         icon: SlidersHorizontal,
         href,
       })),
+      ...(settingsIndex.developer ?? [])
+        .filter(({ href }) => Boolean(href))
+        .map(({ id, label, href, external }) => ({
+          id,
+          label,
+          icon: developerIcons[id] ?? SlidersHorizontal,
+          href,
+          external,
+        })),
     ];
-    const hasRows = rows.some(({ href }) => href);
-    const developer = (settingsIndex.developer ?? []).filter(
-      ({ href }) => href,
+    const orgRows = (settingsIndex.orgRows ?? []).filter(({ href }) =>
+      Boolean(href),
+    );
+    const secondaryHasCurrent = secondaryRows.some(
+      ({ id }) => id !== undefined && id === settingsIndex.current,
+    );
+    const renderIndexItem = (
+      { id, label, icon, href, summary, waiting, disabled }: IndexRow,
+      index: number,
+    ) => {
+      if (!href) return null;
+      const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
+      return (
+        <SidebarItem
+          current={id !== undefined && id === settingsIndex.current}
+          key={id ?? href}
+          icon={icon}
+          href={disabled ? undefined : href}
+          render={
+            summary ? (
+              (props) =>
+                renderElement(
+                  "a",
+                  { ...props, "aria-labelledby": rowSummaryId },
+                  disabled ? <button type="button" /> : undefined,
+                )
+            ) : disabled ? (
+              <button type="button" />
+            ) : undefined
+          }
+          aria-disabled={disabled || undefined}
+          className={styles.indexRow}
+          trailing={
+            waiting && summary ? (
+              <span className={styles.waitingTrail}>
+                <span className={styles.waitingDot} aria-hidden="true" />
+                <span className={styles.waitingText}>{summary}</span>
+                <Icon icon={ChevronRight} className={styles.chevron} />
+                <span id={rowSummaryId} hidden>
+                  {label} {summary}
+                </span>
+              </span>
+            ) : (
+              <Icon icon={ChevronRight} className={styles.chevron} />
+            )
+          }
+          onClick={(event) => {
+            if (disabled) return;
+            settingsIndex.onNavigate(event, href);
+          }}
+        >
+          {label}
+        </SidebarItem>
+      );
+    };
+    const hasOverflowMenu = Boolean(
+      actions?.help || settingsIndex.helpLine || actions?.signOut,
     );
     return (
       <div className={cx(styles.me, className)}>
-        <AccountIdentity {...identity} phone />
-        {(hasRows || developer.length > 0) && (
-          <div className={styles.indexGroup}>
-            {hasRows && (
-              <Card className={styles.phoneCard}>
-                <Sidebar
-                  layout="full"
-                  appearance="settings-index"
-                  className={styles.settingsIndex}
-                  aria-label={labels.navigation}
-                >
-                  {rows.map(
-                    ({ id, label, icon, href, summary, disabled }, index) => {
-                      if (!href) return null;
-                      const rowSummaryId = `${baseSummaryId}-${id ?? String(index)}`;
-                      return (
-                        <SidebarItem
-                          current={
-                            id !== undefined && id === settingsIndex.current
-                          }
-                          key={id ?? href}
-                          icon={icon}
-                          href={disabled ? undefined : href}
-                          render={
-                            summary ? (
-                              (props) =>
-                                renderElement(
-                                  "a",
-                                  { ...props, "aria-labelledby": rowSummaryId },
-                                  disabled ? (
-                                    <button type="button" />
-                                  ) : undefined,
-                                )
-                            ) : disabled ? (
-                              <button type="button" />
-                            ) : undefined
-                          }
-                          aria-disabled={disabled || undefined}
-                          className={styles.indexRow}
-                          trailing={
-                            summary && (
-                              <span className={styles.indexSummary}>
-                                {` ${summary}`}
-                                <span id={rowSummaryId} hidden>
-                                  {label} {summary}
-                                </span>
-                              </span>
-                            )
-                          }
-                          onClick={(event) => {
-                            if (disabled) return;
-                            settingsIndex.onNavigate(event, href);
-                          }}
-                        >
-                          {label}
-                        </SidebarItem>
-                      );
-                    },
-                  )}
-                </Sidebar>
-              </Card>
-            )}
-            {developer.length > 0 && (
-              <Card className={styles.phoneCard}>
-                <p className={styles.developerHeading}>{labels.developer}</p>
-                <Sidebar
-                  layout="full"
-                  appearance="settings-index"
-                  className={styles.settingsIndex}
-                  aria-label={labels.developer}
-                >
-                  {developer.map(({ id, label, href, external }) => (
-                    <SidebarItem
-                      current={id === settingsIndex.current}
-                      key={id}
-                      icon={developerIcons[id] ?? SlidersHorizontal}
-                      href={href}
-                      className={styles.indexRow}
-                      trailing={
-                        external ? (
-                          <Icon
-                            icon={ChevronRight}
-                            className={styles.externalIcon}
-                          />
-                        ) : undefined
-                      }
-                      onClick={(event) => {
-                        settingsIndex.onNavigate(event, href);
-                      }}
+        <div className={styles.meHeader}>
+          <AccountIdentity {...identity} phone />
+          {hasOverflowMenu && (
+            <Menu presentation="popover">
+              <MenuTrigger
+                render={
+                  <IconButton
+                    icon={MoreHorizontal}
+                    label={t("ui.blocks.userMenu.helpAndSignOut")}
+                  />
+                }
+              />
+              <MenuContent align="end">
+                {actions?.help && (
+                  <MenuItem
+                    value="help"
+                    label={labels.help}
+                    disabled={actions.help.disabled}
+                    onSelect={actions.help.onSelect}
+                  >
+                    <Icon icon={CircleHelp} />
+                    {labels.help}
+                  </MenuItem>
+                )}
+                {settingsIndex.helpLine && (
+                  <div className={styles.helpLine}>
+                    {settingsIndex.helpLine}
+                  </div>
+                )}
+                {actions?.signOut && (
+                  <>
+                    {(actions.help || settingsIndex.helpLine) && (
+                      <MenuSeparator />
+                    )}
+                    <MenuItem
+                      value="signOut"
+                      label={labels.signOut}
+                      disabled={actions.signOut.disabled}
+                      onSelect={actions.signOut.onSelect}
                     >
-                      {label}
-                    </SidebarItem>
-                  ))}
-                </Sidebar>
-              </Card>
-            )}
-          </div>
+                      <Icon icon={LogOut} />
+                      {labels.signOut}
+                    </MenuItem>
+                  </>
+                )}
+              </MenuContent>
+            </Menu>
+          )}
+        </div>
+        {agentsRow.href && (
+          <Card className={styles.phoneCard}>
+            <Sidebar
+              layout="full"
+              appearance="settings-index"
+              className={styles.settingsIndex}
+              aria-label={labels.agents}
+            >
+              {renderIndexItem(agentsRow, 0)}
+            </Sidebar>
+          </Card>
         )}
-        <Card className={styles.phoneCard}>
-          <Sidebar
-            layout="full"
-            appearance="settings-index"
-            aria-label={t("ui.blocks.userMenu.helpAndSignOut")}
-          >
-            {actions?.help && (
-              <SidebarItem
-                className={styles.indexAction}
-                icon={CircleHelp}
-                render={<button type="button" />}
-                aria-disabled={actions.help.disabled || undefined}
-                onClick={
-                  actions.help.disabled ? undefined : actions.help.onSelect
-                }
+        {(mainRows.length > 0 || secondaryRows.length > 0) && (
+          <Card className={styles.phoneCard}>
+            <Sidebar
+              layout="full"
+              appearance="settings-index"
+              className={styles.settingsIndex}
+              aria-label={labels.navigation}
+            >
+              {mainRows.map((row, index) => renderIndexItem(row, index + 1))}
+            </Sidebar>
+            {secondaryRows.length > 0 && (
+              <Disclosure
+                defaultOpen={secondaryHasCurrent}
+                className={styles.allSettings}
               >
-                {labels.help}
-              </SidebarItem>
+                <DisclosureTrigger
+                  variant="row"
+                  className={styles.allSettingsTrigger}
+                >
+                  {settingsIndex.allSettingsLabel ??
+                    t("ui.blocks.userMenu.allSettings")}
+                </DisclosureTrigger>
+                <DisclosurePanel>
+                  <Sidebar
+                    layout="full"
+                    appearance="settings-index"
+                    className={styles.settingsIndex}
+                    aria-label={
+                      settingsIndex.allSettingsLabel ??
+                      t("ui.blocks.userMenu.allSettings")
+                    }
+                  >
+                    {secondaryRows.map((row, index) =>
+                      renderIndexItem(row, index + 10),
+                    )}
+                  </Sidebar>
+                </DisclosurePanel>
+              </Disclosure>
             )}
-            {settingsIndex.helpLine && (
-              <li className={styles.helpLine}>{settingsIndex.helpLine}</li>
+          </Card>
+        )}
+        {orgRows.length > 0 && (
+          <section className={styles.orgGroup}>
+            {settingsIndex.orgHeading && (
+              <h2 className={styles.orgHeading}>{settingsIndex.orgHeading}</h2>
             )}
-            {actions?.signOut && (
-              <SidebarItem
-                className={styles.indexAction}
-                icon={LogOut}
-                render={<button type="button" />}
-                aria-disabled={actions.signOut.disabled || undefined}
-                onClick={
-                  actions.signOut.disabled
-                    ? undefined
-                    : actions.signOut.onSelect
-                }
+            <Card className={styles.phoneCard}>
+              <Sidebar
+                layout="full"
+                appearance="settings-index"
+                className={styles.settingsIndex}
+                aria-label={settingsIndex.orgHeading ?? labels.navigation}
               >
-                {labels.signOut}
-              </SidebarItem>
-            )}
-          </Sidebar>
-        </Card>
+                {orgRows.map(({ id, label, href }, index) =>
+                  renderIndexItem(
+                    { id, label, icon: SlidersHorizontal, href },
+                    index + 50,
+                  ),
+                )}
+              </Sidebar>
+            </Card>
+          </section>
+        )}
       </div>
     );
   }

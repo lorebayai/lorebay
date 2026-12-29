@@ -26,8 +26,8 @@ Stories in Storybook
 
 ## Outside the app
 
-The binoculars seal, the same title and one primary way back sit centered
-in a FocusedPage card outside the shell.
+The binoculars seal (184 px), the same title and one primary way back sit
+vertically centered in the cardless 412 px frame outside the shell.
 
 Stories in Storybook
 

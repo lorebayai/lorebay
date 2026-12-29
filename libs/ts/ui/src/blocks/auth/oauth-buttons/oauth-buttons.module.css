@@ -95,3 +95,71 @@
   width: var(--space-icon-md);
   height: var(--space-icon-md);
 }
+
+.fold {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.foldSummary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2xs);
+  justify-self: center;
+  min-block-size: var(--space-control-md);
+  padding-inline: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-md);
+}
+
+.foldSummary::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foldSummary:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+.foldSummary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.foldIcon {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  transition: transform var(--duration-fast) var(--easing-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .foldIcon {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .foldIcon {
+  transition: none;
+}
+
+.fold[open] .foldIcon {
+  transform: rotate(180deg);
+}
+
+.foldList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+@media (pointer: coarse) {
+  .foldSummary {
+    min-block-size: var(--space-target-touch);
+  }
+}

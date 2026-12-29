@@ -23,36 +23,31 @@ Phone Me index:
 
 ```text
 ┌───────────────────────────────┐
-│ Me                            │
-│ (M) Elena Ortiz               │
+│ (M) Elena Ortiz          [⋯]  │
 ├───────────────────────────────┤
-│ Profile                       │
-│ Sign-in & security            │
-│ Notifications                 │
-│ Appearance                    │
-│ ‹settingsNavItems›            │
+│ My agents     • 1 waiting  ›  │
 ├───────────────────────────────┤
-│ DEVELOPER                     │
-│ Tokens                        │
-│ Webhooks                      │
-│ Plugin commands ›             │
-├───────────────────────────────┤
-│ Help                          │
-│ API reference ›               │
-│ Sign out                      │
+│ Profile                    ›  │
+│ Sign-in & security         ›  │
+│ Notifications              ›  │
+│ All settings               ▾  │
+│   Appearance               ›  │
+│   ‹settingsNavItems›       ›  │
+│   Tokens                   ›  │
+│   Webhooks                 ›  │
+│   Plugin commands          ›  │
 └───────────────────────────────┘
 ```
+(`⋯` opens Help and Sign out. Desktop omits the breadcrumb above the centered 640 px column.)
 ```text
 ┌──────────┬─────────────────────────────┐
-│ Acme ▾   │ Settings › Profile          │
-│          ├────────────────────┬────────┤
-│ Home     │ Settings           │        │
-│ Search   │ Profile          ◀ │        │
-│ Inbox 3  │ Sign-in & security │        │
-│ Feed     │ Notifications      │   page │
-│ Spaces • │ Appearance         │        │
-│ Agents   │ ‹settingsNavItems› │        │
-│          │ DEVELOPER          │        │
+│ Acme ▾   │ Settings           │        │
+│ Home     │ Profile          ◀ │        │
+│ Search   │ Sign-in & security │        │
+│ Inbox 3  │ Notifications      │  640px │
+│ Feed     │ Appearance         │  page  │
+│ Spaces • │ ‹settingsNavItems› │        │
+│ Agents   │ DEVELOPER          │        │
 │          │ Tokens             │        │
 │          │ Webhooks           │        │
 │          │ API reference ›    │        │

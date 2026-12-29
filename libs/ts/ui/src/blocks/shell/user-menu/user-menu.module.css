@@ -327,7 +327,70 @@
 }
 
 .indexRow.indexRow {
-  min-block-size: 48px;
+  min-block-size: var(--settings-phone-row-height);
+}
+
+.meHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.meHeader .phoneIdentity {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.waitingTrail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  color: var(--color-accent);
+  font: var(--type-body-sm);
+  white-space: nowrap;
+}
+
+.waitingDot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+
+.waitingText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.allSettings {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.allSettingsTrigger.allSettingsTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+  min-block-size: var(--settings-phone-row-height);
+  padding-inline: var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+}
+
+.orgGroup {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.orgHeading {
+  margin: 0;
+  padding-inline: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
 }
 
 .indexRow.indexRow[aria-current="page"] {

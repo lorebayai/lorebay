@@ -39,12 +39,15 @@ Stories: Nothing yet · Nothing yet on a phone.
 ## New token
 
 Expiry choices longer than the server allows are left out, and Read and write is
-left out where the person only reads. Space offers all the person's spaces in
-the chosen org, the default, or one of them. A Read and write token also does
-the work and the decisions its person may; each write shows as "<person> via
-token <name>". No token changes members, settings, agents, tokens or webhooks,
-or starts or saves an export. Create token first asks for a fresh sign-in when
-the last one isn't fresh by the server's rule. After creation, the token is
-shown once, with Copy as the primary action.
+left out where the person only reads. The selected organization and space (or
+explicit "All your spaces") stay visible in a live summary line above the
+disclosure, and "Organization and spaces" folds only the pickers. Changing
+organization resets the space to all spaces and updates the visible summary
+immediately. A Read and write token also does the work and the decisions its
+person may; each write shows as "<person> via token <name>". No token changes
+members, settings, agents, tokens or webhooks, or starts or saves an export.
+Create token first asks for a fresh sign-in when the last one isn't fresh by
+the server's rule. After creation, the token is shown once, with Copy as the
+primary action.
 
 Story: New token.

@@ -1,20 +1,11 @@
 import { Card, type CardProps } from "../card";
-import { Tray, TrayHeader } from "./tray";
 import type { LucideIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
+import { cx } from "../../styles/cx";
 import styles from "./settings-tray.module.css";
 
-export function SettingsTray({
-  heading,
-  description,
-  icon,
-  children,
-  actions,
-  cardClassName,
-  cardSize,
-  trayClassName,
-}: {
-  heading: ReactNode;
+export function SettingsTray(props: {
+  heading?: ReactNode;
   description?: string;
   icon?: LucideIcon;
   children: ReactNode;
@@ -23,40 +14,44 @@ export function SettingsTray({
   cardSize?: CardProps["size"];
   trayClassName?: string;
 }) {
+  const {
+    heading,
+    description,
+    children,
+    actions,
+    cardClassName,
+    cardSize,
+    trayClassName,
+  } = props;
   const titleId = useId();
   const descriptionId = description ? `${titleId}-description` : undefined;
-  const title = <h2 id={titleId}>{heading}</h2>;
+  const hasHeader = heading != null || actions != null || description != null;
   return (
-    <Tray
-      aria-labelledby={titleId}
+    <section
+      aria-labelledby={heading != null ? titleId : undefined}
       aria-describedby={descriptionId}
-      className={trayClassName}
+      className={cx(styles.section, trayClassName)}
     >
-      <TrayHeader
-        icon={icon}
-        heading={title}
-        actions={actions}
-        fullWidthPhoneAction
-        style={description ? { rowGap: "var(--space-3xs)" } : undefined}
-        render={
-          description
-            ? ({ children, ...header }) => (
-                <header {...header}>
-                  {children}
-                  <p id={descriptionId} className={styles.description}>
-                    {description}
-                  </p>
-                </header>
-              )
-            : undefined
-        }
-      />
-      <Card
-        className={[styles.card, cardClassName].filter(Boolean).join(" ")}
-        size={cardSize}
-      >
+      {hasHeader && (
+        <header className={styles.header}>
+          <div className={styles.headerCopy}>
+            {heading != null && (
+              <h2 id={titleId} className={styles.heading}>
+                {heading}
+              </h2>
+            )}
+            {description != null && (
+              <p id={descriptionId} className={styles.description}>
+                {description}
+              </p>
+            )}
+          </div>
+          {actions != null && <div className={styles.actions}>{actions}</div>}
+        </header>
+      )}
+      <Card className={cx(styles.card, cardClassName)} size={cardSize}>
         {children}
       </Card>
-    </Tray>
+    </section>
   );
 }

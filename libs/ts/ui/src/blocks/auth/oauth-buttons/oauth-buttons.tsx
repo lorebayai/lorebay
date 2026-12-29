@@ -5,8 +5,11 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
+import { ChevronDown } from "lucide-react";
+import { Children } from "react";
 import { VendorMark } from "../../../brand/vendor-mark";
 import { findProvider } from "../../../brand/vendor-mark/vendors";
+import { Icon } from "../../../icon";
 import { Button, type ButtonProps } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
@@ -18,7 +21,12 @@ export type SignInProvider = {
   name: string;
 };
 
-export type OAuthButtonsProps = PartProps<"div">;
+export type OAuthButtonsProps = PartProps<"div"> & {
+  /** Number of providers shown before collapsing extras into a native disclosure. */
+  visibleLimit?: number;
+  foldLabel?: string;
+  defaultFoldOpen?: boolean;
+};
 export type OAuthButtonProps = Omit<
   ButtonProps,
   "variant" | "size" | "leadingIcon" | "trailingIcon"
@@ -30,9 +38,37 @@ export type OAuthButtonProps = Omit<
 export function OAuthButtons({
   render,
   className,
+  visibleLimit,
+  foldLabel,
+  defaultFoldOpen,
+  children,
   ...props
 }: OAuthButtonsProps) {
-  const own = { className: partClassName(styles.buttons, className) };
+  const items =
+    typeof children === "function" ? [] : Children.toArray(children);
+  const folded =
+    typeof children !== "function" &&
+    visibleLimit !== undefined &&
+    foldLabel &&
+    items.length > visibleLimit;
+  const content = folded ? (
+    <>
+      {items.slice(0, visibleLimit)}
+      <details className={styles.fold} open={defaultFoldOpen || undefined}>
+        <summary className={styles.foldSummary}>
+          <span>{foldLabel}</span>
+          <Icon icon={ChevronDown} className={styles.foldIcon} />
+        </summary>
+        <div className={styles.foldList}>{items.slice(visibleLimit)}</div>
+      </details>
+    </>
+  ) : (
+    children
+  );
+  const own = {
+    className: partClassName(styles.buttons, className),
+    children: content,
+  };
   return renderElement("div", mergeProps(own, props), render);
 }
 

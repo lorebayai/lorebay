@@ -18,6 +18,10 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   description?: ReactNode;
   fullScreen?: boolean;
   appearance?: "default" | "decision" | "record" | "outcome" | "sheet";
+  /** Aligns the main column to the vertical center (for sent/ended/empty states). */
+  align?: "top" | "center";
+  /** Pins primary/secondary actions to the bottom on phones (for read/copy pages only). */
+  pinPhoneActions?: boolean;
   /** The way back, at the start of the line above a sheet; `brand` ends that line. */
   back?: ReactNode;
   width?: "standard" | "wide";
@@ -41,6 +45,8 @@ export function FocusedPage({
   description,
   fullScreen = false,
   appearance = "default",
+  align = "top",
+  pinPhoneActions = false,
   back,
   width = "standard",
   variant = "centered",
@@ -56,6 +62,33 @@ export function FocusedPage({
 }: FocusedPageProps) {
   const decision = appearance === "decision";
   const sheet = appearance === "sheet";
+  const record = appearance === "record";
+  const carded = sheet || record;
+  const body = (
+    <>
+      {trust && <div className={styles.trust}>{trust}</div>}
+      <InlineOverflow as="div" className={styles.title}>
+        {title}
+      </InlineOverflow>
+      {description != null && (
+        <div className={styles.description}>{description}</div>
+      )}
+      {children}
+      {(primaryAction || secondaryAction) && (
+        <FocusedPageActions
+          layout={actionLayout}
+          primary={primaryAction}
+          secondary={secondaryAction}
+        />
+      )}
+      {carded && footer != null && (
+        <div className={styles.footer}>{footer}</div>
+      )}
+      {status !== false && (
+        <VisuallyHidden role="status">{status}</VisuallyHidden>
+      )}
+    </>
+  );
   return renderElement(
     "main",
     mergeProps(
@@ -66,6 +99,8 @@ export function FocusedPage({
         "data-full-screen": fullScreen || undefined,
         "data-width": width,
         "data-appearance": appearance === "default" ? undefined : appearance,
+        "data-align": align === "center" ? "center" : undefined,
+        "data-pin-phone-actions": pinPhoneActions || undefined,
         children: (
           <div className={styles.layout}>
             {sheet ? (
@@ -73,39 +108,28 @@ export function FocusedPage({
                 {back}
                 <div className={styles.headBrand}>{brand}</div>
               </div>
+            ) : carded ? (
+              <div className={styles.brand}>{brand}</div>
             ) : (
-              !decision && <div className={styles.brand}>{brand}</div>
+              brand != null && <div className={styles.brand}>{brand}</div>
             )}
             <div className={styles.center}>
-              <Tray className={styles.tray}>
-                <Card className={styles.card}>
-                  {decision && brand && (
-                    <div className={styles.cardBrand}>{brand}</div>
-                  )}
-                  {trust && <div className={styles.trust}>{trust}</div>}
-                  <InlineOverflow as="div" className={styles.title}>
-                    {title}
-                  </InlineOverflow>
-                  {description != null && (
-                    <div className={styles.description}>{description}</div>
-                  )}
-                  {children}
-                  {(primaryAction || secondaryAction) && (
-                    <FocusedPageActions
-                      layout={actionLayout}
-                      primary={primaryAction}
-                      secondary={secondaryAction}
-                    />
-                  )}
-                  {footer != null && (
-                    <div className={styles.footer}>{footer}</div>
-                  )}
-                  {status !== false && (
-                    <VisuallyHidden role="status">{status}</VisuallyHidden>
-                  )}
-                </Card>
-              </Tray>
+              {carded ? (
+                <Tray className={styles.tray}>
+                  <Card className={styles.card}>{body}</Card>
+                </Tray>
+              ) : (
+                <div
+                  className={styles.bare}
+                  data-decision={decision || undefined}
+                >
+                  {body}
+                </div>
+              )}
             </div>
+            {!carded && footer != null && (
+              <div className={styles.footer}>{footer}</div>
+            )}
           </div>
         ),
       },

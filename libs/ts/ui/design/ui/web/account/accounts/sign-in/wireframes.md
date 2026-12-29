@@ -5,10 +5,15 @@ The Sign in screen's states and their Storybook stories. [Accounts screens](../o
 ## Sign in
 
 The sign-in page at `lorebay.example.com/sign-in`, which a signed-out
-link to a page behind sign-in opens first. Signing in or switching to
+link to a page behind sign-in opens first. It uses the shared cardless 412 px
+outside-the-app frame (`surface` edge to edge, centered logo 32 px from the
+top, centered title 40 px below, full-width 44 px / 48 px controls, centered
+language switcher at the foot). Signing in or switching to
 [Sign up](../sign-up/wireframes.md#sign-up-1) keeps the destination. Forgot your password? opens recovery
 where the account store offers it. An unconfirmed address sees Confirm your
-email first with Send it again.
+email first with Send it again. More than two providers fold the rest into a
+native disclosure labeled "Other ways to sign in" so every provider stays
+reachable without scripts.
 
 When provider buttons are offered, `‹newAccountNotice›` holds an optional
 line about creating an account directly above them.

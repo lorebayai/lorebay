@@ -5,11 +5,15 @@ The Sign-in & security screen's states and their Storybook stories. [Accounts sc
 ## Settings, sign-in and security
 
 The ways to sign in, two-step sign-in where the account store offers
-`second_step`, and every browser the person is signed in on. Link, Unlink and
-Change password first ask for a fresh sign-in when the last one isn't fresh by
-the server's rule. Sign out everywhere else ends the other browsers and CLI
-sign-ins. The line also names how many personal tokens end while the person has
-tokens. Agents stay connected. Elena Ortiz signs in with her work address.
+`second_step`, and every browser the person is signed in on, in a centered
+640 px column with 52 px rows (160 px label, value beside it, borderless
+primary action at end; filled primary only for `Set up`). Single cards omit
+their tray header bar; "Where you’re signed in" appears above the sessions
+card. Closed session rows show the short sign-in day with a separate Details
+disclosure for the exact timestamp; the current browser appears first without
+Sign out. Sign out everywhere else ends the other browsers and CLI sign-ins,
+naming how many personal tokens end when non-zero; agents stay connected.
+On phones, the sessions card appears first (unless two-step is required).
 
 On a phone the way-to-sign-in row's action (Change password…, Link…, Unlink…)
 sits below its label and value, start-aligned at touch size.

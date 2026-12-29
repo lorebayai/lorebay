@@ -5,16 +5,18 @@ The Appearance screen's states and their Storybook stories. [Accounts screens](.
 ## Settings, Appearance
 
 The Theme cards show the same Inbox in Light and Dark, with
-both in Match my device. Reading and motion groups Motion, Text size
-and Always underline links. Larger uses 125% text.
+both in Match my device, filling the 640 px column evenly. Below them, one
+card holds Motion, Text size, Always underline links and (when released)
+Single-key shortcuts with their controls at the end of each row. Larger uses
+125% text.
 
 Story: Settings, Appearance.
 
 ## Settings, Appearance with Language and Theme
 
-When more than one language is offered, Language appears above Theme. A
-labeled select lists Automatic and each language in its own name. Save
-applies the choice and leaves the reader on the page.
+When more than one language is offered, Language appears in its own card
+below reading and motion. A labeled select lists Automatic and each language
+in its own name, submitting on change with a `<noscript>` Save fallback.
 
 ## Settings, Appearance with Language
 

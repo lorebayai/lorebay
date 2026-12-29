@@ -2769,7 +2769,7 @@ components:
   scroll-area-narrow-tile: {width: 150px}
   scroll-area-wide-tile: {width: 192px}
   scroll-area-paddle-press: {size: 0.94}
-  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 400px}
+  auth-panel: {backgroundColor: "{colors.surface-raised}", rounded: "{rounded.xl}", padding: "{spacing.lg}", width: 412px}
   table-header: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface-muted}", typography: "{typography.label-sm}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-row: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.body-md}", height: "{spacing.row-table}", padding: "{spacing.sm}"}
   table-caption: {backgroundColor: "{colors.surface-raised}", textColor: "{colors.on-surface}", typography: "{typography.headline-sm}", padding: "{spacing.sm}"}
@@ -3115,7 +3115,8 @@ components:
   step-up-gate-story-header: {height: 56px}
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
-  focused-page: {width: 460px, height: "{spacing.dialog-max}"}
+  focused-page: {width: 412px, height: "{spacing.dialog-max}"}
+  focused-page-seal: {width: 184px}
   focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
@@ -3250,7 +3251,7 @@ components:
   settings-nav-icon: {size: 18px}
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
-  settings-layout-page: {width: 800px}
+  settings-layout-page: {width: 640px}
   page-column-record: {width: 1120px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
@@ -3258,9 +3259,10 @@ components:
   page-column-editor: {width: 48rem}
   settings-layout-icon: {size: 14px}
   settings-phone-layout-icon: {size: 18px}
-  settings-phone-row: {height: 50px}
-  settings-row-label-min: {width: 150px}
-  settings-row-label-max: {width: 220px}
+  settings-phone-row: {height: 56px}
+  settings-row: {height: 52px}
+  settings-row-label-min: {width: 160px}
+  settings-row-label-max: {width: 160px}
   settings-row-leading: {size: 18px}
   settings-row-icon: {size: 14px}
   danger-zone-count: {width: 56px, typography: "500 0.9375rem/1.1 var(--font-ibm-plex-mono)"}
