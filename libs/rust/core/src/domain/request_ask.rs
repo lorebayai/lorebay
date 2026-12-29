@@ -327,7 +327,7 @@ pub async fn offer_task(
             message!(messages, "core-validation-failed-offer-self"),
         ));
     }
-    let (authorized, recipient, goal, task) = open_ask(
+    let (authorized, (recipient, _), goal, task) = open_ask(
         write,
         caller,
         space,
@@ -1402,7 +1402,7 @@ async fn open_ask(
 ) -> Result<
     (
         AuthorizedSpace,
-        Uuid,
+        (Uuid, Option<Value>),
         Option<space_goal::Model>,
         Option<space_task::Model>,
     ),
@@ -1415,19 +1415,19 @@ async fn open_ask(
     } else {
         None
     };
-    let (named, expected) = match to {
-        AskRecipient::Approval(input) => (
-            Some(
+    let (named, gate, expected) = match to {
+        AskRecipient::Approval(input) => {
+            let (recipient, gate) =
                 approval_recipient(write, caller, &authorized, (named_goal.as_ref(), input))
-                    .await?,
-            ),
-            None,
-        ),
+                    .await?;
+            (Some(recipient), gate, None)
+        }
         AskRecipient::Named(to) => (
             Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?),
             None,
+            None,
         ),
-        AskRecipient::QuietSponsor(expected) => (None, expected),
+        AskRecipient::QuietSponsor(expected) => (None, None, expected),
     };
     let (goal, task) =
         lock_ask_task_and_goal(write, caller, &authorized.space, (task, named_goal)).await?;
@@ -1444,7 +1444,7 @@ async fn open_ask(
         let sponsor = quiet_sponsor(task, caller, expected)?;
         resolve_recipient(write.transaction(), caller, &space_id, Some(&sponsor)).await?
     };
-    Ok((authorized, recipient, goal, task))
+    Ok((authorized, (recipient, gate), goal, task))
 }
 
 fn quiet_sponsor(
@@ -1530,11 +1530,8 @@ async fn opening(
     (to, task): (AskRecipient<'_>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
-    let approval = match &to {
-        AskRecipient::Approval(input) if input.goal.is_some() => Some(*input),
-        _ => None,
-    };
-    let (authorized, recipient, goal, mut task) =
+    let under_goal = matches!(&to, AskRecipient::Approval(input) if input.goal.is_some());
+    let (authorized, (recipient, gate), goal, mut task) =
         open_ask(write, caller, space, (to, task)).await?;
     let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
@@ -1548,10 +1545,9 @@ async fn opening(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    if let (Some(input), Some(goal)) = (approval, goal) {
+    if let Some(goal) = goal.filter(|_| under_goal) {
         row.goal_id = Some(goal.id);
-        row.gate =
-            super::goals::approval_gate(write.transaction(), &goal, input.gate.as_deref()).await?;
+        row.gate = gate;
     }
     Ok((row, task))
 }
@@ -1561,14 +1557,14 @@ async fn approval_recipient(
     caller: &Caller,
     space: &AuthorizedSpace,
     (goal, input): (Option<&space_goal::Model>, &AskApproval),
-) -> Result<Uuid, PersonRequestError> {
+) -> Result<(Uuid, Option<Value>), PersonRequestError> {
     let gate = if let Some(goal) = goal {
         super::goals::approval_gate(write.transaction(), goal, input.gate.as_deref()).await?
     } else {
         None
     };
-    let recipient = if let (Some(goal), Some(gate)) = (goal, gate) {
-        let decider = super::goals::gate_recipient(write.transaction(), goal, &gate).await?;
+    let recipient = if let (Some(goal), Some(gate)) = (goal, gate.as_ref()) {
+        let decider = super::goals::gate_recipient(write.transaction(), goal, gate).await?;
         if input
             .to
             .as_ref()
@@ -1583,13 +1579,14 @@ async fn approval_recipient(
     } else {
         input.to.clone()
     };
-    resolve_recipient(
+    let recipient = resolve_recipient(
         write.transaction(),
         caller,
         &space.space.id.to_string(),
         recipient.as_deref(),
     )
-    .await
+    .await?;
+    Ok((recipient, gate))
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;
