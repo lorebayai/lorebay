@@ -17,6 +17,7 @@ use self::process::{Process, TIMEOUT};
 
 pub use cases::foreign_person;
 use credentials::caller_token;
+pub(crate) use process::ensure_example_built;
 
 mod cases;
 mod credentials;

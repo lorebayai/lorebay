@@ -197,7 +197,7 @@ fn child_command(executable: &Path, config: &Path) -> Command {
     command
 }
 
-fn ensure_example_built() -> Result<PathBuf> {
+pub(crate) fn ensure_example_built() -> Result<PathBuf> {
     static BUILD: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILD
         .get_or_init(|| {

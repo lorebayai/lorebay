@@ -34,6 +34,7 @@ mod join_prompts;
 mod languages;
 mod namespaces;
 mod notifications;
+mod operator;
 mod org_directory;
 mod reference_host;
 mod refusals;
