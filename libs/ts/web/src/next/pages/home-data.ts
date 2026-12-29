@@ -458,17 +458,21 @@ function oneRowPerSignIn(records: readonly HomeTool[]): HomeTool[] {
 }
 
 async function readAgents(context: HomeContext) {
-  const items: ListedAgent[] = [];
+  const byId = new Map<string, ListedAgent>();
   let cursor: string | undefined;
   do {
     const page = await call(listAgents, {
       namespace: context.namespace,
       limit: 100,
+      sort: "name",
       cursor,
     });
-    items.push(...page.items);
+    for (const item of page.items) {
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
     cursor = page.next_cursor ?? undefined;
   } while (cursor !== undefined);
+  const items = [...byId.values()];
   const tasks = await readAgentTasks(context.namespace, items);
   const agents = items.map((item) => homeAgent(item, context, tasks));
   return {
