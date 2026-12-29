@@ -62,12 +62,7 @@ pub async fn change_space_layout(
     };
     open.check_revision(write, caller, save.revision).await?;
     let limits = write.state().settings().core.spaces;
-    let widgets = kept(
-        &open.widgets(released)?,
-        save.widgets,
-        &limits,
-        write.state().settings().core.texts.name,
-    )?;
+    let widgets = kept(&open.widgets(released)?, save.widgets, &limits)?;
     open.save(write, caller, (template, widgets)).await
 }
 
@@ -345,7 +340,6 @@ fn kept(
     saved: &[LayoutWidget],
     sent: Vec<LayoutWidget>,
     limits: &SpaceLimits,
-    name_limit: usize,
 ) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
     if sent.len() > limits.home_widgets {
         let count = Value::Count(i64::try_from(limits.home_widgets).unwrap_or(i64::MAX));
@@ -382,7 +376,7 @@ fn kept(
             if before
                 .is_none_or(|before| before.size != widget.size || before.filters != widget.filters)
             {
-                offered(&widget, limits.home_filter_values, name_limit)?;
+                offered(&widget, limits.home_filter_values)?;
             }
             widget.instance_id.get_or_insert_with(primary_key);
             Ok(widget)
@@ -390,11 +384,7 @@ fn kept(
         .collect()
 }
 
-fn offered(
-    widget: &LayoutWidget,
-    most_values: usize,
-    name_limit: usize,
-) -> Result<(), SpaceLayoutError> {
+fn offered(widget: &LayoutWidget, most_values: usize) -> Result<(), SpaceLayoutError> {
     if !widget.filters.is_empty() {
         return Err(invalid(
             "filters",
@@ -403,7 +393,7 @@ fn offered(
     }
     let host = WidgetKinds::default();
     let shape = (widget.kind.as_str(), widget.size.as_str(), true);
-    offers(&host, shape, (&widget.filters, most_values, name_limit)).map_err(|field| {
+    offers(&host, shape, (&widget.filters, most_values)).map_err(|field| {
         invalid(
             field,
             message!(messages, "core-validation-failed-layout-widget-offered"),

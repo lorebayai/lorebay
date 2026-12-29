@@ -25,6 +25,7 @@ impl From<Vec<WidgetKindEntry>> for WidgetKinds {
 }
 
 pub(super) const SIZES: &[&str] = &["s", "m", "l"];
+const MAX_FILTER_LENGTH: usize = 100;
 
 // The product's `space` filter is the widget's `spaces`.
 const HOME_KINDS: &[(&str, &[&str])] = &[
@@ -67,7 +68,7 @@ const OVERVIEW_KINDS: &[(&str, &[&str])] = &[
 pub(in crate::domain) fn offers(
     host: &WidgetKinds,
     (kind, size, from_space): (&str, &str, bool),
-    (filters, most_values, max_filter_length): (&HomeFilters, usize, usize),
+    (filters, most_values): (&HomeFilters, usize),
 ) -> Result<(), &'static str> {
     let find = |table: &'static [(&str, &[&str])]| {
         table
@@ -95,7 +96,7 @@ pub(in crate::domain) fn offers(
             && values.len() <= most_values
             && values.iter().all(|value| {
                 !value.trim().is_empty()
-                    && value.chars().count() <= max_filter_length
+                    && value.chars().count() <= MAX_FILTER_LENGTH
                     && !value.contains('\0')
             })
     };
