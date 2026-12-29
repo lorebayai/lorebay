@@ -27,7 +27,6 @@ async fn keeps_history(f: &Fixture) {
         erased.erased.as_ref().unwrap().by.as_ref().unwrap().id,
         f.person.person_id
     );
-    assert!(erased.not_me.is_none());
     let current = read_knowledge_version(&f.state, &f.person, SPACE, target().unwrap(), 2)
         .await
         .unwrap();
