@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 
 import { test } from "../fixtures";
-import { cliRecord, toolWrite } from "../flows";
+import { cliItems, toolWrite } from "../flows";
 import { setupHeldAnswerInbox, undoButton } from "./held-answer-setup";
 
 test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and Not me", async ({
@@ -25,11 +25,9 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
   const question = asked[0];
   if (!question) throw new Error("Expected question");
   const options = await optionsOf(question.key);
-  const relayInfo = cliRecord<{
-    items: readonly { id: string; name: string }[];
-  }>(await session.cli.run("agent", "list")).items.find(
-    (entry) => entry.name === "Relay",
-  );
+  const relayInfo = cliItems<{ id: string; name: string }>(
+    await session.cli.run("agent", "list"),
+  ).find((entry) => entry.name === "Relay");
   if (!relayInfo) throw new Error("Expected Relay agent");
   await toolWrite(relay, "answer_request", {
     request_id: question.id,
@@ -64,11 +62,12 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
       .locator("[data-queue-row]")
       .filter({ hasText: "Publish it after QA signs off." })
       .first();
+    const rowGroup = row.locator("..");
     await row.click();
     await pane.getByRole("button", { name: "Not me", exact: true }).click();
-    await expect(undoButton(row)).toBeVisible();
-    await undoButton(row).click();
-    await expect(undoButton(row)).toBeHidden();
+    await expect(undoButton(rowGroup)).toBeVisible();
+    await undoButton(rowGroup).click();
+    await expect(undoButton(rowGroup)).toBeHidden();
     await expect(row).toContainText("Publish it after QA signs off.");
   });
 
