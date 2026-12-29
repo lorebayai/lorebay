@@ -68,12 +68,10 @@ cargo run -p lorebay-cli -- feed list --space acme/team --since 2026-11-18
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout # or: logout --device sam-laptop
 ```
-Sign in per server and namespace with a device code; `login` uses the last
-server or asks. Commands use the namespace last signed in to or set by
-`space use`, kept by ID; `--namespace <slug or ID>` selects another once, or preselects one on `login`.
-Fresh sign-in opens the browser; signing in again ends that device's prior
-sign-in. In Claude Code, Codex, and Antigravity outside its sandbox, commands
-act as the agent (`--rationale` on `request create`/`change`/`delete`, optional on `revise`).
+`login` uses a device code, last server or prompt, and optional `--namespace`.
+`login`/`space use` sets the namespace ID; `--namespace` overrides. Agent shells
+act as agents (`--rationale` on request create/change/delete; revise optional).
+Fresh sign-in opens a browser; signing in again ends that device's prior one.
 `--json` prints JSON lines, including counts for `task history` and `pin list`, and `next` when more results are available.
 `member list` nests agents. `--space` takes a slug or `<namespace>/<space>`.
 `request approve` uses the last review or the `approval_version` from `request show --json` passed as `--version`.
