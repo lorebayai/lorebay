@@ -1100,14 +1100,15 @@ export function KnowledgeProposal({
     topLevel: topLevelText(t),
     newRuleShown: Boolean(kindLine && isNewRule) || listedRuleSheet,
   });
-  const movedFolder = eligibleRuleSheet ? rawFacts.goesIn : undefined;
+  const movedFolder = eligibleRuleSheet
+    ? (rawFacts.movesTo ?? rawFacts.goesIn)
+    : undefined;
   const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
-  const movedSummary =
-    eligibleRuleSheet && !before ? entry?.summary : undefined;
   const facts: ChangeFacts = eligibleRuleSheet
     ? {
         ...rawFacts,
         goesIn: undefined,
+        movesTo: undefined,
         effects: undefined,
         title: !before ? undefined : rawFacts.title,
         rule: rawFacts.rule === "changes" ? undefined : rawFacts.rule,
@@ -1132,6 +1133,16 @@ export function KnowledgeProposal({
     (showsRemovalBody ||
       stackedRuleDiff ||
       (showsNewText && (!entry || typeof entry.body === "string")));
+  const summaryOnCard = Boolean(
+    rawFacts.summary || (!before && !eligibleRuleSheet && entry?.summary),
+  );
+  const summaryInPreview = !wholeTextOnCard && Boolean(entry);
+  const movedSummary =
+    listedRuleSheet && !summaryOnCard && !summaryInPreview
+      ? entry?.summary
+      : undefined;
+  const folderDetail =
+    proposal.placement || (eligibleRuleSheet ? movedFolder : undefined);
   const addressShownAbove = Boolean(
     before && entry && before.path !== entry.path,
   );
@@ -1146,14 +1157,12 @@ export function KnowledgeProposal({
               },
             ]
           : []),
-        ...(!rawFacts.movesTo && (proposal.placement || movedFolder)
+        ...(folderDetail
           ? [
               {
                 id: "folder",
                 label: sheetLabels?.folder ?? "",
-                value: (
-                  <span dir="auto">{proposal.placement || movedFolder}</span>
-                ),
+                value: <span dir="auto">{folderDetail}</span>,
               },
             ]
           : []),
@@ -1163,7 +1172,9 @@ export function KnowledgeProposal({
                 id: "address",
                 label: sheetLabels?.address ?? "",
                 value: (
-                  <LtrValue>{entry?.path ?? proposal.entry.path}</LtrValue>
+                  <ReviewLink {...context} url={proposal.entry.short_link}>
+                    <LtrValue>{entry?.path ?? proposal.entry.path}</LtrValue>
+                  </ReviewLink>
                 ),
               },
             ]

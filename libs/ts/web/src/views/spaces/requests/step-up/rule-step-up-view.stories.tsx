@@ -381,3 +381,58 @@ export const HeldEditPhone: Story = {
   globals: phoneViewport,
   args: { model: heldEditModel, phone: true },
 };
+
+const movedRuleModel = {
+  ...sampleRuleStepUp.handbookChange,
+  changes: sampleRuleStepUp.handbookChange.changes.map((change) =>
+    change.kind === "open" && change.proposal.change.entry
+      ? {
+          ...change,
+          proposal: {
+            ...change.proposal,
+            placement: "Moves to Pricing (1), after Annual billing",
+            before: {
+              name: change.proposal.change.entry.name,
+              path: "policies/crew-plan-claims",
+              summary: change.proposal.change.entry.summary,
+              rule: true,
+            },
+            change: {
+              ...change.proposal.change,
+              text_changed: false,
+              difference: [],
+              entry: {
+                ...change.proposal.change.entry,
+                path: "pricing/crew-plan-claims",
+              },
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const MovedRule: Story = {
+  args: { model: movedRuleModel },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("policies/crew-plan-claims")).toBeVisible();
+    await expect(canvas.getByText("pricing/crew-plan-claims")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(
+      canvas.getByText("Moves to Pricing (1), after Annual billing"),
+    ).toBeVisible();
+  },
+};
+
+export const UnchangedSummary: Story = {
+  args: { model: sampleRuleStepUp.handbookChange },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(canvas.getByText("About")).toBeVisible();
+    await expect(
+      canvas.getByText("What an agent may claim about Crew."),
+    ).toBeVisible();
+  },
+};
