@@ -51,8 +51,12 @@ with counts for the effects that apply. Her work stays in Rowanfield as a
 former member's. With access alone, the confirmation is short. Giving
 Priya a server's own role that caps her Space roles at Viewer keeps her
 read access and shows the effects of the change before Jordan confirms.
+Lifting that role says her higher Space roles apply again under Now and
+lists each restored space (and any agent lines the server sends) under
+Returns, without Stops or Passes unless the server also passes work or
+sends its own lines.
 
-Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles.
+Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
 
 Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
 
