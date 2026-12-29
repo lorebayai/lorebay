@@ -721,6 +721,7 @@ export function InboxRecord({
           onView(id, changes);
         }}
         onUndo={undoHold}
+        closedState={view.closedCards?.[id]}
       />
       {reassigning && form}
     </>

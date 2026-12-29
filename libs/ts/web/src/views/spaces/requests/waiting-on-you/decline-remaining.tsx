@@ -14,6 +14,7 @@ import type { KnowledgeReview } from "../../../../api/decision-review";
 import { useKeptDraft } from "../../../../shell/kept-draft";
 import type { Settled } from "../request";
 import type { useHeldRequest } from "../use-held";
+import { ActionRow } from "./action-row";
 import { emptyReason, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
 import { RevisedNotice, type KnowledgeReviewActions } from "./review-evidence";
@@ -100,16 +101,18 @@ export function DeclineRemaining({
           setChosen(open && !hasRevised ? choices.map(({ key }) => key) : []);
       }}
     >
-      <DialogTrigger
-        render={
-          <Button
-            variant="secondary"
-            disabled={!choices.length || hasRevised}
-          />
-        }
-      >
-        {t("web.requests.decisionView.declineEllipsis")}
-      </DialogTrigger>
+      <ActionRow>
+        <DialogTrigger
+          render={
+            <Button
+              variant="secondary"
+              disabled={!choices.length || hasRevised}
+            />
+          }
+        >
+          {t("web.requests.decisionView.declineEllipsis")}
+        </DialogTrigger>
+      </ActionRow>
       <DialogBackdrop />
       <DialogContent layout="form">
         <DialogHeader>

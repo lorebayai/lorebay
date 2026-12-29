@@ -25,6 +25,10 @@ import type {
   Request,
 } from "../../views/spaces/requests/request";
 import {
+  closedReasonFromCode,
+  type ClosedRequestState,
+} from "../../views/spaces/requests/open-request-card";
+import {
   FailedRequestDrawer,
   FocusedRequestRecovery,
   FocusedRequestView,
@@ -246,6 +250,7 @@ export function FocusedRequestClient({
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
+  const [closedCard, setClosedCard] = useState<ClosedRequestState>();
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
@@ -256,6 +261,7 @@ export function FocusedRequestClient({
     if (tracked?.id !== model?.id) {
       setError(undefined);
       setErrorCode(undefined);
+      setClosedCard(undefined);
       setAcceptedSend(undefined);
       setFailedWrite(undefined);
       setNotMePreview(undefined);
@@ -401,6 +407,15 @@ export function FocusedRequestClient({
           return;
         }
         setFailedWrite(undefined);
+        const closedReason =
+          intent.kind === "undo"
+            ? undefined
+            : closedReasonFromCode(result.code);
+        if (closedReason && currentModel.status === "pending") {
+          setClosedCard({ id: currentModel.id, reason: closedReason });
+          router.refresh();
+          return;
+        }
         setErrorCode(result.code);
         setError({
           messageKey: result.messageKey,
@@ -873,8 +888,10 @@ export function FocusedRequestClient({
         !optimisticOutcome &&
         currentModel.allowedVerbs.includes(verb)
       }
-      actionsSuspended={busy || Boolean(closed) || unknown}
-      writesClosed={Boolean(closed)}
+      actionsSuspended={
+        busy || Boolean(closed) || unknown || closedCard?.id === currentModel.id
+      }
+      writesClosed={Boolean(closed) || closedCard?.id === currentModel.id}
       answerSent={acceptedSend === currentModel.id}
       answerMayHaveArrived={heldNotes.lost.has(currentModel.id)}
       navigation={{ ...navigation, onNavigate }}
@@ -882,6 +899,7 @@ export function FocusedRequestClient({
       error={displayedError}
       recovery={recovery}
       readOnlyHint={currentModel.readOnlyHint}
+      closedState={closedCard?.id === currentModel.id ? closedCard : undefined}
       back={back}
       finalFocus={finalFocus}
     />

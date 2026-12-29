@@ -19,6 +19,7 @@ import {
 } from "../../../spaces/requests/request-byline";
 import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
+import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import {
   countLabel,
   isTakenBack,
@@ -44,6 +45,7 @@ export function WaitingList({
   rows,
   resolved,
   view,
+  display = defaultInboxDisplay,
   list,
   viewed,
   cues,
@@ -61,6 +63,7 @@ export function WaitingList({
   rows: readonly Request[];
   resolved: readonly Activity[];
   view: InboxViewProps;
+  display?: InboxDisplayChoice;
   list: RefObject<HTMLDivElement | null>;
   viewed: Readonly<Record<string, readonly string[] | undefined>>;
   cues: ReadonlySet<string>;
@@ -99,9 +102,15 @@ export function WaitingList({
         key={row.id}
         id={row.id}
         kind={row.kind}
+        variant="compact"
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
+        minutes={row.minutes}
+        space={view.spaces[row.target.spaceId]?.name}
+        showSpace={display.space}
+        showKind={display.kind}
+        showAge={display.age}
         words={shownWords.get(row.id) ?? ""}
         waitingWords={
           outcome || unavailable?.[row.id] ? undefined : waitingWords
@@ -231,7 +240,7 @@ export function WaitingList({
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
-              view.head?.resolved === undefined
+              view.head?.resolved === undefined || view.head.resolved === 0
                 ? undefined
                 : t("web.catchUp.inbox.resolvedToday", {
                     count: countLabel(t, fmt, view.head.resolved),

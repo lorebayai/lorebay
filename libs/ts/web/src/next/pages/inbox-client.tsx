@@ -32,6 +32,10 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath } from "../../routes";
+import {
+  closedReasonFromCode,
+  type ClosedRequestState,
+} from "../../views/spaces/requests/open-request-card";
 import { isAgentJoinRequest } from "../../tables/request-name";
 import type { FrameData } from "../../server/frame";
 import {
@@ -659,6 +663,9 @@ export function InboxClient({
     addressedRecord(data, filters.tab, addressed, linked),
   );
   const [focus, setFocus] = useState<FocusState>();
+  const [closedCards, setClosedCards] = useState<
+    Readonly<Record<string, ClosedRequestState>>
+  >({});
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -876,10 +883,30 @@ export function InboxClient({
             settleFocused(result.value.row);
           }
         } else {
-          setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
             result.code === "access.denied";
+          const closedReason =
+            !missing && "row" in selected
+              ? closedReasonFromCode(result.code)
+              : undefined;
+          // Keep the last loaded card read-only with its draft when closed mid-view.
+          if (
+            closedReason &&
+            "row" in selected &&
+            !selected.row.decisions.some(
+              ({ operation }) => operation === "decline_knowledge",
+            )
+          ) {
+            const requestId = selected.row.id;
+            setClosedCards((previous) => ({
+              ...previous,
+              [requestId]: { id: requestId, reason: closedReason },
+            }));
+            setFocusError(undefined);
+            return;
+          }
+          setFocus(undefined);
           if (
             missing &&
             "update" in selected &&
@@ -1415,6 +1442,23 @@ export function InboxClient({
                 )
               : [...previous, failure],
           );
+          return false;
+        }
+        const closedReason =
+          !isUndo(intent) && !accepted.lost
+            ? closedReasonFromCode(response.code)
+            : undefined;
+        if (closedReason) {
+          setClosedCards((previous) => ({
+            ...previous,
+            [row]: { id: row, reason: closedReason },
+          }));
+          setFocusError(undefined);
+          acceptedWrites.current.delete(accepted);
+          setFailedWrites((previous) =>
+            previous.filter((item) => item.accepted !== accepted),
+          );
+          void refresh(latest.current.filters);
           return false;
         }
         const problem: ClientText = {
@@ -2714,6 +2758,7 @@ export function InboxClient({
       )}
       lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
+      closedCards={closedCards}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}

@@ -21,6 +21,7 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
+import type { ClosedRequestState } from "../open-request-card";
 import type {
   Decide,
   HeldPick,
@@ -59,6 +60,7 @@ export interface FocusedRequestViewProps {
   recovery?: ReactNode;
   back?: { href: string; label: string };
   readOnlyHint?: string;
+  closedState?: ClosedRequestState;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
   /** A selector for where the drawer returns focus, if not to what had it. */
@@ -266,6 +268,7 @@ export function FocusedRequestView({
   recovery,
   back,
   readOnlyHint,
+  closedState,
   knowledgeReview,
   settled = emptySettled,
   finalFocus,
@@ -314,6 +317,7 @@ export function FocusedRequestView({
       error={error}
       recovery={recovery}
       readOnlyHint={readOnlyHint}
+      closedState={closedState}
       knowledgeReview={knowledgeReview}
     />
   );

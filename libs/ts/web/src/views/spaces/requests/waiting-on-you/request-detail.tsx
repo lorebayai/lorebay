@@ -73,6 +73,10 @@ import {
   type KnowledgeReviewActions,
 } from "./review-evidence";
 import { knowledgeChangeReadKey, requestReadKey } from "../read-first-keys";
+import {
+  closedRequestMessage,
+  type ClosedRequestState,
+} from "../open-request-card";
 import { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
 import css from "./request-detail.module.css";
@@ -127,6 +131,7 @@ export function RequestDetail({
   recovery,
   details,
   readOnlyHint,
+  closedState,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -179,6 +184,8 @@ export function RequestDetail({
   recovery?: ReactNode;
   details?: ReactNode;
   readOnlyHint?: ReactNode;
+  /** Flips the open card read-only when the server confirms it is no longer open. */
+  closedState?: ClosedRequestState;
 }) {
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
@@ -589,15 +596,34 @@ export function RequestDetail({
       <WaitingHint>{chatHint}</WaitingHint>
     </div>
   );
-  const shownActions =
-    keptAnswer && !actionOverride ? (
-      <div className={css.questionActions}>
-        {resolved}
-        <UnsentWords words={draft} phone={phone} />
-      </div>
-    ) : (
-      actions
-    );
+  const closedMessage = closedState
+    ? closedRequestMessage(closedState, {
+        withdrawnBy: (by) =>
+          t("web.requests.requestDetail.closedWithdrawnBy", { by }),
+        withdrawn: t("web.requests.requestDetail.closedWithdrawn"),
+        stale: t("web.requests.requestDetail.closedStale"),
+        resolved: t("web.requests.requestDetail.closedResolved"),
+      })
+    : undefined;
+  const shownActions = closedMessage ? (
+    <div className={css.questionActions} data-closed-card="">
+      <p
+        className={css.closedNotice}
+        data-phone={phone || undefined}
+        role="status"
+      >
+        {closedMessage}
+      </p>
+      {draft && <UnsentWords words={draft} phone={phone} />}
+    </div>
+  ) : keptAnswer && !actionOverride ? (
+    <div className={css.questionActions}>
+      {resolved}
+      <UnsentWords words={draft} phone={phone} />
+    </div>
+  ) : (
+    actions
+  );
   const footer =
     (!declining || actionOverride || currentReceipt || outcome) &&
     (error || blocked || shownActions || declineRemaining || afterActions) ? (
@@ -638,6 +664,8 @@ export function RequestDetail({
       }
       flow={
         !outcome &&
+        !held &&
+        !closedMessage &&
         !currentReceipt &&
         !actionOverride &&
         (request.options?.length ?? 0) >= 3
