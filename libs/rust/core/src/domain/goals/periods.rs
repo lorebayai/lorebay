@@ -377,12 +377,23 @@ async fn finish_due_periods(
     periods: &[space_goal_period::Model],
     now: DateTime<Utc>,
 ) -> Result<(), GoalError> {
+    if row.kind != "standing" {
+        return Ok(());
+    }
+    let clock_now = health::now(write)?;
+    let clocks = standing_clocks(write.transaction(), &[row.id], clock_now).await?;
+    let Some(clock) = clocks.get(&row.id) else {
+        return Ok(());
+    };
     // Each result uses the terms and checks at its own due time.
-    for period in periods
-        .iter()
-        .filter(|p| p.outcome.as_deref() == Some("closed") && p.due_at <= now)
-    {
-        finish_result(write, row, period).await?;
+    for period in periods.iter().filter(|p| {
+        p.number >= clock.first_number
+            && p.outcome.as_deref() == Some("closed")
+            && p.result.is_none()
+            && p.due_at <= now
+            && p.due_at <= clock_now
+    }) {
+        finish_result_with_clock(write, row, period, clock).await?;
     }
     Ok(())
 }
@@ -595,16 +606,26 @@ pub(super) async fn finish_result(
     row: &space_goal::Model,
     period: &space_goal_period::Model,
 ) -> Result<(), GoalError> {
-    if row.kind != "standing" || period.result.is_some() || period.due_at > health::now(write)? {
+    let now = health::now(write)?;
+    if row.kind != "standing" || period.result.is_some() || period.due_at > now {
         return Ok(());
     }
-    let clocks = standing_clocks(write.transaction(), &[row.id], health::now(write)?).await?;
+    let clocks = standing_clocks(write.transaction(), &[row.id], now).await?;
     let Some(clock) = clocks
         .get(&row.id)
         .filter(|c| period.number >= c.first_number)
     else {
         return Ok(());
     };
+    finish_result_with_clock(write, row, period, clock).await
+}
+
+async fn finish_result_with_clock(
+    write: &mut Write<'_>,
+    row: &space_goal::Model,
+    period: &space_goal_period::Model,
+    clock: &StandingClock,
+) -> Result<(), GoalError> {
     let Some(result) = period_result(write, row, period).await? else {
         return Ok(());
     };
