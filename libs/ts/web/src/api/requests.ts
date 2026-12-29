@@ -125,6 +125,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          removes_rule: z.boolean().optional(),
         }),
       ),
     }),
@@ -331,7 +332,18 @@ const resolved = row.extend({
   resolution: resolution.nullable(),
   decisions: z.tuple([]),
 });
-const requestRow = z.discriminatedUnion("state", [open, resolved]);
+const withdrawn = row.extend({
+  state: z.literal("withdrawn"),
+  resolution: z.null(),
+  decisions: z.tuple([]),
+  reason: z.string().nullable().optional(),
+  reason_code: z.string().nullable().optional(),
+  cause: z.string().nullable().optional(),
+  decided_at: time.nullable().optional(),
+  decided_by: z.string().nullable().optional(),
+});
+const closedRow = z.union([resolved, withdrawn]);
+const requestRow = z.discriminatedUnion("state", [open, resolved, withdrawn]);
 
 /** Leaves out a row the Inbox can't read, so the rest of its list still loads. */
 const readable = <Row extends z.ZodType>(row: Row, max?: number) => {
@@ -405,7 +417,7 @@ export const listWaitingFirst = {
   }),
   answer: waiting.extend({
     also_decide: readable(open, 100),
-    resolved: readable(resolved),
+    resolved: readable(closedRow),
     resolved_today_count: count.optional(),
   }),
   surface: "inbox",
@@ -456,7 +468,11 @@ export const listSpaceRequestRows = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const position = z.object({ position: z.string().min(1) });
+const position = z.object({
+  position: z.string().min(1),
+  shown_at: time.optional(),
+  decided_at: time.optional(),
+});
 export const listInboxRequests = {
   ...listRequests,
   input: input.omit({ cursor: true, kind: true }).extend({
@@ -478,6 +494,7 @@ const detailWords = z
   .intersection(
     z.union([
       z.object({
+        erased_at: time.optional(),
         proposals: z.array(
           z.union([requestKnowledgeReview, selectedGoalChange]),
         ),
@@ -490,6 +507,7 @@ const detailWords = z
 const detailRow = z.discriminatedUnion("state", [
   open.extend({ words: detailWords }),
   resolved.extend({ words: detailWords }),
+  withdrawn.extend({ words: detailWords }),
 ]);
 const details = z.object({
   deciders: z.array(named).optional(),

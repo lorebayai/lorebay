@@ -409,6 +409,10 @@
   min-inline-size: min(100%, 8rem);
 }
 
+.declinedCount {
+  margin-block-end: var(--space-xs);
+}
+
 .rowProgress {
   display: block;
   margin-block-end: var(--space-xs);

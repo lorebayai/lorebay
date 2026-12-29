@@ -58,6 +58,8 @@
     "thisAgent": "This agent",
     "blocked": "{owner} has no other sign-in that works, so {tool} stays connected. Connect another tool first.",
     "toolDisconnected": "{tool} disconnected.",
+    "stopTaskPrompt": "Finish “{title}” in {space}, then stop.",
+    "stopCurrentWorkPrompt": "Finish the work you are on in {room}, then stop.",
     "stopGoal": "{key} {title} loses its agent",
     "stopGoalNoTitle": "{key} loses its agent",
     "stopPrivateGoal": "{count, plural, one {# goal in a private space loses its agent} other {# goals in private spaces lose their agent}}",

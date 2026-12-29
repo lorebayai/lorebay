@@ -6,7 +6,7 @@ use lorebay_core::{
     AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, FreshAction, FreshAsk, FreshNeed,
     LibraryState, Namespace, OrgRole, Person, PersonChange, PersonDeparturePreview, PersonDetails,
     PersonError, Preview, RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, change_person_approved, change_person_as,
+    WriteOperation, WriteSubject, change_person_approved, change_person_as, check_changed,
     lock_tenant_for_person_change, lock_tenant_for_space_state, person_by_id,
     preview_person_departure, remove_person_approved, remove_person_as, resolve_tenant,
 };
@@ -32,7 +32,7 @@ use super::tenant_deletion::{
     lock_tenant_credentials,
 };
 use crate::entity::account_person;
-use crate::problem::{confirm_removal_message, name_or_role_message};
+use crate::problem::{confirm_removal_message, name_or_role_message, name_too_long_message};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -725,10 +725,14 @@ async fn change_locked_person(
         .map_err(anyhow::Error::from)?
         .ok_or(OrgPersonError::PersonalNamespaceRole)?;
     let role_change = RoleChange::between(role, body.role);
-    let details = PersonDetails::new(
-        target_person.username.clone(),
-        body.name.unwrap_or_else(|| target_person.name.clone()),
-    )?;
+    let details = if matches!(context.authority, PersonAuthority::Approved) {
+        PersonDetails::new(
+            target_person.username.clone(),
+            body.name.unwrap_or_else(|| target_person.name.clone()),
+        )?
+    } else {
+        checked_person_details(write, &target_person, body.name)?
+    };
     let before = HeldOrgPerson {
         person: target_person,
         role,
@@ -753,6 +757,28 @@ async fn change_locked_person(
         },
         before,
     })
+}
+
+pub(crate) fn checked_person_details(
+    write: &Write<'_>,
+    target_person: &Person,
+    name: Option<String>,
+) -> Result<PersonDetails, OrgPersonError> {
+    if let Some(name) = name.as_deref() {
+        check_changed(
+            name,
+            Some(&target_person.name),
+            write.state().settings().core.texts.name,
+        )
+        .map_err(|over| OrgPersonError::InvalidChange {
+            field: "name",
+            detail: name_too_long_message(over),
+        })?;
+    }
+    Ok(PersonDetails::new(
+        target_person.username.clone(),
+        name.unwrap_or_else(|| target_person.name.clone()),
+    )?)
 }
 
 async fn apply_person_change(

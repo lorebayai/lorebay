@@ -2054,3 +2054,61 @@ async fn assert_pickup_with_due_sibling_pick(fixture: &Fixture) {
 
     assert!(pickup.is_some());
 }
+
+#[tokio::test]
+async fn withdrawn_request_stays_under_resolved_only_for_waited_on_person() {
+    with_sqlite(async |fixture, _| withdrawn_under_resolved(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| withdrawn_under_resolved(fixture).await.unwrap()).await;
+}
+
+async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Check invoice").await;
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Use net 30?", "task_id":task.task_id}),
+    )
+    .await?;
+    let agent_id = fixture.agent.agent_id().unwrap().to_string();
+    remove_agent(&fixture.state, &fixture.person, SPACE, &agent_id, true).await?;
+
+    let for_bob = list_waiting_requests(
+        &fixture.state,
+        &bob,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let resolved = for_bob.resolved.unwrap_or_default();
+    let row = resolved
+        .iter()
+        .find(|item| item.request.id == asked.request.details.id)
+        .context("withdrawn request should stay under Resolved for bob")?;
+    assert_eq!(row.request.status, PersonRequestStatus::Withdrawn);
+    assert!(row.decided_by.is_none());
+    assert!(row.request.decisions.is_empty());
+    assert!(row.request.reason.is_some());
+    assert_eq!(for_bob.resolved_today_count, Some(0));
+
+    let for_other = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(
+        for_other
+            .resolved
+            .unwrap_or_default()
+            .iter()
+            .all(|item| item.request.id != asked.request.details.id)
+    );
+    Ok(())
+}

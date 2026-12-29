@@ -239,7 +239,7 @@ fn validate_finding<'a>(
         item.input.evidence,
         item.input.note,
         item.has_file,
-        limits.reason,
+        limits,
     )?;
     Ok(ValidatedFinding {
         check: item.check,
@@ -793,7 +793,7 @@ fn evidence(
     link: Option<String>,
     note: Option<String>,
     has_file: bool,
-    limit: usize,
+    limits: &crate::TextSettings,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && has_file {
         #[expect(
@@ -813,13 +813,19 @@ fn evidence(
     }
     let link = link
         .map(|link| {
-            LinkAddress::try_from(link)
-                .map(String::from)
-                .map_err(|error| invalid("evidence", error.message()))
+            let parsed = LinkAddress::try_from(link)
+                .map_err(|error| invalid("evidence", error.message()))?;
+            crate::check_bytes(parsed.as_str(), limits.link_address).map_err(|over| {
+                invalid(
+                    "evidence",
+                    super::super::AgentFileTextError::TooManyBytes(over).message(),
+                )
+            })?;
+            Ok::<_, GoalError>(String::from(parsed))
         })
         .transpose()?;
     let note = note
-        .map(|mut note| clean(&mut note, "note", limit).map(|()| note))
+        .map(|mut note| clean(&mut note, "note", limits.reason).map(|()| note))
         .transpose()?;
     if !caller.is_agent() && link.is_none() && note.is_none() && !has_file {
         return Err(invalid(

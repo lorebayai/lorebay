@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, request};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -380,4 +380,84 @@ async fn capabilities(server: &Server) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.json::<Value>().await.unwrap();
     body["capabilities"].clone()
+}
+
+#[tokio::test]
+async fn direct_add_restores_stored_name_after_limit_is_lowered() {
+    use crate::helpers::{TEST_USERNAME, namespace_path};
+
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let people = namespace_path("/people");
+    let name = "N".repeat(60);
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"username": "returning", "name": name}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    let id = added["person"]["id"].as_str().unwrap();
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &format!("{people}/{id}"),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+        config["texts"]["advanced"]["name"] = json!(40);
+    })
+    .await;
+    assert_new_name_refused(&server, &alice, &people).await;
+    let restored = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"id": id, "name": name}),
+    )
+    .await;
+    let status = restored.status();
+    let restored: Value = restored.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{restored}");
+    assert_eq!(restored["person"]["id"], id);
+    assert_eq!(restored["person"]["name"], name);
+    let members = read_account(&server, alice["access_token"].as_str().unwrap(), &people).await;
+    let person = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(person["name"], name);
+    server.stop().await;
+}
+
+async fn assert_new_name_refused(server: &Server, alice: &Value, people: &str) {
+    let problem = assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            people,
+            json!({"username": "too-long", "name": "N".repeat(41)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "name");
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("41") && detail.contains("40"), "{problem}");
 }

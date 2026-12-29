@@ -16,8 +16,8 @@ use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_task};
 use crate::repository::{
-    CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
-    TaskResultOpenNoteRepository, TaskResultRepository,
+    CheckpointRepository, MemberRepository, PersonRequestRepository, SpaceSlugRepository,
+    TaskRepository, TaskResultOpenNoteRepository, TaskResultRepository,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle, TenantError,
@@ -278,17 +278,17 @@ async fn build_follow_up_prompt(
         return Ok("Follow up on your recent work in Lorebay.".to_owned());
     };
     let key = format_key(KeyKind::Task, task.number);
-    let space_name = space.name;
+    let space_slug = prompt_space_slug(tx, space.id).await?;
     Ok(match task.state.as_str() {
         "working" | "waiting" => {
-            format!("Continue {key} in {space_name} from its latest checkpoint.")
+            format!("Continue {key} in {space_slug} from its latest checkpoint.")
         }
         "done" => {
-            format!("Follow up on {key} in {space_name} from its recorded result and checkpoints.")
+            format!("Follow up on {key} in {space_slug} from its recorded result and checkpoints.")
         }
         _ => {
             format!(
-                "Start a new task in {space_name} linked to {key} (`follows_up`) to continue from its recorded ending."
+                "Start a new task in {space_slug} linked to {key} (`follows_up`) to continue from its recorded ending."
             )
         }
     })
@@ -363,10 +363,23 @@ async fn build_retry_prompt(
         state_reason.as_deref(),
     );
     let key = format_key(KeyKind::Task, task.number);
-    let space_name = space.name;
+    let space_slug = prompt_space_slug(tx, space.id).await?;
     Ok(format!(
-        "Retry {key} in {space_name}.\nLast next step: {next_step}\nWhat it needs: {what_it_needs}\nStart a new task in {space_name} linked to {key} and leave {key} Failed."
+        "Retry {key} in {space_slug}.\nLast next step: {next_step}\nWhat it needs: {what_it_needs}\nStart a new task in {space_slug} linked to {key} and leave {key} Failed."
     ))
+}
+
+async fn prompt_space_slug(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+) -> Result<String, AgentPromptError> {
+    let current = SpaceSlugRepository::builder()
+        .connection(tx)
+        .build()
+        .current(&space_id.to_string())
+        .await?
+        .ok_or(AgentPromptError::NotFound)?;
+    Ok(current.slug)
 }
 
 async fn build_rename_prompt(

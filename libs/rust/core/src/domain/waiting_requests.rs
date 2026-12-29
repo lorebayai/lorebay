@@ -8,7 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace,
@@ -424,13 +424,18 @@ async fn resolved_items(
                 request,
             });
         }
-        let decided_by = row
-            .decided_by
-            .and_then(|id| names.get(&id.to_string()).cloned())
-            .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
+        let decided_by = if row.status == "withdrawn" {
+            None
+        } else {
+            Some(
+                row.decided_by
+                    .and_then(|id| names.get(&id.to_string()).cloned())
+                    .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?,
+            )
+        };
         Ok(ResolvedWaitingRequest {
             request,
-            decided_by: Some(decided_by),
+            decided_by,
             decided_at: wire_time(
                 row.decided_at.ok_or_else(|| {
                     DbErr::Type("Resolved request has no decision time".to_owned())
@@ -529,7 +534,7 @@ impl WaitingRequestsHead {
                 .sum(),
             oldest_asked_at,
             by_verb: WaitingVerbCounts {
-                answer: count("question"),
+                answer: count("question") + count("blocked_goal"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
                 decide: count("achievement") + count("goal_proposal") + count("goal_change"),
@@ -556,9 +561,16 @@ pub(super) fn validate_request_filters(
     for value in [space, agent].into_iter().flatten() {
         super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
     }
-    let kinds = ["achievement", "proposal", "question", "approval", "result"];
+    let kinds = [
+        "achievement",
+        "blocked_goal",
+        "proposal",
+        "question",
+        "approval",
+        "result",
+    ];
     if kind.is_some_and(|kind| !kinds.contains(&kind))
-        || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+        || agent.is_some_and(|agent| stored_id(agent).is_none())
     {
         return Err(PersonRequestError::InvalidFilter);
     }

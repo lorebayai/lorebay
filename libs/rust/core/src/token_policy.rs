@@ -174,6 +174,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AddPin
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
+        | WriteOperation::AnswerGoal
         | WriteOperation::AnswerRequest
         | WriteOperation::ApproveGoal
         | WriteOperation::ApprovePersonRequest
@@ -182,6 +183,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
         | WriteOperation::BindGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::CancelTask
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates

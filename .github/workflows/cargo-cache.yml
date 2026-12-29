@@ -12,6 +12,7 @@ permissions:
   contents: read
 
 env:
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
   # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"

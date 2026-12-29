@@ -37,9 +37,9 @@ cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --goal G-1 --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team --results # or: task not-me T-1 --space acme/team --decision <id>
 cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is the review still running?'
-cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # as its agent
+cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # or: task start --title 'Refund letter' --space acme/team, task create --parent T-1 --title 'Check amount', task claim T-2
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
-cargo run -p lorebay-cli -- task change T-1 --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
+cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file

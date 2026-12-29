@@ -1116,7 +1116,7 @@ pub async fn plan_task(
         let waiting = TaskAccessError::Waiting {
             requests: String::new(),
         };
-        let context = (write.transaction(), Some(write.state()));
+        let context = (write.state(), write.transaction());
         return Err(display_error(context, caller, &parent, waiting)
             .await?
             .into());
@@ -1357,11 +1357,9 @@ async fn apply_task_changes(
     };
     match result {
         Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
-            Err(
-                display_error((tx, Some(write.state())), caller, task, error)
-                    .await?
-                    .into(),
-            )
+            Err(display_error((write.state(), tx), caller, task, error)
+                .await?
+                .into())
         }
         result => result,
     }

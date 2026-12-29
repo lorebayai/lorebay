@@ -197,7 +197,14 @@ pub(super) async fn read_short(
 ) -> Result<(Store, Value)> {
     let query = match kind {
         "space" => None,
-        "file" => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
+        "file" => match query_value(&short.query, COMPARE) {
+            Some(_) => None,
+            None => version_query(&short.query)?.map(|version| (VERSION_QUERY, version)),
+        },
+        "knowledge" => {
+            knowledge_versions(&short.query)?;
+            revision(&short.query)?.map(|version| (REVISION_QUERY, version))
+        }
         "goal" => {
             if query_value(&short.query, VERSION_QUERY).is_some() {
                 return Err(unsupported(&[GOAL_VERSIONS.to_owned()]));
@@ -310,7 +317,12 @@ async fn named_address(
     ) {
         version_query(&address.query)
     } else {
-        refuse_versions(&address.query).and_then(|()| {
+        let allowed = if kind == RecordKind::Entry {
+            knowledge_versions(&address.query)
+        } else {
+            refuse_versions(&address.query)
+        };
+        allowed.and_then(|()| {
             revision(&address.query).map(|value| value.filter(|_| kind == RecordKind::Entry))
         })
     };
@@ -388,13 +400,39 @@ fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str>
 }
 
 pub(super) fn refuse_versions(query: &[(String, String)]) -> Result<()> {
-    if query_value(query, VERSION_QUERY).is_some() {
+    if query_value(query, VERSION_QUERY).is_some() || query_value(query, COMPARE).is_some() {
         return Err(Failure::not_found());
     }
-    if query_value(query, COMPARE).is_some() {
+    Ok(())
+}
+
+pub(super) fn knowledge_versions(query: &[(String, String)]) -> Result<()> {
+    if query_value(query, VERSION_QUERY).is_none() && query_value(query, COMPARE).is_some() {
         return Err(unsupported(&[COMPARE.to_owned()]));
     }
-    Ok(())
+    refuse_versions(query)
+}
+
+pub(super) fn compare_query(query: &[(String, String)]) -> Result<Option<(i64, i64)>> {
+    let mut values = query.iter().filter(|(key, _)| key == COMPARE);
+    let Some((_, value)) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() || query_value(query, VERSION_QUERY).is_some() {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "Choose one compare range without v.",
+        ));
+    }
+    let range = value
+        .split_once("..")
+        .and_then(|(from, to)| Some((parse_file_version(from)?, parse_file_version(to)?)));
+    range.map(Some).ok_or_else(|| {
+        Failure::local(
+            CLI_USAGE,
+            "Use compare=<first>..<last> with two positive versions.",
+        )
+    })
 }
 
 pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
