@@ -327,7 +327,7 @@ pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option
     }
 }
 
-fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
+fn round_lines(r: &GoalOutlineRound) -> Vec<String> {
     let mut lines = vec![format!(
         "Round {}: {} · {}",
         r.number,
@@ -346,7 +346,11 @@ fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
         lines.extend(d.dead_ends.iter().map(|s| format!("Dead ends: {s}")));
     }
     lines.extend(r.found.iter().map(format_found));
-    lines.join("\n").into()
+    lines
+}
+
+fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
+    round_lines(r).join("\n").into()
 }
 
 fn format_found(f: &NewRoundFound) -> String {
@@ -876,14 +880,20 @@ fn end_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {
 fn selected_round(
     data: &Loaded,
     number: i64,
-    forms: AgentForms<'_>,
+    _forms: AgentForms<'_>,
 ) -> Result<Vec<Marked>, GoalError> {
     let selected = data
         .objects
         .values()
-        .find(|o| matches!(o, Content::Round(r) if r.number == number))
+        .find_map(|o| match o {
+            Content::Round(r) if r.number == number => Some(r),
+            _ => None,
+        })
         .ok_or_else(|| super::from_task(invalid("round")))?;
-    Ok(vec![object(selected, forms, None)])
+    Ok(round_lines(selected)
+        .into_iter()
+        .map(Marked::from)
+        .collect())
 }
 
 fn task_date(data: &Loaded, key: &str) -> String {
