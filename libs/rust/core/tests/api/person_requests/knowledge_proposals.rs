@@ -1083,7 +1083,7 @@ async fn summary_with_diff_marks_keeps_its_review_row() {
             .run_write(async |write| {
                 submit_person_request(
                     write,
-                    &fixture.person,
+                    &fixture.agent,
                     PersonRequestSource::Space(SPACE),
                     summary_change(&entry.key, "Use {+x+} syntax").unwrap(),
                 )
