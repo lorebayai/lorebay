@@ -8,20 +8,7 @@ The task Outline for Crew FAQ and emails opens on the latest
 checkpoint and its records. Earlier chapters follow in the selected order.
 Latest files gives the review covers, versions and supporting files.
 
-On a phone, each chapter (latest and earlier) and each object (record,
-child task, file and proposal) carries a 44 × 44 More button (`⋯`) opening
-a phone sheet with every action the computer canvas offers on it:
-
-- Chapter sheet: All records, Hide/Show records, Previous/Next chapter,
-  Copy link, Notes, Suggest to agent, Latest files.
-- Record sheet: Open record, Suggest to agent, linked files, related
-  record, related request.
-- Child task sheet: Open details, Open live view.
-- File sheet: Open details, View result, Latest files, Open file link,
-  Download.
-- Proposal sheet: Review proposal.
-
-Each sheet item is at least 44 px tall.
+On a phone, rows have no per-row More button (`⋯`). Tapping a chapter expands its records in place, and tapping any record, child task, file or proposal row opens its detail sheet with every action and age it offers on a computer.
 
 Stories in Storybook
 

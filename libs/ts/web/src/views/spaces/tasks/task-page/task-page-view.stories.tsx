@@ -3105,7 +3105,7 @@ export const ReviewAsViewer: Story = {
     ).not.toBeInTheDocument();
     await expect(
       view.queryByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
+        name: /^(Accept|Ask for changes|Request changes|Decline)/u,
       }),
     ).not.toBeInTheDocument();
   },
@@ -3535,7 +3535,7 @@ export const OwnAgentContributor: Story = {
       page.queryByRole("radio", { name: /^Accept version/u }),
     ).not.toBeInTheDocument();
     await expect(
-      page.getByRole("radio", { name: "Request changes" }),
+      page.getByRole("radio", { name: "Ask for changes" }),
     ).toBeEnabled();
     await expect(page.getByRole("radio", { name: "Decline" })).toBeEnabled();
   },
@@ -3745,7 +3745,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
       <ReviewFormsLoseAccessStory phone={phone} loseAccess={loseAccess} />,
     );
     const page = within(canvasElement.ownerDocument.body);
-    const submit = await page.findByRole("button", { name: "Send changes" });
+    const submit = await page.findByRole("button", { name: /^Send to /u });
     const sheet = within(submit.closest("[role='dialog']") ?? canvasElement);
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
@@ -3767,7 +3767,7 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     loseAccess.current?.();
     await waitFor(async () => {
       await expect(
-        sheet.getByRole("button", { name: "Send changes" }),
+        sheet.getByRole("button", { name: /^Send to /u }),
       ).toBeDisabled();
       await expect(
         sheet.getByRole("button", { name: "Record failure" }),

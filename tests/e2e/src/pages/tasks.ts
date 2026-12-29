@@ -188,7 +188,14 @@ export class TaskPage {
     version: number,
     scope: Page | Locator = this.page,
   ): Promise<Locator> {
-    await scope.getByRole("button", { name: "Review", exact: true }).click();
+    const review = scope.getByRole("button", { name: "Review", exact: true });
+    if (await review.isVisible()) await review.click();
+    else {
+      await this.page.locator("[data-task-menu]").first().click();
+      await this.page
+        .getByRole("menuitem", { name: "Review", exact: true })
+        .click();
+    }
     const sheet = this.page.getByRole("dialog", {
       name: `Review version ${String(version)}`,
       exact: true,
@@ -216,16 +223,30 @@ export class TaskPage {
     reason: string,
     scope: Page | Locator = this.page,
   ): Promise<void> {
-    const sheet = await this.openReviewSheet(version, scope);
-    await sheet
-      .getByRole("radio", { name: "Request changes", exact: true })
-      .click();
+    const askButton = scope.getByRole("button", {
+      name: "Ask for changes",
+      exact: true,
+    });
+    let sheet: Locator;
+    if (await askButton.isVisible()) {
+      await askButton.click();
+      sheet = this.page.getByRole("dialog", {
+        name: "Ask for changes",
+        exact: true,
+      });
+      await expect(sheet).toBeVisible();
+    } else {
+      sheet = await this.openReviewSheet(version, scope);
+      await sheet
+        .getByRole("radio", { name: "Ask for changes", exact: true })
+        .click();
+    }
     await sheet.getByRole("button", { name: tag, exact: true }).click();
     await sheet
       .getByRole("textbox", { name: "What should change?", exact: true })
       .fill(reason);
     await sheet
-      .getByRole("button", { name: "Send changes", exact: true })
+      .getByRole("button", { name: /^Send to /u })
       .click();
     await expect(sheet).toBeHidden();
   }
@@ -234,6 +255,19 @@ export class TaskPage {
     version: number,
     scope: Page | Locator = this.page,
   ): Promise<void> {
+    const bar = scope.locator("[data-result-decision-bar]");
+    if (await bar.isVisible()) {
+      const readRest = bar.getByRole("button", {
+        name: "Read the rest",
+        exact: true,
+      });
+      for (let step = 0; step < 20 && (await readRest.isVisible()); step++) {
+        await readRest.click();
+      }
+      await bar.getByRole("button", { name: "Looks good", exact: true }).click();
+      await expect(bar).toBeHidden();
+      return;
+    }
     const sheet = await this.openReviewSheet(version, scope);
     const name =
       version === 1 ? "Looks good" : `Accept version ${String(version)}`;
@@ -267,15 +301,27 @@ export class TaskPage {
   }
 
   async openDetails(): Promise<Locator> {
-    await this.page
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
-    const drawer = this.page.getByRole("dialog", {
+    const seeDetails = this.page.getByRole("button", {
+      name: "See details",
+      exact: true,
+    });
+    if (await seeDetails.isVisible()) {
+      await seeDetails.click();
+      const drawer = this.page.getByRole("dialog", {
+        name: "Details",
+        exact: true,
+      });
+      await expect(drawer).toBeVisible();
+      return drawer;
+    }
+    const toggle = this.page.getByRole("button", {
       name: "Details",
       exact: true,
     });
-    await expect(drawer).toBeVisible();
-    return drawer;
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      await toggle.click();
+    }
+    return this.page.locator("main");
   }
 
   async closeDetails(drawer: Locator): Promise<void> {
@@ -286,7 +332,7 @@ export class TaskPage {
   async expectNoVerdictsAnywhere(title: string): Promise<void> {
     await expect(
       this.page.getByRole("button", {
-        name: /^(Review(?:\s+(?:version|latest)|$)|Accept|Looks good|Request changes|Decline)/u,
+        name: /^(Review(?:\s+(?:version|latest)|$)|Accept|Looks good|Read the rest|Ask for changes|Request changes|Decline)/u,
       }),
     ).toHaveCount(0);
     await this.openMenu(title);
@@ -295,7 +341,7 @@ export class TaskPage {
     ).toBeVisible();
     await expect(
       this.page.getByRole("menuitem", {
-        name: /^(Review(?:\s+(?:version|latest)|$)|Accept result|Request changes|Decline)/u,
+        name: /^(Review(?:\s+(?:version|latest)|$)|Accept result|Ask for changes|Request changes|Decline)/u,
       }),
     ).toHaveCount(0);
   }
@@ -332,6 +378,13 @@ export class TaskPage {
   }
 
   async openHistory(title: string, count: number): Promise<void> {
+    const activity = this.page.getByRole("button", {
+      name: new RegExp(`^Activity\\s+${String(count)}$`),
+    });
+    if (await activity.isVisible()) {
+      await activity.click();
+      return;
+    }
     const name = `History ${String(count)}`;
     const history = this.page.getByRole("button", { name, exact: true });
     if (await history.isVisible()) await history.click();
