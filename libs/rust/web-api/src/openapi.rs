@@ -176,6 +176,7 @@ use crate::{
     files::restore,
     files::compare,
     files::storage,
+    files::tasks,
     files::delete::delete,
     files::link,
     files::start,

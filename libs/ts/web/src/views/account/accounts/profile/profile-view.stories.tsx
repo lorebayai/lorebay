@@ -97,6 +97,16 @@ export const DownloadVoidedPhone: Story = {
   name: "A voided export's link on a phone",
   args: DownloadVoided.args,
 };
+export const DownloadVoidedSpaceDeleted: Story = {
+  ...story("default"),
+  name: "A deleted space's voided export link",
+  args: { initial: "default", downloadRefusal: "voided_space_deleted" },
+};
+export const DownloadVoidedSpaceDeletedPhone: Story = {
+  ...story("default", true),
+  name: "A deleted space's voided export link on a phone",
+  args: DownloadVoidedSpaceDeleted.args,
+};
 export const EditingAName: Story = {
   ...story("editing"),
   name: "Editing a name",

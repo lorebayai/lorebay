@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use chrono::DateTime;
 use lorebay_core::{LibraryState, SpaceHoldScope, change_goal_health, change_space_hold};
+use uuid::Uuid;
 
 use super::changes::title_change;
 use super::*;
@@ -33,6 +34,16 @@ async fn current(state: &LibraryState, caller: &Caller, key: &str) -> Goal {
         .await
         .unwrap()
         .goal
+}
+
+pub(super) async fn assert_recipients(f: &Fixture, operation: &str, expected: &[Uuid]) {
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "goal.health_changed" && event.operation == operation
+    };
+    let events = wait_for_events(&f.database, 1, matches).await.unwrap();
+    for event in events.iter().filter(|event| matches(event)) {
+        assert_eq!(event.recipients, expected, "{event:?}");
+    }
 }
 
 #[tokio::test]
@@ -71,6 +82,7 @@ async fn change_goal_health_turns_goals_at_risk_then_off_track() {
             assert_eq!(goal.health.reason, format!("No agent is working on {key}"));
         }
         assert_past_deadline(f, &state, &clock).await;
+        assert_recipients(f, "ChangeGoalHealth", &[uid(f.person.person_id())]).await;
     })
     .await;
 }

@@ -609,7 +609,14 @@ async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Res
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[TASKS, task_id, "cancel"])?;
+    let (space, id) = super::pin_target(
+        &http,
+        space,
+        Some((&space.path(&[TASKS, task_id])?, "task_id")),
+    )
+    .await?;
+    let id = id.ok_or_else(http::invalid_response)?;
+    let path = space.path(&[TASKS, &id, "cancel"])?;
     if !yes {
         let preview = match http
             .authorized(

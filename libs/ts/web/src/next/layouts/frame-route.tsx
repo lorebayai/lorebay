@@ -1266,6 +1266,11 @@ export default function FrameRoute({
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
+    settingsNamespace: {
+      slug: namespace.slug,
+      kind: namespace.kind === "org" ? "org" : "personal",
+      permissions: namespace.permissions,
+    },
     spaceId,
     section,
     pageNav,
