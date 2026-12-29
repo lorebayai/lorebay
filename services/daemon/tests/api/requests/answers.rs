@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
+use crate::helpers::server::TestIssuer;
 use crate::helpers::{
     DEVICE_A, Server, TEST_USERNAME, create_password_session_for, done_result, namespace_space_path,
 };
@@ -225,7 +226,7 @@ async fn assert_no_reply_or_email(
 }
 
 struct HeldEnv {
-    _issuer: crate::helpers::server::TestIssuer,
+    _issuer: TestIssuer,
     stub: MailStub,
     server: Server,
     dana: Value,
