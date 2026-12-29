@@ -4008,6 +4008,7 @@ async fn session_start_names_archived_space() -> Result<()> {
         )
         .await?;
         assert_eq!(rejoin.next_step.as_deref(), Some(next_step));
+        assert_eq!(rejoin.notice.as_deref(), start["notice"].as_str());
         Ok(())
     })
     .await

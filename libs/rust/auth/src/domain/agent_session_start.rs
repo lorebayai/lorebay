@@ -19,8 +19,8 @@ use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinOrgInput, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space,
-    carried_agents, departure_error, disconnected_refusal, identity, join_and_start, join_space,
-    selected_agent,
+    carried_agents, departure_error, disconnected_refusal, identity, join_and_start, join_notice,
+    join_space, selected_agent,
 };
 use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
@@ -895,6 +895,7 @@ async fn attach_org_space_state(
         let departure = lorebay_core::read_departure_notice(&state.library, caller).await?;
         let lost_space = lost_space(&admissions, departure.is_some());
         answer.next_step = Some(no_space_next_step(state, caller, lost_space).await?);
+        answer.notice = join_notice(answer, departure);
     } else {
         answer.pending = Some(
             admissions
