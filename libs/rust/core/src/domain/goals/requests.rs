@@ -1,0 +1,320 @@
+use std::collections::HashMap;
+use std::slice::from_ref;
+
+use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
+use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
+use uuid::Uuid;
+
+use super::{
+    GoalError, GoalHealth, GoalHealthReason, GoalHealthValue, GoalRequest, GoalWaiting,
+    confirmation,
+};
+use crate::domain::key::{ItemRef, KeyKind, format_key};
+use crate::domain::people::people_with_former;
+use crate::domain::request_arrivals::NewArrival;
+use crate::domain::request_not_me::apply_due_void;
+use crate::domain::request_reads::waiting_notice_parts;
+use crate::domain::stored::{require_stored_id, stored_time};
+use crate::entity::{space_goal, space_person_request};
+use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::{
+    Caller, PersonRequestError, PersonRequestStatus, RequestRead, ServerWordsInput, StoredReason,
+    Write, messages,
+};
+
+pub(super) async fn find_waiting(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    (kind, reference): (&str, Option<&str>),
+) -> Result<space_person_request::Model, GoalError> {
+    let repo = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let reference = match reference {
+        Some(reference) => reference.to_owned(),
+        None => {
+            let rows: Vec<_> = repo
+                .waiting_on_goal(
+                    goal.id,
+                    require_stored_id(caller.person_id())?,
+                    super::health::now(write)?,
+                )
+                .await?
+                .into_iter()
+                .filter(|row| row.kind == kind)
+                .collect();
+            if rows.is_empty() {
+                let other = repo
+                    .open_on_goal(goal.id, super::health::now(write)?)
+                    .await?
+                    .into_iter()
+                    .find(|row| row.kind == kind)
+                    .ok_or(GoalError::NotFound)?;
+                super::block::require_decider(write, caller, &other).await?;
+                return Err(GoalError::NotFound);
+            }
+            if rows.len() != 1 {
+                return Err(super::input::invalid(
+                    "request",
+                    message!(
+                        messages,
+                        "goal-block-select-request",
+                        requests = MessageValue::List(
+                            rows.iter()
+                                .filter_map(|row| row.number)
+                                .map(|number| MessageValue::Text(format_key(
+                                    KeyKind::Request,
+                                    number
+                                )))
+                                .collect()
+                        )
+                    ),
+                ));
+            }
+            rows[0].id.to_string()
+        }
+    };
+    let row = repo
+        .locked(
+            &goal.space_id.to_string(),
+            ItemRef::parse(KeyKind::Request, &reference),
+        )
+        .await?
+        .filter(|row| row.kind == kind && row.goal_id == Some(goal.id))
+        .ok_or(GoalError::NotFound)?;
+    Ok(row)
+}
+
+pub(in crate::domain) async fn reopen(
+    write: &mut Write<'_>,
+    mut row: space_person_request::Model,
+    actor: Uuid,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    if row.kind == "achievement" {
+        return super::not_me::reopen_achievement(write, row, actor).await;
+    }
+    let goal = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&row.goal_id.ok_or(PersonRequestError::NotFound)?.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if goal.state != "active" {
+        return Ok(row);
+    }
+    let id = row.id;
+    let on = row.decided_by.ok_or(PersonRequestError::NotFound)?;
+    apply_due_void(&mut row, on);
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(row.into_active_model().reset_all())
+        .await?;
+    super::pursuit::refresh_reopened_many(write, &[goal.id]).await?;
+    tell_pursuer(write, &goal, id, &actor.to_string())
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(row)
+}
+
+pub(super) async fn tell_pursuer(
+    write: &mut Write<'_>,
+    goal: &space_goal::Model,
+    request: Uuid,
+    actor: &str,
+) -> Result<(), GoalError> {
+    if let Some(pursuit) = super::pursuit::latest_row(write, goal.id)
+        .await?
+        .filter(|row| row.ended_at.is_none())
+    {
+        let arrival = NewArrival::goal_answered(
+            (goal.space_id, pursuit.agent_id),
+            (pursuit.id, request),
+            require_stored_id(actor)?,
+            stored_time(write.now_millis()?)?,
+        );
+        write.queue_arrival(goal.tenant_id, arrival);
+    }
+    Ok(())
+}
+
+pub(super) async fn close_for_ended_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+) -> Result<(), GoalError> {
+    let rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_on_goal(goal.id, super::health::now(write)?)
+        .await?;
+    for mut row in rows.into_iter().filter(|row| row.kind == "blocked_goal") {
+        row.status = "withdrawn".into();
+        row.waits_on = None;
+        let reason = StoredReason::coded(
+            "request_withdrawn.goal_ended",
+            message!(
+                messages,
+                "request-withdrawn-goal-ended",
+                goal = MessageValue::Text(super::change::goal_key(goal)),
+                state = MessageValue::Text(goal.state.clone())
+            ),
+        );
+        StoredReason::set_request(&reason, &mut row);
+        row.decided_at = Some(stored_time(write.now_millis()?)?);
+        confirmation::save(write, caller, &row, crate::REQUEST_WITHDRAWN).await?;
+    }
+    Ok(())
+}
+
+/// Loads all open blocks in one batch, including a held Not me that has become due.
+pub(super) async fn rest_until(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_blocks(goals, now)
+        .await?;
+    let mut rest = HashMap::<Uuid, DateTime<Utc>>::new();
+    for (goal, created, cadence) in rows {
+        let at = jiff::Timestamp::from_millisecond(created.timestamp_millis())
+            .map_err(|e| DbErr::Custom(e.to_string()))?
+            .to_zoned_datetime(TimeZone::UTC);
+        let date = super::periods::due_date(at.date(), &cadence, i32::from(at.day()))
+            .map_err(|e| DbErr::Custom(e.to_string()))?;
+        let days = (date - at.date()).get_days();
+        let until = created.with_timezone(&Utc) + chrono::Duration::days(i64::from(days));
+        rest.entry(goal)
+            .and_modify(|at| *at = (*at).max(until))
+            .or_insert(until);
+    }
+    Ok(rest)
+}
+
+pub(super) async fn waiting(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, Vec<GoalWaiting>>, GoalError> {
+    let ids = goals.iter().map(|row| row.id).collect::<Vec<_>>();
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_for_goals(&ids, now)
+        .await?;
+    let ids = rows
+        .iter()
+        .filter_map(|row| row.waits_on.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    let names = people_with_former(tx, tenant, &ids).await?;
+    let mut waits = HashMap::<Uuid, Vec<GoalWaiting>>::new();
+    for row in rows {
+        let goal = row.goal_id.ok_or(GoalError::NotFound)?;
+        let on = row.waits_on.ok_or(GoalError::NotFound)?;
+        waits.entry(goal).or_default().push(GoalWaiting {
+            request: GoalRequest {
+                id: row.id,
+                key: row
+                    .number
+                    .map(|number| format_key(KeyKind::Request, number))
+                    .unwrap_or_default(),
+            },
+            kind: row.kind.clone(),
+            waits_on: super::words::person(&names, on)?,
+            since: super::words::api_time(row.created_at),
+            needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+        });
+    }
+    Ok(waits)
+}
+
+pub(super) async fn add_blocks(
+    (tx, state, caller): (&DatabaseTransaction, &crate::LibraryState, &Caller),
+    row: &space_goal::Model,
+    (waits, health, words, slug): (
+        &mut Vec<RequestRead<GoalWaiting>>,
+        &mut GoalHealth,
+        Option<&ServerWordsInput>,
+        &str,
+    ),
+) -> Result<(), GoalError> {
+    let open = waiting(tx, &caller.tenant_id, from_ref(row), state.read_time())
+        .await?
+        .remove(&row.id)
+        .unwrap_or_default();
+    *health = word_blocks(
+        health.clone(),
+        &open,
+        state.read_time(),
+        (words, Some(slug)),
+    );
+    waits.extend(
+        open.into_iter()
+            .filter(|wait| wait.kind == "blocked_goal")
+            .map(RequestRead::Full),
+    );
+    Ok(())
+}
+
+pub(super) fn word_blocks(
+    mut health: GoalHealth,
+    waiting: &[GoalWaiting],
+    now: DateTime<Utc>,
+    presentation: (Option<&ServerWordsInput>, Option<&str>),
+) -> GoalHealth {
+    if presentation.0.is_some() {
+        for period in &mut health.history {
+            if period.health == Some(GoalHealthValue::BlockedGoal) {
+                period.reason.clear();
+            }
+        }
+    }
+    let words = waiting
+        .iter()
+        .filter(|row| row.kind == "blocked_goal")
+        .map(|row| {
+            if let Some(words) = presentation.0 {
+                return waiting_notice_parts(
+                    (&row.request.id.to_string(), presentation.1),
+                    words,
+                    PersonRequestStatus::Pending,
+                )
+                .0;
+            }
+            message!(
+                messages,
+                "goal-block-waiting",
+                person = MessageValue::Text(row.waits_on.name.clone()),
+                needs = MessageValue::Text(row.needs.clone().unwrap_or_default()),
+                days = MessageValue::Count((now - row.since.0).num_days().max(0))
+            )
+            .english()
+        })
+        .collect::<Vec<_>>();
+    let first = usize::from(health.health == Some(GoalHealthValue::BlockedGoal));
+    if first == 1
+        && let Some(words) = words.first()
+    {
+        health.reason = words.clone();
+    }
+    health
+        .fired
+        .retain(|rule| rule.health != GoalHealthValue::BlockedGoal);
+    health.fired.extend(
+        words
+            .into_iter()
+            .skip(first)
+            .map(|reason| GoalHealthReason {
+                health: GoalHealthValue::BlockedGoal,
+                reason,
+            }),
+    );
+    health
+}

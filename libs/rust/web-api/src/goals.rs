@@ -48,6 +48,14 @@ pub(crate) fn findings_route<S: WebApiState>(inline_upload: u64) -> Router<S> {
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
+            post(writes::block::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
+            post(writes::answer::<S>),
+        )
         .route(spend::SPEND_ROUTE, post(spend::add::<S>))
         .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
         .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))

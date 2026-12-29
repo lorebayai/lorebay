@@ -28,6 +28,8 @@ This library also draws other companies' names and logos. They belong to their
 owners, are used only to identify their products, and imply no endorsement.
 This repository does not license them.
 
+- Antigravity's one-color icon belongs to Google and is drawn unchanged.
+
 ## Asking
 
 Open an issue in the Lorebay repository.

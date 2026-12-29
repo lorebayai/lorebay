@@ -13,6 +13,7 @@ import {
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { isolateValues } from "@lorebay/ui/ltr-value";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { RequestRowHeld } from "@lorebay/ui/request-row";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -131,6 +132,24 @@ export function TaskApprovalEvidence({
   );
 }
 
+function QuestionFallback({ ask }: { ask: Ask }) {
+  const t = useTranslations();
+  if (!ask.fallback) return null;
+  const fallback = ask.fallback;
+  return (
+    <p className={css.meanwhile} dir="auto">
+      {ask.fallbackBy
+        ? t.rich("web.tasks.taskPage.ifNoAnswerBy", {
+            when: ask.fallbackBy,
+            v: () => <bdi>{isolateValues(fallback)}</bdi>,
+          })
+        : t.rich("web.tasks.taskPage.ifNoAnswer", {
+            v: () => <bdi>{isolateValues(fallback)}</bdi>,
+          })}
+    </p>
+  );
+}
+
 export function TaskQuestionControls({
   view,
   ask,
@@ -185,6 +204,7 @@ export function TaskQuestionControls({
         }
       />
       <OutcomeLine outcome={view.answerNote} />
+      {!answer && <QuestionFallback ask={ask} />}
       <div className={css.questionOptions}>
         <div
           ref={options}
@@ -576,10 +596,17 @@ export function ReadOnlyTaskRequestDetail({
       ))}
     </ul>
   ) : null;
-  if (compact) return options;
+  if (compact)
+    return (
+      <>
+        {options}
+        <QuestionFallback ask={ask} />
+      </>
+    );
   return (
     <>
       {options}
+      <QuestionFallback ask={ask} />
       {ask.meanwhile && <p className={css.meanwhile}>{ask.meanwhile}</p>}
     </>
   );

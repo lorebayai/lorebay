@@ -1,13 +1,13 @@
 use std::mem::take;
 
 use lorebay_core::{
-    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
-    GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget,
-    TargetKind, Write, WriteOperation, confirm_goal, get_goal_bearings, get_goal_by_id,
-    get_goal_dead_ends, get_goal_done_condition, join_goal, list_goals, list_namespace_goals,
-    not_yet_goal, pursue_goal, read_finding, read_plan_revision, read_pursuit, read_round,
-    release_goal,
+    CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAnswer, GoalBlock,
+    GoalConfirm, GoalError, GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem,
+    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
+    PursuitTarget, TargetKind, Write, WriteOperation, answer_goal, block_goal, confirm_goal,
+    get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal,
+    list_goals, list_namespace_goals, not_yet_goal, pursue_goal, read_finding, read_plan_revision,
+    read_pursuit, read_round, release_goal,
 };
 use lorebay_http::WriteResult;
 use serde::Deserialize;
@@ -723,12 +723,43 @@ pub(super) async fn outline(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     let goal_id = args.id("goal_id")?;
-    let target = PursuitTarget {
-        path_space: None,
-        goal_id: &goal_id,
+    let target = PursuitTarget { path_space: None, goal_id: &goal_id };
+    value(lorebay_core::read_goal_outline_text(state, caller, target, args.goal_outline_text()).await?)
+}
+
+pub(super) async fn block(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = GoalBlock {
+        on: args.string("on")?,
+        needs: args.string("needs")?,
     };
-    value(
-        lorebay_core::read_goal_outline_text(state, caller, target, args.goal_outline_text())
-            .await?,
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::BlockGoal),
+        async |write, target| block_goal(write, caller, target, input).await,
     )
+    .await
+}
+
+pub(super) async fn answer(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let input = GoalAnswer {
+        request: args.optional_string("request"),
+        answer: args.string("answer")?,
+        quote: args.optional_string("quote"),
+    };
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::AnswerGoal),
+        async |write, target| answer_goal(write, caller, target, input).await,
+    )
+    .await
 }

@@ -25,9 +25,6 @@ pub(super) use record::lock_task_pins_and_comments;
 mod replay;
 mod write;
 
-const COMMENT_BODY_LIMIT: usize = 5000;
-const COMMENT_STORED_BODY_LIMIT: usize = 120_000;
-
 #[derive(Clone, Copy, Debug)]
 pub enum CommentRecordRef<'a> {
     Entry(&'a str),
@@ -220,7 +217,7 @@ pub enum CommentError {
     #[error("{}", self.message().english())]
     TextRemoved { number: i64, label: Message },
     #[error("{}", self.message().english())]
-    TooLong { actual: usize },
+    TooLong { actual: usize, limit: usize },
     #[error("{}", self.message().english())]
     Unsupported,
     #[error("{}", self.message().english())]
@@ -258,10 +255,11 @@ impl CommentError {
                 number = Value::Count(*number),
                 label = Value::Message(label.clone()),
             ),
-            Self::TooLong { actual } => message!(
+            Self::TooLong { actual, limit } => message!(
                 messages,
                 "comment-too-long",
                 actual = Value::Number(i64::try_from(*actual).unwrap_or(i64::MAX)),
+                limit = Value::Number(i64::try_from(*limit).unwrap_or(i64::MAX)),
             ),
             Self::Unsupported => message!(messages, "core-server-feature-unsupported-comments"),
             Self::ViewerWrite { space } => message!(
