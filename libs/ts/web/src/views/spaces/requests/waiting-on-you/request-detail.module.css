@@ -12,6 +12,19 @@
   min-width: 0;
 }
 
+.reference {
+  overflow-wrap: anywhere;
+}
+
+.referenceTarget {
+  min-width: 0;
+}
+
+.referenceKey {
+  margin-inline-end: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+}
+
 .questionActions {
   display: flex;
   flex-direction: column;
@@ -89,6 +102,12 @@
 
 .asWritten {
   white-space: pre-wrap;
+}
+
+.eraseSummary {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
 }
 
 .activityTitle:focus,

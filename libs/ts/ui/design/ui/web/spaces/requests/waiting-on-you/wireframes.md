@@ -27,7 +27,8 @@ full-width "Next". On a phone, the top bar shows back arrow, `1 of 9`, and
 details". Goal kinds and You can also decide sit in the same list, and `⋯`
 offers Hand off… and Answer later… where the request allows them. A question
 asked with no task or goal shows its space alone, with no target link, and its
-row names its asker.
+row names its asker. An Approval to erase an entry links the entry by its key
+and path beside its space.
 
 When the kind of an Approval says nothing is left to change, the person who
 decides it reads that sentence above the actions.
