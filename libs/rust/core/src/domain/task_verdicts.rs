@@ -12,9 +12,10 @@ use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
 use super::decision_channel::DecisionChannel;
+use super::export_build::format_export_person;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
-use super::people::people_names;
+use super::people::{people_names, people_with_former};
 use super::person_request_list::build_request_relay;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{decided_channel_and_device, event_parts};
@@ -1455,7 +1456,8 @@ pub(super) async fn build_verdicts_by_result(
         &relays,
     )
     .await?;
-    let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
+    let (names, former) =
+        verdict_people_names(transaction, (tenant, caller.is_none()), rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;
     let mut by_result: HashMap<Uuid, Vec<TaskVerdict>> = HashMap::new();
     for row in rows {
@@ -1464,7 +1466,9 @@ pub(super) async fn build_verdicts_by_result(
             .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
         let relay = relays
             .get(&row.id)
-            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
+            .map(|relay| {
+                build_verdict_relay(relay, meta, (&names, &former), (&agents, &bare_agents))
+            })
             .transpose()?;
         let result_id = row.task_result_id;
         let mut built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
@@ -1554,11 +1558,11 @@ async fn verdict_not_me(
 
 async fn verdict_people_names(
     transaction: &DatabaseTransaction,
-    tenant: &str,
+    (tenant, export): (&str, bool),
     rows: &[space_task_verdict::Model],
     relays: &HashMap<Uuid, space_request_relay::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
-    let mut person_ids: Vec<_> = rows
+) -> Result<(HashMap<String, String>, HashSet<String>), DbErr> {
+    let mut person_ids: Vec<Uuid> = rows
         .iter()
         .map(|row| row.decided_by)
         .chain(
@@ -1567,17 +1571,33 @@ async fn verdict_people_names(
                 .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
                 .flatten(),
         )
-        .map(|id| id.to_string())
         .collect();
     person_ids.sort_unstable();
     person_ids.dedup();
-    people_names(transaction, tenant, &person_ids).await
+    let key_ids: Vec<String> = person_ids.iter().map(Uuid::to_string).collect();
+    if !export {
+        return Ok((
+            people_names(transaction, tenant, &key_ids).await?,
+            HashSet::new(),
+        ));
+    }
+    let loaded = people_with_former(transaction, tenant, &key_ids).await?;
+    let mut names = HashMap::with_capacity(key_ids.len());
+    let mut former = HashSet::new();
+    for id in key_ids {
+        let row = loaded.get(&id);
+        if row.is_none_or(|(_, is_former)| *is_former) {
+            former.insert(id.clone());
+        }
+        names.insert(id, format_export_person(row));
+    }
+    Ok((names, former))
 }
 
 fn build_verdict_relay<'a>(
     relay: &'a space_request_relay::Model,
     meta: &VerdictResultMeta,
-    names: &HashMap<String, String>,
+    (names, former): (&HashMap<String, String>, &HashSet<String>),
     (agents, bare_agents): (&HashMap<Uuid, String>, &HashMap<Uuid, String>),
 ) -> Result<VerdictRelayContext<'a>, DbErr> {
     let name = agent_name(agents, relay.agent_id)?;
@@ -1593,9 +1613,9 @@ fn build_verdict_relay<'a>(
         relay,
         name,
         PersonRequestPerson {
+            former: former.contains(&sponsor_id),
             id: sponsor_id,
             name: sponsor_name,
-            former: false,
         },
         None,
         attribution,
