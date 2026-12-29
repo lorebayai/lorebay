@@ -4,7 +4,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
-use super::super::{GoalError, GoalPlanCheckRef, GoalPlanItem, bearings, spend_words};
+use super::super::{
+    GoalError, GoalPlanCheckRef, GoalPlanItem, NewRoundFound, bearings, spend_words,
+};
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
 use crate::domain::notification_reads::format_month_day;
@@ -343,17 +345,19 @@ fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
         );
         lines.extend(d.dead_ends.iter().map(|s| format!("Dead ends: {s}")));
     }
-    lines.extend(r.found.iter().map(|f| {
-        format!(
-            "Found: {}{}",
-            f.words,
-            f.evidence_link
-                .as_ref()
-                .map(|s| format!(" · {s}"))
-                .unwrap_or_default()
-        )
-    }));
+    lines.extend(r.found.iter().map(format_found));
     lines.join("\n").into()
+}
+
+fn format_found(f: &NewRoundFound) -> String {
+    format!(
+        "Found: {}{}",
+        f.words,
+        f.evidence_link
+            .as_ref()
+            .map(|s| format!(" · {s}"))
+            .unwrap_or_default()
+    )
 }
 
 fn chapter(
@@ -746,6 +750,21 @@ fn history_tail(data: &Loaded, query: &Query, forms: AgentForms<'_>, cuts: &Cuts
     out
 }
 
+fn round_excerpt_cap(
+    ch: &GoalOutlineChapter,
+    r: &GoalOutlineRound,
+    oldest_full: Option<i64>,
+    query: &Query,
+) -> Option<usize> {
+    query.chapter.is_none().then_some(
+        if ch.heading.state == "live" && oldest_full.is_some_and(|n| r.number >= n) {
+            2_000
+        } else {
+            0
+        },
+    )
+}
+
 fn chapter_group(
     ch: &GoalOutlineChapter,
     (rows, oldest_full): (&[(&Position, &Content)], Option<i64>),
@@ -753,25 +772,28 @@ fn chapter_group(
     kind: u8,
 ) -> Vec<Marked> {
     let mut group = Vec::new();
-    for (_, content) in rows.iter().filter(|(_, o)| section(o) == kind) {
-        let excerpt = match content {
-            Content::Round(r) if query.chapter.is_none() => Some(
-                if ch.heading.state == "live" && oldest_full.is_some_and(|n| r.number >= n) {
-                    2_000
-                } else {
-                    0
-                },
-            ),
-            _ => None,
-        };
-        group.push(object(content, forms, excerpt));
-        if let Content::Round(r) = content
-            && excerpt == Some(0)
+    for (_, content) in rows {
+        if section(content) == kind {
+            let excerpt = match content {
+                Content::Round(r) => round_excerpt_cap(ch, r, oldest_full, query),
+                _ => None,
+            };
+            group.push(object(content, forms, excerpt));
+            if let Content::Round(r) = content
+                && excerpt == Some(0)
+            {
+                group.extend(r.decisions.iter().map(|(key, d)| {
+                    format!("{key}: {}", cap_decision(&d.choice, r.number)).into()
+                }));
+            }
+        } else if kind == 1
+            && let Content::Round(r) = content
+            && round_excerpt_cap(ch, r, oldest_full, query) == Some(0)
         {
             group.extend(
-                r.decisions
+                r.found
                     .iter()
-                    .map(|(key, d)| format!("{key}: {}", cap_decision(&d.choice, r.number)).into()),
+                    .map(|f| format!("{} · Round {}", format_found(f), r.number).into()),
             );
         }
     }

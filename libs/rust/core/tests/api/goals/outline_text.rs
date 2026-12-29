@@ -1,8 +1,8 @@
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     AskQuestion, DecisionInput, GoalError, GoalHealthValue, GoalOutlineTextInput as Input,
-    NewPlanItem, NewPlanRevision, ProposedGoalChange, RequestAnswer, answer_request, ask_question,
-    get_goal_bearings, propose_goal_change, read_goal_outline_text as outline,
+    NewPlanItem, NewPlanRevision, NewRoundFound, ProposedGoalChange, RequestAnswer, answer_request,
+    ask_question, get_goal_bearings, propose_goal_change, read_goal_outline_text as outline,
 };
 use serde_json::json;
 
@@ -20,14 +20,12 @@ async fn text_has_two_chapters_and_identical_words_for_every_reader() {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         record(&t, &t.quill, "C-1", pass()).await;
-        send_round(
-            &t.state,
-            &t.quill,
-            "G-1",
-            round_input("Drafted launch email"),
-        )
-        .await
-        .unwrap();
+        let mut round = round_input("Drafted launch email");
+        round.found = vec![NewRoundFound {
+            words: "Found partner contact".into(),
+            evidence_link: None,
+        }];
+        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
         send(&t.state, &t.quill, report(GoalHealthValue::OffTrack))
             .await
             .unwrap();
@@ -37,6 +35,11 @@ async fn text_has_two_chapters_and_identical_words_for_every_reader() {
         assert_eq!(agent.chapters.len(), 2);
         assert!(agent.text.contains("off track"), "{}", agent.text);
         assert!(agent.text.contains("Terms v1"));
+        assert!(
+            agent.text.contains("Found partner contact"),
+            "{}",
+            agent.text
+        );
         assert!(agent.text.contains("Chapter 1") && agent.text.contains("Chapter 2"));
         for caller in [&f.person, &t.ana] {
             let human = outline(&t.state, caller, at("G-1"), Input::default())
