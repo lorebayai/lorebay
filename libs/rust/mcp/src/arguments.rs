@@ -203,6 +203,15 @@ impl Arguments {
             .map_err(|error| ToolError::invalid_limit(error.largest))
     }
 
+    pub fn goal_history(&self) -> lorebay_core::GoalHistoryInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        lorebay_core::GoalHistoryInput::builder()
+            .chapter(sent("chapter"))
+            .limit(sent("limit"))
+            .cursor(sent("cursor"))
+            .build()
+    }
+
     pub fn history_page(&self) -> HistoryPageInput {
         let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
         HistoryPageInput::builder()
@@ -732,6 +741,10 @@ impl Arguments {
             .transpose()
     }
 
+    pub(crate) fn value(&self, name: &str) -> Option<&Value> {
+        self.values.get(name)
+    }
+
     pub(crate) fn optional_i64(&self, name: &str) -> Option<i64> {
         self.values.get(name).and_then(Value::as_i64)
     }
@@ -883,6 +896,9 @@ pub(crate) fn validate_schema(
     if skips_paging(tool, caller, values) {
         errors.retain(|error| !PAGING_FIELDS.contains(&error.field.as_ref()));
     }
+    if matches!(tool.handler, ToolHandler::Core(ToolName::GetGoalHistory)) {
+        errors.retain(|error| error.field != "chapter");
+    }
     if skips_outline_text_fields(tool) {
         errors.retain(|error| !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref()));
     }
@@ -923,11 +939,11 @@ fn skips_personal_context_fields(tool: &RegisteredTool) -> bool {
     )
 }
 
-// A preview ignores paging, and Core checks a history's once the caller may read the task.
+// A preview ignores paging, and Core checks a history's once the caller may read the record.
 fn skips_paging(tool: &RegisteredTool, caller: &Caller, values: &JsonObject) -> bool {
     match tool.handler {
         ToolHandler::Core(ToolName::GetTask) => previews(caller, values),
-        ToolHandler::Core(ToolName::GetTaskHistory) => true,
+        ToolHandler::Core(ToolName::GetTaskHistory | ToolName::GetGoalHistory) => true,
         _ => false,
     }
 }

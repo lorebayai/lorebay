@@ -21,9 +21,10 @@ use crate::Write;
 use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as revision, space_knowledge_version as version,
-    space_person_request as request, space_request_hold as hold, space_request_relay as relay,
-    space_step_up as step_up, space_task_knowledge as task_knowledge,
+    space_knowledge_proposal_revision as revision, space_knowledge_read as knowledge_read,
+    space_knowledge_version as version, space_person_request as request,
+    space_request_hold as hold, space_request_relay as relay, space_step_up as step_up,
+    space_task_knowledge as task_knowledge,
 };
 
 use crate::repository::{NameKind, PersonRequestRepository, SearchNameRepository};
@@ -114,6 +115,11 @@ impl KnowledgeErasure {
             .filter(mark::Column::KnowledgeId.eq(self.entry))
             .exec(tx)
             .await?;
+        knowledge_read::Entity::delete_many()
+            .filter(knowledge_read::Column::TenantId.eq(self.tenant))
+            .filter(knowledge_read::Column::KnowledgeId.eq(self.entry))
+            .exec(tx)
+            .await?;
         SearchNameRepository(tx)
             .remove(NameKind::Knowledge, &[(self.tenant, self.entry)])
             .await?;
@@ -171,12 +177,21 @@ impl KnowledgeErasure {
                 .exec(tx)
                 .await?;
         }
+        let mark_ids = mark::Entity::find()
+            .select_only()
+            .column(mark::Column::Id)
+            .filter(mark::Column::TenantId.eq(self.tenant))
+            .filter(mark::Column::KnowledgeId.eq(self.entry))
+            .into_query();
         let relay_filter = if self.proposals.is_empty() {
-            relay::Column::KnowledgeId.eq(self.entry)
+            relay::Column::KnowledgeId
+                .eq(self.entry)
+                .or(relay::Column::Id.in_subquery(mark_ids))
         } else {
             relay::Column::KnowledgeId
                 .eq(self.entry)
                 .or(relay::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .or(relay::Column::Id.in_subquery(mark_ids))
         };
         let decisions = relay::Entity::find()
             .select_only()

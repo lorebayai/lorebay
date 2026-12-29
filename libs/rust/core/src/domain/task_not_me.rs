@@ -216,7 +216,7 @@ async fn lock_own_relay(
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .locked_by_id(verdict.id)
+        .locked_by_id(verdict.tenant_id, verdict.id)
         .await?;
     if relay.is_none() && verdict.decided_by == actor {
         let operation = match verdict.verdict.as_str() {

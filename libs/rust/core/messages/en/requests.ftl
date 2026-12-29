@@ -150,6 +150,7 @@ request-decision-noun = { $operation ->
     [return_task] request for changes
     [dismiss_goal] dismissal
     [dismiss_question] dismissal
+    [up_to_date_knowledge] mark
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
@@ -271,6 +272,8 @@ work-end-no-change = No change was made. { $holds ->
     [in-org] { $name } is already in { $place }.
     [member] { $name } is already a member of { $place }.
     [not-member] { $name } is no longer a member of { $place }.
+    [person-removed] The person is already removed.
+    [person-change] The person already has that name and role.
     [out] The agent is already out of this space.
     [role] { $name } already has the { $role } role in { $place }.
     [settings] { $name } already has these settings.

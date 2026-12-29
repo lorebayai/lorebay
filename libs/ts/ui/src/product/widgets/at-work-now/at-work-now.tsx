@@ -411,7 +411,7 @@ export function AtWorkNow({
     .sort((a, b) => a.age.minutes - b.age.minutes);
   const agentCount = new Set(
     scopedRecords.flatMap(({ agent, state }) =>
-      state === "quiet" ? [] : [agent.id],
+      state === "working" || state === "waiting" ? [agent.id] : [],
     ),
   ).size;
   const spaces = new Map(

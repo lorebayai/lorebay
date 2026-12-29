@@ -5,7 +5,7 @@ use lorebay_core::{
     CallTarget, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode, KnowledgeInputError,
     KnowledgeMarkBatchResult, KnowledgeMarkCleared, KnowledgeMarkOutcome, KnowledgeMarkRefused,
     KnowledgeMarkTarget, KnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
-    mark_knowledge_up_to_date, read_knowledge_entry_plain_by_id, read_knowledge_mark_run,
+    mark_knowledge_up_to_date, read_knowledge_entry_review_date_by_id, read_knowledge_mark_run,
     read_space, resolve_knowledge_target_id, resolve_mark_target_ids, set_knowledge_review_date,
     write_once,
 };
@@ -64,6 +64,9 @@ pub(crate) struct UpToDateRequest {
     #[serde(default)]
     #[builder(default = Vec::new())]
     entries: Vec<UpToDateExtraEntry>,
+    #[serde(default)]
+    #[builder(default = None)]
+    quote: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -185,13 +188,21 @@ pub(crate) async fn review_date<S: WebApiState>(
         return Err(KnowledgeError::InvalidReviewDate.into());
     };
     let parsed_date = parse_review_date(on.as_deref())?;
-    let space = if key.is_some() {
-        read_space(state.library(), &caller, &path.space).await?.id
-    } else {
-        path.space.clone()
+    let space = read_space(state.library(), &caller, &path.space).await?.id;
+    let original_target = path.target()?;
+    let resolved_entry = resolve_knowledge_target_id(
+        state.library(),
+        &caller,
+        &space,
+        WriteOperation::ReviewDateKnowledge,
+        &original_target,
+    )
+    .await?;
+    let write_target = match resolved_entry {
+        Some(entry_id) => KnowledgeTarget::from_reference(entry_id.to_string())?,
+        None => original_target,
     };
-    let target = path.target()?;
-    let ids = review_date_key_ids(&state, &caller, key.is_some(), &space, &target).await?;
+    let ids = review_date_key_ids(key.is_some(), &space, resolved_entry)?;
     let keyed = keyed_write(
         &caller,
         key,
@@ -209,7 +220,8 @@ pub(crate) async fn review_date<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let entry = set_knowledge_review_date(write, &caller, &space, target, parsed_date).await?;
+        let entry =
+            set_knowledge_review_date(write, &caller, &space, write_target, parsed_date).await?;
         let entry_id = Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
@@ -221,7 +233,7 @@ pub(crate) async fn review_date<S: WebApiState>(
     let entry = match written {
         Written::First(entry) => entry,
         Written::Repeated(outcome) => {
-            replay_review_date(&state, &caller, &space, outcome.result_ids[0], on.clone()).await?
+            replay_review_date(&state, &caller, &space, outcome.result_ids[0]).await?
         }
     };
     Ok(Json(ReviewDateResponse {
@@ -231,26 +243,16 @@ pub(crate) async fn review_date<S: WebApiState>(
     }))
 }
 
-async fn review_date_key_ids<S: WebApiState>(
-    state: &S,
-    caller: &lorebay_core::Caller,
+fn review_date_key_ids(
     keyed: bool,
     space: &str,
-    target: &KnowledgeTarget,
+    entry_id: Option<Uuid>,
 ) -> Result<Vec<Uuid>, ApiProblem> {
     if !keyed {
         return Ok(Vec::new());
     }
     let mut bound = vec![Uuid::parse_str(space).map_err(anyhow::Error::from)?];
-    if let Some(entry_id) = resolve_knowledge_target_id(
-        state.library(),
-        caller,
-        space,
-        WriteOperation::ReviewDateKnowledge,
-        target,
-    )
-    .await?
-    {
+    if let Some(entry_id) = entry_id {
         bound.push(entry_id);
     }
     Ok(bound)
@@ -261,7 +263,6 @@ async fn replay_review_date<S: WebApiState>(
     caller: &lorebay_core::Caller,
     space: &str,
     entry_id: Uuid,
-    on: Option<String>,
 ) -> Result<KnowledgeEntry, ApiProblem> {
     authorize_repeat(
         state.library(),
@@ -270,10 +271,10 @@ async fn replay_review_date<S: WebApiState>(
         CallTarget::Space(space),
     )
     .await?;
-    let mut entry =
-        read_knowledge_entry_plain_by_id(state.library(), caller, &entry_id.to_string()).await?;
-    entry.review_date = on;
-    Ok(entry)
+    Ok(
+        read_knowledge_entry_review_date_by_id(state.library(), caller, &entry_id.to_string())
+            .await?,
+    )
 }
 
 #[utoipa::path(
@@ -291,7 +292,7 @@ async fn replay_review_date<S: WebApiState>(
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; session.ended; cli_sign_in.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; request.relay_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.version_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -316,6 +317,10 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     }
     let (ids, digest_items) =
         mark_key_binding(&space, &raw_refs, &resolved_ids, &items, key.is_some())?;
+    let digest = BoundMarkBatch {
+        quote: body.quote.as_deref(),
+        items: digest_items,
+    };
     let keyed = keyed_write(
         &caller,
         key,
@@ -324,8 +329,9 @@ pub(crate) async fn up_to_date<S: WebApiState>(
             "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
             ids,
         ),
-        Some(&digest_items),
+        Some(&digest),
     )?;
+    let quote = body.quote;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -333,7 +339,7 @@ pub(crate) async fn up_to_date<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let result = mark_knowledge_up_to_date(write, &caller, &space, items).await?;
+        let result = mark_knowledge_up_to_date(write, &caller, &space, items, quote).await?;
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
             .result_ids(vec![result.run_id])
@@ -360,7 +366,15 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     )?))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct BoundMarkBatch<'a> {
+    quote: Option<&'a str>,
+    items: Vec<BoundMarkItem>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct BoundMarkItem {
     entry_id: Option<String>,
     unresolved_ref: Option<String>,
@@ -392,11 +406,13 @@ fn mark_key_binding(
         if let Some(id) = bound_id {
             ids.push(id);
         }
-        bound.push(BoundMarkItem {
-            entry_id: bound_id.map(|id| id.to_string()),
-            unresolved_ref: bound_id.is_none().then(|| raw.clone()),
-            version: item.version,
-        });
+        bound.push(
+            BoundMarkItem::builder()
+                .entry_id(bound_id.map(|id| id.to_string()))
+                .unresolved_ref(bound_id.is_none().then(|| raw.clone()))
+                .version(item.version)
+                .build(),
+        );
     }
     Ok((ids, bound))
 }
