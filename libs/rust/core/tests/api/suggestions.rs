@@ -1381,12 +1381,27 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
     )
     .await;
 
+    assert_shared_decline_concealed(state, shared_agent, &sent.id).await;
+    assert_shared_suggestion_say(
+        state,
+        shared_agent,
+        task,
+        "A suggestion has ended · open in Lorebay: ",
+    )
+    .await;
+}
+
+async fn assert_shared_decline_concealed(
+    state: &LibraryState,
+    shared_agent: &Caller,
+    suggestion_id: &str,
+) {
     let declined = state
         .run_write(async |write| {
             decline_suggestion(
                 write,
                 shared_agent,
-                suggestion_target(&sent.id),
+                suggestion_target(suggestion_id),
                 DeclineSuggestionInput::builder()
                     .reason("Already handled")
                     .build(),
@@ -1406,13 +1421,6 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
         !declined_json.to_string().contains("Keep the private hint"),
         "{declined_json}"
     );
-    assert_shared_suggestion_say(
-        state,
-        shared_agent,
-        task,
-        "A suggestion has ended · open in Lorebay: ",
-    )
-    .await;
 }
 
 #[tokio::test]
