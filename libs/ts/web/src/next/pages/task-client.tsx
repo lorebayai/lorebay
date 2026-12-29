@@ -280,14 +280,13 @@ export function TaskClient({
     refresh,
   );
   const completed = selectedRow !== undefined || task.state === "done";
-  const shown = result;
   const fileVersion = version > 0 ? version : undefined;
   const fileData = useTaskFiles(source, fileVersion, task);
-  const shownResult = shown && {
-    ...shown,
+  const shownResult = result && {
+    ...result,
     deliverables: fileData?.result?.deliverables ?? [],
     open:
-      fileData?.result?.open ?? shown.open.filter(({ passage }) => !passage),
+      fileData?.result?.open ?? result.open.filter(({ passage }) => !passage),
   };
   const maker = selectedRow?.agent_name
     ? selectedRow

@@ -682,8 +682,7 @@ export function useResultVersions(
 
   return {
     version: chosenSavedVersion ?? (task.state === "done" ? newest : 0),
-    isCurrentVersion:
-      chosenSavedVersion === undefined && selectedRow === undefined,
+    isCurrentVersion: chosenSavedVersion === undefined,
     selectedChoice,
     selectedRow,
     historyRows: freshRows,
