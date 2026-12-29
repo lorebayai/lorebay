@@ -6,8 +6,8 @@ use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
     GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind, GoalConfirm,
     GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
-    GoalStandingInput, PursuedGoal,
-    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
+    GoalStandingInput, PursuedGoal, PursuitTarget, StepUpWait, TargetKind, Write, WriteCall,
+    WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;

@@ -654,4 +654,3 @@ fn task_record_source<C: ColumnTrait>(
         .group_by_col(agent.as_column_ref())
         .to_owned()
 }
-}
