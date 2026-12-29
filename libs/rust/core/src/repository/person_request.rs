@@ -340,12 +340,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         goals: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        let tasks = Query::select()
-            .column(space_task::Column::Id)
-            .from(space_task::Entity)
-            .and_where(space_task::Column::TenantId.eq(tenant))
-            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
-            .to_owned();
+        let tasks = goal_task_ids(tenant, goals);
         let query = questions_on_tasks(tasks);
         let status = self.status(&query, now).await?;
         query
@@ -354,15 +349,32 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_questions_on_tasks_at(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+        at: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let tasks = goal_task_ids(tenant, goals);
+        questions_on_tasks(tasks)
+            .filter(Column::CreatedAt.lte(at))
+            .filter(Column::DecidedAt.is_null().or(Column::DecidedAt.gt(at)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn typical_question_waits(
         &self,
         (tenant, spaces): (Uuid, &[Uuid]),
-        since: DateTime<Utc>,
+        (since, through): (DateTime<Utc>, Option<DateTime<Utc>>),
         samples: i64,
     ) -> Result<BTreeMap<Uuid, f64>, DbErr> {
         let wait = Alias::new("wait");
         let mut waits =
             resolved_wait_query(self.connection.get_database_backend(), since, wait.clone());
+        if let Some(through) = through {
+            waits.and_where(Expr::col(Column::DecidedAt).lte(through));
+        }
         waits
             .column(Column::SpaceId)
             .and_where(Column::TenantId.eq(tenant))
@@ -1689,6 +1701,15 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
+}
+
+fn goal_task_ids(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
+    Query::select()
+        .column(space_task::Column::Id)
+        .from(space_task::Entity)
+        .and_where(space_task::Column::TenantId.eq(tenant))
+        .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
+        .to_owned()
 }
 
 fn questions_on_tasks(tasks: SelectStatement) -> sea_orm::Select<Entity> {

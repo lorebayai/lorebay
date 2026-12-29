@@ -23,6 +23,8 @@ use crate::{LibraryState, TaskSettings};
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct RuleInputs {
+    #[builder(default = None)]
+    as_of: Option<DateTime<Utc>>,
     pub periods: HashMap<Uuid, super::periods::StandingClock>,
     pub tasks: Vec<space_task::Model>,
     pub reports: Vec<space_goal_spend_report::Model>,
@@ -38,7 +40,15 @@ impl RuleInputs {
         (tx, state): (&DatabaseTransaction, &LibraryState),
         goals: &[space_goal::Model],
     ) -> Result<Self, DbErr> {
-        Self::load_at((tx, state), goals, state.read_time()).await
+        Self::load_with((tx, state), goals, state.read_time(), false).await
+    }
+
+    pub(super) async fn load_live(
+        (tx, state): (&DatabaseTransaction, &LibraryState),
+        goals: &[space_goal::Model],
+        now: DateTime<Utc>,
+    ) -> Result<Self, DbErr> {
+        Self::load_with((tx, state), goals, now, false).await
     }
 
     pub(super) async fn load_at(
@@ -46,12 +56,22 @@ impl RuleInputs {
         goals: &[space_goal::Model],
         now: DateTime<Utc>,
     ) -> Result<Self, DbErr> {
+        Self::load_with((tx, state), goals, now, true).await
+    }
+
+    async fn load_with(
+        (tx, state): (&DatabaseTransaction, &LibraryState),
+        goals: &[space_goal::Model],
+        now: DateTime<Utc>,
+        historical: bool,
+    ) -> Result<Self, DbErr> {
         let Some(first) = goals.first() else {
             return Ok(Self::default());
         };
         let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
-        let (tasks, reports) = spend_inputs((tx, state), goals, now).await?;
-        let (questions, waits, hold_due) = load_questions((tx, state), goals).await?;
+        let (tasks, reports) = spend_inputs_with((tx, state), goals, now, historical).await?;
+        let (questions, waits, hold_due) =
+            load_questions((tx, state), goals, now, historical).await?;
         let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
         let serving = GoalPlanRepository::builder()
             .connection(tx)
@@ -67,6 +87,7 @@ impl RuleInputs {
             .map(|(g, a, at)| ((g, a), at.to_utc()))
             .collect();
         Ok(Self {
+            as_of: historical.then_some(now),
             periods: super::periods::standing_clocks(tx, &ids, now).await?,
             tasks,
             reports,
@@ -87,10 +108,14 @@ impl RuleInputs {
                 .unwrap_or(newest),
         );
         for task in self.tasks.iter().filter(|t| t.goal_id == Some(goal)) {
-            if task.agent_id == Some(pursuit.agent_id) {
+            if task.agent_id == Some(pursuit.agent_id)
+                && self.as_of.is_none_or(|at| task.last_holder_write_at <= at)
+            {
                 newest = newest.max(task.last_holder_write_at.to_utc());
             }
-            if task.state_changed_agent_id == Some(pursuit.agent_id) {
+            if task.state_changed_agent_id == Some(pursuit.agent_id)
+                && self.as_of.is_none_or(|at| task.state_changed_at <= at)
+            {
                 newest = newest.max(task.state_changed_at.to_utc());
             }
         }
@@ -198,10 +223,10 @@ impl RuleInputs {
                 .zip(terms.budget_unit.as_deref())
                 .filter(|(b, _)| *b > 0.0)
             {
-                let (covered, _, expires) = coverage(
+                let (covered, _, expires) = coverage_at(
                     (&self.tasks, &self.reports),
                     (goal.id, pursuit.map(|p| p.agent_id), unit),
-                    (now, settings.goal_spend_fresh_for),
+                    (now, settings.goal_spend_fresh_for, self.as_of),
                 );
                 let total: f64 = self
                     .reports
@@ -227,7 +252,13 @@ impl RuleInputs {
         let mut tasks: Vec<_> = self
             .tasks
             .iter()
-            .filter(|t| t.goal_id == Some(goal) && matches!(t.state.as_str(), "done" | "failed"))
+            .filter(|t| {
+                t.goal_id == Some(goal)
+                    && matches!(t.state.as_str(), "done" | "failed")
+                    && self
+                        .as_of
+                        .is_none_or(|at| t.ended_at.is_none_or(|end| end <= at))
+            })
             .collect();
         tasks.sort_by_key(|t| Reverse((t.ended_at, t.id)));
         let numbers: BTreeSet<_> = self
@@ -279,23 +310,41 @@ pub(super) async fn spend_inputs(
     goals: &[space_goal::Model],
     now: DateTime<Utc>,
 ) -> Result<(Vec<space_task::Model>, Vec<space_goal_spend_report::Model>), DbErr> {
+    spend_inputs_with((tx, state), goals, now, false).await
+}
+
+async fn spend_inputs_with(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+    historical: bool,
+) -> Result<(Vec<space_task::Model>, Vec<space_goal_spend_report::Model>), DbErr> {
     let Some(first) = goals.first() else {
         return Ok((Vec::new(), Vec::new()));
     };
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
-    let snapshot = TaskSnapshot::for_goals(
-        tx,
-        (first.tenant_id, &ids),
-        crate::live_database_now(tx).await?,
-        state.settings().core.tasks.claim_lease,
-    )
-    .await?;
-    let tasks = TaskRepository::builder()
+    let snapshot = if historical {
+        None
+    } else {
+        Some(
+            TaskSnapshot::for_goals(
+                tx,
+                (first.tenant_id, &ids),
+                crate::live_database_now(tx).await?,
+                state.settings().core.tasks.claim_lease,
+            )
+            .await?,
+        )
+    };
+    let mut tasks = TaskRepository::builder()
         .connection(tx)
-        .snapshot(Some(snapshot))
+        .snapshot(snapshot)
         .build()
         .under_goals(first.tenant_id, &ids)
         .await?;
+    if historical {
+        tasks.retain(|t| t.created_at <= now);
+    }
     let repo = GoalSpendReportRepository::builder().connection(tx).build();
     let mut reports = repo.latest_for(first.tenant_id, &ids).await?;
     let clocks = super::periods::standing_clocks(tx, &ids, now).await?;
@@ -316,11 +365,20 @@ pub(super) fn coverage(
     (goal, pursuer, unit): (Uuid, Option<Uuid>, &str),
     (now, fresh): (DateTime<Utc>, Duration),
 ) -> (bool, BTreeSet<Uuid>, Option<DateTime<Utc>>) {
+    coverage_at((tasks, reports), (goal, pursuer, unit), (now, fresh, None))
+}
+
+fn coverage_at(
+    (tasks, reports): (&[space_task::Model], &[space_goal_spend_report::Model]),
+    (goal, pursuer, unit): (Uuid, Option<Uuid>, &str),
+    (now, fresh, as_of): (DateTime<Utc>, Duration, Option<DateTime<Utc>>),
+) -> (bool, BTreeSet<Uuid>, Option<DateTime<Utc>>) {
     let mut required = BTreeMap::<Uuid, DateTime<Utc>>::new();
-    for task in tasks
-        .iter()
-        .filter(|t| t.goal_id == Some(goal) && t.state == "working")
-    {
+    for task in tasks.iter().filter(|t| {
+        t.goal_id == Some(goal)
+            && t.state == "working"
+            && as_of.is_none_or(|at| t.started_at.is_some_and(|s| s <= at))
+    }) {
         if let Some(agent) = task.holder
             && let Some(started) = task.started_at
         {
@@ -359,6 +417,8 @@ pub(super) fn coverage(
 async fn load_questions(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+    historical: bool,
 ) -> Result<
     (
         Vec<space_person_request::Model>,
@@ -372,6 +432,13 @@ async fn load_questions(
     };
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let repo = PersonRequestRepository::builder().connection(tx).build();
+    if historical {
+        let questions = repo
+            .open_questions_on_tasks_at(first.tenant_id, &ids, now)
+            .await?;
+        let waits = question_times((tx, state), goals, &questions, (now, Some(now))).await?;
+        return Ok((questions, waits, Vec::new()));
+    }
     let db_now = crate::live_database_now(tx).await?;
     let mut questions = repo
         .open_questions_on_tasks(first.tenant_id, &ids, db_now)
@@ -395,7 +462,7 @@ async fn load_questions(
             question.waits_on = question.waits_on.or(Some(pick.hold.holder_person_id));
         }
     }
-    let waits = question_times((tx, state), goals, &questions).await?;
+    let waits = question_times((tx, state), goals, &questions, (now, None)).await?;
     let hold_due = resolved
         .into_iter()
         .filter_map(|p| {
@@ -415,6 +482,7 @@ async fn question_times(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     goals: &[space_goal::Model],
     questions: &[space_person_request::Model],
+    (now, through): (DateTime<Utc>, Option<DateTime<Utc>>),
 ) -> Result<HashMap<Uuid, (f64, f64)>, DbErr> {
     if questions.is_empty() {
         return Ok(HashMap::new());
@@ -428,7 +496,7 @@ async fn question_times(
     let typical = repo
         .typical_question_waits(
             (first.tenant_id, &spaces),
-            state.read_time() - settings.typical_wait_history,
+            (now - settings.typical_wait_history, through),
             i64::from(settings.typical_wait_samples),
         )
         .await?;
@@ -436,14 +504,14 @@ async fn question_times(
         .iter()
         .map(|q| q.created_at.to_utc())
         .min()
-        .unwrap_or(state.read_time());
+        .unwrap_or(now);
     let episodes =
         app_hold_episodes(tx, goals.iter().map(|g| (g.tenant_id, g.space_id)), since).await?;
     let waits = questions
         .iter()
         .filter_map(|q| {
             let space = q.space_id?;
-            let elapsed = question_wait_ms(q.created_at, state.read_time(), episodes.get(&space)?);
+            let elapsed = question_wait_ms(q.created_at, now, episodes.get(&space)?);
             let typical = typical
                 .get(&space)
                 .copied()

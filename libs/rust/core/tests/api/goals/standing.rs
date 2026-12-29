@@ -3,8 +3,9 @@ use std::sync::Arc;
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
     GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
-    SpendInput, add_finding, add_spend_report, answer_goal, block_goal, change_goal, confirm_goal,
-    get_goal_history, make_goal_standing, set_goal,
+    NewPlanItem, NewPlanRevision, SpendInput, TaskTarget, add_finding, add_spend_report,
+    answer_goal, block_goal, change_goal, claim_task, confirm_goal, get_goal_history,
+    make_goal_standing, revise_plan, set_goal,
 };
 
 use super::findings::{fail, pass};
@@ -600,6 +601,92 @@ async fn standing_health_history_uses_the_due_time_terms() {
             goal.health.history[0].reason.contains("C-1 failed"),
             "{}",
             goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_questions() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE - 3600);
+        let task = super::tasks::start(&state, &f.agent, SPACE, "Check route", Some("G-1")).await;
+        super::tasks::ask(
+            &state,
+            (&f.agent, &f.person),
+            &task,
+            ("Which route?", None, true),
+        )
+        .await;
+        clock.advance(4 * 3600 + 2);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_health_history_uses_the_due_time_for_failed_tasks() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        let plan = NewPlanRevision {
+            base: 0,
+            reason: "Try three routes".into(),
+            items: (1..=3)
+                .map(|i| NewPlanItem {
+                    title: Some(format!("Route {i}")),
+                    brief: Some("Try route".into()),
+                    serves: vec!["C-1".into()],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| revise_plan(w, &f.agent, at("G-1"), plan.clone()).await)
+            .await
+            .unwrap();
+        for key in ["T-1", "T-2"] {
+            let target = TaskTarget {
+                path_space: Some(SPACE),
+                task_id: key,
+            };
+            state
+                .run_write(async |w| claim_task(w, &f.agent, target).await)
+                .await
+                .unwrap();
+            super::health::fail_health_task(f, &state, key, None).await;
+        }
+        clock.advance(FIRST_DUE);
+        let t3 = TaskTarget {
+            path_space: Some(SPACE),
+            task_id: "T-3",
+        };
+        state
+            .run_write(async |w| claim_task(w, &f.agent, t3).await)
+            .await
+            .unwrap();
+        super::health::fail_health_task(f, &state, "T-3", None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OnTrack),
+            "{:?}",
+            goal.health.history[0]
         );
     })
     .await;

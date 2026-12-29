@@ -487,7 +487,11 @@ async fn load_facts_with(
     };
     let blocked = rests.keys().copied().collect();
     Ok(LoadedFacts {
-        inputs: super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?,
+        inputs: if historical {
+            super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?
+        } else {
+            super::health_inputs::RuleInputs::load_live((tx, write.state()), goals, now).await?
+        },
         settings: write.task_settings().clone(),
         rests,
         blocked,
