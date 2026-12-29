@@ -295,8 +295,13 @@ function Preferences({
     );
   }
 
+  const scheduleAvailable = Boolean(
+    compact && email && digest && digest.enabled,
+  );
+  if (!scheduleAvailable && scheduleOpen) setScheduleOpen(false);
+  const scheduleSheetOpen = scheduleAvailable && scheduleOpen;
   const scheduleNotice =
-    compact && scheduleOpen && email && saveError ? (
+    scheduleSheetOpen && saveError ? (
       <div className={styles.saveNotice}>
         <Notice tone="danger" role="alert">
           {saveError}
@@ -381,7 +386,7 @@ function Preferences({
             })}
           </p>
         )}
-        {email && saveError && !(compact && scheduleOpen) && (
+        {email && saveError && !scheduleSheetOpen && (
           <div className={styles.saveNotice}>
             <Notice tone="danger" role="alert">
               {saveError}
@@ -610,10 +615,10 @@ function Preferences({
           )}
         </SettingsTray>
       )}
-      {compact && email && digest && digest.enabled && (
+      {scheduleAvailable && (
         <SettingsSheet
           title={t("web.catchUp.notificationSettings.howOften")}
-          open={scheduleOpen}
+          open={scheduleSheetOpen}
           onOpenChange={setScheduleOpen}
         >
           {scheduleControls}

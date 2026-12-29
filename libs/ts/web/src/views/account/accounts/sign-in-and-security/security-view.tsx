@@ -379,8 +379,10 @@ export function SecurityView({
                   const shortDate = browser.lastSignInShort;
                   const hasShort =
                     shortDate !== undefined && shortDate !== browser.lastSignIn;
-                  const expandable =
-                    hasShort && (!phone || Boolean(browser.current));
+                  const rowActivates = phone && !offline && !browser.current;
+                  const showDetails =
+                    (hasShort && !rowActivates) ||
+                    (phone && Boolean(browser.current));
                   return (
                     <SettingsRow
                       key={browser.id}
@@ -402,7 +404,7 @@ export function SecurityView({
                               })}
                             </span>
                           )}
-                          {(expandable || (phone && browser.current)) && (
+                          {showDetails && (
                             <Disclosure>
                               <DisclosureTrigger
                                 variant="inline"
@@ -423,7 +425,7 @@ export function SecurityView({
                         </span>
                       }
                       onActivate={
-                        phone && !browser.current
+                        rowActivates
                           ? () => {
                               openChange({
                                 kind: "sign-out-browser",
@@ -433,7 +435,7 @@ export function SecurityView({
                           : undefined
                       }
                       activateLabel={
-                        phone && !browser.current
+                        rowActivates
                           ? t(
                               "web.account.security.sessions.signOutBrowserLabel",
                               { name: isolate(browser.name) },
