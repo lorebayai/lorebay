@@ -591,16 +591,7 @@ async fn proposed_drop_says_what_approving_does() {
         assert_eq!(ended.details.status, PersonRequestStatus::Stale);
         assert!(dropped.confirmation.is_none());
         assert!(dropped.waiting.is_empty());
-        for task in [planned, child] {
-            assert_eq!(
-                lorebay_core::read_task(&f.state, &f.person, SPACE, &task.key, None)
-                    .await
-                    .unwrap()
-                    .task
-                    .state,
-                lorebay_core::TaskState::Canceled
-            );
-        }
+        assert_canceled(&f.state, &f.person, [planned, child]).await;
     })
     .await;
 }
@@ -634,16 +625,7 @@ async fn not_me_on_a_drop_reopens_goal_and_lists_canceled_tasks() {
         let tasks = taken_back.canceled_tasks;
         assert!(tasks.iter().any(|task| task.key == planned.key));
         assert!(tasks.iter().any(|task| task.key == child.key));
-        for task in [planned, child] {
-            assert_eq!(
-                lorebay_core::read_task(&r.state, &r.sam, SPACE, &task.key, None)
-                    .await
-                    .unwrap()
-                    .task
-                    .state,
-                lorebay_core::TaskState::Canceled
-            );
-        }
+        assert_canceled(&r.state, &r.sam, [planned, child]).await;
     })
     .await;
 }
@@ -861,6 +843,23 @@ async fn owner_terms_edit_makes_changes_stale() {
         }));
     })
     .await;
+}
+
+async fn assert_canceled(
+    state: &LibraryState,
+    person: &Caller,
+    tasks: [lorebay_core::CreatedTask; 2],
+) {
+    for task in tasks {
+        assert_eq!(
+            lorebay_core::read_task(state, person, SPACE, &task.key, None)
+                .await
+                .unwrap()
+                .task
+                .state,
+            lorebay_core::TaskState::Canceled
+        );
+    }
 }
 
 async fn assert_stale_notice(state: &LibraryState, agent: &Caller) {

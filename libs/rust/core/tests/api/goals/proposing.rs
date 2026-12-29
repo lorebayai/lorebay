@@ -99,14 +99,6 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         let goal = propose(&f.state, &f.agent).await;
         assert_shared_proposal(f, &goal).await;
         let proposed = goal.proposed.as_ref().unwrap().expect_full();
-        let waiting = read_agent_waiting(&f.state, &listener, false)
-            .await
-            .unwrap();
-        let line = format!(
-            "{} decides the proposed goal G-1 Launch plan · asked by research",
-            goal.owner.name
-        );
-        assert!(waiting.text.contains(&line), "{}", waiting.text);
         let read = read_person_request(&f.state, &f.person, SPACE, &proposed.request.key)
             .await
             .unwrap();
@@ -150,6 +142,24 @@ async fn agent_proposes_goal_and_owner_approves_it() {
             .await
             .unwrap_err();
         assert!(refused.to_string().contains("already approved"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn waiting_line_says_who_decides_proposed_goal() {
+    databases(async |f| {
+        f.space().await;
+        let listener = f.agent_named(&f.person, "Listener").await;
+        let goal = propose(&f.state, &f.agent).await;
+        let waiting = read_agent_waiting(&f.state, &listener, false)
+            .await
+            .unwrap();
+        let line = format!(
+            "{} decides the proposed goal G-1 Launch plan · asked by research",
+            goal.owner.name
+        );
+        assert!(waiting.text.contains(&line), "{}", waiting.text);
     })
     .await;
 }

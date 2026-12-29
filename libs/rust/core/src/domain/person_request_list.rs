@@ -1608,13 +1608,7 @@ impl RequestProjection<'_> {
             words: self.request_words(row)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
-            receipts: Some(RequestReceipts {
-                picked_up_at: row
-                    .requester_agent_id
-                    .and(row.picked_up_at)
-                    .map(|at| ApiTime(at.with_timezone(&Utc))),
-                addressed: None,
-            }),
+            receipts: Some(request_receipts(row)),
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
@@ -2147,12 +2141,6 @@ impl RequestProjection<'_> {
             .decided_by
             .map(|_| self.decided_channel(row))
             .transpose()?;
-        let drops_goal = row.kind == "goal_change"
-            && matches!(decision, "approve_goal" | "approve_request")
-            && row
-                .values
-                .as_ref()
-                .is_some_and(|values| values["drop_reason"].is_string());
         Ok(Some(RequestResolution {
             by: row
                 .decided_by
@@ -2173,7 +2161,7 @@ impl RequestProjection<'_> {
             outcome_bare: web.then_some(bare),
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
-            drops_goal: drops_goal.then_some(true),
+            drops_goal: drops_goal(row, decision),
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
@@ -3101,6 +3089,26 @@ fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
             not_me: None,
         })
         .collect()
+}
+
+fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
+    RequestReceipts {
+        picked_up_at: row
+            .requester_agent_id
+            .and(row.picked_up_at)
+            .map(|at| ApiTime(at.with_timezone(&Utc))),
+        addressed: None,
+    }
+}
+
+fn drops_goal(row: &space_person_request::Model, decision: &str) -> Option<bool> {
+    let drops = row.kind == "goal_change"
+        && matches!(decision, "approve_goal" | "approve_request")
+        && row
+            .values
+            .as_ref()
+            .is_some_and(|values| values["drop_reason"].is_string());
+    drops.then_some(true)
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {
