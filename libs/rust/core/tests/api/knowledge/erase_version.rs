@@ -162,6 +162,64 @@ async fn assert_erased_proposal_baseline(f: &Fixture, request: &str) {
 }
 
 #[tokio::test]
+async fn erase_base_keeps_decided_removal_difference() {
+    with_sqlite(async |f, _| keeps_decided_removal_difference(f).await).await;
+    with_postgres(keeps_decided_removal_difference).await;
+}
+
+async fn keeps_decided_removal_difference(f: &Fixture) {
+    seed(f).await;
+    set_rule(f, &f.person, "K-1", 3, true).await;
+    let pending = f
+        .state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                &f.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Delete {
+                    target: VersionedKnowledgeTarget::new(target().unwrap(), 4).unwrap(),
+                    rationale: Some("Outdated".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let proposal = &pending.person_request.details.proposals[0];
+    f.state
+        .run_write(async |w| {
+            approve_person_request(
+                w,
+                &browser(&f.person),
+                SPACE,
+                &pending.proposal_ids[0],
+                (proposal.hash.clone(), None),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    erase(f, 4).await.unwrap();
+    let request = read_person_request(
+        &f.state,
+        &f.person,
+        SPACE,
+        &pending.person_request.details.id,
+    )
+    .await
+    .unwrap();
+    let Some(RequestWords::Proposal(words)) = request.details.words else {
+        panic!("expected proposal words");
+    };
+    assert_eq!(
+        words.proposals[0].difference,
+        vec!["Removes Guide", "Takes off Rule"]
+    );
+    assert_eq!(words.proposals[0].removes_rule, Some(true));
+}
+
+#[tokio::test]
 async fn erase_restored_version_keeps_later_removal_history() {
     with_sqlite(async |f, _| keeps_removal_history(f).await).await;
     with_postgres(keeps_removal_history).await;
