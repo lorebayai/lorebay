@@ -5,7 +5,7 @@ use std::path::Path;
 use lorebay_types::shown_characters;
 use reqwest::header::CONTENT_DISPOSITION;
 use reqwest::{Method, Response};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 use url::form_urlencoded;
 
@@ -13,14 +13,13 @@ use crate::addressing::Space;
 use crate::agent_shell;
 use crate::args::{AgentFileCommand, FileSearchOptions, OutputMode, Page};
 use crate::constants::{
-    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE,
+    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE, VALIDATION_FAILED,
 };
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
-use serde_json::json;
 use uuid::Uuid;
 
 use super::records::{self, RecordKind};
@@ -41,12 +40,21 @@ pub(super) async fn run(
             file,
             from,
             to,
+        } => compare(store, (space.as_deref(), &file), (from, to)).await,
+        AgentFileCommand::Delete {
+            space,
+            file,
+            version,
+            reason,
+            yes,
         } => {
-            let (space, file, _) = locate(store, space.as_deref(), &file).await?;
-            if let Credential::Agent(agent) = &space.session.sign_in.credential {
-                return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
-            }
-            compare(&space, &file, from, to).await
+            delete(
+                store,
+                (space.as_deref(), &file),
+                (version, reason),
+                (mode, yes),
+            )
+            .await
         }
         AgentFileCommand::Download {
             space,
@@ -69,11 +77,7 @@ pub(super) async fn run(
             space,
             file,
             version,
-        } => {
-            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
-            records::merge_version(link_version, Some(version))?;
-            restore(&space, store, &file, version).await
-        }
+        } => restore_named(store, (space.as_deref(), &file), version).await,
         AgentFileCommand::Search {
             words,
             space,
@@ -87,8 +91,26 @@ pub(super) async fn run(
     }
 }
 
-async fn compare(space: &Space, file: &str, from: i64, to: i64) -> Result<Outcome> {
-    let path = space.path(&[FILES, file, "compare"])?;
+async fn restore_named(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    version: i64,
+) -> Result<Outcome> {
+    let (space, file, link_version) = locate(store, space, file).await?;
+    records::merge_version(link_version, Some(version))?;
+    restore(&space, store, &file, version).await
+}
+
+async fn compare(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    (from, to): (i64, i64),
+) -> Result<Outcome> {
+    let (space, file, _) = locate(store, space, file).await?;
+    if let Credential::Agent(agent) = &space.session.sign_in.credential {
+        return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
+    }
+    let path = space.path(&[FILES, &file, "compare"])?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -1187,4 +1209,123 @@ fn invalid_download() -> Failure {
         CLI_CONNECTION,
         "The server returned an invalid file download.",
     )
+}
+
+async fn delete(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    (version, reason): (i64, String),
+    (mode, yes): (OutputMode, bool),
+) -> Result<Outcome> {
+    let (space, file, linked) = locate(store, space, file).await?;
+    records::merge_version(linked, Some(version))?;
+    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
+    let http = Http::new()?;
+    if store.agent.is_some() {
+        let body = http
+            .authorized(
+                &space.session,
+                Method::DELETE,
+                &path,
+                Some(&json!({"reason": reason})),
+            )
+            .await?;
+        return Ok(file_output(body));
+    }
+    let body = json!({"reason": reason, "confirm": false});
+    match http
+        .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
+        .await
+    {
+        Ok(_) => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            let preview = deletion_preview_output(body["preview"].clone(), mode);
+            super::space_members::confirm_list(
+                preview,
+                (mode, yes),
+                "",
+                ("Delete", &format!("{file} v{version}")),
+            )?;
+        }
+        Err(error) => return Err(error),
+    }
+    let body = http
+        .authorized(
+            &space.session,
+            Method::DELETE,
+            &path,
+            Some(&json!({"reason": reason, "confirm": true})),
+        )
+        .await?;
+    Ok(file_output(body))
+}
+
+fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {
+    if matches!(mode, OutputMode::Json) {
+        return preview;
+    }
+    Value::Array(
+        preview
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|item| {
+                if !item.is_object() {
+                    return vec![item.clone()];
+                }
+                format!(
+                    "Version v{} · {} bytes · {}\nChecks: {}\nResults: {}\nPins: {}",
+                    item["number"],
+                    item["size"],
+                    display_time(&item["created_at"]),
+                    deletion_references(
+                        item["checks"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["goal", "check"]
+                    ),
+                    deletion_references(
+                        item["results"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["task", "version"]
+                    ),
+                    deletion_references(
+                        item["pins"].as_array().map_or(&[][..], Vec::as_slice),
+                        &["place"]
+                    )
+                )
+                .lines()
+                .map(|line| json!(line))
+                .collect()
+            })
+            .collect(),
+    )
+}
+
+fn deletion_references(items: &[Value], fields: &[&str]) -> String {
+    if items.is_empty() {
+        return "None".into();
+    }
+    items
+        .iter()
+        .map(|item| {
+            fields
+                .iter()
+                .map(|field| {
+                    if *field == "place" {
+                        return format!("pin {}", item[*field]);
+                    }
+                    item[*field]
+                        .as_str()
+                        .map_or_else(|| item[*field].to_string(), str::to_owned)
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
