@@ -404,77 +404,7 @@ async fn space_export_lapsed_planned_task_separates_planner_and_previous_agent()
         store.fixture.space().await;
         let state = fresh_state(store, Gates::default());
         let owner = browser(&store.fixture.person);
-        let parent = store.fixture.task("Parent").await;
-        let planner = store.fixture.agent.clone();
-        let planned = state
-            .run_write(async |w| {
-                plan_task(
-                    w,
-                    &planner,
-                    SPACE,
-                    parent.task_id.expose(),
-                    TaskTitle::try_from("Handed back".to_owned()).unwrap(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        let bob_id = Uuid::now_v7().to_string();
-        state
-            .run_write(async |w| {
-                add_person(
-                    w,
-                    &owner.tenant_id,
-                    TenantKind::Org,
-                    &bob_id,
-                    PersonDetails::new("bob".into(), "bob".into()).unwrap(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        add_space_member(&state, &owner, SPACE, "bob", SpaceRole::Contributor)
-            .await
-            .unwrap();
-        let other = store
-            .fixture
-            .agent_named(
-                &Caller {
-                    person_id: bob_id,
-                    ..owner.clone()
-                },
-                "Other sponsor",
-            )
-            .await;
-        state
-            .run_write(async |w| claim_task(w, &other, target(&planned)).await)
-            .await
-            .unwrap();
-        let lapsed = (Utc::now() - TimeDelta::hours(48)).fixed_offset();
-        let started = (Utc::now() - TimeDelta::hours(49)).fixed_offset();
-        let planned_id = decode_task_id(planned.task_id.expose()).unwrap();
-        store
-            .fixture
-            .database
-            .execute(
-                &Query::update()
-                    .table(Alias::new("space_task"))
-                    .value(Alias::new("claim_lapses_at"), lapsed)
-                    .value(Alias::new("claim_lease_started_at"), started)
-                    .value(Alias::new("last_holder_write_at"), started)
-                    .and_where(Expr::col(Alias::new("random_id")).eq(planned_id))
-                    .to_owned(),
-            )
-            .await
-            .unwrap();
-        let mut after = None;
-        while let Some(next) = state
-            .run_write(async |w| change_lapsed_claims(w, after).await)
-            .await
-            .unwrap()
-        {
-            after = Some(next);
-        }
+        let planned = seed_lapsed_planned_task(&state, &store.fixture, &owner).await;
 
         let md = export_task_markdown(
             store,
@@ -493,6 +423,87 @@ async fn space_export_lapsed_planned_task_separates_planner_and_previous_agent()
         assert!(!md.contains("Agent: Other sponsor (for alice)"), "{md}");
     })
     .await;
+}
+
+async fn seed_lapsed_planned_task(
+    state: &LibraryState,
+    fixture: &Fixture,
+    owner: &Caller,
+) -> CreatedTask {
+    let parent = fixture.task("Parent").await;
+    let planner = fixture.agent.clone();
+    let planned = state
+        .run_write(async |w| {
+            plan_task(
+                w,
+                &planner,
+                SPACE,
+                parent.task_id.expose(),
+                TaskTitle::try_from("Handed back".to_owned()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let bob_id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &owner.tenant_id,
+                TenantKind::Org,
+                &bob_id,
+                PersonDetails::new("bob".into(), "bob".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let other = fixture
+        .agent_named(
+            &Caller {
+                person_id: bob_id,
+                ..owner.clone()
+            },
+            "Other sponsor",
+        )
+        .await;
+    state
+        .run_write(async |w| claim_task(w, &other, target(&planned)).await)
+        .await
+        .unwrap();
+    expire_task_claim(state, fixture, &planned).await;
+    planned
+}
+
+async fn expire_task_claim(state: &LibraryState, fixture: &Fixture, task: &CreatedTask) {
+    let lapsed = (Utc::now() - TimeDelta::hours(48)).fixed_offset();
+    let started = (Utc::now() - TimeDelta::hours(49)).fixed_offset();
+    let id = decode_task_id(task.task_id.expose()).unwrap();
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("claim_lapses_at"), lapsed)
+                .value(Alias::new("claim_lease_started_at"), started)
+                .value(Alias::new("last_holder_write_at"), started)
+                .and_where(Expr::col(Alias::new("random_id")).eq(id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
 }
 
 async fn ask_and_backdate_check(
