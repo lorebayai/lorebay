@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
+import { Notice } from "@lorebay/ui/notice";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -702,6 +703,13 @@ export function TaskLiveClient({
         linkQuery={chapterQuery}
         quietPrompt={quietPrompt}
         askSponsor={askSponsor}
+        spaceBanner={
+          sponsorQuestion.receipt && (
+            <Notice tone="success" role="status">
+              {sponsorQuestion.receipt}
+            </Notice>
+          )
+        }
         pause={
           session && {
             paused: snapshot?.paused ?? false,
@@ -776,9 +784,6 @@ export function TaskLiveClient({
         onSuggest={noop}
         onWithdraw={noop}
       />
-      {sponsorQuestion.receipt && (
-        <p role="status">{sponsorQuestion.receipt}</p>
-      )}
       {sponsorQuestion.dialog}
       {recordPin.toaster}
     </>

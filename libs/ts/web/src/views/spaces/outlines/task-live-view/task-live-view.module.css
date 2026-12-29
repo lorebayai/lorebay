@@ -285,6 +285,17 @@
   padding-inline: max(var(--space-sm), env(safe-area-inset-left))
     max(var(--space-sm), env(safe-area-inset-right));
 }
+.railSlot {
+  display: contents;
+}
+.page[data-phone] .railSlot {
+  display: block;
+  margin: var(--space-xs) max(var(--space-xs), env(safe-area-inset-right)) 0
+    max(var(--space-xs), env(safe-area-inset-left));
+}
+.page[data-phone] .railSlot:empty {
+  display: none;
+}
 .chapterNav {
   display: flex;
   flex-wrap: wrap;

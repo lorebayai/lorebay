@@ -1547,7 +1547,7 @@ function ScopedTaskLive(
                   rail ||
                   (catchUpCount > 0 && catchUpScene.chapters.length > 0) ? (
                     <>
-                      {rail}
+                      {rail && <div className={css.railSlot}>{rail}</div>}
                       {catchUpCount > 0 && catchUpScene.chapters.length > 0 && (
                         <CatchUp
                           chapters={catchUpScene.chapters}
