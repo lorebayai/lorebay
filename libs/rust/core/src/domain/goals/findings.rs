@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
 use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{
     Location, ObjectKind, PurgeClass, Scope, ScopeKind, StorageError, record_bytes,
@@ -1256,7 +1257,7 @@ pub(super) async fn evidence_version(
         space,
         space_ref: &space_ref,
     };
-    match resolver.add(link, None).await {
+    match resolver.add(link, None).boxed().await {
         Ok(target) if target.kind == PinTargetKind::File => Ok(target.version),
         Err(PinError::Database(error)) => Err(error.into()),
         Err(PinError::Access(error)) if error.code() == "server.internal" => Err(error.into()),
