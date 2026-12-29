@@ -231,7 +231,7 @@ impl LogHandler for NotificationConsumer {
                 .context("missing prepared notifications")?;
             let now = DateTime::from(self.settings.clock.now());
             let prefix = self
-                .claim_event_prefix(transaction, &prepared, event, after, now)
+                .claim_event_prefix(transaction, &prepared, event, (after, now))
                 .await?;
             let delivers =
                 gate.delivers() && !is_before_release(transaction, event.occurred_at).await?;
@@ -452,8 +452,7 @@ impl NotificationConsumer {
         transaction: &DatabaseTransaction,
         prepared: &Recipients,
         event: &Event,
-        after: Option<Uuid>,
-        now: DateTime<Utc>,
+        (after, now): (Option<Uuid>, DateTime<Utc>),
     ) -> Result<Option<(HashSet<ErasureScope>, HashMap<Uuid, String>)>> {
         // Even when the first event is a no-op, this transaction owns the whole prefix.
         if prepared.order.first() != Some(&event.id) {
