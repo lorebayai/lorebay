@@ -197,76 +197,8 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
         let state = fresh_state(store, Gates::default());
         let owner = browser(&store.fixture.person);
         let url = "https://example.com/deliverable";
-        let claimed_task = store.fixture.task("Deliverable check").await;
-        let link = NewAgentFileLink::builder()
-            .address(LinkAddress::try_from(url.to_owned()).unwrap())
-            .build();
-        state
-            .run_write(async |write| {
-                link_agent_file(write, &store.fixture.agent, target(&claimed_task), link).await
-            })
-            .await
-            .unwrap();
-        let draft = TaskResultDraft::builder()
-            .headline(Some("Checked".to_owned()))
-            .verified(vec![
-                VerifiedItemInput::builder()
-                    .what("Ran lint")
-                    .outcome(VerifiedAgentOutcome::Pass)
-                    .build(),
-            ])
-            .build();
-        let ending = TaskFinishInput::builder()
-            .result(Some(TaskResultInput::try_new(draft).unwrap()))
-            .review(Some(true))
-            .ending(TaskEnding::Done)
-            .build();
-        state
-            .run_write(async |write| {
-                finish_task(write, &store.fixture.agent, target(&claimed_task), ending).await
-            })
-            .await
-            .unwrap();
-        state
-            .run_write(async |write| {
-                decline_task(
-                    write,
-                    &owner,
-                    target(&claimed_task),
-                    DeclineTaskInput::builder()
-                        .version(1)
-                        .reason(TaskDeclineReason::NotNeeded)
-                        .build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-
-        let failed_task = store.fixture.task("Broken build").await;
-        let failure = TaskFailureInput::builder()
-            .reason(TaskReason::try_from("Missing key".to_owned()).unwrap())
-            .tried(Some(
-                TaskNote::try_from("Retried twice".to_owned()).unwrap(),
-            ))
-            .needs(Some(TaskNote::try_from("API key".to_owned()).unwrap()))
-            .next(Some(TaskNote::try_from("Add secret".to_owned()).unwrap()))
-            .build();
-        let fail_ending = TaskFinishInput::builder()
-            .ending(TaskEnding::Failed(failure))
-            .build();
-        state
-            .run_write(async |write| {
-                finish_task(
-                    write,
-                    &store.fixture.agent,
-                    target(&failed_task),
-                    fail_ending,
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        let claimed_task = seed_declined_claim_task(&state, &store.fixture, &owner, url).await;
+        let failed_task = seed_failed_task(&state, &store.fixture).await;
 
         let declined_md = export_task_markdown(
             store,
@@ -298,6 +230,69 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
         assert!(failed_md.contains("- Next: Add secret\n"));
     })
     .await;
+}
+
+async fn seed_declined_claim_task(
+    state: &LibraryState,
+    fixture: &Fixture,
+    owner: &Caller,
+    url: &str,
+) -> CreatedTask {
+    let task = fixture.task("Deliverable check").await;
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(url.to_owned()).unwrap())
+        .build();
+    state
+        .run_write(async |write| link_agent_file(write, &fixture.agent, target(&task), link).await)
+        .await
+        .unwrap();
+    let draft = TaskResultDraft::builder()
+        .headline(Some("Checked".to_owned()))
+        .verified(vec![
+            VerifiedItemInput::builder()
+                .what("Ran lint")
+                .outcome(VerifiedAgentOutcome::Pass)
+                .build(),
+        ])
+        .build();
+    let ending = TaskFinishInput::builder()
+        .result(Some(TaskResultInput::try_new(draft).unwrap()))
+        .review(Some(true))
+        .ending(TaskEnding::Done)
+        .build();
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), ending).await)
+        .await
+        .unwrap();
+    let decline = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::NotNeeded)
+        .build();
+    state
+        .run_write(async |write| decline_task(write, owner, target(&task), decline).await)
+        .await
+        .unwrap();
+    task
+}
+
+async fn seed_failed_task(state: &LibraryState, fixture: &Fixture) -> CreatedTask {
+    let task = fixture.task("Broken build").await;
+    let failure = TaskFailureInput::builder()
+        .reason(TaskReason::try_from("Missing key".to_owned()).unwrap())
+        .tried(Some(
+            TaskNote::try_from("Retried twice".to_owned()).unwrap(),
+        ))
+        .needs(Some(TaskNote::try_from("API key".to_owned()).unwrap()))
+        .next(Some(TaskNote::try_from("Add secret".to_owned()).unwrap()))
+        .build();
+    let ending = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(failure))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(&task), ending).await)
+        .await
+        .unwrap();
+    task
 }
 
 #[tokio::test]

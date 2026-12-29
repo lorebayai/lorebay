@@ -378,47 +378,21 @@ impl TaskResults {
             true,
             (&context.parents, &context.goals),
         )?;
-        task.result = current_result_versions(&row)
-            .find_map(|version| rows.iter().find(|result| result.version == version))
-            .and_then(|row| self.hydrated.get(&row.id).cloned());
-        let silence = (context.now, context.timers.stalled_after);
-        if task.state == TaskState::Waiting
-            && let Some(flag) = agent_silent_flag(last_call, silence, &context.episodes)
-        {
-            task.flags.push(flag);
-        }
-        self.apply_review(
+        self.apply_task_state(
             &mut task,
-            &rows,
-            context,
+            (&row, &rows),
             (open_result.as_ref(), last_accepted),
+            (last_call, context),
         )?;
-        name_task_state_changer(&mut task, &context.names)?;
         let version_context = ResultVersionContext {
             names: people,
             agents,
             open_result: open_result.as_ref(),
             last_accepted,
         };
+        let (deliverable_scopes, open_questions, links) =
+            self.take_task_extras(row.id, &rows, people);
         let result_ids = rows.iter().map(|row| row.id).collect();
-        let mut deliverable_scopes = self.take_deliverable_scopes(&rows);
-        let links = self
-            .links
-            .remove(&row.id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(file_id, label, address)| {
-                deliverable_scopes.push((ScopeKind::File, file_id));
-                (label, address)
-            })
-            .collect();
-        let open_questions = self
-            .open_requests
-            .remove(&row.id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|req| format_open_question(req, people))
-            .collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
             db_id: row.id,
@@ -432,6 +406,54 @@ impl TaskResults {
             open_questions,
             links,
         })
+    }
+
+    fn apply_task_state(
+        &self,
+        task: &mut Task,
+        (row, rows): (&task::Model, &[result::Model]),
+        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (last_call, context): (Option<DateTimeWithTimeZone>, &TaskContext<'_>),
+    ) -> Result<()> {
+        task.result = current_result_versions(row)
+            .find_map(|version| rows.iter().find(|result| result.version == version))
+            .and_then(|row| self.hydrated.get(&row.id).cloned());
+        let silence = (context.now, context.timers.stalled_after);
+        if task.state == TaskState::Waiting
+            && let Some(flag) = agent_silent_flag(last_call, silence, &context.episodes)
+        {
+            task.flags.push(flag);
+        }
+        self.apply_review(task, rows, context, (open_result, last_accepted))?;
+        name_task_state_changer(task, &context.names)?;
+        Ok(())
+    }
+
+    fn take_task_extras(
+        &mut self,
+        task_id: Uuid,
+        rows: &[result::Model],
+        people: &HashMap<String, String>,
+    ) -> (Vec<(ScopeKind, Uuid)>, Vec<String>, Vec<(String, String)>) {
+        let mut deliverable_scopes = self.take_deliverable_scopes(rows);
+        let links = self
+            .links
+            .remove(&task_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(file_id, label, address)| {
+                deliverable_scopes.push((ScopeKind::File, file_id));
+                (label, address)
+            })
+            .collect();
+        let open_questions = self
+            .open_requests
+            .remove(&task_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|req| format_open_question(req, people))
+            .collect();
+        (deliverable_scopes, open_questions, links)
     }
 
     fn take_deliverable_scopes(&mut self, rows: &[result::Model]) -> Vec<(ScopeKind, Uuid)> {
