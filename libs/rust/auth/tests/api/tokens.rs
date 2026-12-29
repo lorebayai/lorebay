@@ -21,8 +21,8 @@ use lorebay_auth::{
     AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, CreatedOrg, InboundError,
     InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin, OrgRole,
     ProfileChange, UsersFileAccounts, Verified, VerifiedCaller, WEB_API_SURFACE, add_org_person,
-    caller_resolver, change_profile, create_org, delete_account, invite_org_person,
-    remove_expired_credentials, rotate_signing_key, token_verifier,
+    caller_resolver, change_profile, count_live_sign_ins, create_org, delete_account,
+    invite_org_person, remove_expired_credentials, rotate_signing_key, token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
@@ -55,7 +55,8 @@ use super::helpers::{
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
     person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    settings, timers_with_retention, token, token_sid, until, verify_token, with_database,
+    settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
+    with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -1381,6 +1382,22 @@ fn this_hour() -> Result<SystemTime> {
 }
 
 #[tokio::test]
+async fn restore_status_sign_in_count_excludes_idle_cli_sign_ins() -> Result<()> {
+    with_database(async |db| {
+        let now = aligned_now()?;
+        let (_, auth, _, _) = cli_signed_in_with_idle(db, "10d", now).await?;
+        let connection = auth.database.connection();
+        let settings = &auth.settings;
+        let idle_at = now + settings.cli_idle;
+
+        assert_eq!(count_live_sign_ins(connection, now, settings).await?, 1);
+        assert_eq!(count_live_sign_ins(connection, idle_at, settings).await?, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn refresh_succeeds_within_cli_idle_and_ends_sign_in_left_unused_past_it() -> Result<()> {
     with_database(async |db| {
         let minutes = |count: u64| Duration::from_secs(count * 60);
@@ -1695,7 +1712,7 @@ impl CallerPolicy for RefuseOrgCount {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.count_refused")
-                    .sentence("Waiting count is refused.")
+                    .sentence(verbatim("Waiting count is refused."))
                     .build(),
             )
         } else {
@@ -1959,7 +1976,7 @@ impl CallerPolicy for RefuseOrgPerson {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.invitation_refused")
-                    .sentence("Org invitation refused.")
+                    .sentence(verbatim("Org invitation refused."))
                     .build(),
             )
         } else {

@@ -196,28 +196,6 @@ impl PartialEq<String> for Message {
     }
 }
 
-// TODO(#1791): remove these conversions with the `untranslated` feature.
-#[cfg(feature = "untranslated")]
-impl From<String> for Message {
-    fn from(text: String) -> Self {
-        Self::words(Words::Verbatim(text))
-    }
-}
-
-#[cfg(feature = "untranslated")]
-impl From<&str> for Message {
-    fn from(text: &str) -> Self {
-        Self::words(Words::Verbatim(text.to_owned()))
-    }
-}
-
-#[cfg(feature = "untranslated")]
-impl From<&String> for Message {
-    fn from(text: &String) -> Self {
-        Self::words(Words::Verbatim(text.clone()))
-    }
-}
-
 /// Whether words mark each value from outside the catalogs, for markup to isolate.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Marks {

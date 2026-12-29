@@ -1,15 +1,19 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind, GoalDirection, GoalError,
-    GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding, NewGoalCheck,
-    NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding, add_space_member,
-    change_goal, list_goals, read_space, remove_space_member, set_goal,
+    AgentFileError, Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind,
+    GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding,
+    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, SpaceRole, add_finding,
+    add_space_member, change_goal, list_goals, read_space, remove_space_member, set_goal,
 };
 
 use super::pursuit::{assert_refused, at, clocked, drop_key, pursue, read};
 use super::*;
-use crate::helpers::{change_space_member_role, page};
+use crate::agent_file_stores::{support::StoreFixture, uploaded_as};
+use crate::helpers::{
+    change_space_member_role, delete, file_short_link, new_space, new_task_in_space, page,
+    preview_delete, target, with_blob_stores,
+};
 use crate::task_claims::StepClock;
 
 const DAY: u64 = 24 * 3600;
@@ -445,4 +449,142 @@ async fn change_goal_clears_a_pass_with_its_reset_mark() {
         assert_eq!(earlier.checks[1].state, "passed");
     })
     .await;
+}
+
+#[tokio::test]
+async fn finding_evidence_names_its_version() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Report checked"); 4]).await;
+        let task = f.task("Evidence reports").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"First").await;
+        let other = uploaded_as(store, (&f.agent, SPACE), &task, "other.txt", b"Other").await;
+        let link = file_short_link(&t.state, &f.person, &file.key).await;
+        let recorded = record(
+            &t,
+            &f.person,
+            "C-1",
+            NewFinding {
+                evidence: Some(link),
+                ..pass()
+            },
+        )
+        .await;
+        record_file_evidence_round(&t, [("C-4", &other.key), ("C-2", &file.key)]).await;
+        uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Second").await;
+        let preview = preview_delete(&t.state, &f.person, &file.key, 1).await;
+        assert_eq!(
+            preview.checks,
+            vec![
+                serde_json::json!({"goal":"G-1", "check":"C-1"}),
+                serde_json::json!({"goal":"G-1", "check":"C-2"})
+            ]
+        );
+        assert!(
+            preview_delete(&t.state, &f.person, &file.key, 2)
+                .await
+                .checks
+                .is_empty()
+        );
+        assert_eq!(
+            preview_delete(&t.state, &f.person, &other.key, 1)
+                .await
+                .checks,
+            vec![serde_json::json!({"goal":"G-1", "check":"C-4"})]
+        );
+        delete(&t.state, &f.person, target(&task), &file.key)
+            .await
+            .unwrap();
+        assert!(
+            check(f, &t, 1)
+                .await
+                .findings
+                .iter()
+                .any(|row| row.id == recorded.finding.id)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn unavailable_evidence_does_not_refuse_findings() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Report checked")]).await;
+        let file = other_space_file(store).await;
+        for link in [
+            format!("http://localhost/team/other/files/{}?v=1", file.key),
+            "http://localhost.example.org/f/foreign".into(),
+        ] {
+            let found = record(
+                &t,
+                &f.person,
+                "C-1",
+                NewFinding {
+                    evidence: Some(link),
+                    ..pass()
+                },
+            )
+            .await;
+            assert!(found.finding.evidence.is_some());
+        }
+        let at = lorebay_core::FileAt {
+            space: "other",
+            file: &file.key,
+        };
+        let input = lorebay_core::FileVersionDeletion {
+            version: 1,
+            reason: "Outdated".into(),
+            confirm: false,
+        };
+        let error = f
+            .state
+            .run_write(async |write| {
+                lorebay_core::delete_file_version(write, &f.person, at.clone(), input.clone()).await
+            })
+            .await
+            .unwrap_err();
+        let AgentFileError::DeleteConfirm(preview) = error else {
+            panic!("expected preview")
+        };
+        assert!(preview.checks.is_empty());
+    })
+    .await;
+}
+
+async fn record_file_evidence_round(t: &Team, files: [(&str, &str); 2]) {
+    let findings = files
+        .into_iter()
+        .map(|(check, key)| lorebay_core::NewRoundFinding {
+            check: check.into(),
+            finding: NewFinding {
+                evidence: Some(format!("http://localhost/team/team/files/{key}?v=1")),
+                ..pass()
+            },
+        })
+        .collect();
+    let round = lorebay_core::NewRound {
+        headline: "Checked reports".into(),
+        findings,
+        ..Default::default()
+    };
+    t.state
+        .run_write(async |write| {
+            lorebay_core::add_round(write, &t.quill, at("G-1"), round.clone()).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn other_space_file(store: &StoreFixture) -> lorebay_core::AgentFileStore {
+    let f = &store.fixture;
+    f.state
+        .run_write(async |write| new_space(write, &f.person, "other").await)
+        .await
+        .unwrap();
+    f.join_agent(&f.agent, "other").await;
+    let task = new_task_in_space(&f.state, &f.agent, "other", "Other report").await;
+    uploaded_as(store, (&f.agent, "other"), &task, "report.txt", b"Other").await
 }

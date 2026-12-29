@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
 use super::findings::{
-    FindingInput, check_by_reference, readable_goal, record_findings as record_goal_findings,
-    recorded_many,
+    FindingInput, check_by_reference, evidence_version, readable_goal,
+    record_findings as record_goal_findings, recorded_many,
 };
 use super::health;
 use super::input::invalid;
@@ -89,10 +89,10 @@ pub async fn add_round(
     let now = health::now(write)?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
+    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     let goal = (&row, &pursuit.row);
     let (findings, synced) =
         record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
-    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     // Refresh once after both inputs so one round emits only one crossing line.
     let updated = match input.spend {
@@ -555,6 +555,13 @@ async fn record_findings(
         prepared.push(FindingInput {
             evidence_agent_id: None,
             evidence_token: None,
+            evidence_version_id: evidence_version(
+                write,
+                caller,
+                space,
+                item.finding.evidence.as_deref(),
+            )
+            .await?,
             evidence_file_id: None,
             has_file: false,
             number,

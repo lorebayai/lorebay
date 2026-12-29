@@ -28,7 +28,7 @@ use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 use url::Url;
 
-use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, public_listener};
+use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, public_listener, verbatim};
 use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT, STARTUP_TIMEOUT};
 
 #[tokio::test]
@@ -444,9 +444,9 @@ fn reference_host_router() -> Router<AppState> {
 async fn confirmation_preview() -> ProblemResponse {
     Problem::builder()
         .code(VALIDATION_FAILED)
-        .detail("Confirm this change.")
+        .detail(verbatim("Confirm this change."))
         .preview(Some(vec![
-            PreviewItem::Line("Access ends now.".into()),
+            PreviewItem::Line(verbatim("Access ends now.")),
             PreviewItem::Record([("target".into(), json!("T-1"))].into()),
         ]))
         .build()

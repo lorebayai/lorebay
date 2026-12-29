@@ -15,8 +15,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::email::action_url;
+use crate::entity::notification;
 use crate::repository::notification::StoredUpdate;
-use crate::types::{SPACES_ARCHIVED, open_label, task_activity};
+use crate::types::{ANSWER_NOT_SENT_KEY, SPACES_ARCHIVED, open_label, task_activity};
 use crate::{
     Channel, CommentNoticeFacts, DecisionFacts, Fields, GoalNoticeFacts, NotificationsState,
     RenderContext, RenderedText, UpdateKind, with_moment_facts,
@@ -278,6 +279,7 @@ pub(crate) fn build_list_item(
         .record_title
         .as_ref()
         .and_then(|_| task_activity(&row.type_key, item.fields, item.context));
+    let record_id = visible_record_id(row, item, actor_info.space.is_some());
     InboxListItemResponse {
         account: actor_info.account,
         agent: actor_info.agent,
@@ -289,7 +291,7 @@ pub(crate) fn build_list_item(
         org: actor_info.org,
         position,
         read: include_read.then_some(item.update.read),
-        record_id: item.record_id.clone(),
+        record_id,
         record_key: record_key(item.fields),
         record_title: item.record_title.clone(),
         short_link: (*item.kind == UpdateKind::Goal)
@@ -337,6 +339,7 @@ pub(crate) fn build_update_detail(
                 url: l.url.to_string(),
             })
     };
+    let record_id = visible_record_id(row, item, actor_info.space.is_some());
     InboxUpdateResponse {
         account: actor_info.account,
         action,
@@ -348,7 +351,7 @@ pub(crate) fn build_update_detail(
         not_me_command: None,
         occurred_at: ApiTime(row.occurred_at.to_utc()),
         org: actor_info.org,
-        record_id: item.record_id.clone(),
+        record_id,
         record_key: record_key(item.fields),
         records,
         short_link: (*item.kind == UpdateKind::Goal)
@@ -362,6 +365,16 @@ pub(crate) fn build_update_detail(
         space: actor_info.space,
         text: body(item.rendered, locale),
     }
+}
+
+fn visible_record_id(
+    row: &notification::Model,
+    item: &RenderedUpdate<'_>,
+    has_space: bool,
+) -> Option<String> {
+    (row.type_key != ANSWER_NOT_SENT_KEY || row.space_id.is_none() || has_space)
+        .then(|| item.record_id.clone())
+        .flatten()
 }
 
 fn body(rendered: &RenderedText, locale: &Locale) -> String {

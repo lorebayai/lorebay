@@ -116,17 +116,17 @@ pub async fn archived_agent_refusal(
     {
         return Ok(Some(CallerError::AgentNotFound));
     }
+    let space = departure_space_name(transaction, &member)
+        .await?
+        .unwrap_or_default();
     let error = if member.removed_cause.as_deref() == Some("space_archived") {
         CallerError::Refused(Refusal {
             kind: RefusalKind::Conflict,
             code: "space.archived",
-            sentence: SpaceAccessError::unnamed_archive().message(),
+            sentence: SpaceAccessError::Archived { space }.message(),
             members: Default::default(),
         })
     } else {
-        let space = departure_space_name(transaction, &member)
-            .await?
-            .unwrap_or_default();
         CallerError::AgentDisconnected(
             SpaceAccessError::AgentDisconnected {
                 agent: member.agent_name.unwrap_or_default(),

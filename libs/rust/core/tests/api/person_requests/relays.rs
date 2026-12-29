@@ -1,3 +1,5 @@
+use crate::catch_up::shared_channel_state;
+use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -904,7 +906,13 @@ async fn assert_taken_back_approval_notice(fixture: &Fixture) {
     relay_approval(&state, &agent, &pending, 0).await;
     let entry = &pending.details.proposals[0].target.id;
     let taken_back = take_back_approval(&state, &fixture.person, entry, 1).await;
-    let proposal = &taken_back.request.as_ref().unwrap().details.proposals[0];
+    let proposal = &taken_back
+        .request
+        .as_ref()
+        .unwrap()
+        .expect_full()
+        .details
+        .proposals[0];
     assert_eq!(proposal.status, PersonRequestStatus::Pending);
     assert!(proposal.taken_back_by.is_some());
     let approved = |event: &Event| {
@@ -1001,7 +1009,7 @@ async fn approval_events(fixture: &Fixture) {
 
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
-    let reversal_request = reversal.request.as_ref().unwrap();
+    let reversal_request = reversal.request.as_ref().unwrap().expect_full();
     let request_id = &reversal_request.details.id;
     let outsider = writes::person(fixture, "outsider").await.unwrap();
     let error = state
@@ -1152,6 +1160,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     let entry = &request.details.proposals[0].target.id;
     edit_approved_entry(&state, &fixture.person, entry).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
+    assert_take_back_readback(fixture, entry, &request.details.id).await;
 
     assert_waiting_batch_take_back(&state, &relayer, &request, entry).await;
 
@@ -1356,7 +1365,7 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         "{preview:?}"
     );
     let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
-    let request = taken_back.request.as_ref().unwrap();
+    let request = taken_back.request.as_ref().unwrap().expect_full();
     assert_eq!(taken_back.entry.version, Some(4));
     assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
     assert_eq!(request.details.status.as_str(), "pending");
@@ -1381,6 +1390,23 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     };
     let reopened = relay_approval(&state, &web, request, 0).await;
     assert_eq!(reopened.details.status.as_str(), "resolved");
+}
+
+async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &str) {
+    let shared = shared_channel_state(fixture);
+    for (state, concealed) in [(&shared, true), (&fixture.state, false)] {
+        let read =
+            lorebay_core::read_knowledge_taken_back(state, &fixture.agent, entry, request_id)
+                .await
+                .unwrap();
+        assert_eq!(
+            matches!(
+                read.request,
+                Some(lorebay_core::RequestRead::Waiting { .. })
+            ),
+            concealed
+        );
+    }
 }
 
 async fn not_me_latest(

@@ -682,6 +682,7 @@ async fn record_claimed_passes(
                 .token
                 .as_ref()
                 .map(|token| (token.id, token.name.clone(), finding.source.by.id)),
+            evidence_version_id: check.evidence_version_id,
             evidence_file_id: None,
             has_file: false,
         });

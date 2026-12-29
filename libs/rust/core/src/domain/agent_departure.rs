@@ -18,7 +18,9 @@ use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
-use super::request_decide::HoldAction;
+use super::request_decide::{
+    HoldAction, holds_by_deadline, pick_holder_accounts, settle_or_take_back_hold_with,
+};
 use super::request_routing::{departing_requests, lock_held_void_entries};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
@@ -246,20 +248,8 @@ pub async fn agent_departure_approval_values(
     let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
-    let summary = format!(
-        "{} spaces, {} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
-        effects.spaces,
-        effects.released_goals,
-        effects.working_tasks,
-        effects.planned_assignments,
-        effects.requests
-    );
-    let groups = [
-        ("Tasks canceled", effects.canceled_task_keys),
-        ("Planned tasks returned", effects.returned_task_keys),
-        ("Requests withdrawn", effects.withdrawn_request_keys),
-        ("Goals released", effects.released_goal_keys),
-    ];
+    let summary = departure_approval_summary(&effects);
+    let groups = departure_approval_groups(effects);
     let ids = groups
         .iter()
         .flat_map(|(_, keys)| keys.iter())
@@ -276,8 +266,8 @@ pub async fn agent_departure_approval_values(
         .await?;
     let mut values = vec![
         crate::ApprovalValue::builder()
-            .name("Effects")
-            .value(summary)
+            .name(message!(messages, "request-agent-departure-label").english())
+            .value(summary.english())
             .build(),
     ];
     for (name, keys) in groups {
@@ -285,19 +275,64 @@ pub async fn agent_departure_approval_values(
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                Some(format!("{} in {}", key.key, space.name))
+                Some(
+                    message!(
+                        messages,
+                        "request-agent-departure-key",
+                        key = MessageValue::Text(key.key.clone()),
+                        space = MessageValue::Text(space.name.clone())
+                    )
+                    .english(),
+                )
             })
             .collect::<Vec<_>>();
         if !named.is_empty() {
             values.push(
                 crate::ApprovalValue::builder()
-                    .name(name)
+                    .name(name.english())
                     .value(named.join(", "))
                     .build(),
             );
         }
     }
     Ok(values)
+}
+
+fn departure_approval_summary(effects: &AgentDeparture) -> Message {
+    message!(
+        messages,
+        "request-agent-departure-effects",
+        spaces = approval_count(effects.spaces),
+        goals = approval_count(effects.released_goals),
+        tasks = approval_count(effects.working_tasks),
+        planned = approval_count(effects.planned_assignments),
+        requests = approval_count(effects.requests)
+    )
+}
+
+fn departure_approval_groups(effects: AgentDeparture) -> [(Message, Vec<AgentDepartureKey>); 4] {
+    [
+        (
+            message!(messages, "request-agent-departure-tasks"),
+            effects.canceled_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-planned"),
+            effects.returned_task_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-requests"),
+            effects.withdrawn_request_keys,
+        ),
+        (
+            message!(messages, "request-agent-departure-goals"),
+            effects.released_goal_keys,
+        ),
+    ]
+}
+
+fn approval_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
 fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
@@ -741,7 +776,7 @@ async fn close_unblocked_host_requests(
             write,
             &mut host_req,
             now,
-            super::request_decide::HoldAction::TakeBack,
+            HoldAction::Cancel("withdrawn"),
         )
         .await
         .map_err(anyhow::Error::from)?;
@@ -863,10 +898,21 @@ async fn take_back_departure_holds(
         .active_for_requests(&ids)
         .await?;
     // Settling a due hold runs that request's decision and host effects.
-    for (request, hold) in super::request_decide::holds_by_deadline(requests, &mut holds) {
-        super::request_decide::settle_or_take_back_hold(write, request, now, HoldAction::End, hold)
+    let accounts = match requests.first() {
+        Some(first) => pick_holder_accounts(write, first.tenant_id, &holds)
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(anyhow::Error::from)?,
+        None => HashMap::new(),
+    };
+    for (request, hold) in holds_by_deadline(requests, &mut holds) {
+        settle_or_take_back_hold_with(
+            write,
+            request,
+            (now, HoldAction::End),
+            (hold, Some(&accounts)),
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
     }
     requests.retain(|row| row.status == "pending");
     Ok(())
@@ -1681,16 +1727,17 @@ impl SpaceDeparture {
         space_name: &str,
     ) -> anyhow::Result<AgentDeparture> {
         // Every hold ends before a task reconciles, which would settle a sibling still read here.
+        let accounts = match self.rows.requests.first() {
+            Some(first) => pick_holder_accounts(write, first.tenant_id, &self.holds).await?,
+            None => HashMap::new(),
+        };
         let mut held = Vec::new();
-        for (row, hold) in
-            super::request_decide::holds_by_deadline(&mut self.rows.requests, &mut self.holds)
-        {
-            super::request_decide::settle_or_take_back_hold(
+        for (row, hold) in holds_by_deadline(&mut self.rows.requests, &mut self.holds) {
+            settle_or_take_back_hold_with(
                 write,
                 row,
-                now,
-                HoldAction::Freeze,
-                hold,
+                (now, HoldAction::Freeze),
+                (hold, Some(&accounts)),
             )
             .await?;
             held.push(row.id);
@@ -3334,7 +3381,9 @@ fn count_sponsored_withdrawals(
     }
 }
 
-fn agent_removal_previews(members: &[member::Model]) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
+pub(super) fn agent_removal_previews(
+    members: &[member::Model],
+) -> BTreeMap<Uuid, crate::AgentRemovalPreview> {
     members
         .iter()
         .filter_map(|row| {

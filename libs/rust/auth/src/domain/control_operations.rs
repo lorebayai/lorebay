@@ -7,10 +7,11 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind,
-    ResolveAsk, ResolvedAsk, ServerWordPlace, ServerWordsInput, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, change_holds,
-    lock_agent_control_departure, qualified_agent_name,
+    ResolveAsk, ResolvedAsk, ServerWordsInput, StoredReason, TextSanitizer, Verdict, Write,
+    WriteOperation, agent_departure_approval_values, change_holds, lock_agent_control_departure,
+    qualified_agent_name,
 };
+use lorebay_messages::message;
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -26,10 +27,10 @@ use super::named_agents::{
     disconnection_reason, protect_last_connection,
 };
 use super::stored::{require_stored_id, stored_id, wire_time};
-use crate::AgentSignInTimers;
 use crate::entity::{agent, agent_sign_in};
-use crate::problem::agent_only;
+use crate::problem::{agent_only, sponsor_only_disconnect_generic};
 use crate::repository::{agent::AgentRepository, agent_sign_in::AgentSignInRepository};
+use crate::{AgentSignInTimers, messages};
 
 /// The agent operations auth owns, assembled before the library is opened.
 pub fn agent_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -136,15 +137,14 @@ impl ControlOperation for AgentOperation {
                     .iter()
                     .any(|permission| permission == "manage_agents")
             {
-                let sentence = write.state().settings().server_words.render(
-                    ServerWordPlace::SponsorOnlyAgentControl,
-                    &ServerWordsInput::builder()
-                        .agent("the agent")
-                        .sponsor("their person")
-                        .tenant("this organization")
-                        .action("disconnect")
-                        .build(),
-                );
+                let settings = write.state().settings();
+                let input = ServerWordsInput::builder()
+                    .agent("the agent")
+                    .sponsor("their person")
+                    .tenant("this organization")
+                    .action("disconnect")
+                    .build();
+                let sentence = sponsor_only_disconnect_generic(&settings.server_words, &input);
                 return Err(CallerError::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
@@ -196,7 +196,7 @@ impl ControlOperation for AgentOperation {
                 .ok_or_else(not_found)?;
             let mut values = vec![
                 ApprovalValue::builder()
-                    .name("Target")
+                    .name(message!(messages, "control-approval-label-target").english())
                     .value(entry.title.clone())
                     .build(),
             ];
@@ -234,7 +234,7 @@ impl ControlOperation for AgentOperation {
             let action = format!("Disconnect {}", entry.title);
             let mut lines = vec![
                 ApprovalValue::builder()
-                    .name("Target")
+                    .name(message!(messages, "control-approval-label-target").english())
                     .value(entry.title)
                     .build(),
             ];

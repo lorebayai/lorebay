@@ -3,16 +3,19 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::Space;
+use crate::addressing::{Space, resolve_sign_in};
 use crate::agent_shell;
 use crate::args::OutputMode;
-use crate::constants::{CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, VALIDATION_FAILED};
-use crate::credentials::{Session, Store, WriteTarget};
+use crate::constants::{
+    CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP, VALIDATION_FAILED,
+};
+use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Outcome};
 use crate::writes::{WriteKey, bound_elsewhere};
 
+use super::api_path;
 use super::knowledge::entry_named;
 use super::person_requests::{RequestPlace, placed};
 use super::records::{self, RecordKind};
@@ -69,6 +72,76 @@ pub(super) async fn knowledge(
     }
     let choice = named_knowledge(space, &entry, (version, mark)).await?;
     agreed(&session, choice, (yes, mode)).await
+}
+
+pub(super) async fn task(
+    store: &Store,
+    (supplied, task): (Option<&str>, &str),
+    decision: Uuid,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, "task not-me", None).await;
+    }
+    let named = records::named(store, supplied, task, RecordKind::Task).await?;
+    let (space, current) = if named.space.is_none() && records::is_task_id(&named.item) {
+        let session = resolve_sign_in(&named.store, TASK_GROUP)?;
+        if let Some(saved) =
+            WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+        {
+            return retry_task(&session, saved, (yes, mode)).await;
+        }
+        let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
+        let current = Http::new()?
+            .authorized(&session, Method::GET, &path, None)
+            .await?;
+        let slug = required_text(&current["space"], "slug")?.to_owned();
+        let space = Space::builder().session(session).slug(slug).build();
+        (space, current)
+    } else {
+        let (space, item) = Space::task(&named.store, named.space.as_deref(), &named.item).await?;
+        let session = space.session.clone();
+        if let Some(saved) =
+            WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+        {
+            return retry_task(&session, saved, (yes, mode)).await;
+        }
+        let path = space.path(&[TASKS, &item])?;
+        let current = Http::new()?
+            .authorized(&session, Method::GET, &path, None)
+            .await?;
+        (space, current)
+    };
+    let task_id = required_text(&current, "task_id")?;
+    let key = required_text(&current, "key")?;
+    let session = space.session.clone();
+    let path = by_id(space, &current)
+        .await?
+        .path(&[TASKS, task_id, NOT_ME])?;
+    let target = WriteTarget::builder()
+        .id(decision)
+        .kind(WriteTargetKind::TaskVerdict)
+        .path(Some(path))
+        .label(Some(key.to_owned()))
+        .build();
+    let choice = Choice::builder()
+        .target(target)
+        .named(format!("verdict {decision} on {key}"))
+        .confirmation(Confirmation::Preview)
+        .build();
+    agreed(&session, choice, (yes, mode)).await
+}
+
+async fn retry_task(
+    session: &Session,
+    (write, bound): (WriteKey, WriteTarget),
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let preview = bound.preview.as_ref().ok_or_else(invalid_response)?;
+    let label = bound.label.as_deref().unwrap_or("the task");
+    let named = format!("verdict {} on {label}", bound.id);
+    confirm_list(json!(preview), (mode, yes), "", ("Take back", &named))?;
+    send_with_key(session, &write, &bound).await
 }
 
 async fn named_knowledge(
@@ -301,9 +374,17 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
     {
         return Err(bound_elsewhere());
     }
-    let result = send(session, Some(&write), &bound, true)
+    send_with_key(session, &write, &bound).await
+}
+
+async fn send_with_key(
+    session: &Session,
+    write: &WriteKey,
+    bound: &WriteTarget,
+) -> Result<Outcome> {
+    let result = send(session, Some(write), bound, true)
         .await
-        .map(|body| receipt(body, &bound));
+        .map(|body| receipt(body, bound));
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(&session.store, exit).await?;
     result
@@ -312,7 +393,9 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
 /// What was taken back and where that leaves the entry and the request.
 fn receipt(body: Value, target: &WriteTarget) -> Outcome {
     let label = target.label.as_deref().unwrap_or_default();
-    let lines = if let Some(version) = target.version {
+    let lines = if matches!(target.kind, WriteTargetKind::TaskVerdict) {
+        task_receipt(&body, target.id)
+    } else if let Some(version) = target.version {
         let mut lines = vec![format!(
             "The approval of {label}'s v{version} was taken back."
         )];
@@ -338,6 +421,26 @@ fn receipt(body: Value, target: &WriteTarget) -> Outcome {
     Outcome::text(body, lines.join("\n"))
 }
 
+fn task_receipt(body: &Value, decision: Uuid) -> Vec<String> {
+    let key = body["key"].as_str().unwrap_or_default();
+    let version = &body["version"];
+    let mut lines = vec![format!(
+        "Verdict {decision} on v{version} of {key} was taken back."
+    )];
+    let id = decision.to_string();
+    if let Some(words) = body["verdicts"]
+        .as_array()
+        .and_then(|list| list.iter().find(|verdict| verdict["id"] == id))
+        .and_then(|verdict| verdict["words"].as_str())
+    {
+        lines.push(words.to_owned());
+    }
+    if let Some(review_words) = body["review_words"].as_str() {
+        lines.push(format!("v{version} is now: {review_words}"));
+    }
+    lines
+}
+
 fn standing(request: &Value) -> Option<String> {
     let key = request["key"].as_str()?;
     match request["status"].as_str()? {
@@ -352,3 +455,4 @@ fn standing(request: &Value) -> Option<String> {
 
 const NOT_ME: &str = "not-me";
 const REQUESTS: &str = "requests";
+const TASKS: &str = "tasks";

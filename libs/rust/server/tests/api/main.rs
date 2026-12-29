@@ -39,6 +39,7 @@ mod personal_tokens;
 mod reference_host;
 mod refusals;
 mod release;
+mod restore;
 mod returned_failed;
 mod route_limits;
 mod second_step;

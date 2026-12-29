@@ -7,6 +7,7 @@ import { listSpaceRequests } from "../../api/space-members";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -222,10 +223,12 @@ async function SpaceMembersPage({
               : space.visibility === "open"
                 ? "Open"
                 : undefined,
+          role: space.role,
         }}
         reader={namespace.person_id}
         navigation={navigation}
         webBase={host.bases.web}
+        connectCheck={getConfig().connect}
         rows={rows}
         query={query}
         add={
@@ -256,6 +259,6 @@ async function SpaceMembersPage({
 }
 
 export default withAreas(
-  ["agents", "requests", "spaceManage", "spaces"],
+  ["agents", "web.connectAi", "requests", "spaceManage", "spaces"],
   SpaceMembersPage,
 );

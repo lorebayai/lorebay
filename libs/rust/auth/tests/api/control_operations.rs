@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_json, cli_sign_in, resolve_agent, token, with_database,
+    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, resolve_agent,
+    token, with_database,
 };
 use super::named_agents::{
     agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, team_prompt,
@@ -514,9 +515,80 @@ async fn people(auth: &AuthState, username: &str) -> Result<Value> {
 }
 
 #[tokio::test]
+async fn ask_to_remove_person_keeps_owners_of_same_name_spaces() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, person, agent, _, _) = sponsored(db).await?;
+        let charlie = Uuid::now_v7().to_string();
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::add_person(
+                    write,
+                    &person.tenant_id,
+                    TenantKind::Org,
+                    &charlie,
+                    PersonDetails::new("charlie".into(), "Charlie".into())?,
+                )
+                .await
+            })
+            .await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let team = lorebay_core::read_space(&auth.library, &target, "team").await?;
+        change_space_member_role(&auth.library, &target, &team.id, "alice", SpaceRole::Admin)
+            .await?;
+        let namesake = lorebay_core::create_space_as_owner(
+            &auth.library,
+            &target,
+            lorebay_core::NewSpace::new("Team".into(), Some("other-team".into()))?,
+        )
+        .await?;
+        for (space, username, role) in [
+            (&namesake.id, "alice", SpaceRole::Contributor),
+            (&namesake.id, "charlie", SpaceRole::Admin),
+        ] {
+            add_space_member(&auth.library, &target, space, username, role).await?;
+        }
+        let request = ask(
+            &auth,
+            &agent,
+            "remove_person",
+            json!({"person": target.person_id}),
+        )
+        .await?;
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        let Some(lorebay_core::RequestWords::Approval(words)) = read.details.words else {
+            anyhow::bail!("removal has no approval words");
+        };
+        assert!(
+            words.values.iter().any(|line| {
+                line.name == "New owners in Team"
+                    && line.value.contains("alice (@alice)")
+                    && line.value.contains("Charlie (@charlie)")
+            }),
+            "{:?}",
+            words.values
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
     with_database(async |db| {
         let (_, auth, person, agent, _, _) = sponsored(db).await?;
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::change_person_grants(
+                    write,
+                    &person.tenant_id,
+                    TenantKind::Org,
+                    &person.person_id,
+                    lorebay_core::PersonGrantChanges::new(Some(Some("first".into())))?,
+                )
+                .await
+            })
+            .await?;
         let bob = cli_sign_in(&auth, "bob").await?;
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let input = lorebay_core::NewSpace::new("Confidential board".into(), None)?
@@ -545,6 +617,13 @@ async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
         .await?;
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         let words = serde_json::to_value(read.details.words)?.to_string();
+        assert!(
+            words.contains("New owners in Team")
+                && words.contains("alice (@alice)")
+                && words.contains("Private space owners")
+                && words.contains("You become the owner of 1 private space"),
+            "{words}"
+        );
         assert!(
             !words.contains("Confidential board") && !words.contains("Secret acquisition"),
             "{words}"

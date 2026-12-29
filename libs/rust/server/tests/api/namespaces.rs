@@ -18,7 +18,7 @@ use crate::audit_events::support::{add_space_member, connect_agent};
 use crate::discovery::{MemberCalls, ShownLimits};
 use crate::helpers::{
     ConfigurableReadPolicy, Fixture, browser_session, json_call, network_cli_credentials,
-    users_file_builder, write_users_file,
+    users_file_builder, verbatim, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
 use crate::writes::promote_admin;
@@ -92,7 +92,7 @@ impl CallerPolicy for RecordingNamespacePolicy {
                         Refusal::builder()
                             .kind(RefusalKind::Rule)
                             .code("test.member_refused")
-                            .sentence("The host refused this addition.")
+                            .sentence(verbatim("The host refused this addition."))
                             .build(),
                     ))
                 });
