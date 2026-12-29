@@ -424,11 +424,22 @@
   min-height: var(--space-target-touch);
 }
 
+.resolvedEmptyWrap {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding: var(--space-md) var(--space-sm);
+}
+
+.resolvedEmptyWrap .resolvedEmpty {
+  padding: 0;
+}
+
 .resolvedEmpty {
   margin: 0;
   padding: var(--space-md) var(--space-sm);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .headCount {

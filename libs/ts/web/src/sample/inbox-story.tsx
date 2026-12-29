@@ -1325,7 +1325,7 @@ export function InboxStory({
             ? "older"
             : state === "also-decide"
               ? "also"
-              : preset.receipt && !preset.all
+              : isRelayedState || (preset.receipt && !preset.all)
                 ? "resolved"
                 : undefined
         }

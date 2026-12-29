@@ -10,7 +10,6 @@ import {
   AccordionTrigger,
 } from "@lorebay/ui/accordion";
 import { Button } from "@lorebay/ui/button";
-import { EmptyState } from "@lorebay/ui/empty-state";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { QueueRow } from "@lorebay/ui/queue-row";
@@ -265,31 +264,26 @@ export function WaitingList({
                   }),
               resolved.length === 0 ? (
                 view.resolvedFilter === "relayed" ? (
-                  <EmptyState
-                    placement="inline"
-                    headingLevel={3}
-                    title={
-                      orgName
+                  <div className={css.resolvedEmptyWrap}>
+                    <p className={css.resolvedEmpty}>
+                      {orgName
                         ? t("web.catchUp.inbox.nothingRecordedInOrg", {
                             org: `\u2068${orgName}\u2069`,
                           })
-                        : t("web.catchUp.inbox.nothingRecordedInYou")
-                    }
-                    description={null}
-                    action={
-                      hasFilters ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            view.onFiltersChange({});
-                          }}
-                        >
-                          {t("web.catchUp.inbox.clearFilter")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
+                        : t("web.catchUp.inbox.nothingRecordedInYou")}
+                    </p>
+                    {hasFilters && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          view.onFiltersChange({});
+                        }}
+                      >
+                        {t("web.catchUp.inbox.clearFilter")}
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <p className={css.resolvedEmpty}>
                     {t("web.catchUp.inbox.nothingResolvedToday")}
@@ -313,6 +307,9 @@ export function WaitingList({
                     const channelLabel = item.receipt?.channel
                       ? lowerInitial(item.receipt.channel)
                       : undefined;
+                    const showActor =
+                      Boolean(item.actor) &&
+                      !(channelLabel && /relayed by /iu.test(channelLabel));
                     return (
                       <QueueRow
                         key={item.id}
@@ -328,7 +325,11 @@ export function WaitingList({
                           ) : (
                             <DotValues
                               leads
-                              values={[outcomeLabel, item.actor, channelLabel]}
+                              values={[
+                                outcomeLabel,
+                                showActor ? item.actor : undefined,
+                                channelLabel,
+                              ]}
                             />
                           )
                         }
