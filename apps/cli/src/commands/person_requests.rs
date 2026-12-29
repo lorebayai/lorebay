@@ -394,9 +394,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         .and_then(Value::as_array)
         .and_then(|requests| requests.first())
         .unwrap_or(&response);
-    if body.get("id").is_none()
-        && let Some(say) = body["say"].as_str()
-    {
+    if let Some(say) = output::notice_say(body) {
         return Outcome::sentence(response.clone(), say);
     }
     // The server says why a Rule change can't be approved when it serves no step-up page.
@@ -1668,6 +1666,9 @@ fn request_label(request: &Value) -> Option<&str> {
 }
 
 fn receipt_line(body: &Value, action: &str) -> String {
+    if let Some(say) = output::notice_say(body) {
+        return say.to_owned();
+    }
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
         Some("confirm_goal") => "confirmed",

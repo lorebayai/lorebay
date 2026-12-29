@@ -315,6 +315,12 @@ const WRITE_UNAUTHORIZED: u8 = 40;
 const WRITE_DELAY_BODY: u8 = 41;
 const RULE_PAGE_ONE: u8 = 50;
 const WRITE_WAITING: u8 = 51;
+const WRITE_NOTICE_WAITING: u8 = 82;
+const WRITE_NOTICE_DONE: u8 = 81;
+const NOTICE_ID: &str = "f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
+const NOTICE_ADDRESS: &str =
+    "https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
+const NOTICE_SAY: &str = "A request is waiting · open in Lorebay: https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
 const WRITE_PARTLY_DONE: u8 = 52;
 const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
@@ -1319,6 +1325,14 @@ async fn write_takes_exit_code_from_outcome() {
             5,
             "Waiting on: Team\\nlead\nDestination: /team/team/requests/R-1\nRequest ID: request-1\n",
         ),
+        (
+            WRITE_NOTICE_WAITING,
+            5,
+            concat!(
+                "A request is waiting · open in Lorebay: https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df",
+                "\n"
+            ),
+        ),
         (WRITE_REFUSED, 1, ""),
     ] {
         for mode in ["human", "json"] {
@@ -1358,6 +1372,10 @@ async fn write_takes_exit_code_from_outcome() {
 
 fn write_outcome_body(fault: u8) -> Value {
     match fault {
+        WRITE_NOTICE_WAITING | WRITE_NOTICE_DONE => json!({
+            "outcome":if fault == WRITE_NOTICE_WAITING { "waiting" } else { "done" },
+            "say":NOTICE_SAY,"address":NOTICE_ADDRESS
+        }),
         WRITE_WAITING => {
             json!({"outcome":"waiting", "waiting_on":"Team\nlead", "destination":"/team/team/requests/R-1", "request_id":"request-1"})
         }
@@ -1371,22 +1389,52 @@ fn write_outcome_body(fault: u8) -> Value {
 }
 
 fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
-    if !headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces"))) {
+    let fault = state.fault.load(Ordering::SeqCst);
+    if fault == WRITE_NOTICE_DONE && headers.starts_with("GET ") && headers.contains(NOTICE_ID) {
+        let body = json!({"id":NOTICE_ID,"kind":"question"}).to_string();
+        return Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
+    let answer = fault == WRITE_NOTICE_DONE
+        && headers.starts_with("POST ")
+        && headers.contains(&format!("{NOTICE_ID}/answer "));
+    if !answer && !headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces"))) {
         return None;
     }
-    let fault = state.fault.load(Ordering::SeqCst);
-    if ![WRITE_WAITING, WRITE_PARTLY_DONE, WRITE_REFUSED].contains(&fault)
+    if ![
+        WRITE_WAITING,
+        WRITE_PARTLY_DONE,
+        WRITE_REFUSED,
+        WRITE_NOTICE_WAITING,
+        WRITE_NOTICE_DONE,
+    ]
+    .contains(&fault)
         || !take_fault(&state.fault, fault)
     {
         return None;
     }
     let (status, content_type) = match fault {
-        WRITE_WAITING => ("202 Accepted", "application/json"),
-        WRITE_PARTLY_DONE => ("200 OK", "application/json"),
+        WRITE_WAITING | WRITE_NOTICE_WAITING => ("202 Accepted", "application/json"),
+        WRITE_PARTLY_DONE | WRITE_NOTICE_DONE => ("200 OK", "application/json"),
         _ => ("409 Conflict", "application/problem+json"),
     };
     let body = write_outcome_body(fault).to_string();
     Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tokio::test]
+async fn request_answer_prints_repeat_notice() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    proxy.fault.store(WRITE_NOTICE_DONE, Ordering::SeqCst);
+    let output = proxy
+        .server
+        .run(&["request", "answer", NOTICE_ID, "Done"])
+        .await;
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{NOTICE_SAY}\n")
+    );
 }
 
 fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
