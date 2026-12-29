@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { Icon } from "../../../icon";
@@ -473,10 +474,13 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
 export function BackupCodesPanel({
   codes,
   copyable = true,
+  primaryAction,
 }: {
   codes: readonly string[];
   /** False where the page has no script to copy or download with. */
   copyable?: boolean;
+  /** Optional main action placed right after Copy and Download so all three pin together on phone. */
+  primaryAction?: ReactNode;
 }) {
   return (
     <div className={styles.setupCodes} data-variant="page">
@@ -485,6 +489,8 @@ export function BackupCodesPanel({
         size="page-action"
         copyable={copyable}
         confirmDownload
+        primaryAction={primaryAction}
+        downloadFirst={primaryAction !== undefined}
       />
     </div>
   );
@@ -497,6 +503,8 @@ function CodeList({
   copyable,
   confirmDownload,
   onSave,
+  primaryAction,
+  downloadFirst,
 }: {
   values: readonly string[] | undefined;
   size: ButtonProps["size"];
@@ -504,6 +512,8 @@ function CodeList({
   copyable: boolean;
   confirmDownload: boolean;
   onSave?: () => void;
+  primaryAction?: ReactNode;
+  downloadFirst?: boolean;
 }) {
   const t = useTranslations();
   const [download, setDownload] = useState<"idle" | "success" | "failed">(
@@ -545,6 +555,33 @@ function CodeList({
     }
   }
 
+  const copyButton = values && (
+    <ClipboardCompletion value={finishCopy}>
+      <CopyButton
+        ref={copyRef}
+        text={text}
+        size={size}
+        selectionRef={codeList}
+        onResult={finishCopy}
+      />
+    </ClipboardCompletion>
+  );
+  const downloadButton = (
+    <Button
+      size={size}
+      leadingIcon={Download}
+      successful={confirmDownload && download === "success"}
+      successLabel={
+        confirmDownload
+          ? t("ui.account.secretOnceField.downloaded")
+          : undefined
+      }
+      onClick={downloadCodes}
+    >
+      {t("ui.account.secretOnceField.download")}
+    </Button>
+  );
+
   return (
     <>
       <ol
@@ -561,32 +598,24 @@ function CodeList({
           <li key={code}>{code}</li>
         ))}
       </ol>
-      {copyable && (
-        <div className={styles.actions}>
-          {values && (
-            <ClipboardCompletion value={finishCopy}>
-              <CopyButton
-                ref={copyRef}
-                text={text}
-                size={size}
-                selectionRef={codeList}
-                onResult={finishCopy}
-              />
-            </ClipboardCompletion>
-          )}
-          <Button
-            size={size}
-            leadingIcon={Download}
-            successful={confirmDownload && download === "success"}
-            successLabel={
-              confirmDownload
-                ? t("ui.account.secretOnceField.downloaded")
-                : undefined
-            }
-            onClick={downloadCodes}
-          >
-            {t("ui.account.secretOnceField.download")}
-          </Button>
+      {(copyable || primaryAction != null) && (
+        <div
+          className={styles.actions}
+          data-pinned-actions={primaryAction != null ? "" : undefined}
+        >
+          {copyable &&
+            (downloadFirst ? (
+              <>
+                {downloadButton}
+                {copyButton}
+              </>
+            ) : (
+              <>
+                {copyButton}
+                {downloadButton}
+              </>
+            ))}
+          {primaryAction}
         </div>
       )}
       <VisuallyHidden role="status">

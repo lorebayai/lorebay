@@ -4,7 +4,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { Check, ChevronRight, Lock } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Spinner } from "../../primitives/spinner";
@@ -77,11 +77,14 @@ export function SettingsRow({
   ...props
 }: SettingsRowProps) {
   const t = useTranslations();
+  const valueId = useId();
   const interactive = Boolean(onActivate || href);
   const statusText =
     saveState === "saved"
       ? t("ui.patterns.settingsRow.saved")
       : t("ui.patterns.settingsRow.saving");
+  const hasValue = value != null && value !== "";
+  const describedByValue = interactive && (hasValue || hint != null);
   const inner = (
     <>
       {!empty && (
@@ -89,15 +92,21 @@ export function SettingsRow({
           {leading != null && <span className={styles.leading}>{leading}</span>}
           {variant === "columns" && hint != null ? (
             <div className={styles.labelCopy}>
-              <InlineOverflow as="span" className={styles.labelText}>
-                {label}
-              </InlineOverflow>
+              {interactive ? (
+                <span className={styles.labelText}>{label}</span>
+              ) : (
+                <InlineOverflow as="span" className={styles.labelText}>
+                  {label}
+                </InlineOverflow>
+              )}
               <div className={styles.hint}>{hint}</div>
             </div>
           ) : variant === "membership" ? (
             <InlineOverflow as="span" className={styles.membershipName}>
               {label}
             </InlineOverflow>
+          ) : interactive ? (
+            <span className={styles.labelText}>{label}</span>
           ) : (
             <InlineOverflow as="span" className={styles.labelText}>
               {label}
@@ -105,16 +114,32 @@ export function SettingsRow({
           )}
         </div>
       )}
-      <InlineOverflow as="div" className={styles.value}>
-        {typeof value === "string" || typeof value === "number" ? (
-          <bdi>{value}</bdi>
-        ) : (
-          value
-        )}
-        {hint != null && (empty || variant !== "columns") && (
-          <div className={styles.hint}>{hint}</div>
-        )}
-      </InlineOverflow>
+      {interactive ? (
+        <div
+          id={describedByValue ? valueId : undefined}
+          className={styles.value}
+        >
+          {typeof value === "string" || typeof value === "number" ? (
+            <bdi>{value}</bdi>
+          ) : (
+            value
+          )}
+          {hint != null && (empty || variant !== "columns") && (
+            <div className={styles.hint}>{hint}</div>
+          )}
+        </div>
+      ) : (
+        <InlineOverflow as="div" className={styles.value}>
+          {typeof value === "string" || typeof value === "number" ? (
+            <bdi>{value}</bdi>
+          ) : (
+            value
+          )}
+          {hint != null && (empty || variant !== "columns") && (
+            <div className={styles.hint}>{hint}</div>
+          )}
+        </InlineOverflow>
+      )}
       {reason != null ? (
         <p className={styles.reason}>
           <Icon className={styles.reasonIcon} icon={Lock} />
@@ -166,6 +191,7 @@ export function SettingsRow({
               data-slot="settings-row-content"
               data-profile-edit={activateId}
               aria-label={activateLabel}
+              aria-describedby={describedByValue ? valueId : undefined}
               onClick={
                 onActivate
                   ? (event) => {
@@ -193,6 +219,7 @@ export function SettingsRow({
               data-slot="settings-row-content"
               data-profile-edit={activateId}
               aria-label={activateLabel}
+              aria-describedby={describedByValue ? valueId : undefined}
               aria-disabled={activateDisabled || undefined}
               onClick={() => {
                 if (!activateDisabled) onActivate?.();

@@ -26,44 +26,11 @@
   box-shadow: var(--shadow-card);
 }
 
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-block-size: var(--top-bar-height);
-  padding-inline: var(--space-icon-md);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-  font-weight: 500;
-}
-
-.breadcrumb > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  unicode-bidi: plaintext;
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
-}
-
-.breadcrumb > strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-on-surface);
-  font-weight: 600;
-  unicode-bidi: plaintext;
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
-}
-
-.breadcrumbIcon,
 .noteIcon {
   flex: none;
   color: var(--color-on-surface-subtle);
 }
 
-.breadcrumbIcon.breadcrumbIcon,
 .noteIcon.noteIcon {
   inline-size: var(--settings-layout-icon-size);
   block-size: var(--settings-layout-icon-size);
@@ -408,7 +375,6 @@
   }
 }
 .backIcon,
-.breadcrumbIcon,
 .rowChevron {
   scale: var(--inline-direction-sign) 1;
 }

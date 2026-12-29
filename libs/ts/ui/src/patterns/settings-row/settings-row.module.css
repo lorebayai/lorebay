@@ -7,7 +7,10 @@
 .rows {
   container: settings-row / inline-size;
   display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+  grid-template-columns:
+    var(--settings-row-label-min-width)
+    minmax(0, 1fr)
+    auto;
   column-gap: var(--space-icon-md);
   align-content: start;
   min-inline-size: 0;
@@ -42,7 +45,7 @@
   column-gap: var(--space-md);
   align-items: center;
   min-block-size: var(--settings-row-height);
-  padding-block: var(--space-sm);
+  padding-block: var(--space-xs);
 }
 
 .activate {
@@ -308,7 +311,7 @@
   --button-ghost-text-color: var(--color-primary);
 }
 
-@container settings-row (width <= 440px) {
+@container settings-row (width <= 560px) {
   .row[data-variant="profile"] :is(.content, .activate) {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -321,8 +324,8 @@
   }
 
   .row[data-variant="profile"] .value {
-    font: var(--type-body-sm);
-    line-height: 1.125rem;
+    font: var(--type-body-md);
+    line-height: 1.35;
   }
 
   .row[data-variant="profile"] .action {
@@ -363,20 +366,19 @@
 @container settings-row (width > 560px) {
   .row[data-variant="columns"] :is(.content, .activate) {
     grid-template-columns:
-      minmax(
-        var(--settings-row-label-min-width),
-        var(--settings-row-label-max-width)
-      )
-      minmax(0, 1fr) auto;
+      var(--settings-row-label-min-width)
+      minmax(0, 1fr)
+      auto;
     grid-template-areas:
       "label value action"
       "label reason reason";
     column-gap: var(--space-icon-md);
     min-block-size: var(--settings-row-height);
+    padding-block: var(--space-xs);
   }
 
   .row[data-variant="columns"] :is(.label, .value) {
-    padding-block: 6px;
+    padding-block: 0;
     align-self: center;
   }
 
@@ -400,13 +402,17 @@
 
   .row[data-variant="columns"][data-empty] .value {
     grid-area: 1 / 1 / 2 / 3;
-    align-self: start;
+    align-self: center;
   }
 }
 
 @container settings-row (width <= 560px) {
   .row[data-interactive] :is(.content, .activate) {
     min-block-size: var(--settings-phone-row-height);
+  }
+
+  .row .value {
+    font-size: max(14px, 0.875rem);
   }
 }
 
@@ -563,10 +569,15 @@
     max-inline-size: 100%;
   }
 
-  .row .value,
-  .row[data-variant="sign-in"] .value {
+  .row:not([data-interactive]) .value,
+  .row[data-variant="sign-in"]:not([data-interactive]) .value {
     overflow-x: auto;
     overflow-wrap: normal;
+  }
+
+  .row[data-interactive] :is(.labelText, .value) {
+    overflow-x: visible;
+    overflow-wrap: anywhere;
   }
 }
 

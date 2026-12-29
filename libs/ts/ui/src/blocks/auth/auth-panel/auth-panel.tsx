@@ -15,6 +15,7 @@ export type AuthPanelProps = Omit<PartProps<"div">, "title"> & {
   description?: ReactNode;
   picture?: ReactNode;
   footer?: ReactNode;
+  bottom?: ReactNode;
   children?: ReactNode;
   fullScreen?: boolean;
   align?: "top" | "center";
@@ -27,6 +28,7 @@ export function AuthPanel({
   description,
   picture,
   footer,
+  bottom,
   children,
   fullScreen = false,
   align = "top",
@@ -51,6 +53,7 @@ export function AuthPanel({
         }
         description={description}
         footer={footer}
+        bottom={bottom}
         status={status ?? ""}
         render={render}
       >

@@ -22,6 +22,8 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   align?: "top" | "center";
   /** Pins primary/secondary actions to the bottom on phones (for read/copy pages only). */
   pinPhoneActions?: boolean;
+  /** Viewport-bottom slot on cardless outside-app pages (e.g., language switcher). */
+  bottom?: ReactNode;
   /** The way back, at the start of the line above a sheet; `brand` ends that line. */
   back?: ReactNode;
   width?: "standard" | "wide";
@@ -47,6 +49,7 @@ export function FocusedPage({
   appearance = "default",
   align = "top",
   pinPhoneActions = false,
+  bottom,
   back,
   width = "standard",
   variant = "centered",
@@ -81,9 +84,7 @@ export function FocusedPage({
           secondary={secondaryAction}
         />
       )}
-      {carded && footer != null && (
-        <div className={styles.footer}>{footer}</div>
-      )}
+      {footer != null && <div className={styles.footer}>{footer}</div>}
       {status !== false && (
         <VisuallyHidden role="status">{status}</VisuallyHidden>
       )}
@@ -127,8 +128,8 @@ export function FocusedPage({
                 </div>
               )}
             </div>
-            {!carded && footer != null && (
-              <div className={styles.footer}>{footer}</div>
+            {!carded && bottom != null && (
+              <div className={styles.bottom}>{bottom}</div>
             )}
           </div>
         ),

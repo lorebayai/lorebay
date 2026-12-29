@@ -110,14 +110,38 @@
   overflow-wrap: anywhere;
 }
 
-.bare > .title {
+.bare > .title,
+.page[data-size="section"] .bare > .title {
+  font: var(--type-headline-lg);
   font-size: 1.75rem;
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
   line-height: 1.15;
+  text-align: center;
+}
+
+.bare > .description,
+.bare .lead {
+  font: var(--type-body-lg);
+  line-height: 1.5;
+  text-align: center;
 }
 
 .bare > .description {
-  font: var(--type-body-lg);
   margin-block-start: calc(-1 * var(--space-sm));
+}
+
+.bottom {
+  --link-target-size: var(--auth-panel-link-target-size, auto);
+  --link-target-alignment: center;
+
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: center;
 }
 
 .center .tray {
@@ -288,7 +312,8 @@
     align-items: center;
   }
 
-  .bare > .title {
+  .bare > .title,
+  .page[data-size="section"] .bare > .title {
     font-size: 1.625rem;
   }
 
@@ -318,7 +343,8 @@
     block-size: 100%;
   }
 
-  .page[data-pin-phone-actions] .bare > .actions {
+  .page[data-pin-phone-actions] .bare > .actions,
+  .page[data-pin-phone-actions] .bare [data-pinned-actions] {
     margin-block-start: auto;
   }
 

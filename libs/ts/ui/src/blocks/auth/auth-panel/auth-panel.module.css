@@ -1,33 +1,3 @@
-.frame {
-  --full-page-control-height: var(--space-control-lg);
-
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  box-sizing: border-box;
-  block-size: 100dvh;
-  min-inline-size: 0;
-  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  overflow: hidden;
-  background: var(--color-surface);
-  color: var(--color-on-surface);
-}
-
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  min-block-size: 0;
-  padding-block: max(
-      0px,
-      calc(clamp(var(--space-lg), 9dvh, 128px) - env(safe-area-inset-top))
-    )
-    max(0px, calc(var(--space-control-lg) - env(safe-area-inset-bottom)));
-  padding-inline: max(var(--space-lg), env(safe-area-inset-left))
-    max(var(--space-lg), env(safe-area-inset-right));
-  overflow: auto;
-}
-
 .focused {
   --input-height: var(--full-page-control-height, var(--space-target-touch));
   --input-typography: var(--full-page-input-typography, var(--type-body-md));
@@ -53,49 +23,9 @@
   overflow-wrap: anywhere;
 }
 
-.frame .title {
-  text-wrap: balance;
-}
-
 .titleText {
   display: block;
   font-size: min(1em, 14cqi);
-}
-
-.frame .title [tabindex="-1"]:focus {
-  outline: none;
-}
-
-.frame .description {
-  font: var(--type-body-md);
-  text-wrap: balance;
-}
-
-@container (width < 640px) {
-  .layout {
-    padding-block: max(0px, calc(var(--space-lg) - env(safe-area-inset-top)))
-      max(0px, calc(var(--space-xl) - env(safe-area-inset-bottom)));
-    padding-inline: max(var(--space-md), env(safe-area-inset-left))
-      max(var(--space-md), env(safe-area-inset-right));
-  }
-}
-
-@container (width <= 520px) {
-  .layout {
-    --full-page-control-height: var(--space-2xl);
-    --full-page-action-typography: var(--type-label-button-touch);
-    --full-page-input-typography: var(--type-body-lg);
-    --auth-panel-link-target-size: var(--space-target-touch);
-    --auth-panel-recovery-hit-area: "";
-  }
-}
-
-@media (pointer: coarse) {
-  .frame {
-    --full-page-control-height: var(--space-2xl);
-    --full-page-input-typography: var(--type-body-lg);
-    --auth-panel-link-target-size: var(--space-target-touch);
-  }
 }
 
 .logo,

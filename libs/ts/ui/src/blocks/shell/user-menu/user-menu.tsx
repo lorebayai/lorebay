@@ -716,15 +716,25 @@ export function UserMenuMe({
           aria-disabled={disabled || undefined}
           className={styles.indexRow}
           trailing={
-            waiting && summary ? (
-              <span className={styles.waitingTrail}>
-                <span className={styles.waitingDot} aria-hidden="true" />
-                <span className={styles.waitingText}>{summary}</span>
-                <Icon icon={ChevronRight} className={styles.chevron} />
-                <span id={rowSummaryId} hidden>
-                  {label} {summary}
+            summary ? (
+              waiting ? (
+                <span className={styles.waitingTrail}>
+                  <span className={styles.waitingDot} aria-hidden="true" />
+                  <span className={styles.waitingText}>{summary}</span>
+                  <Icon icon={ChevronRight} className={styles.chevron} />
+                  <span id={rowSummaryId} hidden>
+                    {label} {summary}
+                  </span>
                 </span>
-              </span>
+              ) : (
+                <>
+                  <span className={styles.indexSummary}>{summary}</span>
+                  <Icon icon={ChevronRight} className={styles.summaryChevron} />
+                  <span id={rowSummaryId} hidden>
+                    {label} {summary}
+                  </span>
+                </>
+              )
             ) : (
               <Icon icon={ChevronRight} className={styles.chevron} />
             )
@@ -738,9 +748,7 @@ export function UserMenuMe({
         </SidebarItem>
       );
     };
-    const hasOverflowMenu = Boolean(
-      actions?.help || settingsIndex.helpLine || actions?.signOut,
-    );
+    const hasOverflowMenu = Boolean(actions?.help || actions?.signOut);
     return (
       <div className={cx(styles.me, className)}>
         <div className={styles.meHeader}>
@@ -767,16 +775,9 @@ export function UserMenuMe({
                     {labels.help}
                   </MenuItem>
                 )}
-                {settingsIndex.helpLine && (
-                  <div className={styles.helpLine}>
-                    {settingsIndex.helpLine}
-                  </div>
-                )}
                 {actions?.signOut && (
                   <>
-                    {(actions.help || settingsIndex.helpLine) && (
-                      <MenuSeparator />
-                    )}
+                    {actions.help && <MenuSeparator />}
                     <MenuItem
                       value="signOut"
                       label={labels.signOut}
