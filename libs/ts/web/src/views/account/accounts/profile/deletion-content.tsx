@@ -159,6 +159,15 @@ export function deletionWhatEndsLine(
   }
 
   const parts: ReactNode[] = [t("web.account.profile.delete.timingSentence")];
+  const formerOrgs = deletion.organizations.filter(
+    (org) => org.staysAsFormerMember,
+  );
+  if (formerOrgs.length > 0) {
+    const names = formerOrgs.map((org) => `\u2068${org.name}\u2069`).join(", ");
+    parts.push(
+      ` ${t("web.account.profile.delete.formerMemberSentence", { orgs: names })}`,
+    );
+  }
   const personalParts: ReactNode[] = [];
   if (personal) {
     if (personal.spaces > 0) {

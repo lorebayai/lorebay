@@ -681,6 +681,7 @@
       "stepUpTitle": "Delete your account?",
       "title": "Delete your account?",
       "timingSentence": "Access ends now; personal data deletes later and can’t be undone.",
+      "formerMemberSentence": "What you made in {orgs} stays, marked as from a former member.",
       "personalSpaces": "{count, plural, one {# personal space} other {# personal spaces}}",
       "personalGoalsCount": "{count, plural, one {# personal goal} other {# personal goals}}",
       "personalFilesCount": "{count, plural, one {# personal file} other {# personal files}}",

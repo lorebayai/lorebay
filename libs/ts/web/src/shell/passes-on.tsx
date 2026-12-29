@@ -1,10 +1,11 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Lock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styles from "./passes-on.module.css";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
@@ -54,16 +55,27 @@ export type PassesOnRow =
       count: number;
     };
 
-function isNewlyReadSpace(row: PassesOnRow) {
+function isAlwaysShown(row: PassesOnRow) {
   return (
-    row.kind === "space" &&
-    row.isPrivate &&
-    row.owners.some((owner) => owner.gainsAccess)
+    (row.kind === "space" &&
+      row.isPrivate &&
+      row.owners.some((owner) => owner.gainsAccess)) ||
+    (row.kind === "hidden-space" && row.toYou)
   );
 }
 
+function rowKey(row: PassesOnRow) {
+  return `${row.kind}:${row.id}`;
+}
+
 function rowRank(row: PassesOnRow): number {
-  if (isNewlyReadSpace(row)) return 0;
+  if (
+    row.kind === "space" &&
+    row.isPrivate &&
+    row.owners.some((owner) => owner.gainsAccess)
+  ) {
+    return 0;
+  }
   if (row.kind === "space") return 1;
   if (row.kind === "goal") return 2;
   if (row.kind === "questions") return 3;
@@ -97,10 +109,14 @@ function createNameResolver(rows: readonly PassesOnRow[]) {
  * Shared "Passes on" list for member removal, Profile deletion, and CLI deletion.
  * One row per thing in fixed order: newly-read private spaces, other spaces,
  * goals, open questions (one row at most), and hidden items.
+ * Any row giving the viewer or anybody else new access to a private space always shows.
  */
 export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
   const t = useTranslations();
   const [expanded, setExpanded] = useState(false);
+  const focusFirstNewRef = useRef(false);
+  const firstNewRowRef = useRef<HTMLLIElement>(null);
+
   const ordered = rows
     .filter((row) =>
       row.kind === "questions" ||
@@ -111,12 +127,29 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
         : true,
     )
     .toSorted((a, b) => rowRank(a) - rowRank(b));
+
+  useEffect(() => {
+    if (expanded && focusFirstNewRef.current) {
+      focusFirstNewRef.current = false;
+      firstNewRowRef.current?.focus();
+    }
+  }, [expanded]);
+
   if (ordered.length === 0) return null;
   const resolveName = createNameResolver(ordered);
-  const newlyReadCount = ordered.filter(isNewlyReadSpace).length;
-  const initialLimit = Math.max(4, newlyReadCount);
-  const hiddenCount = ordered.length - initialLimit;
-  const visible = expanded ? ordered : ordered.slice(0, initialLimit);
+  const initialKeys = new Set(
+    ordered.slice(0, 4).concat(ordered.filter(isAlwaysShown)).map(rowKey),
+  );
+  const hiddenCount = ordered.filter(
+    (row) => !initialKeys.has(rowKey(row)),
+  ).length;
+  const visible = expanded
+    ? ordered
+    : ordered.filter((row) => initialKeys.has(rowKey(row)));
+  const firstNewKey = expanded
+    ? ordered.find((row) => !initialKeys.has(rowKey(row)))
+    : undefined;
+  const firstNewId = firstNewKey ? rowKey(firstNewKey) : undefined;
 
   return (
     <section
@@ -126,6 +159,11 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
       <h3 className={styles.heading}>{t("web.shell.passesOn.heading")}</h3>
       <ul className={styles.list}>
         {visible.map((row) => {
+          const key = rowKey(row);
+          const isFirstNew = key === firstNewId;
+          const rowProps = isFirstNew
+            ? { ref: firstNewRowRef, tabIndex: -1 }
+            : {};
           if (row.kind === "space") {
             const owners = row.owners
               .map((owner) => {
@@ -136,7 +174,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
               })
               .join(", ");
             return (
-              <li key={`space:${row.id}`} className={styles.row}>
+              <li key={key} className={styles.row} {...rowProps}>
                 <span className={styles.item}>
                   {row.isPrivate && (
                     <>
@@ -156,7 +194,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
           }
           if (row.kind === "goal") {
             return (
-              <li key={`goal:${row.id}`} className={styles.row}>
+              <li key={key} className={styles.row} {...rowProps}>
                 <span className={styles.item}>
                   <bdi>{row.title}</bdi>
                   {row.spaceName && (
@@ -173,7 +211,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
           }
           if (row.kind === "questions") {
             return (
-              <li key={row.id} className={styles.row}>
+              <li key={key} className={styles.row} {...rowProps}>
                 <span className={styles.item}>
                   {t("web.shell.passesOn.questions", { count: row.count })}
                 </span>
@@ -185,7 +223,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
           }
           if (row.kind === "hidden-space") {
             return (
-              <li key={row.id} className={styles.row}>
+              <li key={key} className={styles.row} {...rowProps}>
                 <span className={styles.item}>
                   {t("web.shell.passesOn.hiddenSpaces", { count: row.count })}
                 </span>
@@ -201,7 +239,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
           }
           if (row.kind === "hidden-goal") {
             return (
-              <li key={row.id} className={styles.row}>
+              <li key={key} className={styles.row} {...rowProps}>
                 <span className={styles.item}>
                   {t("web.shell.passesOn.hiddenGoals", { count: row.count })}
                 </span>
@@ -212,7 +250,7 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
             );
           }
           return (
-            <li key={row.id} className={styles.row}>
+            <li key={key} className={styles.row} {...rowProps}>
               <span className={styles.item}>
                 {t("web.shell.passesOn.hiddenRequests", { count: row.count })}
               </span>
@@ -224,15 +262,18 @@ export function PassesOn({ rows }: { rows: readonly PassesOnRow[] }) {
         })}
       </ul>
       {!expanded && hiddenCount > 0 && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           className={styles.showAll}
           onClick={() => {
+            focusFirstNewRef.current = true;
             setExpanded(true);
           }}
         >
-          {t("web.shell.passesOn.showAll", { count: ordered.length })}
-        </button>
+          {t("web.shell.passesOn.showMore", { count: hiddenCount })}
+        </Button>
       )}
     </section>
   );

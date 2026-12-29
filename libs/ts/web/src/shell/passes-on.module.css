@@ -71,19 +71,11 @@
   }
 }
 
-.showAll {
-  justify-self: start;
-  min-block-size: var(--space-target-min);
-  border: 0;
-  border-radius: var(--button-rounded);
-  padding: 0;
-  background: transparent;
-  color: var(--color-primary);
-  font: var(--type-label-button);
-  cursor: pointer;
-}
-
-.showAll:focus-visible {
+.row:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
+}
+
+.showAll {
+  justify-self: start;
 }

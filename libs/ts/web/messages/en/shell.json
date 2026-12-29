@@ -284,6 +284,6 @@
     "hiddenRequests": "{count, plural, one {# private request} other {# private requests}}",
     "toYou": "to you",
     "toAnOwner": "to an Owner",
-    "showAll": "Show all {count}"
+    "showMore": "{count, plural, one {Show # more} other {Show # more}}"
   }
 }

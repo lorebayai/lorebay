@@ -49,12 +49,21 @@ export function ProfileDeleteDialog({
   const useSheet = belowPhoneSheet && compact;
   const typedRef = useRef("");
   const readOnly = Boolean(refusal);
+  const variantProps = readOnly
+    ? { variant: "with-consequences" as const }
+    : {
+        variant: "type-to-confirm" as const,
+        ...deletionConfirmation(t, deletion),
+        onValueChange: (value: string) => {
+          typedRef.current = value;
+        },
+      };
   return (
     <ConfirmDialog
       {...presence}
+      {...variantProps}
       dismissible={!deleting}
       presentation={useSheet ? "sheet" : "dialog"}
-      variant="summary"
       width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
@@ -65,7 +74,7 @@ export function ProfileDeleteDialog({
         exportHref,
         onFollow,
       )}
-      alwaysVisible={deletionAlwaysVisible(
+      consequences={deletionAlwaysVisible(
         t,
         deletion,
         onFollow,
@@ -73,16 +82,6 @@ export function ProfileDeleteDialog({
         refusal,
         refusalOrgs,
       )}
-      confirmation={
-        readOnly
-          ? undefined
-          : {
-              ...deletionConfirmation(t, deletion),
-              onValueChange: (value) => {
-                typedRef.current = value;
-              },
-            }
-      }
       confirmLabel={t(
         deleting
           ? "web.account.profile.delete.deleting"

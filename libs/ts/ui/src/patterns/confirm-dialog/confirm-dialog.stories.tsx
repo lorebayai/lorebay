@@ -578,56 +578,6 @@ export const EnlargedCountedEffectsOnPhone: Story = {
   },
 };
 
-const summaryQuestionArgs = {
-  open: true,
-  presentation: "dialog",
-  variant: "summary",
-  width: "question",
-  tone: "danger",
-  title: "Remove Priya Nair?",
-  description: "Priya loses access to Rowanfield. Agents disconnect.",
-  summaryRows: [
-    { id: "owner", label: "Crew launch", value: "Jordan becomes Owner" },
-    { id: "goal", label: "Goal: Launch FAQ", value: "Passes to Jordan" },
-    { id: "private", label: "1 private goal", value: "Its space’s Owner" },
-  ],
-  disclosureLabel: "See what changes",
-  disclosureSections: [
-    {
-      heading: "What stops",
-      rows: [
-        ["Quill", "Disconnected"],
-        ["1 task canceled", "Canceled"],
-      ],
-    },
-    {
-      heading: "Who takes over",
-      rows: [
-        ["Launch FAQ", "Jordan Ellis"],
-        ["1 goal in 1 private space", "Its space’s Owner"],
-      ],
-    },
-  ],
-  confirmLabel: "Remove",
-  cancelLabel: "Cancel",
-} satisfies ConfirmDialogProps;
-
-export const SummaryQuestion: Story = {
-  args: summaryQuestionArgs,
-};
-
-export const SummaryQuestionOnPhone: Story = {
-  ...SummaryQuestion,
-  tags: ["rtl"],
-  args: {
-    ...summaryQuestionArgs,
-    presentation: "sheet",
-    phoneSummary:
-      "Priya loses access. Crew launch and Launch FAQ pass to Jordan.",
-  },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 const questionSheetArgs = {
   defaultOpen: true,
   presentation: "dialog",

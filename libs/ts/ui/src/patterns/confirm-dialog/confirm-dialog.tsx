@@ -16,7 +16,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import {
@@ -87,29 +87,11 @@ interface TypedConfirmation {
   confirmationDescription?: ReactNode;
 }
 
-export interface ConfirmDialogSummaryRow {
-  id?: string;
-  label: ReactNode;
-  value: ReactNode;
-}
-
 type ConfirmationCase =
   | { variant?: "with-consequences" }
   | {
       variant: "counted-effects";
       sections: readonly ConfirmDialogSection[];
-      confirmation?: TypedConfirmation;
-    }
-  | {
-      variant: "summary";
-      width?: "question" | "reading";
-      phoneSummary?: ReactNode;
-      phoneSummaryRows?: readonly ConfirmDialogSummaryRow[];
-      alwaysVisible?: ReactNode;
-      summaryRows?: readonly ConfirmDialogSummaryRow[];
-      disclosureLabel?: ReactNode;
-      disclosureSections?: readonly ConfirmDialogSection[];
-      phoneBackLabel?: ReactNode;
       confirmation?: TypedConfirmation;
     }
   | ({ variant: "type-to-confirm" } & TypedConfirmation)
@@ -123,6 +105,7 @@ type ConfirmationCase =
 type ConfirmDialogBodyProps = ConfirmationCase & {
   title: ReactNode;
   description?: ReactNode;
+  width?: "question" | "reading";
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
   consequences?: ReactNode;
@@ -328,8 +311,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     onOpenChangeComplete?.(nextOpen);
   }
   const initialFocus =
-    props.variant === "type-to-confirm" ||
-    (props.variant === "summary" && !!props.confirmation)
+    props.variant === "type-to-confirm"
       ? "[data-confirm-input]"
       : "[data-confirm-field], [data-confirm-cancel]";
 
@@ -350,12 +332,10 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     className: cx(styles.content, className),
     "data-variant": props.variant ?? "with-consequences",
     "data-layout": props.layout,
-    "data-width":
-      props.variant === "summary" ? (props.width ?? "question") : undefined,
+    "data-width": props.width === "reading" ? "reading" : undefined,
     "data-full": full ? "" : undefined,
     "data-typed":
-      (props.variant === "counted-effects" || props.variant === "summary") &&
-      !!props.confirmation
+      props.variant === "counted-effects" && !!props.confirmation
         ? ""
         : undefined,
     initialFocus,
@@ -404,9 +384,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <ConfirmDialogBody
             {...props}
             sheet
-            showSheetClose={
-              presentation === "sheet" && props.variant !== "summary"
-            }
+            showSheetClose={presentation === "sheet"}
             viewingDetails={viewingDetails}
             onViewingDetailsChange={setViewingDetails}
             onDraftChange={onDraftChange}
@@ -547,11 +525,9 @@ function ConfirmDialogBody(
   const confirmation =
     props.variant === "type-to-confirm"
       ? props
-      : props.variant === "counted-effects" || props.variant === "summary"
+      : props.variant === "counted-effects"
         ? props.confirmation
         : undefined;
-  const summary = props.variant === "summary" ? props : undefined;
-  const [detailOpen, setDetailOpen] = useState(false);
   const normalize = (value: string): string | null =>
     confirmation?.normalizeValue
       ? confirmation.normalizeValue(value)
@@ -656,19 +632,6 @@ function ConfirmDialogBody(
         )}
       </section>
     ));
-  const disclosureSections = summary?.disclosureSections ?? [];
-  const hasDisclosure = disclosureSections.length > 0;
-  const disclosureLabel =
-    summary?.disclosureLabel ?? t("ui.patterns.confirmDialog.seeChanges");
-  const backLabel =
-    summary?.phoneBackLabel ?? t("ui.patterns.confirmDialog.back");
-  const shownSummaryRows = props.sheet
-    ? (summary?.phoneSummaryRows ?? summary?.summaryRows)
-    : summary?.summaryRows;
-  const bodyDescription =
-    props.sheet && summary?.phoneSummary !== undefined
-      ? summary.phoneSummary
-      : description;
   const showDetailsView = Boolean(props.sheet && viewingDetails && hasDetails);
   return (
     <>
@@ -710,12 +673,9 @@ function ConfirmDialogBody(
         {...nativeFocusOriginProps}
         {...overflow}
       >
-        {bodyDescription != null && (
-          <Description className={styles.summary}>
-            {bodyDescription}
-          </Description>
+        {description != null && (
+          <Description className={styles.summary}>{description}</Description>
         )}
-        {summary?.alwaysVisible}
         {facts && facts.length > 0 && (
           <dl className={styles.facts}>
             {facts.map(([label, value, rowId]) => (
@@ -725,32 +685,6 @@ function ConfirmDialogBody(
               </div>
             ))}
           </dl>
-        )}
-        {summary && (shownSummaryRows?.length ?? 0) > 0 && (
-          <dl className={styles.summaryList}>
-            {shownSummaryRows?.map((row, index) => (
-              <div
-                key={
-                  row.id ?? (typeof row.label === "string" ? row.label : index)
-                }
-              >
-                <InlineOverflow as="dt">{row.label}</InlineOverflow>
-                <InlineOverflow as="dd">{row.value}</InlineOverflow>
-              </div>
-            ))}
-          </dl>
-        )}
-        {summary && !props.sheet && hasDisclosure && (
-          <Disclosure className={styles.summaryDisclosure}>
-            <DisclosureTrigger variant="detail">
-              {disclosureLabel}
-            </DisclosureTrigger>
-            <DisclosurePanel>
-              <div className={styles.disclosureBody}>
-                {renderSections(disclosureSections)}
-              </div>
-            </DisclosurePanel>
-          </Disclosure>
         )}
         {props.variant === "counted-effects" && renderSections(props.sections)}
         {consequences}
@@ -799,8 +733,7 @@ function ConfirmDialogBody(
                   }}
                   onKeyDown={(event) => {
                     if (
-                      (props.variant !== "counted-effects" &&
-                        props.variant !== "summary") ||
+                      props.variant !== "counted-effects" ||
                       event.key !== "Enter" ||
                       event.nativeEvent.isComposing
                     )
@@ -875,74 +808,11 @@ function ConfirmDialogBody(
       <DialogFooter
         className={styles.actions}
         data-column={stacked || undefined}
-        data-equal={summary && !stacked ? "" : undefined}
         data-drawer-no-drag=""
         hidden={showDetailsView || undefined}
       >
-        {summary && stacked ? (
-          <>
-            {confirmAction}
-            {cancelAction}
-            {hasDisclosure && (
-              <Drawer
-                open={detailOpen}
-                side="bottom"
-                driver="pointer"
-                modal
-                onOpenChange={(open) => {
-                  setDetailOpen(open);
-                }}
-              >
-                <DrawerTrigger
-                  render={
-                    <button type="button" className={styles.phoneDetailTrigger}>
-                      <span>{disclosureLabel}</span>
-                      <Icon
-                        icon={ChevronRight}
-                        className={styles.phoneDetailChevron}
-                      />
-                    </button>
-                  }
-                />
-                <PointerSheetSurface
-                  className={cx(styles.content, styles.detailSheet)}
-                  data-variant="summary-detail"
-                  render={<div role="dialog" />}
-                >
-                  <div className={styles.detailSheetHeader}>
-                    <DrawerClose
-                      data-drawer-no-drag=""
-                      render={
-                        <button type="button" className={styles.backButton}>
-                          <Icon
-                            icon={ChevronLeft}
-                            className={styles.backChevron}
-                          />
-                          <span>{backLabel}</span>
-                        </button>
-                      }
-                    />
-                    <DrawerTitle className={styles.detailSheetTitle}>
-                      {disclosureLabel}
-                    </DrawerTitle>
-                  </div>
-                  <div
-                    className={styles.details}
-                    {...nativeFocusOriginProps}
-                    {...detailOverflow}
-                  >
-                    {renderSections(disclosureSections)}
-                  </div>
-                </PointerSheetSurface>
-              </Drawer>
-            )}
-          </>
-        ) : (
-          <>
-            {cancelAction}
-            {confirmAction}
-          </>
-        )}
+        {cancelAction}
+        {confirmAction}
       </DialogFooter>
       {hasDetails && props.sheet && !showDetailsView && (
         <button
