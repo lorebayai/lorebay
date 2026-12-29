@@ -294,12 +294,23 @@ pub(crate) async fn depart_memberships(
     let effects = end_org_sponsored_agent_work(write, tenant, person, cause, &locked).await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
     remove_departed_memberships(write.transaction(), person, &memberships).await?;
+    let passed_requests = pass_departed_records(write, tenant, &spaces, person, cause).await?;
+    record_departure_events(write, tenant, cause, &memberships, &passed_requests);
+    Ok(effects)
+}
+
+fn record_departure_events(
+    write: &mut Write<'_>,
+    tenant: &str,
+    cause: &str,
+    memberships: &[member::Model],
+    passed_requests: &BTreeMap<(Uuid, Uuid), u64>,
+) {
     let kind = if cause == "person_left" {
         MEMBER_LEFT
     } else {
         MEMBER_REMOVED
     };
-    let passed_requests = pass_departed_records(write, tenant, &spaces, person, cause).await?;
     for member in memberships.iter().filter(|row| row.state == "active") {
         let mut metadata = BTreeMap::from([
             ("before_state".into(), serde_json::json!("active")),
@@ -326,7 +337,6 @@ pub(crate) async fn depart_memberships(
             ),
         );
     }
-    Ok(effects)
 }
 
 pub(super) async fn planned_owner_promotions(

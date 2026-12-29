@@ -218,21 +218,7 @@ impl TypeHandler for SpaceNotice {
                 );
                 Some(RenderedText::sentence(words, Action::button(link)))
             }
-            Self::Removed => {
-                if fields.text(CAUSE) == Some("person_removed") {
-                    return render_requests_received(fields, context, (space_id, space));
-                }
-                let actor = actor_id.map(|actor_id| {
-                    let missing = message!(messages, "notifications-someone");
-                    context.name_or(Some(actor_id), missing)
-                });
-                let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
-                let words = removed(space, actor, canceled);
-                Some(RenderedText::sentence(
-                    words,
-                    Action::button(context.home_link()),
-                ))
-            }
+            Self::Removed => render_removed(fields, context, (space_id, space), actor_id),
             Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
             Self::RequestsReceived => render_requests_received(fields, context, (space_id, space)),
             Self::Added | Self::Changed if fields.text(ROLE).is_some() => {
@@ -342,6 +328,27 @@ fn render_goals_received(
         ),
     };
     Some(RenderedText::sentence(sentence, Action::button(link)))
+}
+
+fn render_removed(
+    fields: &Fields,
+    context: &RenderContext,
+    (space_id, space): (Uuid, MessageValue),
+    actor_id: Option<Uuid>,
+) -> Option<RenderedText> {
+    if fields.text(CAUSE) == Some("person_removed") {
+        return render_requests_received(fields, context, (space_id, space));
+    }
+    let actor = actor_id.map(|id| {
+        let missing = message!(messages, "notifications-someone");
+        context.name_or(Some(id), missing)
+    });
+    let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
+    let words = removed(space, actor, canceled);
+    Some(RenderedText::sentence(
+        words,
+        Action::button(context.home_link()),
+    ))
 }
 
 fn insert_departure_request_fields(
