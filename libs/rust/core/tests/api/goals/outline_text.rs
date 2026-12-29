@@ -270,6 +270,45 @@ async fn large_outline_lists_ten_unclaimed_tasks_inside_the_cap() {
 }
 
 #[tokio::test]
+async fn long_check_wordings_keep_rounds_in_whole_outline() {
+    databases(async |f| {
+        let t = team(f).await;
+        let checks = (1..=4)
+            .map(|n| pass_fail(&format!("Check {n} {}", "word ".repeat(190))))
+            .collect();
+        start(f, &t, checks).await;
+        send_round(&t.state, &t.quill, "G-1", round_input("First round"))
+            .await
+            .unwrap();
+        send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        send_round(&t.state, &t.quill, "G-1", round_input("Newest round"))
+            .await
+            .unwrap();
+        let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(whole.text.contains("Newest round"), "{}", whole.text);
+        assert!(
+            whole.text.contains("C-1") && whole.text.contains("C-4"),
+            "{}",
+            whole.text
+        );
+        let ch = outline(
+            &t.state,
+            &t.ana,
+            at("G-1"),
+            Input::builder().chapter(Some(Json(json!(1)))).build(),
+        )
+        .await
+        .unwrap();
+        assert!(ch.text.contains("Check 1 word"), "{}", ch.text);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn text_arguments_refuse_unknown_records_and_unpinned_parts() {
     databases(async |f| {
         let t = team(f).await;

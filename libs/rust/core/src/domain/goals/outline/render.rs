@@ -187,7 +187,7 @@ pub(super) fn chapter_heading(data: &Loaded, ch: &GoalOutlineChapter, max: usize
     )
 }
 
-fn checks(ch: &GoalOutlineChapter) -> Vec<Marked> {
+fn checks(ch: &GoalOutlineChapter, include_wording: bool) -> Vec<Marked> {
     ch.checks
         .iter()
         .map(|c| {
@@ -202,12 +202,16 @@ fn checks(ch: &GoalOutlineChapter) -> Vec<Marked> {
                     )
                 })
                 .unwrap_or_default();
-            format!(
-                "{} {} · {}{source}",
-                c.key,
-                bearings::plain(&c.wording),
-                c.state
-            )
+            if include_wording {
+                format!(
+                    "{} {} · {}{source}",
+                    c.key,
+                    bearings::plain(&c.wording),
+                    c.state
+                )
+            } else {
+                format!("{} · {}{source}", c.key, c.state)
+            }
             .into()
         })
         .collect()
@@ -400,7 +404,7 @@ fn chapter(
     ] {
         let mut group = chapter_group(ch, (&rows, oldest_full), (forms, query), kind);
         if kind == 1 {
-            group.extend(checks(ch));
+            group.extend(checks(ch, query.chapter.is_some()));
         }
         if !group.is_empty() {
             lines.push(label.into());
