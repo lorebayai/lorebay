@@ -248,7 +248,8 @@ async fn read_by_id(
                     request_id,
                     (HeldEdits::Shown, archive_receipt),
                 )
-                .await?;
+                .await
+                .map_err(unknown_request)?;
                 add_kind_details((handle, state), caller, &mut request).await?;
                 Ok((request, space))
             },
@@ -648,7 +649,6 @@ async fn read_request_in_tenant_mode(
             held_edits,
         )
         .await
-        .map_err(unknown_request)
         .map(|(request, space)| (request, Some(space)));
     }
     super::space_access::check_active_person(handle, caller)

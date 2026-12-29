@@ -1299,30 +1299,48 @@ async fn assert_former_lead_loses_withdrawn_space_approval(
     add_space_member(state, owner, &harbor.slug, "bob", SpaceRole::Admin).await?;
     add_space_member(state, owner, &harbor.slug, "dana", SpaceRole::Contributor).await?;
     *rig.policy.hold.lock().unwrap() = None;
+    let first_id = Uuid::now_v7().to_string();
+    let (_, first) = join_held_agent(state, dana, &harbor.id, (&first_id, "Skiff", true)).await?;
+    assert_eq!(first.waiting_on, vec![owner.person_id.clone()]);
     let agent_id = Uuid::now_v7().to_string();
     let (agent, pending) =
         join_held_agent(state, dana, &harbor.id, (&agent_id, "Harbor", true)).await?;
+    assert_eq!(pending.waiting_on, vec![rig.host.person_id.clone()]);
     let request_id = pending.request.context("a pending space join")?;
+    assert!(
+        read_person_request_by_id(state, &rig.host, &request_id)
+            .await
+            .is_ok()
+    );
     state
         .run_retrying_write(async |w| {
             withdraw_person_request(w, &agent, PersonRequestTarget::Id(&request_id), None).await
         })
         .await?;
+    assert_hidden_after_leave_and_rename(state, owner, &rig.host, (&harbor.slug, &request_id)).await
+}
+
+async fn assert_hidden_after_leave_and_rename(
+    state: &LibraryState,
+    owner: &Caller,
+    host: &Caller,
+    (slug, request_id): (&str, &str),
+) -> anyhow::Result<()> {
     leave_space(
         state,
-        &rig.host,
-        &harbor.slug,
+        host,
+        slug,
         &LeaveRecipients::default(),
         RemovalConfirmation::Confirmed,
     )
     .await?;
     let renamed = SpaceChanges::new(Some("Renamed Cedar".into()), None, None, None, None)?;
     state
-        .run_write(async |w| change_space(w, owner, &harbor.slug, renamed).await)
+        .run_write(async |w| change_space(w, owner, slug, renamed).await)
         .await?;
     let after_leave = list_waiting_requests(
         state,
-        &rig.host,
+        host,
         PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
@@ -1337,7 +1355,7 @@ async fn assert_former_lead_loses_withdrawn_space_approval(
                 .is_none_or(|space| space.name != "Renamed Cedar")
     }));
     assert!(matches!(
-        read_person_request_by_id(state, &rig.host, &request_id).await,
+        read_person_request_by_id(state, host, request_id).await,
         Err(PersonRequestError::NotFound)
     ));
     Ok(())
