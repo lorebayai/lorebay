@@ -64,7 +64,7 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn list_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
-        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold each of its words in their names, summaries or content across the space, those with a word in a name or summary first, each with the matching text; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
+        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space, best matches first (entries matching every typed word exactly first, then more distinct matched words, then matches in a name or summary, then exact over shared-start matches), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
         paged(json!({
             "space_id":space_id(),
             "prefix":{"type":"string", "minLength":1},
@@ -111,9 +111,12 @@ pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn list_person_requests() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ListPersonRequests,
-        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page.",
+        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page. Use view relayed to read decisions recorded in your person's name, newest first. For relayed, omit space_id to read across admitted spaces. Narrow by kind or by the relaying agent's UUID in agent.",
         paged(json!({
             "space_id":space_id(), "keyword":keyword(),
+            "view":{"type":"string", "enum":["all", "relayed"]},
+            "agent":{"type":"string", "format":"uuid", "description":"Relaying agent filter for view relayed."},
+            "kind":{"type":"string", "enum":["achievement", "blocked_goal", "proposal", "question", "approval", "result"]},
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
                 PersonRequestStatus::Resolved.as_str()]}
         })),

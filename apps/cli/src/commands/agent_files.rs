@@ -107,10 +107,19 @@ async fn compare(
     (from, to): (i64, i64),
 ) -> Result<Outcome> {
     let (space, file, _) = locate(store, space, file).await?;
+    compare_versions(&space, &file, (from, to)).await
+}
+
+pub(super) async fn compare_versions(
+    space: &Space,
+    file: &str,
+    (from, to): (i64, i64),
+) -> Result<Outcome> {
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file compare", None)
+            .await;
     }
-    let path = space.path(&[FILES, &file, "compare"])?;
+    let path = space.path(&[FILES, file, "compare"])?;
     let body = Http::new()?
         .authorized(
             &space.session,

@@ -997,11 +997,15 @@ async fn change_difference_tags_budget_add_and_clear() {
     databases(async |f| {
         f.space().await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let add_key = request(&propose(&f.state, &f.agent, change(1, json!({"budget":{"amount":400,"unit":"USD ","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
         let added = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &add_key).await.unwrap()).unwrap();
         assert!(added["words"]["proposals"][0]["difference"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("makes it harder")), "{added}");
         assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["amount"], 400.0);
+        assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         approve(&f.state, &f.person, &add_key, 1, None).await.unwrap();
+        let hidden_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":{"amount":400,"unit":"USD \u{200b}","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let hidden = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &hidden_key).await.unwrap()).unwrap();
+        assert_eq!(hidden["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();
         assert!(cleared["words"]["proposals"][0]["goal"]["spend"]["budget"].is_null());
@@ -1042,7 +1046,17 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
         let proposal = &detail["words"]["proposals"][0];
         let reset = proposal["goal"]["terms"]["checks"][0]["reset"].as_str().unwrap_or("");
         assert!(reset.contains("on version 1"), "{proposal}");
-        assert!(proposal["effects"].as_array().unwrap().iter().any(|e| e.as_str() == Some(reset)), "{proposal}");
+        assert!(
+            proposal["effects"].as_array().unwrap().iter().any(|e| {
+                e.as_str().is_some_and(|text| {
+                    text.starts_with("C-1: ")
+                        && text.contains("passed")
+                        && text.contains("not_checked")
+                        && text.contains(reset)
+                })
+            }),
+            "{proposal}"
+        );
     })
     .await;
 }

@@ -346,7 +346,7 @@
 }
 
 .page[data-appearance="sheet"] {
-  --focused-page-width: var(--focused-page-sheet-width);
+  --focused-page-width: var(--sheet-read-width);
   --sheet-pad: var(--focused-page-sheet-padding);
 }
 

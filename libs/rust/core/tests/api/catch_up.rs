@@ -2860,6 +2860,110 @@ async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
 }
 
 #[tokio::test]
+async fn feed_names_move_and_hides_removed_or_erased_entry() {
+    for erase_entry in [false, true] {
+        with_postgres(async |fixture| check_moved_knowledge(fixture, erase_entry).await).await;
+        with_sqlite(async |fixture, _| check_moved_knowledge(fixture, erase_entry).await).await;
+    }
+}
+
+async fn check_moved_knowledge(fixture: &Fixture, erase_entry: bool) {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let id = create_moved_guide(fixture).await;
+    let moved = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "knowledge.moved"
+    })
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|event| event.kind == "knowledge.moved")
+    .unwrap();
+    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    let line = moved_knowledge_line(&fixture.state, &fixture.person).await;
+    assert_eq!(line.text, "Moved Guide");
+    assert_eq!(line.records[0].path.as_deref(), Some("docs/guide"));
+    assert!(line.records[0].short_link.is_some());
+    if erase_entry {
+        let scope = ErasureScope {
+            kind: ScopeKind::Record,
+            id: moved.refs.record.as_ref().unwrap().id,
+        };
+        mark(fixture, &moved, scope, ErasureCause::Erasure).await;
+        let feed = read_feed_json(&fixture.state, &fixture.person).await;
+        for hidden in ["Moved", "Guide", "docs/guide"] {
+            assert!(!feed.contains(hidden), "{feed}");
+        }
+        return;
+    }
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::delete_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(id)?, 2)?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_moved_entry_hidden(&fixture.state, &fixture.person).await;
+    let shared = shared_channel_state(fixture);
+    assert_moved_entry_hidden(&shared, &fixture.agent).await;
+}
+
+async fn create_moved_guide(fixture: &Fixture) -> String {
+    let entry =
+        super::knowledge::create(&fixture.state, &fixture.person, "guide", "Guide", "# Guide")
+            .await
+            .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::from_reference(entry.id.clone())?,
+                    1,
+                )?,
+                "docs/guide".to_owned(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    entry.id
+}
+
+async fn assert_moved_entry_hidden(state: &LibraryState, caller: &Caller) {
+    let line = moved_knowledge_line(state, caller).await;
+    assert_eq!(line.text, "Moved a removed Knowledge entry");
+    assert!(line.records[0].path.is_none() && line.records[0].short_link.is_none());
+}
+
+async fn moved_knowledge_line(state: &LibraryState, caller: &Caller) -> FeedLine {
+    let page = list_feed(
+        state,
+        caller,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    page.items
+        .iter()
+        .flat_map(|card| flat_lines(&card.lines))
+        .find(|line| line.text.starts_with("Moved"))
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
 async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
     with_postgres(check_removed_knowledge_title).await;
     with_sqlite(async |fixture, _| check_removed_knowledge_title(fixture).await).await;
