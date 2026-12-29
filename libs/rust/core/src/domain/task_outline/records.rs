@@ -1,3 +1,4 @@
+use super::cursor::{CursorRead, Subject};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
@@ -275,53 +276,27 @@ impl OutlineRead<'_> {
         &self,
         targets: impl IntoIterator<Item = Target>,
     ) -> Result<BTreeSet<Target>, TaskError> {
-        let tx = self.handle.transaction();
-        let mut targets: BTreeSet<_> = targets.into_iter().collect();
-        let scopes = targets
-            .iter()
-            .map(|target| Scope {
-                kind: ScopeKind::Record,
-                id: target.id(),
-            })
-            .collect::<Vec<_>>();
-        let erased: BTreeSet<_> = covering_tombstones(tx, &scopes)
-            .await
-            .map_err(anyhow::Error::from)?
-            .into_iter()
-            .filter(|row| row.cause != ErasureCause::Removal)
-            .map(|row| row.scope.id)
-            .collect();
-        targets.retain(|target| !erased.contains(&target.id()));
-        Ok(targets)
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
+        }
+        .unerased(targets)
+        .await
     }
-
     async fn policy_allowed(
         &self,
         targets: BTreeSet<Target>,
     ) -> Result<BTreeSet<Target>, TaskError> {
-        let tx = self.handle.transaction();
-        let targets = targets.into_iter().collect::<Vec<_>>();
-        let mut allowed = BTreeSet::new();
-        for batch in targets.chunks(RESULT_BATCH) {
-            let keys = batch.iter().map(|target| target.call()).collect::<Vec<_>>();
-            let calls = keys
-                .iter()
-                .map(|(kind, id, operation)| CallContext {
-                    caller: self.caller,
-                    operation: CallOperation::Read(operation),
-                    target: CallTarget::Object(*kind, id),
-                    space: None,
-                    person_add: None,
-                    new_agent: false,
-                    host_kind: None,
-                })
-                .collect::<Vec<_>>();
-            let decisions = self.state.allow_caller_policy_batch(tx, &calls).await?;
-            allowed.extend(batch.iter().copied().zip(decisions).filter_map(
-                |(target, decision)| matches!(decision, Allowance::Allowed).then_some(target),
-            ));
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
         }
-        Ok(allowed)
+        .policy_allowed(targets)
+        .await
     }
 
     async fn request_records(
@@ -415,7 +390,7 @@ impl OutlineRead<'_> {
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum Target {
+pub(in crate::domain) enum Target {
     Entry(Uuid),
     File(Uuid),
     Proposal(Uuid),
@@ -424,7 +399,7 @@ enum Target {
 }
 
 impl Target {
-    fn id(self) -> Uuid {
+    pub(in crate::domain) fn id(self) -> Uuid {
         match self {
             Self::Entry(id)
             | Self::File(id)
@@ -508,4 +483,59 @@ fn add_request(
         id,
         Content::Request(Box::new(request)),
     );
+}
+
+impl CursorRead<'_> {
+    pub(in crate::domain) async fn unerased(
+        &self,
+        targets: impl IntoIterator<Item = Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        let tx = self.handle.transaction();
+        let mut targets: BTreeSet<_> = targets.into_iter().collect();
+        let scopes = targets
+            .iter()
+            .map(|target| Scope {
+                kind: ScopeKind::Record,
+                id: target.id(),
+            })
+            .collect::<Vec<_>>();
+        let erased: BTreeSet<_> = covering_tombstones(tx, &scopes)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal)
+            .map(|row| row.scope.id)
+            .collect();
+        targets.retain(|target| !erased.contains(&target.id()));
+        Ok(targets)
+    }
+
+    pub(in crate::domain) async fn policy_allowed(
+        &self,
+        targets: BTreeSet<Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        let tx = self.handle.transaction();
+        let targets = targets.into_iter().collect::<Vec<_>>();
+        let mut allowed = BTreeSet::new();
+        for batch in targets.chunks(RESULT_BATCH) {
+            let keys = batch.iter().map(|target| target.call()).collect::<Vec<_>>();
+            let calls = keys
+                .iter()
+                .map(|(kind, id, operation)| CallContext {
+                    caller: self.caller,
+                    operation: CallOperation::Read(operation),
+                    target: CallTarget::Object(*kind, id),
+                    space: None,
+                    person_add: None,
+                    new_agent: false,
+                    host_kind: None,
+                })
+                .collect::<Vec<_>>();
+            let decisions = self.state.allow_caller_policy_batch(tx, &calls).await?;
+            allowed.extend(batch.iter().copied().zip(decisions).filter_map(
+                |(target, decision)| matches!(decision, Allowance::Allowed).then_some(target),
+            ));
+        }
+        Ok(allowed)
+    }
 }

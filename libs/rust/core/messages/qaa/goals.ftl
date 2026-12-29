@@ -189,3 +189,15 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }

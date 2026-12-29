@@ -17,6 +17,15 @@ impl<C: ConnectionTrait> GoalUpdateResultRepository<'_, C> {
         }
         Ok(())
     }
+    pub async fn for_updates(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::UpdateId.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
     pub async fn for_update(&self, id: Uuid) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::UpdateId.eq(id))

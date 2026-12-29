@@ -43,3 +43,16 @@ impl<C: ConnectionTrait> GoalRoundDecisionRepository<'_, C> {
         insert_batched::<Entity, _>(self.connection, rows).await
     }
 }
+
+impl<C: ConnectionTrait> GoalRoundDecisionRepository<'_, C> {
+    pub async fn for_rounds(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::RoundId.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Position)
+            .all(self.connection)
+            .await
+    }
+}

@@ -9,6 +9,7 @@ mod digest;
 mod findings;
 mod health;
 mod history;
+mod outline;
 mod plans;
 mod proposed_changes;
 mod proposing;

@@ -211,6 +211,7 @@ pub(super) async fn end_goal(
     }
     let cancel = (open, reason);
     cancel_and_notify_open_tasks(write, caller, &updated, cancel, now.timestamp_millis()).await?;
+    super::outline::capture_finished_counts(write, &updated, now).await?;
     Ok(updated)
 }
 

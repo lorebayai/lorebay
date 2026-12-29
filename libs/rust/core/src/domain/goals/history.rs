@@ -21,7 +21,7 @@ use crate::repository::{GoalPeriodRepository, GoalTermsRepository};
 use crate::{Caller, LibraryState, PageArgument, PageOptions, messages};
 
 mod events;
-use events::Records;
+pub(super) use events::Records;
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = None, setter(into)))]
@@ -202,7 +202,7 @@ fn bad_cursor() -> GoalError {
     invalid("cursor", message!(lorebay_http, "validation-failed-cursor"))
 }
 
-async fn load_chapters(
+pub(super) async fn load_chapters(
     tx: &DatabaseTransaction,
     state: &LibraryState,
     goal: &space_goal::Model,
@@ -229,7 +229,10 @@ async fn load_chapters(
     Ok((chapters, terms))
 }
 
-fn heading(chapter: &Chapter, records: &Records) -> Result<GoalChapterHeading, GoalError> {
+pub(super) fn heading(
+    chapter: &Chapter,
+    records: &Records,
+) -> Result<GoalChapterHeading, GoalError> {
     let first = chapter
         .periods
         .first()
@@ -271,13 +274,13 @@ fn heading(chapter: &Chapter, records: &Records) -> Result<GoalChapterHeading, G
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct Names {
+pub(super) struct Names {
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
 }
 
 impl Names {
-    async fn load(
+    pub(super) async fn load(
         tx: &DatabaseTransaction,
         goal: &space_goal::Model,
         (records, chapters): (&Records, &[Chapter]),
@@ -306,7 +309,7 @@ impl Names {
             .unwrap_or_else(|| person.to_string())
     }
 
-    fn actor(&self, person: Uuid, agent: Option<Uuid>) -> String {
+    pub(super) fn actor(&self, person: Uuid, agent: Option<Uuid>) -> String {
         agent
             .and_then(|id| self.agents.get(&id))
             .cloned()

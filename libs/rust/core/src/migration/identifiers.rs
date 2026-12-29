@@ -1379,6 +1379,9 @@ pub(super) enum SpaceGoalPeriod {
     Outcome,
     StartsAt,
     Table,
+    TasksDone,
+    TasksFailed,
+    TasksOpen,
     TenantId,
     Zone,
 }

@@ -1,8 +1,9 @@
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    BoundGoal, Caller, DecisionInput, GoalCheckKind, GoalError, LibraryState, NewRound, add_round,
-    bind_goal, get_goal_bearings, get_goal_dead_ends, get_goal_done_condition,
+    BoundGoal, Caller, DecisionInput, GoalCheckKind, GoalError, GoalOutlineInput, LibraryState,
+    NewRound, add_round, bind_goal, get_goal_bearings, get_goal_dead_ends, get_goal_done_condition,
+    get_goal_outline,
 };
 use lorebay_core::{CallerResolver, RequestAudience};
 use sea_orm::DatabaseTransaction;
@@ -159,6 +160,14 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(text.contains("1 requests on G-1 wait on people"));
         assert!(!text.contains(&waiting));
         assert!(!text.contains("waits on"));
+        let page = GoalOutlineInput::builder().build();
+        let page = get_goal_outline(&shared, &owners_agent, at("G-1"), page)
+            .await
+            .unwrap();
+        let header = page.header.unwrap();
+        assert!(header.requests.is_empty());
+        assert!(header.goal.goal.waiting.is_empty());
+        assert_eq!(header.request_links, vec![waiting]);
         let denied = f.state_with(Gates {
             caller_policy: Some(Arc::new(RefuseRead {
                 operation: "get_request",

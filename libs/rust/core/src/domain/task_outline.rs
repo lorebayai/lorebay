@@ -22,9 +22,9 @@ use crate::{
     TaskResult, TaskResultVersion, TaskVerdict, VerifiedItem, VerifiedOutcome,
 };
 
-mod changes;
-mod cursor;
-mod records;
+pub(in crate::domain) mod changes;
+pub(in crate::domain) mod cursor;
+pub(in crate::domain) mod records;
 mod text;
 
 pub use text::{
@@ -288,9 +288,29 @@ impl OutlineRead<'_> {
         }
     }
 
+    async fn walk(
+        &self,
+        query: &cursor::Query<'_>,
+    ) -> Result<(cursor::Walk, Option<changes::Changes>), TaskError> {
+        let read = cursor::CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: cursor::Subject::Task(self.task),
+        };
+        let cursor = cursor::Walk::new(&read, query).await?;
+        let changes = match &cursor.base {
+            Some(base) => Some(
+                changes::Changes::read(self, base, cursor.through, cursor.after.is_some()).await?,
+            ),
+            None => None,
+        };
+        Ok((cursor, changes))
+    }
+
     async fn page(&self, query: cursor::Query<'_>) -> Result<TaskOutline, TaskError> {
-        let cursor = cursor::Walk::new(self, &query).await?;
-        let delta = cursor.changes.as_ref();
+        let (cursor, changes) = self.walk(&query).await?;
+        let delta = changes.as_ref();
         if delta.is_some_and(|delta| *delta == changes::Changes::default()) {
             return Ok(self.empty_page(cursor.revision));
         }

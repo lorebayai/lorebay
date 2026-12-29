@@ -1,0 +1,366 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::{
+    Chapter, GoalOutlineChapter, GoalOutlineContent as Content, Objects, Read, Records, from_task,
+};
+use crate::domain::goals::GoalError;
+use crate::domain::task_outline::changes::{
+    OUTSIDE_OUTLINE, event_task, load_events, request_id, reset,
+};
+use crate::domain::task_outline::cursor::{Revision, Walk};
+use crate::events::{Event, Position, backfill_position, outline_event_id};
+use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Changes {
+    ids: BTreeSet<Uuid>,
+    events: BTreeSet<(String, Uuid)>,
+    rounds_at: BTreeSet<i64>,
+    boundaries: BTreeSet<i64>,
+    tasks: BTreeSet<Uuid>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Sources {
+    tasks: HashMap<Uuid, Uuid>,
+    requests: HashMap<Uuid, Uuid>,
+    goal_requests: BTreeSet<Uuid>,
+}
+
+impl Sources {
+    async fn load(read: &Read<'_>, events: &[Event]) -> Result<Self, GoalError> {
+        let tx = read.cursor.handle.transaction();
+        let tasks = TaskRepository::builder()
+            .connection(tx)
+            .build()
+            .under_goal(read.goal.id)
+            .await?
+            .into_iter()
+            .map(|t| (t.id, t.random_id))
+            .collect();
+        let rows = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(&events.iter().filter_map(request_id).collect::<Vec<_>>())
+            .await?;
+        let requests = rows
+            .iter()
+            .filter_map(|r| r.from_task_id.map(|task| (r.id, task)))
+            .collect();
+        let goal_requests = rows
+            .iter()
+            .filter(|r| r.goal_id == Some(read.goal.id))
+            .map(|r| r.id)
+            .collect();
+        Ok(Self {
+            tasks,
+            requests,
+            goal_requests,
+        })
+    }
+}
+
+impl Changes {
+    fn event(
+        &mut self,
+        event: &Event,
+        goal: Uuid,
+        sources: &Sources,
+        (chapters, records, objects): (&[Chapter], &Records, &Objects),
+    ) -> Result<(), GoalError> {
+        if event.operation == "DeleteTask"
+            || matches!(
+                event.kind.as_str(),
+                "request.decision_voided" | "task.verdict_voided"
+            )
+        {
+            return Err(from_task(reset()));
+        }
+        if event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|r| r.kind == "goal" && r.id == goal)
+        {
+            goal_event(event, &mut self.ids)?;
+            if event.kind == "round.added" {
+                let round = metadata_id(event, "round_id");
+                self.rounds_at.extend(
+                    objects
+                        .keys()
+                        .filter(|key| Some(key.3) == round)
+                        .map(|key| key.2),
+                );
+            }
+            chapter_boundaries(event, chapters, objects, &mut self.boundaries);
+            select_events(event, objects, records, &mut self.events)?;
+            return Ok(());
+        }
+        let request = request_id(event);
+        let task = event_task(event, request, &sources.requests);
+        if !request.is_some_and(|id| sources.goal_requests.contains(&id))
+            && !task.is_some_and(|id| sources.tasks.contains_key(&id))
+        {
+            return Ok(());
+        }
+        self.ids.extend(request);
+        if let Some(task) = task {
+            self.ids.insert(task);
+            self.ids.extend(sources.tasks.get(&task));
+            self.tasks.insert(task);
+        }
+        Ok(())
+    }
+
+    fn filter(
+        &self,
+        chapters: &[Chapter],
+        objects: &mut Objects,
+        headings: &mut BTreeMap<i64, GoalOutlineChapter>,
+    ) {
+        let boundary = self.boundaries.first().copied();
+        objects.retain(|key, content| {
+            self.ids.contains(&key.3)
+                || boundary.is_some_and(|n| key.0 > n)
+                || match content {
+                    Content::Event(record) => self.events.contains(&(record.kind.clone(), key.3)),
+                    _ => false,
+                }
+        });
+        let changed = objects.keys().map(|key| key.0).collect::<BTreeSet<_>>();
+        headings.retain(|number, _| {
+            changed.contains(number)
+                || self.boundaries.contains(number)
+                || boundary.is_some_and(|n| *number > n)
+                || chapters
+                    .iter()
+                    .any(|c| c.number == *number && c.end.is_none())
+        });
+    }
+}
+
+pub(super) async fn select(
+    read: &Read<'_>,
+    walk: &Walk,
+    base: &Revision,
+    (chapters, records): (&[Chapter], &Records),
+    (objects, headings): (&mut Objects, &mut BTreeMap<i64, GoalOutlineChapter>),
+) -> Result<(), GoalError> {
+    validate(read, walk, base).await?;
+    if base.position == walk.through {
+        objects.clear();
+        headings.retain(|number, _| {
+            chapters
+                .iter()
+                .any(|c| c.number == *number && c.end.is_none())
+        });
+        return Ok(());
+    }
+    let events = load_events(&read.cursor, base.position, Some(walk.through), "since")
+        .await
+        .map_err(from_task)?;
+    let sources = Sources::load(read, &events).await?;
+    let mut changes = Changes::default();
+    for event in events.iter().filter(|e| {
+        e.refs.space_id == Some(read.goal.space_id) && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
+    }) {
+        changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
+    }
+    changes.ids.extend(
+        TaskResultRepository::builder()
+            .connection(read.cursor.handle.transaction())
+            .build()
+            .for_tasks(&sources.tasks.keys().copied().collect::<Vec<_>>())
+            .await?
+            .into_iter()
+            .filter(|r| {
+                changes.tasks.contains(&r.task_id)
+                    || r.used_at
+                        .is_some_and(|at| changes.rounds_at.contains(&at.timestamp_millis()))
+            })
+            .map(|r| r.id),
+    );
+    changes.filter(chapters, objects, headings);
+    Ok(())
+}
+
+async fn validate(read: &Read<'_>, walk: &Walk, base: &Revision) -> Result<(), GoalError> {
+    let tx = read.cursor.handle.transaction();
+    let age = read
+        .cursor
+        .state
+        .now_millis()?
+        .saturating_sub(base.issued_at);
+    if age < 0
+        || age as u128 >= read.cursor.state.settings().core.changes_kept.as_millis()
+        || base.position > walk.through
+        || (base.position != Position::START
+            && (base.anchor.is_none()
+                || base.position < backfill_position(tx).await.map_err(anyhow::Error::from)?
+                || outline_event_id(tx, base.position).await? != base.anchor))
+    {
+        return Err(from_task(reset()));
+    }
+    Ok(())
+}
+
+fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> {
+    let kind = event.kind.as_str();
+    match kind {
+        "round.added" => {
+            ids.extend(metadata_id(event, "round_id"));
+        }
+        "finding.added" => {
+            ids.extend(metadata_id(event, "finding_id"));
+        }
+        "plan.revised" => {
+            ids.extend(metadata_id(event, "plan_id"));
+        }
+        "goal_update.added" => {
+            ids.extend(metadata_id(event, "update_id"));
+        }
+        "goal.terms_changed"
+        | "goal.approved"
+        | "goal.pursuit_started"
+        | "goal.pursuit_released"
+        | "goal.achieved"
+        | "goal.dropped"
+        | "goal.reopened" => {}
+        "goal.update_missed" => {}
+        "goal.not_yet"
+        | "goal.owner_changed"
+        | "goal.verifier_joined"
+        | "goal.health_changed"
+        | "goal.goal_mode_bound"
+        | "goal.ready_to_confirm"
+        | "spend_report.added" => return Ok(()),
+        _ => return Err(from_task(reset())),
+    }
+    Ok(())
+}
+
+fn metadata_id(event: &Event, name: &str) -> Option<Uuid> {
+    event.metadata.get(name)?.as_str()?.parse().ok()
+}
+
+fn chapter_boundaries(
+    event: &Event,
+    chapters: &[Chapter],
+    objects: &Objects,
+    boundaries: &mut BTreeSet<i64>,
+) {
+    match event.kind.as_str() {
+        "goal_update.added" => {
+            if let Some(id) = metadata_id(event, "update_id") {
+                boundaries.extend(closing_update_chapter(id, chapters, objects));
+            }
+        }
+        "goal.update_missed" => {
+            if let Some(number) = event
+                .metadata
+                .get("period")
+                .and_then(serde_json::Value::as_i64)
+            {
+                boundaries.extend(
+                    chapters
+                        .iter()
+                        .filter(|c| c.periods.iter().any(|p| p.number == number))
+                        .map(|c| c.number),
+                );
+            }
+        }
+        "goal.achieved" | "goal.dropped" => {
+            let state = event.kind.trim_start_matches("goal.");
+            boundaries.extend(
+                chapters
+                    .iter()
+                    .filter(|c| {
+                        c.periods.iter().any(|p| {
+                            p.finish_state.as_deref() == Some(state)
+                                && p.ended_at.is_some_and(|at| {
+                                    at.timestamp_millis() >= event.occurred_at.timestamp_millis()
+                                })
+                        })
+                    })
+                    .map(|c| c.number),
+            );
+        }
+        _ => {}
+    }
+}
+
+fn closing_update_chapter(id: Uuid, chapters: &[Chapter], objects: &Objects) -> Option<i64> {
+    let (key, _) = objects.iter().find(|(key, content)| {
+        let closes = matches!(
+            content,
+            Content::Update {
+                added_after_close: false,
+                ..
+            }
+        );
+        key.3 == id && closes
+    })?;
+    chapters
+        .iter()
+        .find(|c| {
+            c.number == key.0
+                && c.periods
+                    .iter()
+                    .any(|p| p.outcome.as_deref() == Some("closed"))
+        })
+        .map(|c| c.number)
+}
+
+fn select_events(
+    event: &Event,
+    objects: &Objects,
+    records: &Records,
+    selected: &mut BTreeSet<(String, Uuid)>,
+) -> Result<(), GoalError> {
+    let (kinds, ids): (&[&str], BTreeSet<Uuid>) = match event.kind.as_str() {
+        "goal.terms_changed" | "goal.approved" | "goal.reopened" => {
+            let version = event
+                .metadata
+                .get("to_version")
+                .or_else(|| event.metadata.get("version"))
+                .and_then(serde_json::Value::as_i64)
+                .ok_or_else(|| from_task(reset()))?;
+            let ids = records
+                .terms
+                .iter()
+                .filter(|t| t.version == version)
+                .map(|t| t.id)
+                .collect();
+            (&["terms_version", "approved_again", "reopened"], ids)
+        }
+        "goal.pursuit_started" => (
+            &["pursuit_started"],
+            [metadata_id(event, "pursuit_id").ok_or_else(|| from_task(reset()))?].into(),
+        ),
+        "goal.pursuit_released" => (
+            &["pursuit_ended"],
+            [metadata_id(event, "pursuit_id").ok_or_else(|| from_task(reset()))?].into(),
+        ),
+        "goal.achieved" => (&["achieved"], BTreeSet::new()),
+        "goal.dropped" => (&["dropped"], BTreeSet::new()),
+        _ => return Ok(()),
+    };
+    if ids.is_empty() && !matches!(event.kind.as_str(), "goal.achieved" | "goal.dropped") {
+        return Err(from_task(reset()));
+    }
+    for (key, content) in objects {
+        if let Content::Event(record) = content
+            && kinds.contains(&record.kind.as_str())
+            && (ids.contains(&key.3)
+                || (ids.is_empty() && key.2 >= event.occurred_at.timestamp_millis()))
+        {
+            selected.insert((record.kind.clone(), key.3));
+        }
+    }
+    Ok(())
+}

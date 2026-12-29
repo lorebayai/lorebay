@@ -82,6 +82,11 @@ pub(in crate::domain) use read::summaries_with_updates;
 
 mod bearings;
 mod change;
+mod outline;
+pub use outline::{
+    GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+};
 mod chapters;
 mod history;
 pub use history::{
@@ -435,7 +440,7 @@ pub struct NewRound {
 }
 
 /// Something found during a round, with an optional evidence link.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundFound {
     /// What was found.
