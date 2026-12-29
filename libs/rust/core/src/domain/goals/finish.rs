@@ -322,7 +322,8 @@ pub(super) async fn preview_open_with_descendants(
     Ok(out)
 }
 
-/// Locks open tasks under `goal_id` and open descendants of its Planned tasks in ID order.
+/// Locks open tasks under `goal_id`, open descendants of its Planned tasks, and `also` in ID order.
+/// Returns only the goal tasks and descendants; `also` adds locks without widening that set.
 /// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
 pub(super) async fn lock_open_with_descendants(
     write: &Write<'_>,

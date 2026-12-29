@@ -125,7 +125,9 @@ pub(crate) struct SponsorSnapshot {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApprovalBody {
+    /// The goal's ID or key; required when naming a gate.
     goal: Option<String>,
+    /// The gate's stable ID or 1-based position in the goal's current terms.
     gate: Option<String>,
     /// Omit to ask the gate's person, or the agent's own person without a gate.
     #[schema(nullable = false)]

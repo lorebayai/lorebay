@@ -200,20 +200,29 @@ pub struct GoalGate {
     pub wording: GoalText,
     /// The active, non-Viewer person who decides this gate.
     pub person: PersonRef,
+    /// Newest approved asks first, capped and filled only by `get_goal`.
     #[builder(default = Vec::new())]
     pub approvals: Vec<RequestRead<GoalGateApproval>>,
+    /// Approved asks omitted by the cap; zero outside `get_goal`.
     #[builder(default = 0)]
     pub approvals_more: usize,
 }
 
+/// One approved ask under this gate; it authorizes only that ask's action.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalGateApproval {
+    /// The approved request's ID and key.
     pub request: GoalRequest,
+    /// The action the person approved.
     pub action: String,
+    /// The values shown with the action when approved.
     pub values: Vec<crate::ApprovalValue>,
+    /// The deciding person, retaining their name after departure.
     pub approver: PersonRef,
+    /// When the person approved, in RFC 3339 UTC.
     pub when: ApiTime,
+    /// The channel on which the approval was recorded.
     pub channel: String,
 }
 
