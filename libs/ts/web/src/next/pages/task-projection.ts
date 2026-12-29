@@ -913,7 +913,19 @@ function taskContent(
               const record = taskFile(file, task, fileOptions);
               const { id, title, kind, size, host, url, href } = record;
               const unscanned = Boolean(fileWarning(t, record));
-              return { id, label: title, kind, size, unscanned, host, url, href };
+              return {
+                id,
+                label: title,
+                kind,
+                size,
+                unscanned,
+                host,
+                ...(url !== undefined
+                  ? { url }
+                  : href !== undefined
+                    ? { href }
+                    : {}),
+              };
             }),
         },
       };

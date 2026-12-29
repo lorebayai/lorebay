@@ -117,6 +117,7 @@ import {
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
+import { questionWithdrawnLine } from "./request-projection";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -666,6 +667,7 @@ export function InboxClient({
     detail: ClientText;
     missing?: boolean;
   }>();
+  const [closedWhileOpen, setClosedWhileOpen] = useState<readonly string[]>([]);
   const [focusAttempt, setFocusAttempt] = useState(0);
   const [holds, setHolds] = useState<HoldMap>(() =>
     syncHolds({}, data, Date.now(), true),
@@ -832,6 +834,10 @@ export function InboxClient({
     if (windowRead.current === "refresh") void refresh(window.filters);
   });
 
+  const withdrawnLine = useEffectEvent((row: InboxRequest) =>
+    questionWithdrawnLine(t, row),
+  );
+
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
     evictRecord(id);
@@ -860,6 +866,17 @@ export function InboxClient({
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
+          if (
+            result.value.kind === "request" &&
+            result.value.row.state === "withdrawn" &&
+            "row" in selected &&
+            selected.row.state === "open"
+          ) {
+            const id = result.value.row.id;
+            setClosedWhileOpen((before) =>
+              before.includes(id) ? before : [...before, id],
+            );
+          }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
           const rec = detailHold(result.value, readFocus(selected), now);
           if (rec)
@@ -878,6 +895,38 @@ export function InboxClient({
             settleFocused(result.value.row);
           }
         } else {
+          if (
+            "row" in selected &&
+            (result.code === "request.already_withdrawn" ||
+              result.code === "request.already_stale")
+          ) {
+            if (
+              selected.row.decisions.some(
+                ({ operation }) => operation === "decline_knowledge",
+              )
+            ) {
+              setFocus(undefined);
+              closeRequest(selected.row.id);
+              return;
+            }
+            setFocusError(undefined);
+            const line =
+              result.code === "request.already_withdrawn"
+                ? withdrawnLine(selected.row)
+                : undefined;
+            recordError(
+              selected.row.id,
+              line
+                ? { kind: "raw", text: line }
+                : {
+                    kind: "refusal",
+                    messageKey: result.messageKey,
+                    detail: result.detail,
+                    fallback: "web.catchUp.inbox.requestClosed",
+                  },
+            );
+            return;
+          }
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
@@ -888,18 +937,6 @@ export function InboxClient({
             selected.update.kind === "comment"
           ) {
             evictRecord(selected.update.id);
-            return;
-          }
-          // Other reasons live only in their record, which closing would take with it.
-          if (
-            "row" in selected &&
-            selected.row.decisions.some(
-              ({ operation }) => operation === "decline_knowledge",
-            ) &&
-            (result.code === "request.already_withdrawn" ||
-              result.code === "request.already_stale")
-          ) {
-            closeRequest(selected.row.id);
             return;
           }
           setFocusError({
@@ -2385,8 +2422,21 @@ export function InboxClient({
   if (
     focusedRequest?.row.state === "resolved" ||
     focusedRequest?.row.state === "withdrawn"
-  )
-    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
+  ) {
+    const withdrawnMessage =
+      focusedRequest.row.state === "withdrawn" &&
+      closedWhileOpen.includes(focusedRequest.row.id)
+        ? questionWithdrawnLine(t, focusedRequest.row)
+        : undefined;
+    outcomes[focusedRequest.row.id] = withdrawnMessage
+      ? {
+          verb: "Withdrawn",
+          answer: "",
+          message: withdrawnMessage,
+          channel: "",
+        }
+      : outcomeOf(focusedRequest.row);
+  }
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),

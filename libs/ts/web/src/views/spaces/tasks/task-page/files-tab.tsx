@@ -314,8 +314,7 @@ export function FilesTab({
   }
 
   const hasSupport = files.some((candidate) => candidate.group === "support");
-  const buttonInGroup =
-    Boolean(adding?.onChoose) && !heading && hasSupport;
+  const buttonInGroup = Boolean(adding?.onChoose) && !heading && hasSupport;
 
   return (
     <div

@@ -24,6 +24,7 @@ import {
   type VerifiedItemResponse,
 } from "../../api/tasks";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { questionWithdrawnLine } from "./request-projection";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
 import type { Ask } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
@@ -1151,10 +1152,20 @@ export function useTaskDecision(
       }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
+        const withdrawnLine =
+          result.code === "request.already_withdrawn" &&
+          ask.kind === "answer" &&
+          !result.detail?.includes("was withdrawn:")
+            ? questionWithdrawnLine(t, {
+                kind: "question",
+                requester_agent_name: ask.bareName ?? ask.who,
+              })
+            : undefined;
         return {
           ok: false,
           code: result.code,
           error:
+            withdrawnLine ??
             refusalText(t, result) ??
             t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         };

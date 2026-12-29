@@ -182,7 +182,9 @@
     "viewHistory": "View history"
   },
   "decision": {
-    "unavailable": "{brand} couldn’t record that decision. Try again."
+    "unavailable": "{brand} couldn’t record that decision. Try again.",
+    "questionWithdrawnBy": "{actor} withdrew this question. Your answer wasn't sent.",
+    "questionWithdrawn": "This question was withdrawn. Your answer wasn't sent."
   },
   "taskFinished": "Task finished",
   "dismissQuestion": "Dismiss",

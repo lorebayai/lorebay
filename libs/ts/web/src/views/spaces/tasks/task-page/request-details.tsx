@@ -68,7 +68,7 @@ export function QuestionDetails({
           {ask.fallback && (
             <span dir="auto">
               {ask.fallbackBy
-                ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                ? t.rich("web.tasks.taskPage.ifNoAnswerBy", {
                     when: ask.fallbackBy,
                     v: () => <bdi>{isolateValues(ask.fallback ?? "")}</bdi>,
                   })

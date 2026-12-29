@@ -63,7 +63,10 @@ import {
   type InboxFilters,
   type InboxRequestAddress,
 } from "../pages/inbox-data";
-import { staleDecisionText } from "../pages/request-projection";
+import {
+  questionWithdrawnLine,
+  staleDecisionText,
+} from "../pages/request-projection";
 
 const scopeSchema = z.object({
   namespace: z.string().min(1),
@@ -199,6 +202,15 @@ async function alreadyDecided(
   });
   if (!detail) changed();
   throw localError(409, "request.already_decided", detail);
+}
+
+async function alreadyWithdrawn(
+  row: Extract<InboxRequestDetail, { state: "withdrawn" }>,
+): Promise<never> {
+  const t = await getTranslations();
+  const detail =
+    questionWithdrawnLine(t, row) ?? t("web.catchUp.inbox.requestClosed");
+  throw localError(409, "request.already_withdrawn", detail);
 }
 
 function changed(): never {
@@ -501,6 +513,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       : undefined;
     const canDecide =
       !!navigation &&
+      row.state !== "withdrawn" &&
       routeIsVisible(navigation, "inbox") &&
       !(row.state === "open" && row.kind === "result" && !row.task?.title);
     const [readTarget, review, removedKnowledge] = canDecide
@@ -598,6 +611,7 @@ async function prepareGoal(
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn") await alreadyWithdrawn(row);
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -653,6 +667,7 @@ async function prepareDecision(
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn") await alreadyWithdrawn(row);
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||

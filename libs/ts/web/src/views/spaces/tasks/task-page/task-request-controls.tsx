@@ -139,11 +139,11 @@ function QuestionFallback({ ask }: { ask: Ask }) {
   return (
     <p className={css.meanwhile} dir="auto">
       {ask.fallbackBy
-        ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+        ? t.rich("web.tasks.taskPage.ifNoAnswerBy", {
             when: ask.fallbackBy,
             v: () => <bdi>{isolateValues(fallback)}</bdi>,
           })
-        : t.rich("web.requests.requestDetail.ifNoAnswer", {
+        : t.rich("web.tasks.taskPage.ifNoAnswer", {
             v: () => <bdi>{isolateValues(fallback)}</bdi>,
           })}
     </p>

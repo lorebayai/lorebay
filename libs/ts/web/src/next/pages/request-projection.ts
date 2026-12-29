@@ -261,6 +261,25 @@ function resolutionActor(
   };
 }
 
+/** One line explaining why a question's answer wasn't sent after withdrawal. */
+export function questionWithdrawnLine(
+  t: Translate,
+  row: {
+    kind: string;
+    requester_agent_name?: string | null;
+    asker?: { kind: string; name?: string | null };
+    cause?: string | null;
+    reason?: string | null;
+  },
+): string | undefined {
+  if (row.kind !== "question") return row.reason ?? undefined;
+  if (row.cause && row.reason) return row.reason;
+  const actor = row.requester_agent_name || row.asker?.name?.trim();
+  return actor
+    ? t("web.requests.decision.questionWithdrawnBy", { actor })
+    : t("web.requests.decision.questionWithdrawn");
+}
+
 /** Says who decided a request, where, when, and with what, for a stale write refusal. */
 export function staleDecisionText(
   t: Translate,
