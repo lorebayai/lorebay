@@ -279,7 +279,6 @@ const baseVariants = {
     verdictChannel: "in chat, relayed by Lark (ChatGPT)",
     verdictRelayBy: "Elena Ortiz",
     verdictRelayQuote: "Link the plan sheet from answer 9 first.",
-    verdictRelayAttribution: "relayed by Lark, which made T-47",
     ask: undefined,
   },
   suggest: scenes.working,
@@ -317,7 +316,6 @@ const acceptedRelay = {
   who: takenBackBy.name,
   when: "Nov 25",
   channel: relayScene.verdictChannel,
-  relayAttribution: relayScene.verdictRelayAttribution,
   relayQuote: "The updated answers are ready for the support team.",
 } as const satisfies EarlierVerdict;
 const returnedRelay = {
@@ -354,7 +352,10 @@ export const relayedVerdicts = {
     returned: [
       clearVerdict,
       `Reopens ${reviewRequest} waiting on ${takenBackBy.name}`,
-      `Takes ${relayScene.key} out of Returned`,
+    ],
+    returnedWithAcceptance: [
+      `Leaves ${relayScene.key}'s v2 accepted by ${takenBackBy.name} (review revision 1)`,
+      `Keeps ${reviewRequest} resolved`,
     ],
   },
 };
@@ -1372,7 +1373,6 @@ function baseTaskSample(
                     channel: relayScene.verdictChannel,
                     relayBy: secondReturn.who,
                     relayQuote: "Hold off until answer 9 links the sheet.",
-                    relayAttribution: "relayed by Lark, which made T-47",
                     voidedBy: {
                       id: "019ba8d1-c480-7c12-82c9-001970990001",
                       name: secondReturn.who,

@@ -892,22 +892,33 @@ function TaskState({
   const tookBackStanding =
     showing.standingVerdictId !== undefined &&
     takenBack.includes(showing.standingVerdictId);
-  const reopened = pair || state === "relayed-verdict";
+  const acceptanceRemains = pair && !takenBack.includes(acceptance.id);
+  const reopened = state === "relayed-verdict" || (pair && !acceptanceRemains);
   const currentScene: typeof showing = tookBackStanding
-    ? {
-        ...showing,
-        status: reopened ? "to review" : "delivered",
-        word: reopened ? "To review" : "Done",
-        tone: reopened ? "wait" : "ok",
-        why: reopened ? "Waiting for review" : "Delivered on Nov 25",
-        statusBy: undefined,
-        standingVerdictId: undefined,
-        verdictChannel: undefined,
-        verdictRelayQuote: undefined,
-        ask: reopened
-          ? { ...crewResultAsk, version, forReader: true }
-          : undefined,
-      }
+    ? acceptanceRemains
+      ? {
+          ...showing,
+          status: "accepted",
+          word: "Accepted",
+          tone: "ok",
+          why: acceptance.words,
+          standingVerdictId: acceptance.id,
+          verdictRelayQuote: acceptance.relayQuote,
+        }
+      : {
+          ...showing,
+          status: reopened ? "to review" : "delivered",
+          word: reopened ? "To review" : "Done",
+          tone: reopened ? "wait" : "ok",
+          why: reopened ? "Waiting for review" : "Delivered on Nov 25",
+          statusBy: undefined,
+          standingVerdictId: undefined,
+          verdictChannel: undefined,
+          verdictRelayQuote: undefined,
+          ask: reopened
+            ? { ...crewResultAsk, version, forReader: true }
+            : undefined,
+        }
     : recorded
       ? {
           ...showing,
@@ -1443,8 +1454,12 @@ function TaskState({
         (verdict ? localVerdict?.reason : recorded?.reason)
       }
       earlierVerdicts={[
-        ...earlierVerdicts,
-        ...(tookBackStanding ? [reopened ? relayedReturn : acceptance] : []),
+        ...earlierVerdicts.filter(
+          ({ id }) => id !== currentScene.standingVerdictId,
+        ),
+        ...(tookBackStanding
+          ? [state === "relayed-acceptance" ? acceptance : relayedReturn]
+          : []),
       ].map((item) =>
         item.id && takenBack.includes(item.id) ? takenBackRelay(item) : item,
       )}
@@ -1863,9 +1878,13 @@ function TaskState({
       effects={
         takeBack === acceptance.id
           ? pair
-            ? preview.earlier
+            ? tookBackStanding
+              ? preview.returned
+              : preview.earlier
             : preview.acceptance
-          : preview.returned
+          : acceptanceRemains
+            ? preview.returnedWithAcceptance
+            : preview.returned
       }
       onConfirm={() => {
         setTakenBack((prior) => [...prior, takeBack]);

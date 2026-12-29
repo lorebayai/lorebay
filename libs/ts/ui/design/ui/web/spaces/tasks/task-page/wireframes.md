@@ -180,7 +180,7 @@ Details and the confirmation each open in a bottom sheet. Cancel returns to the 
 
 ## Taken-back verdicts seen by another reader
 
-Earlier verdicts retain their quoted words and the record of who took them back. Only the person whose agent recorded the verdict receives the action.
+Earlier verdicts retain their quoted words and the record of who took them back, even when the task has only one result version. Only the person whose agent recorded the verdict receives the action.
 
 ## Taken-back verdicts seen by another reader on a phone
 
