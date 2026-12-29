@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use crate::tasks::helpers::space_member;
 use api_helpers::{
-    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
-    knowledge_key, list, list_page, list_response, login, namespace_path, namespace_space_path,
-    request, two_people, walk,
+    Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    create_space, grant_org_admin, knowledge_key, list, list_page, list_response, login,
+    namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 use helpers::*;
@@ -25,7 +25,11 @@ mod identification;
 
 #[tokio::test]
 async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
-    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let server = Server::configured(|config| {
+        config["audit"] = json!(true);
+        config["texts"]["rules"] = json!(10_099);
+    })
+    .await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let first = create(&server, &owner, "guides/rule", "First", &"界".repeat(8000)).await;
@@ -47,7 +51,7 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
         "every agent reads this at session start · Rules limit 0% → 70%"
     );
     assert_eq!(read(&server, &owner, &format!("{path}?r=1")).await, first);
-    let second = create(&server, &owner, "Second", "Second", &"x".repeat(3000)).await;
+    let second = create(&server, &owner, "Second", "Second", &"x".repeat(3099)).await;
     let second_path = by_key(second["key"].as_str().unwrap());
     assert_eq!(
         mark(&server, &owner, &second_path, true).await["rules_after"]["share"],
@@ -93,7 +97,7 @@ async fn assert_rule_pages(server: &Server, owner: &Value, first: &Value, second
     let next = list_page(server, owner, &path, &[("limit", "1"), ("cursor", cursor)]).await;
     assert_eq!(
         next["items"],
-        json!([{"id":second["id"],"key":second["key"],"short_link":second["short_link"],"path":second["path"],"name":second["name"],"share":30}])
+        json!([{"id":second["id"],"key":second["key"],"short_link":second["short_link"],"path":second["path"],"name":second["name"],"share":31}])
     );
     assert_eq!(next["usage"], page["usage"]);
     assert_eq!(next["notice"], page["notice"]);
@@ -144,7 +148,7 @@ async fn assert_rule_audit(server: &Server, owner: &Value) {
 }
 
 async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
-    let extra = create(server, owner, "Extra", "Extra", &"x".repeat(10_001)).await;
+    let extra = create(server, owner, "Extra", "Extra", &"x".repeat(10_100)).await;
     let extra_path = by_key(extra["key"].as_str().unwrap());
     for (target, method, input, needed) in [
         (
@@ -174,7 +178,7 @@ async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
         .await;
         assert_eq!(problem["exit_code"], 1);
         assert_eq!(problem["title"], "Rules limit reached");
-        let left = if needed == 101 { 0 } else { 70 };
+        let left = if needed == 101 { 0 } else { 69 };
         assert_eq!(
             problem["detail"],
             format!("This Rule needs {needed}% of the Rules limit; {left}% is left.")
@@ -1797,4 +1801,90 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         read(server, owner, &by_key(&knowledge_key(1))).await["version"],
         1
     );
+}
+
+#[tokio::test]
+async fn lowering_knowledge_entry_applies_waiting_proposal_and_allows_rollbacks() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let long = "a".repeat(20_000);
+    create(&server, &owner, "Guide", "Guide", &long).await;
+    let guide = resource(&knowledge_path(), "Guide");
+    change(&server, &owner, &guide, json!({"content": "v2 short"})).await;
+    let waiting = request_helpers::submit(
+        &server,
+        &bob,
+        json!({"action": "create", "path": "Large", "summary": "Long", "content": "L".repeat(20_000)}),
+    )
+    .await;
+    let waiting_key = waiting["key"].as_str().unwrap().to_owned();
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["texts"]["knowledge_entry"] = json!(1_000);
+        },
+    )
+    .await;
+    request_helpers::approve(&server, &owner, &waiting_key).await;
+    assert_eq!(
+        read(&server, &owner, &resource(&knowledge_path(), "Large")).await["content"],
+        "L".repeat(20_000)
+    );
+    assert_eq!(roll_back(&server, &owner, &guide, 1).await["content"], long);
+    change(&server, &owner, &guide, json!({"content": "v4 short"})).await;
+    let restore = request(
+        &server,
+        &bob,
+        Method::POST,
+        &resource(&guide, "restore"),
+        json!({"from": 1, "version": 4}),
+    )
+    .await;
+    let restore_key = assert_contributor_proposal(&server, &owner, restore, "change").await["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    request_helpers::approve(&server, &owner, &restore_key).await;
+    assert_eq!(read(&server, &owner, &guide).await["content"], long);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
+    let (server, owner) = setup().await;
+    let mid = "middle\n".repeat(12);
+    let initial = format!("{}\n{mid}{}", "a".repeat(400), "z".repeat(400));
+    create(&server, &owner, "Doc", "Doc", &initial).await;
+    let doc = resource(&knowledge_path(), "Doc");
+    let proposed = format!("{}\n{mid}{}", "a".repeat(400), "Z".repeat(650));
+    let waiting = request_helpers::submit(
+        &server,
+        &owner,
+        json!({"action": "change", "version": 1, "target_path": "Doc", "content": proposed}),
+    )
+    .await;
+    let key = waiting["key"].as_str().unwrap().to_owned();
+    let edited = format!("{}\n{mid}{}", "A".repeat(500), "z".repeat(400));
+    let directory = server.stop().await;
+    let server = Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| {
+            config["texts"]["knowledge_entry"] = json!(1_000);
+        },
+    )
+    .await;
+    change(&server, &owner, &doc, json!({"content": edited})).await;
+    let merged = format!("{}\n{mid}{}", "A".repeat(500), "Z".repeat(650));
+    let review = request_helpers::read(&server, &owner, &key).await;
+    assert_eq!(review["proposals"][0]["outdated"], false);
+    assert_eq!(review["proposals"][0]["new_content"], merged);
+    request_helpers::approve(&server, &owner, &key).await;
+    assert_eq!(read(&server, &owner, &doc).await["content"], merged);
+    server.stop().await;
 }

@@ -575,8 +575,20 @@ async fn assert_pre_scan(
     let mut queries = Vec::new();
     for (body, error) in [
         (" ".to_owned(), CommentError::Blank),
-        ("word".repeat(1251), CommentError::TooLong { actual: 5004 }),
-        ("@bo ".repeat(1251), CommentError::TooLong { actual: 5004 }),
+        (
+            "word".repeat(1251),
+            CommentError::TooLong {
+                actual: 5004,
+                limit: 5_000,
+            },
+        ),
+        (
+            "@bo ".repeat(1251),
+            CommentError::TooLong {
+                actual: 5004,
+                limit: 5_000,
+            },
+        ),
     ] {
         let before = lookups.load(Ordering::Relaxed);
         let rejected = state
