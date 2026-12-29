@@ -351,7 +351,7 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
         .await;
     }
     databases(async |f| {
-        let (state, _) = setup(f).await;
+        let (state, clock) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
             .await
@@ -360,6 +360,18 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
         let history = super::history::history(&state, &f.person, None).await;
         assert_eq!(history.items.len(), 1);
         assert!(history.items[0].heading.ended_at.unwrap() < history.items[0].heading.due_at);
+        state
+            .run_write(async |w| lorebay_core::reopen_goal(w, &f.person, SPACE, "G-1").await)
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        drop_key(&state, &f.person, "G-1").await;
+        let periods = read(&state, &f.person, "G-1")
+            .await
+            .standing
+            .unwrap()
+            .periods;
+        assert!(periods.iter().all(|p| p.number != 1));
     })
     .await;
 }

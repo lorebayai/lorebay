@@ -305,13 +305,12 @@ pub(super) fn next_boundary(
 }
 
 pub(super) async fn end(
-    write: &mut Write<'_>,
+    write: &Write<'_>,
     row: &space_goal::Model,
     (ending, person): (&super::finish::Ending, Uuid),
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, GoalError> {
     let periods = ending_periods(write, row).await?;
-    finish_due_periods(write, row, &periods, now).await?;
     let repo = GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build();
@@ -369,33 +368,6 @@ pub(super) async fn end(
         .filter(|p| p.health_reason.is_none())
         .map(|p| p.due_at.with_timezone(&Utc).max(now))
         .min())
-}
-
-async fn finish_due_periods(
-    write: &mut Write<'_>,
-    row: &space_goal::Model,
-    periods: &[space_goal_period::Model],
-    now: DateTime<Utc>,
-) -> Result<(), GoalError> {
-    if row.kind != "standing" {
-        return Ok(());
-    }
-    let clock_now = health::now(write)?;
-    let clocks = standing_clocks(write.transaction(), &[row.id], clock_now).await?;
-    let Some(clock) = clocks.get(&row.id) else {
-        return Ok(());
-    };
-    // Each result uses the terms and checks at its own due time.
-    for period in periods.iter().filter(|p| {
-        p.number >= clock.first_number
-            && p.outcome.as_deref() == Some("closed")
-            && p.result.is_none()
-            && p.due_at <= now
-            && p.due_at <= clock_now
-    }) {
-        finish_result_with_clock(write, row, period, clock).await?;
-    }
-    Ok(())
 }
 
 pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Result<(), GoalError> {
@@ -617,15 +589,6 @@ pub(super) async fn finish_result(
     else {
         return Ok(());
     };
-    finish_result_with_clock(write, row, period, clock).await
-}
-
-async fn finish_result_with_clock(
-    write: &mut Write<'_>,
-    row: &space_goal::Model,
-    period: &space_goal_period::Model,
-    clock: &StandingClock,
-) -> Result<(), GoalError> {
     let Some(result) = period_result(write, row, period).await? else {
         return Ok(());
     };
