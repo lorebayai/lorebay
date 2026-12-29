@@ -857,7 +857,7 @@ fn acknowledged_goal_words(
     {
         Some(by) => format!(
             "{actor} has seen {key} and expects to answer by {}.",
-            by.to_rfc3339()
+            agent_time(by.to_utc(), &TimeZone::UTC, TimeStyle::DateClock)
         ),
         None => format!("{actor} has seen {key}."),
     }

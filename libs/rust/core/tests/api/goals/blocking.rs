@@ -538,7 +538,12 @@ async fn assert_promise_passes(f: &Fixture, state: &LibraryState, key: &str) {
                 && words.ends_with(&format!("has seen {key}."))),
         "{notices:?}"
     );
-
+    assert!(
+        notices
+            .iter()
+            .any(|(kind, words)| kind == "goal_acknowledged"
+                && words.contains("Dec 6, 12:00 PM UTC"))
+    );
 }
 
 async fn block_for(state: &LibraryState, agent: &Caller, person: &Caller) -> String {
