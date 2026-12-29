@@ -198,11 +198,9 @@
     "undo": "Undo",
     "said": "{name} said “{quote}”",
     "takeBackTitle": "Take back your decision?",
-    "takeBackSummary": "Taking it back:",
     "takingItBack": "Taking it back…",
     "takeItBack": "Take it back",
     "cancel": "Cancel",
-    "tryAgain": "Try again",
     "previewChanged": "What this undoes changed. Review it and take it back again.",
     "unavailable": "{brand} couldn’t take this back. Try again."
   },
