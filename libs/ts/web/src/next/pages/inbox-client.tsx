@@ -1524,7 +1524,13 @@ export function InboxClient({
       finishApprovalResume(key);
       setReceipt({
         row: entry.request.id,
-        message: { kind: "key", key: "web.catchUp.inbox.decisionChanged" },
+        message: {
+          kind: "key",
+          key:
+            entry.viewerId !== scope.viewer
+              ? "web.catchUp.inbox.resumeAccountChanged"
+              : "web.catchUp.inbox.decisionChanged",
+        },
         refused: true,
       });
       return;
