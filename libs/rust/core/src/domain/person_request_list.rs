@@ -27,7 +27,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
-use super::knowledge_diff::proposal_difference;
+use super::knowledge_diff::{ProposalDifference, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
@@ -123,6 +123,10 @@ pub struct ProposalWordItem {
     pub id: String,
     pub target: ProposalWordTarget,
     pub difference: Vec<String>,
+    /// Whether the Knowledge proposal deletes a Rule entry or removes its Rule mark.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removes_rule: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<Box<super::Goal>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -959,7 +963,7 @@ struct ProjectionData<'a> {
     approvals: &'a [space_agent_approval::Model],
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
-    differences: &'a HashMap<Uuid, Vec<String>>,
+    differences: &'a HashMap<Uuid, ProposalDifference>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     erase_targets: &'a HashMap<Uuid, entry::Model>,
@@ -1115,7 +1119,7 @@ async fn project_parents(
 type ComparedProposals = (
     Vec<(proposal::Model, Option<entry::Model>)>,
     Vec<version::Model>,
-    HashMap<Uuid, Vec<String>>,
+    HashMap<Uuid, ProposalDifference>,
 );
 
 /// The proposals and versions given, with what each proposal changes in its entry.
@@ -1135,7 +1139,7 @@ async fn compare_proposals(
             .iter()
             .filter_map(|(child, entry)| {
                 let compared = (versions.as_slice(), limits);
-                let (difference, _) = proposal_difference(child, entry.as_ref()?, compared);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })
             .collect();
@@ -1634,7 +1638,7 @@ struct RequestProjection<'a> {
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
-    differences: &'a HashMap<Uuid, Vec<String>>,
+    differences: &'a HashMap<Uuid, ProposalDifference>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     erase_targets: &'a HashMap<Uuid, entry::Model>,
@@ -3002,6 +3006,7 @@ impl RequestProjection<'_> {
                     erased_at: None,
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
+                        removes_rule: None,
                         goal: None,
                         effects: None,
                         preview: None,
@@ -3127,8 +3132,13 @@ impl RequestProjection<'_> {
                 let entry = entry
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+                let difference = self
+                    .differences
+                    .get(&child.id)
+                    .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?;
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
+                    removes_rule: Some(difference.removes_rule),
                     goal: None,
                     effects: None,
                     preview: None,
@@ -3140,11 +3150,7 @@ impl RequestProjection<'_> {
                         key: format_key(KeyKind::Knowledge, entry.number),
                         short_link: self.entry_short_link(entry),
                     },
-                    difference: self
-                        .differences
-                        .get(&child.id)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?,
+                    difference: difference.rows.clone(),
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;

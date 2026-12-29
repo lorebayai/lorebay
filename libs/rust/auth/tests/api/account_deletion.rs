@@ -1270,6 +1270,7 @@ struct S1Setup {
     alice_agent_id: String,
     alice_sign_in_id: String,
     alice_cli_token: String,
+    alice_cli_refresh: String,
     alice_ended_cli_token: String,
     bob_cli_token: String,
     session_id: Uuid,
@@ -1361,6 +1362,7 @@ async fn setup_s1_state(
         )
         .alice_sign_in_id(token_sid(&alice_agent)?.to_string())
         .alice_cli_token(token(&alice_cli_a)?)
+        .alice_cli_refresh(refresh(&alice_cli_a)?)
         .alice_ended_cli_token(token(&alice_ended_cli)?)
         .bob_cli_token(token(&bob_cli)?)
         .session_id(session_id)
@@ -1580,6 +1582,13 @@ async fn assert_s1_post_deletion_api(
         Err(ProfileError::NotFound)
     ));
     assert_s1_revoked_access(auth_a, setup).await?;
+    let oauth = response_json(
+        refresh_oauth_response(auth_a, "lorebay-cli", &setup.alice_cli_refresh).await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(oauth["error"], "invalid_grant");
+    assert!(oauth.get("code").is_none());
     let refresh_err = response_json(
         auth_request(
             auth_a,
@@ -1871,6 +1880,7 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
     .await?;
     assert_eq!(deleted["error"], "invalid_grant");
     assert_eq!(deleted["error_description"], "This account was deleted.");
+    assert_eq!(deleted["code"], "caller.account_deleted");
     assert_auth_deleted(
         &creds.state,
         Method::DELETE,
@@ -1970,6 +1980,7 @@ async fn assert_s5_oauth_and_bob(creds: &OrgCreds, device_code: &str) -> Result<
     .await?;
     assert_eq!(agent_err["error"], "invalid_grant");
     assert_eq!(agent_err["error_description"], "This account was deleted.");
+    assert_eq!(agent_err["code"], "caller.account_deleted");
 
     let device_err = response_json(
         auth_request(
@@ -1989,6 +2000,7 @@ async fn assert_s5_oauth_and_bob(creds: &OrgCreds, device_code: &str) -> Result<
     .await?;
     assert_eq!(device_err["error"], "invalid_grant");
     assert_eq!(device_err["error_description"], "This account was deleted.");
+    assert_eq!(device_err["code"], "caller.account_deleted");
 
     response_json(
         auth_request(
@@ -2096,6 +2108,7 @@ async fn assert_ended_org_cli_erased(creds: &OrgCreds, ended_cli: &Value) -> Res
     )
     .await?;
     assert_eq!(refresh_after["error"], "invalid_grant");
+    assert!(refresh_after.get("code").is_none());
     assert!(
         verify_token(&creds.parts, token(ended_cli)?)
             .await?
