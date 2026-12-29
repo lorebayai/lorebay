@@ -38,11 +38,7 @@ shared-start form match line.
 
 ## Operators
 
-Knowledge search uses cursor version `3` for keyword searches. Each keyword
-cursor carries the remaining readable entry numbers from the first page; each
-later page rechecks current permissions, deletion status, folder and text for
-those remaining entries before ranking and excerpting them. Previously served
-entries never repeat, entries absent or removed on the first page do not appear
-later, and changes to unreadable entries never affect the cursor. Snippet
-length is controlled by `core.knowledge_snippet_characters` (see
-[server settings](../libs/rust/server/README.md)).
+Knowledge search uses cursor version `3` for keyword searches. An entry that
+changes while someone pages can show up twice or be missed; searching again
+shows it. Snippet length is controlled by `core.knowledge_snippet_characters`
+(see [server settings](../libs/rust/server/README.md)).

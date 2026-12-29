@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    Caller, DisplayNameChange, KNOWLEDGE_SEARCH_SURFACE, KnowledgeChanges, KnowledgeEntry,
-    KnowledgeError, KnowledgeFilters, KnowledgeTarget, LibraryState, Page, PageOptions,
-    VersionedKnowledgeTarget, change_knowledge_entry, delete_knowledge_entry, move_knowledge_entry,
-    roll_back_knowledge_entry, search_knowledge,
+    Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
+    LibraryState, PageOptions, search_knowledge,
 };
 
 use super::super::declined_duplicates::RefuseReadTarget;
@@ -34,18 +32,6 @@ async fn search_knowledge_finds_entry_from_whole_question() {
 async fn search_knowledge_matches_word_forms_through_shared_start() {
     with_postgres(assert_shared_start).await;
     with_sqlite(async |fixture, _| assert_shared_start(fixture).await).await;
-}
-
-#[tokio::test]
-async fn search_knowledge_keeps_cursor_stable_after_move_and_insert() {
-    with_postgres(assert_cursor_stable_after_move_and_insert).await;
-    with_sqlite(async |fixture, _| assert_cursor_stable_after_move_and_insert(fixture).await).await;
-}
-
-#[tokio::test]
-async fn search_knowledge_excludes_entry_removed_on_first_page_after_restore() {
-    with_postgres(assert_restored_entry_excluded).await;
-    with_sqlite(async |fixture, _| assert_restored_entry_excluded(fixture).await).await;
 }
 
 #[tokio::test]
@@ -139,151 +125,13 @@ async fn assert_shared_start(fixture: &Fixture) {
     );
 }
 
-async fn assert_cursor_stable_after_move_and_insert(fixture: &Fixture) {
-    fixture.space().await;
-    let first = seed(fixture, "finance/refund-invoice", "Notes", "Refund invoice").await;
-    let second = seed(fixture, "guides/notes", "Notes", "Refund invoice").await;
-    let state = released(fixture, None);
-    let page1 = page_one(&state, &fixture.person, "refund invoice", None).await;
-    assert_eq!(page1.items[0].path, "finance/refund-invoice");
-    let cursor = page1.next_cursor.expect("next cursor");
-    state
-        .run_write(async |write| {
-            move_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(first.id)?, 1)?,
-                "finance/refund".to_owned(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    edit_entry(
-        &state,
-        &fixture.person,
-        second.id,
-        1,
-        ("Refund invoice", "Updated body"),
-    )
-    .await;
-    seed(fixture, "urgent/refund-invoice", "Refund invoice", "New").await;
-    let page2 = page_one(&state, &fixture.person, "refund invoice", Some(cursor)).await;
-    assert_eq!(page2.items.len(), 1);
-    assert_eq!(page2.items[0].path, "guides/notes");
-    assert!(page2.next_cursor.is_none());
-}
-
-async fn assert_restored_entry_excluded(fixture: &Fixture) {
-    fixture.space().await;
-    let notes = seed(fixture, "ops/notes", "Notes", "47821").await;
-    seed(fixture, "a/first", "47821", "First").await;
-    seed(fixture, "b/second", "47821", "Second").await;
-    let state = released(fixture, None);
-    edit_entry(
-        &state,
-        &fixture.person,
-        notes.id.clone(),
-        1,
-        ("Notes", "Travel"),
-    )
-    .await;
-    state
-        .run_write(async |write| {
-            delete_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                VersionedKnowledgeTarget::new(
-                    KnowledgeTarget::from_reference(notes.id.clone())?,
-                    2,
-                )?,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let page1 = page_one(&state, &fixture.person, "47821", None).await;
-    assert_eq!(page1.items[0].path, "a/first");
-    let cursor = page1.next_cursor.expect("next cursor");
-    state
-        .run_write(async |write| {
-            roll_back_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(notes.id)?, 3)?,
-                2,
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let page2 = page_one(&state, &fixture.person, "47821", Some(cursor)).await;
-    assert_eq!(page2.items[0].path, "b/second");
-    assert!(page2.next_cursor.is_none());
-}
-
 async fn assert_unreadable_left_out(fixture: &Fixture) {
     fixture.space().await;
     let hidden = seed(fixture, "a/hidden", "Refund secrets", "Refund").await;
     seed(fixture, "b/open", "Notes", "Refund").await;
-    seed(fixture, "c/open", "Notes", "Refund").await;
-    let state = released(fixture, Some(hidden.id.clone()));
-    let page1 = page_one(&state, &fixture.person, "refund", None).await;
-    assert_eq!(page1.items[0].path, "b/open");
-    let cursor = page1.next_cursor.expect("next cursor");
-    edit_entry(&state, &fixture.person, hidden.id, 1, ("Notes", "Travel")).await;
-    let page2 = page_one(&state, &fixture.person, "refund", Some(cursor)).await;
-    assert_eq!(page2.items[0].path, "c/open");
-    assert!(page2.next_cursor.is_none());
-}
-
-async fn page_one(
-    state: &LibraryState,
-    caller: &Caller,
-    words: &str,
-    cursor: Option<String>,
-) -> Page<lorebay_core::KnowledgeListItem> {
-    let filters = KnowledgeFilters::search(words.to_owned(), None).unwrap();
-    let options = PageOptions::builder()
-        .page_size(1_u64)
-        .cursor(cursor)
-        .build();
-    search_knowledge(state, caller, SPACE, options, filters)
-        .await
-        .unwrap()
-}
-
-async fn edit_entry(
-    state: &LibraryState,
-    caller: &Caller,
-    id: String,
-    version: i64,
-    (summary, content): (&str, &str),
-) {
-    let changes = KnowledgeChanges::new(
-        None,
-        DisplayNameChange::Keep,
-        Some(summary.to_owned()),
-        Some(content.to_owned()),
-        None,
-    )
-    .unwrap();
-    state
-        .run_write(async |write| {
-            change_knowledge_entry(
-                write,
-                caller,
-                SPACE,
-                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(id)?, version)?,
-                changes,
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    let state = released(fixture, Some(hidden.id));
+    let found = pages(&state, &fixture.person, "refund", None).await;
+    assert_eq!(found, [("b/open".to_owned(), Some("Refund".to_owned()))]);
 }
 
 async fn seed(fixture: &Fixture, name: &str, summary: &str, content: &str) -> KnowledgeEntry {

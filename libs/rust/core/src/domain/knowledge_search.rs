@@ -1,7 +1,5 @@
 use std::ops::Range;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
@@ -14,9 +12,6 @@ const SHARED_START_MAX_DIFF_CHARS: usize = 3;
 // Word-count field width in the packed sort key (up to 65,535 distinct words per field).
 const SCORE_SHIFT: u32 = 16;
 const SCORE_FIELD_MAX: i64 = (1 << SCORE_SHIFT) - 1;
-// Bounds decoded cursor memory so a forged cursor cannot allocate unbounded space.
-const BITSET_MAX_SPAN: i64 = 65_536;
-const MAX_REMAINING_NUMBERS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum MatchKind {
@@ -28,109 +23,6 @@ pub(super) enum MatchKind {
 pub(super) struct SearchHit {
     pub sort_key: i64,
     pub id: Uuid,
-    pub number: i64,
-}
-
-/// Encodes a non-empty set of positive entry numbers, picking range list or bitset by length.
-pub(super) fn encode_number_set(numbers: &mut [i64]) -> String {
-    numbers.sort_unstable();
-    let ranges = encode_ranges(numbers);
-    let (Some(&min), Some(&max)) = (numbers.first(), numbers.last()) else {
-        return String::new();
-    };
-    let span = max.saturating_sub(min);
-    if min < 1 || span > BITSET_MAX_SPAN {
-        return ranges;
-    }
-    let mut bits = vec![0_u8; (span as usize / 8) + 1];
-    for &number in numbers.iter() {
-        let offset = (number - min) as usize;
-        bits[offset / 8] |= 1_u8 << (offset % 8);
-    }
-    let bitset = format!("b:{min}:{}", URL_SAFE_NO_PAD.encode(bits));
-    if bitset.len() < ranges.len() {
-        bitset
-    } else {
-        ranges
-    }
-}
-
-/// Decodes a cursor's remaining entry numbers, rejecting malformed or oversized payloads.
-pub(super) fn decode_number_set(raw: &str) -> Option<Vec<i64>> {
-    let numbers = if let Some(rest) = raw.strip_prefix("b:") {
-        decode_bitset(rest)?
-    } else {
-        decode_ranges(raw)?
-    };
-    (!numbers.is_empty() && numbers.len() <= MAX_REMAINING_NUMBERS).then_some(numbers)
-}
-
-fn encode_ranges(sorted: &[i64]) -> String {
-    let mut out = String::new();
-    let mut index = 0;
-    while index < sorted.len() {
-        let start = sorted[index];
-        let mut end = start;
-        while index + 1 < sorted.len() && sorted[index + 1] <= end.saturating_add(1) {
-            index += 1;
-            end = sorted[index];
-        }
-        if !out.is_empty() {
-            out.push(',');
-        }
-        if start == end {
-            out.push_str(&start.to_string());
-        } else {
-            out.push_str(&format!("{start}-{end}"));
-        }
-        index += 1;
-    }
-    out
-}
-
-fn decode_ranges(raw: &str) -> Option<Vec<i64>> {
-    let mut out = Vec::new();
-    for part in raw.split(',') {
-        let (start, end) = match part.split_once('-') {
-            Some((a, b)) => (a.parse::<i64>().ok()?, b.parse::<i64>().ok()?),
-            None => {
-                let single = part.parse::<i64>().ok()?;
-                (single, single)
-            }
-        };
-        if start < 1 || end < start {
-            return None;
-        }
-        let count = usize::try_from(end.checked_sub(start)?.checked_add(1)?).ok()?;
-        if out.len().saturating_add(count) > MAX_REMAINING_NUMBERS {
-            return None;
-        }
-        out.extend(start..=end);
-    }
-    Some(out)
-}
-
-fn decode_bitset(raw: &str) -> Option<Vec<i64>> {
-    let (min_raw, bits_raw) = raw.split_once(':')?;
-    let min = min_raw.parse::<i64>().ok()?;
-    let bytes = URL_SAFE_NO_PAD.decode(bits_raw).ok()?;
-    let max_bytes = (BITSET_MAX_SPAN as usize / 8) + 1;
-    if min < 1 || bytes.is_empty() || bytes.len() > max_bytes {
-        return None;
-    }
-    let mut out = Vec::new();
-    for (byte_index, byte) in bytes.into_iter().enumerate() {
-        for bit in 0..8_u8 {
-            if (byte & (1_u8 << bit)) != 0 {
-                let offset = i64::try_from(byte_index * 8 + usize::from(bit)).ok()?;
-                if offset > BITSET_MAX_SPAN {
-                    return None;
-                }
-                out.push(min.checked_add(offset)?);
-            }
-        }
-    }
-    Some(out)
 }
 
 pub(super) struct SearchTerm {
@@ -396,10 +288,7 @@ fn contains_cjk(word: &str) -> bool {
 mod tests {
     use crate::fold_letters;
 
-    use super::{
-        KnowledgeSearch, MatchKind, decode_number_set, encode_number_set, split_search_words,
-        split_summary,
-    };
+    use super::{KnowledgeSearch, MatchKind, split_search_words, split_summary};
 
     #[test]
     fn knowledge_search_splits_words_and_summaries() {
@@ -488,16 +377,5 @@ mod tests {
         let fridge = multi.score("a", "notes\nthe fridge is cleared", 0).unwrap();
         let filler = multi.score("b", "when is the\nbody", 0).unwrap();
         assert!(fridge < filler);
-        let mut sparse = vec![9, 2, 1000, 3, 4];
-        assert_eq!(
-            decode_number_set(&encode_number_set(&mut sparse)),
-            Some(vec![2, 3, 4, 9, 1000])
-        );
-        let mut dense: Vec<i64> = (1..=200).step_by(2).collect();
-        let encoded = encode_number_set(&mut dense);
-        assert!(encoded.starts_with("b:"));
-        assert_eq!(decode_number_set(&encoded), Some(dense));
-        assert_eq!(decode_number_set("1-999999"), None);
-        assert_eq!(decode_number_set(""), None);
     }
 }

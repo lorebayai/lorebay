@@ -44,7 +44,6 @@ pub(crate) struct KnowledgeListRow {
 #[derive(Clone, Debug, FromQueryResult)]
 pub(crate) struct KnowledgeSearchText {
     pub id: Uuid,
-    pub number: i64,
     pub name_folded: String,
     pub text_folded: Option<String>,
     pub summary: Option<String>,
@@ -645,7 +644,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         &self,
         (tenant, space): (Uuid, Uuid),
         prefix: Option<&str>,
-        numbers: Option<&[i64]>,
         mut visit: impl FnMut(KnowledgeSearchText),
     ) -> Result<(), DbErr>
     where
@@ -656,7 +654,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query
             .columns([
                 (Entity, Column::Id),
-                (Entity, Column::Number),
                 (Entity, Column::NameFolded),
                 (Entity, Column::TextFolded),
             ])
@@ -668,9 +665,6 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .and_where(Expr::col((Entity, Column::LatestVersion)).is_not_null())
             .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
             .and_where(Expr::col((Entity, Column::PathKey)).is_not_null());
-        if let Some(numbers) = numbers {
-            query.and_where(Expr::col((Entity, Column::Number)).is_in(numbers.iter().copied()));
-        }
         if let Some(prefix) = prefix {
             let path = collated(backend, Expr::col((Entity, Column::PathKey)));
             query
