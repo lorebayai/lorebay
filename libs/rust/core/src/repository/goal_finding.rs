@@ -1,3 +1,4 @@
+use sea_orm::QueryTrait;
 use std::num::NonZeroU32;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -269,4 +270,23 @@ fn ranked(goal: Uuid, version: i64) -> SelectStatement {
         .and_where(Column::WordingVersion.lte(version))
         .and_where(Expr::exists(continued).not())
         .to_owned()
+}
+
+impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
+    pub async fn history_through(
+        &self,
+        tenant: Uuid,
+        goal: Uuid,
+        through: Option<DateTimeWithTimeZone>,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .apply_if(through, |q, at| q.filter(Column::CreatedAt.lte(at)))
+            .order_by_asc(Column::CheckId)
+            .order_by_asc(Column::WordingVersion)
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
 }

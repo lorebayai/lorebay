@@ -1483,6 +1483,7 @@ async fn lock_ask_task_and_goal(
     } else {
         None
     };
+    super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>()).await?;
     let locked = TaskRepository::builder()
         .connection(tx)
         .build()

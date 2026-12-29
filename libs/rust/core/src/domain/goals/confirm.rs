@@ -743,6 +743,7 @@ pub(super) async fn lock_decided_goal(
     if operation != WriteOperation::ProposeGoalChange {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
+    super::periods::hold_after_close(write, &[row.id]).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,

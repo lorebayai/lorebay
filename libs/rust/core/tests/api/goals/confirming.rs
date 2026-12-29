@@ -574,7 +574,11 @@ async fn relay_preview_rev(state: &LibraryState, caller: &Caller) -> i64 {
     preview["revision"].as_i64().unwrap()
 }
 
-async fn relay_confirm(r: &RelayTeam, caller: &Caller, quote: &str) -> (Goal, String, Uuid) {
+pub(super) async fn relay_confirm(
+    r: &RelayTeam,
+    caller: &Caller,
+    quote: &str,
+) -> (Goal, String, Uuid) {
     let g = read(&r.state, &r.sam, "G-1").await;
     let req_key = g.waiting[0].request.key.clone();
     let revision = relay_preview_rev(&r.state, caller).await;

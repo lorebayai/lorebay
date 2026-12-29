@@ -184,7 +184,12 @@ pub(super) async fn check_task_spend(
     spend: Option<&crate::SpendInput>,
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
     if spend.is_some() {
-        check_task_with_goal(access, caller, check, &[]).await
+        let (task, goal) = check_task_with_goal(access, caller, check, &[]).await?;
+        if let OperationAccess::Write(write) = access {
+            super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+                .await?;
+        }
+        Ok((task, goal))
     } else {
         Ok((check_task(access, caller, check).await?, None))
     }

@@ -56,7 +56,7 @@ use lorebay_types::Secret;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{Error as DeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Number, Value, json};
+use serde_json::{Number, Value};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -66,7 +66,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
-use crate::pagination::{api_items, api_page, page_options};
+use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
@@ -4509,20 +4509,6 @@ impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
             .note(note)
             .version(request.version)
             .build())
-    }
-}
-
-fn page_argument(query: &[(String, String)], name: &str) -> Option<PageArgument> {
-    let sent: Vec<_> = query
-        .iter()
-        .filter(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-        .collect();
-    match sent.as_slice() {
-        [] => None,
-        [value] => Some(PageArgument::Text((*value).to_owned())),
-        // Core refuses a list as this argument, once the caller may read the task.
-        values => Some(PageArgument::Json(json!(values))),
     }
 }
 

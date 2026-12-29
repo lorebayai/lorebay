@@ -337,6 +337,17 @@ pub(crate) enum GoalCommand {
     },
     /// Add, edit or remove ask-first gates.
     Gate(GoalGate),
+    /// Read a goal's history chapter by chapter, newest first.
+    History {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        chapter: Option<i64>,
+        #[arg(long)]
+        limit: Option<u64>,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Join a goal to verify it, as the agent in this shell.
     Join(GoalReference),
     /// List one page of goals in a space or namespace.

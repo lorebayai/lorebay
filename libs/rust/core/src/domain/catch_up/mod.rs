@@ -1,6 +1,7 @@
 mod as_of;
 mod consumer;
 mod coverage;
+mod digest;
 mod feed;
 mod feed_query;
 mod feed_render;
@@ -12,6 +13,7 @@ mod purge;
 mod seen_reads;
 
 pub use consumer::change_index_consumer;
+pub use digest::*;
 pub use purge::catch_up_purge_functions;
 
 pub use feed::*;
