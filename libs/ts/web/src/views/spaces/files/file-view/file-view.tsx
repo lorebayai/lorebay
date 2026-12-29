@@ -862,7 +862,7 @@ function FileRecordView({
       !inactive &&
       canLead &&
       permissions.restore &&
-      version !== newest?.number &&
+      version !== file?.versions[0]?.number &&
       versions.some(({ number }) => number === version),
     );
   const libraryHref = routeHref(allFilesHref, "files");
@@ -1036,13 +1036,16 @@ function FileRecordView({
     return (
       <DeletedFileComparison
         headingLevel={headingLevel}
-        sides={comparison.sides}
-        tombstones={file.versions.flatMap((version) => {
-          if (!address.compare?.includes(version.number)) return [];
-          const detail =
-            version.tombstone ??
-            (version.deleted && tombstoneText(t, version.deleted));
-          return detail ? [detail] : [];
+        sides={comparison.sides.map((side) => {
+          const version = file.versions.find(
+            ({ number }) => number === side.number,
+          );
+          return {
+            ...side,
+            tombstone:
+              version?.tombstone ??
+              (version?.deleted && tombstoneText(t, version.deleted)),
+          };
         })}
         onBack={() => {
           change({ record: file.id });
@@ -1349,99 +1352,138 @@ function FileRecordView({
               )}
           </div>
           <RowGroup>
-            {file.versions.map((version) => (
-              <Row
-                key={version.number}
-                leading={null}
-                href={routeHref(version.href, "file")}
-                title={
-                  version.deleted
-                    ? t("web.files.fileView.versionDeleted", {
+            {file.versions.map((version) => {
+              const erased = version.deleted || version.tombstone;
+              const status = version.verdict
+                ? t(verdictLowerKeys[version.verdict])
+                : version.state && fileStateLabel(t, version.state);
+              const label = t(
+                erased
+                  ? "web.files.fileView.versionDeleted"
+                  : "web.files.fileView.fileVersion",
+                { version: version.number },
+              );
+              const title = erased
+                ? label
+                : version.result
+                  ? version.verdict
+                    ? t("web.files.fileView.versionWithResultVerdict", {
                         version: version.number,
+                        result: version.result,
+                        verdict: t(verdictLowerKeys[version.verdict]),
                       })
-                    : version.result
-                      ? version.verdict
-                        ? t("web.files.fileView.versionWithResultVerdict", {
-                            version: version.number,
-                            result: version.result,
-                            verdict: t(verdictLowerKeys[version.verdict]),
-                          })
-                        : t("web.files.fileView.versionWithResult", {
-                            version: version.number,
-                            result: version.result,
-                          })
-                      : version.state
-                        ? t("web.files.fileView.versionWithState", {
-                            version: version.number,
-                            state: fileStateLabel(t, version.state),
-                          })
-                        : t("web.files.fileView.fileVersion", {
-                            version: version.number,
-                          })
-                }
-                reason={
-                  <span className={css.versionFacts}>
-                    {version.tombstone ? (
-                      <span>{version.tombstone}</span>
-                    ) : version.deleted ? (
-                      <span>
-                        {t.rich("web.files.tombstone.deletedRich", {
-                          by: version.deleted.by,
-                          date: version.deleted.date,
-                          reason: version.deleted.reason,
-                          v: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                      </span>
-                    ) : (
-                      <>
-                        {version.restoredFrom ? (
-                          <span>
-                            {t.rich("web.files.fileView.restoredFrom", {
-                              version: version.restoredFrom,
-                              name: personLabel(t, version.author),
-                              v: (chunks) => <bdi>{chunks}</bdi>,
-                            })}
-                          </span>
-                        ) : (
-                          <Author actor={version.author} />
-                        )}
-                        <span>
-                          <LtrValue>{keepTogether(version.date)}</LtrValue>
-                        </span>
-                        <span>
-                          <LtrValue>{keepTogether(version.size)}</LtrValue>
-                        </span>
-                        {version.scanned === false && (
-                          <span>{t("web.files.fileView.notScanned")}</span>
-                        )}
-                      </>
-                    )}
-                  </span>
-                }
-                controls={
-                  canRestore(version.number) && (
-                    <Button
-                      size={phone ? "touch" : "sm"}
-                      variant="ghost"
-                      aria-label={t("web.files.fileView.restoreMenu", {
+                    : t("web.files.fileView.versionWithResult", {
                         version: version.number,
-                      })}
-                      onClick={(event) => {
-                        restoreOrigin.current = event.currentTarget;
-                        offer({ kind: "restore", version: version.number });
-                      }}
-                    >
-                      {t("web.files.fileView.restoreRow")}
-                    </Button>
-                  )
-                }
-                stackControls
-                selected={!comparing && copy.number === version.number}
-                onOpen={() => {
-                  change({ record: file.id, version: version.number });
-                }}
-              />
-            ))}
+                        result: version.result,
+                      })
+                  : version.state
+                    ? t("web.files.fileView.versionWithState", {
+                        version: version.number,
+                        state: fileStateLabel(t, version.state),
+                      })
+                    : label;
+              const facts = (
+                <span className={css.versionFacts}>
+                  {version.tombstone ? (
+                    <span>{version.tombstone}</span>
+                  ) : version.deleted ? (
+                    <span>{tombstoneText(t, version.deleted)}</span>
+                  ) : (
+                    <>
+                      {version.restoredFrom ? (
+                        <span>
+                          {t.rich("web.files.fileView.restoredFrom", {
+                            version: version.restoredFrom,
+                            name: personLabel(t, version.author),
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
+                        </span>
+                      ) : (
+                        <Author actor={version.author} />
+                      )}
+                      <span className={css.versionMeasurements}>
+                        <LtrValue>{keepTogether(version.date)}</LtrValue>
+                        {" · "}
+                        <LtrValue>{keepTogether(version.size)}</LtrValue>
+                      </span>
+                      {version.scanned === false && (
+                        <span>{t("web.files.fileView.notScanned")}</span>
+                      )}
+                    </>
+                  )}
+                </span>
+              );
+              const open = () => {
+                change({ record: file.id, version: version.number });
+              };
+              const href = routeHref(version.href, "file");
+              const selected = !comparing && copy.number === version.number;
+              const restore = canRestore(version.number) && (
+                <Button
+                  size={phone ? "touch" : "sm"}
+                  variant="ghost"
+                  aria-label={t("web.files.fileView.restoreMenu", {
+                    version: version.number,
+                  })}
+                  onClick={(event) => {
+                    restoreOrigin.current = event.currentTarget;
+                    offer({ kind: "restore", version: version.number });
+                  }}
+                >
+                  {t("web.files.fileView.restoreRow")}
+                </Button>
+              );
+              if (phone)
+                return (
+                  <FoldRow
+                    key={version.number}
+                    className={css.phoneVersion}
+                    data-selected={selected || undefined}
+                    label={label}
+                    count={
+                      erased
+                        ? undefined
+                        : version.restoredFrom
+                          ? t("web.files.fileView.restoredFromShort", {
+                              version: version.restoredFrom,
+                            })
+                          : status
+                    }
+                  >
+                    <div className={css.phoneVersionDetails}>
+                      {version.result !== undefined && !erased && (
+                        <span>
+                          {t("web.files.fileView.versionResult", {
+                            result: version.result,
+                          })}
+                        </span>
+                      )}
+                      {facts}
+                      <div className={css.phoneVersionActions}>
+                        <Button size="touch" variant="secondary" onClick={open}>
+                          {t("web.files.fileView.openVersion", {
+                            version: version.number,
+                          })}
+                        </Button>
+                        {restore}
+                      </div>
+                    </div>
+                  </FoldRow>
+                );
+              return (
+                <Row
+                  key={version.number}
+                  leading={null}
+                  href={href}
+                  title={title}
+                  reason={facts}
+                  controls={restore}
+                  stackControls
+                  selected={selected}
+                  onOpen={open}
+                />
+              );
+            })}
           </RowGroup>
           {file.correctedDescription && originalDescription && (
             <FoldRow
@@ -1955,7 +1997,7 @@ function FileRecordView({
                 {distinctFilename && (
                   <span className={css.filename}>{distinctFilename}</span>
                 )}
-                {(comparing || showVersions) && (
+                {(comparing ? !comparison : showVersions) && (
                   <span className={css.version}>
                     {comparing
                       ? t("web.files.fileView.compareRange", {
@@ -2027,7 +2069,7 @@ function FileRecordView({
                 change({ record: file.id, version: newest.number });
               }}
             >
-              {t("web.files.fileView.openNewerVersion", {
+              {t("web.files.fileView.openVersion", {
                 version: newest.number,
               })}
             </Link>

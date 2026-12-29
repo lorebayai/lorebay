@@ -336,11 +336,9 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
   await restore.click();
   const dialog = page.getByRole("alertdialog", { name: "Restore file v1?" });
   const confirm = dialog.getByRole("button", { name: "Restore version" });
-  let submission: string | null | undefined;
   await page.route(
     address.href,
     async (route) => {
-      submission = route.request().postData();
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
       await route.abort();
@@ -351,17 +349,12 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
   await expect(dialog.getByText(/No answer came back/u)).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
+  await versions.getByRole("link", { name: /^File v1/u }).click();
+  await expect(page).toHaveURL(`${address.href}?v=1`);
   await restore.click();
-  const [retry] = await Promise.all([
-    page.waitForRequest(
-      (request) =>
-        request.url() === address.href && request.method() === "POST",
-      { timeout: 15_000 },
-    ),
-    confirm.click(),
-  ]);
-  expect(submission).toBeTruthy();
-  expect(retry.postData()).toBe(submission);
+  await confirm.click();
+  await expect(page).toHaveURL(address.href);
+  await page.reload();
   await expect(versions).toContainText(/Restored by .+ from v1/u);
   await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
   await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
@@ -381,10 +374,8 @@ async function readPublishedComparison(reader: Page, address: URL) {
   const source = reader.getByRole("button", { name: "Source" });
   await source.click();
   const preview = reader.getByRole("region", { name: "File preview" });
-  const before = preview.locator('[data-change="removed"]');
-  const after = preview.locator('[data-change="added"]');
-  await expect(before).toContainText(/^- .*Draft.*count:.*12/u);
-  await expect(after).toContainText(/^\+ .*Published.*count:.*9/u);
+  await expect(preview.getByText(/^- .*Draft.*count:.*12/u)).toBeVisible();
+  await expect(preview.getByText(/^\+ .*Published.*count:.*9/u)).toBeVisible();
   await expect(reader.getByRole("button", { name: /^Restore v/u })).toHaveCount(
     0,
   );

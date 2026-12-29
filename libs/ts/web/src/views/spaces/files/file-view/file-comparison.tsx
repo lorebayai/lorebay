@@ -25,13 +25,11 @@ import type {
 import css from "./file-view.module.css";
 
 export function DeletedFileComparison({
-  tombstones,
   sides,
   href,
   onBack,
   headingLevel,
 }: {
-  tombstones: string[];
   sides: FileTextComparison["sides"];
   href?: string;
   onBack?: () => void;
@@ -44,7 +42,7 @@ export function DeletedFileComparison({
       headingLevel={headingLevel}
       title={t("web.files.fileView.deletedComparison")}
       detail={[
-        ...tombstones,
+        ...sides.flatMap(({ tombstone }) => (tombstone ? [tombstone] : [])),
         ...sides.flatMap(({ number, hiddenRuns }) =>
           hiddenRuns
             ? [
@@ -159,8 +157,7 @@ export function FileComparisonContent({
   const texts = difference === null ? undefined : splitDifference(difference);
   const hidden = sides.some(({ hiddenRuns }) => hiddenRuns);
   const identical = texts && !texts.changed;
-  const literal =
-    file.kindCode !== "markdown" || source || texts?.before === texts?.after;
+  const literal = file.kindCode !== "markdown" || source;
   return (
     <div className={css.comparison}>
       {sides.map(({ number, hiddenRuns }) =>
@@ -174,7 +171,7 @@ export function FileComparisonContent({
         ) : null,
       )}
       {unavailable || !texts ? (
-        <>
+        <div className={css.compareRefusal}>
           <p>
             {unavailable === "too_large"
               ? largest
@@ -182,12 +179,13 @@ export function FileComparisonContent({
                 : t("web.files.fileView.compareTooLarge")
               : t("web.files.fileView.compareNotText")}
           </p>
-          <div className={css.compareTools}>
+          <div className={css.compareDownloads}>
             {sides.map(
               ({ number, download }) =>
                 download && (
                   <Button
                     key={number}
+                    size="touch"
                     variant="secondary"
                     render={<a href={download} download={file.filename} />}
                   >
@@ -198,7 +196,7 @@ export function FileComparisonContent({
                 ),
             )}
           </div>
-        </>
+        </div>
       ) : (
         <>
           {identical && (
@@ -221,6 +219,7 @@ export function FileComparisonContent({
                       marked={texts.rows}
                       side={index === 0 ? "before" : "after"}
                       dir={dir}
+                      csv={file.kindCode === "csv"}
                     />
                   </section>
                 ))}
@@ -230,7 +229,7 @@ export function FileComparisonContent({
                 path={file.filename}
                 title={file.title}
                 surface="embedded"
-                header="legend"
+                header={identical ? "none" : "legend"}
                 discloseInvisible
                 context={hidden ? "full" : "folded"}
                 changes={[{ byline: null, body: texts }]}

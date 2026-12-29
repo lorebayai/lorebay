@@ -74,7 +74,12 @@ export interface FileTextComparison {
   difference: string | null;
   unavailable?: "deleted" | "too_large" | "not_text";
   largest?: string;
-  sides: readonly { number: number; hiddenRuns?: number; download?: string }[];
+  sides: readonly {
+    number: number;
+    hiddenRuns?: number;
+    download?: string;
+    tombstone?: string;
+  }[];
 }
 
 export function isComparableText(kind?: string) {

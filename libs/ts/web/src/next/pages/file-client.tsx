@@ -17,7 +17,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type RefObject,
 } from "react";
 
 import {
@@ -274,7 +273,6 @@ export function FileClient({
   const { v, compare } = selection;
   const search = useSearchParams();
   const selector = fileSelection(search);
-  const unanswered = useRef(new Map<string, RestoreAttempt>());
   const [cleared, setCleared] = useState(false);
   const [readRevision, setReadRevision] = useState(0);
   const retry = () => {
@@ -355,21 +353,19 @@ export function FileClient({
       <DeletedFileComparison
         headingLevel={props.layout === "panel" ? 2 : 1}
         href={spaceFileHref(webBase, scene, comparison.id)}
-        sides={[comparison.from, comparison.to].map(
-          ({ number, hidden_runs }) => ({ number, hiddenRuns: hidden_runs }),
-        )}
-        tombstones={[comparison.from, comparison.to].flatMap((side) =>
-          "tombstone" in side
-            ? [
-                fileTombstoneText(
+        sides={[comparison.from, comparison.to].map((side) => ({
+          number: side.number,
+          hiddenRuns: side.hidden_runs,
+          tombstone:
+            "tombstone" in side
+              ? fileTombstoneText(
                   t,
                   side,
                   { locale, now: readAt, timeZone: props.timeZone },
                   side.number,
-                ),
-              ]
-            : [],
-        )}
+                )
+              : undefined,
+        }))}
       />
     );
   }
@@ -405,7 +401,6 @@ export function FileClient({
         detail.file.id,
       ])}
       pin={matchedPin}
-      unanswered={unanswered}
       file={detail.file}
       siblings={detail.siblings}
       comparison={detail.comparison}
@@ -420,6 +415,9 @@ export function FileClient({
 
 type RestoreAttempt = { id: string; key?: string; refreshOnDismiss?: boolean };
 
+// Next remounts the file route when its version selector changes.
+const unansweredRestores = new Map<string, RestoreAttempt>();
+
 function FileDetailView({
   scene,
   webBase,
@@ -433,7 +431,6 @@ function FileDetailView({
   timeZone,
   layout,
   missing,
-  unanswered,
   comparison,
   restorable,
   offline,
@@ -450,7 +447,6 @@ function FileDetailView({
   timeZone: string;
   layout: "page" | "panel";
   missing?: { value: string; pair: boolean };
-  unanswered: RefObject<Map<string, RestoreAttempt>>;
   comparison?: FileComparison;
   restorable: boolean;
   offline: boolean;
@@ -508,7 +504,7 @@ function FileDetailView({
     const refreshOnDismiss = !next && offer.current?.refreshOnDismiss;
     const previous =
       next?.action.kind === "restore"
-        ? unanswered.current.get(restoreKey(next.action.version))
+        ? unansweredRestores.get(restoreKey(next.action.version))
         : undefined;
     offer.current = previous ?? (next && { id: next.offerId });
     setDialog(next && previous ? { ...next, offerId: previous.id } : next);
@@ -806,15 +802,22 @@ function FileDetailView({
             return refusedAction(t);
           const address = window.location.href;
           const key = restoreKey(subject.version);
-          attempt.key ??= newIdempotencyKey();
-          unanswered.current.set(key, attempt);
+          const idempotencyKey = (attempt.key ??= newIdempotencyKey());
+          unansweredRestores.set(key, attempt);
+          const forgetAttempt = () => {
+            if (
+              unansweredRestores.get(key) === attempt &&
+              attempt.key === idempotencyKey
+            )
+              unansweredRestores.delete(key);
+          };
           const result = await restoreFileVersionAction({
             namespace: namespaceId,
             space: scene.spaceId,
             file: file.id,
             viewer: reader,
             version: subject.version,
-            idempotencyKey: attempt.key,
+            idempotencyKey,
           }).catch(() => undefined);
           if (
             result?.ok &&
@@ -823,7 +826,7 @@ function FileDetailView({
             result.value.space_id === scene.spaceId &&
             result.value.restored_from_version === subject.version
           ) {
-            unanswered.current.delete(key);
+            forgetAttempt();
             if (offer.current === attempt && window.location.href === address) {
               changeDialog();
               if (new URL(recordHref, webBase).href === address) refresh();
@@ -844,8 +847,8 @@ function FileDetailView({
                   ? (refusalText(t, result) ?? t(noAnswerKey))
                   : t(noAnswerKey),
             };
-          attempt.key = undefined;
-          unanswered.current.delete(key);
+          forgetAttempt();
+          if (attempt.key === idempotencyKey) attempt.key = undefined;
           attempt.refreshOnDismiss =
             result.code === "file.version_deleted" ||
             result.code === "task.state_invalid";
