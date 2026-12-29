@@ -332,15 +332,18 @@ export const PromptCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const copy = await page.findByRole("button", {
+    const dialog = within(await page.findByRole("dialog"));
+    const copy = dialog.getByRole("button", {
       name: "Copy prompt",
     });
     await userEvent.click(copy);
     await expect(
-      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
+      await dialog.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
-    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
-      joinTargets()[0]?.prompt,
+    await waitFor(() =>
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+        joinTargets()[0]?.prompt,
+      ),
     );
   },
 };
@@ -379,8 +382,10 @@ export const MessageCopyRefused: Story = {
     await expect(
       await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
     ).toBeVisible();
-    await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
-      tool.message,
+    await waitFor(() =>
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+        tool.message,
+      ),
     );
   },
 };

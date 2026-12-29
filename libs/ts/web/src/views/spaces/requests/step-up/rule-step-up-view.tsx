@@ -348,8 +348,11 @@ export function RuleStepUpView({
             <div
               id={evidenceId}
               role="region"
-              aria-label={t("web.requestStepUp.dialog.evidenceLabel")}
-              aria-labelledby={`${evidenceId} ${single ? headingId : titleId}`}
+              aria-label={
+                single
+                  ? t("web.requestStepUp.dialog.evidenceLabel")
+                  : `${t("web.requestStepUp.dialog.evidenceLabel")}: ${ruleName}`
+              }
             >
               <FrameWebBase.Provider value={webBase}>
                 <KnowledgeProposal

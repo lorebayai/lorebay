@@ -91,6 +91,13 @@ export const OneChangePhone: Story = {
   args: { phone: true },
 };
 
+const decliningCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "declining",
+  },
+};
+
 export const PasswordStep: Story = {
   args: { cards: passwordCard },
 };
@@ -98,6 +105,15 @@ export const PasswordStep: Story = {
 export const PasswordStepPhone: Story = {
   globals: phoneViewport,
   args: { cards: passwordCard, phone: true },
+};
+
+export const Declining: Story = {
+  args: { cards: decliningCard },
+};
+
+export const DecliningPhone: Story = {
+  globals: phoneViewport,
+  args: { cards: decliningCard, phone: true },
 };
 
 export const HandbookChange: Story = {

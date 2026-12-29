@@ -54,7 +54,7 @@ export function LanguageMenu({
               trailingIcon={ChevronDown}
               disabled={offline || pending}
               loading={pending}
-              aria-label={t("web.account.appearance.language")}
+              aria-label={`${t("web.account.appearance.language")}: ${currentLabel}`}
             />
           }
         >

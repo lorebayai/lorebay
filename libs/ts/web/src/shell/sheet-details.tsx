@@ -8,6 +8,7 @@ import {
   DialogClose,
   DialogContent,
   DialogFooter,
+  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@lorebay/ui/dialog";
@@ -55,7 +56,9 @@ export function SheetDetails({
         </DialogTrigger>
         <DialogBackdrop />
         <DialogContent layout="divided">
-          <DialogTitle>{sheetTitle}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle>{sheetTitle}</DialogTitle>
+          </DialogHeader>
           <DialogBody>
             <div className={css.details}>{children}</div>
           </DialogBody>

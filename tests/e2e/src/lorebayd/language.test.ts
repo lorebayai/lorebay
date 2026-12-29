@@ -18,8 +18,7 @@ async function chooseLanguage(page: Page, choice: "" | "qaa") {
 
 async function chooseLanguageMenu(page: Page, choice: "" | "qaa") {
   const trigger = page.getByRole("button", {
-    name: "Language",
-    exact: true,
+    name: /^Language:/,
   });
   await expect(trigger).toBeVisible();
   await trigger.click();
