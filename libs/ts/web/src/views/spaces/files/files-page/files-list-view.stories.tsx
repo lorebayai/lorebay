@@ -1,0 +1,53 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { FilesListStory } from "../../../../sample/files-list-story";
+
+const meta = {
+  title: "Web/Spaces/Files/FilesListView",
+  component: FilesListStory,
+  parameters: { layout: "padded" },
+} satisfies Meta<typeof FilesListStory>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const GridSmall: Story = {
+  args: { state: "grid", phone: false },
+};
+
+export const GridOpenSearch: Story = {
+  args: { state: "grid-open-search", phone: false },
+};
+
+export const ListView: Story = {
+  args: { state: "list", phone: false },
+};
+
+export const SearchHits: Story = {
+  args: { state: "search-hits", phone: false },
+};
+
+export const NoMatch: Story = {
+  args: { state: "no-match", phone: false },
+};
+
+export const SearchFailed: Story = {
+  args: { state: "search-failed", phone: false },
+};
+
+export const EmptySeeTasks: Story = {
+  args: { state: "empty-tasks", phone: false },
+};
+
+export const EmptyConnectAi: Story = {
+  args: { state: "empty-connect", phone: false },
+};
+
+export const PhoneRows: Story = {
+  args: { state: "grid", phone: true },
+  globals: { viewport: { value: "mobile1" } },
+};
+
+export const PhoneSearchHits: Story = {
+  args: { state: "search-hits", phone: true },
+  globals: { viewport: { value: "mobile1" } },
+};

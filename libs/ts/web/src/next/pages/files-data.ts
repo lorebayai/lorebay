@@ -24,7 +24,9 @@ export type FilesSearch = Record<string, string | string[] | undefined>;
 export type FilesAnswer = z.output<typeof listSpaceFiles.answer>;
 
 export interface FilesQuery {
-  readonly all: boolean;
+  readonly legacyView?: boolean;
+  readonly q?: string;
+  readonly sort?: "best" | "newest";
   readonly task?: string;
   readonly name?: string;
 }
@@ -38,25 +40,32 @@ function singleSearchParam(
 
 export function parseFilesQuery(search: FilesSearch): FilesQuery {
   const view = singleSearchParam(search.view);
+  const rawQ = singleSearchParam(search.q);
+  const rawSort = singleSearchParam(search.sort);
   const rawTask = singleSearchParam(search.task);
   const rawName = singleSearchParam(search.name);
   if (view !== undefined && view !== "all") notFound();
-  const task = rawTask ? rawTask : undefined;
-  const name = rawName ? rawName : undefined;
+  const trimmedQ = rawQ?.trim();
   return {
-    all: view === "all" || task !== undefined || name !== undefined,
-    task,
-    name,
+    legacyView: view === "all",
+    q: trimmedQ ? trimmedQ : undefined,
+    sort:
+      rawSort === "newest" ? "newest" : rawSort === "best" ? "best" : undefined,
+    task: rawTask ? rawTask : undefined,
+    name: rawName ? rawName : undefined,
   };
 }
 
 export function filesSearchParams(query: {
-  all?: boolean;
+  q?: string;
+  sort?: "best" | "newest";
   task?: string;
   name?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
-  if (query.all) params.set("view", "all");
+  const trimmedQ = query.q?.trim();
+  if (trimmedQ) params.set("q", trimmedQ);
+  if (trimmedQ && query.sort === "newest") params.set("sort", "newest");
   if (query.task) params.set("task", query.task);
   if (query.name) params.set("name", query.name);
   return params;

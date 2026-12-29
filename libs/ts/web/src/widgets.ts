@@ -7,7 +7,14 @@ import type { Surface } from "./api/discovery";
 import { listSpaceFiles } from "./api/files";
 import { listSpacePins } from "./api/pins";
 import type { WidgetKind } from "./views/home/home-page/catalog";
-import type { FilesWidget } from "./views/spaces/files/files-page/files-page-view";
+
+export interface FilesWidget {
+  readonly name: string;
+  readonly icon?: LucideIcon;
+  readonly loading?: boolean;
+  readonly onOpen?: () => void;
+  readonly onRetry?: () => void;
+}
 
 export type WidgetId = "latest" | "pinned";
 
@@ -28,7 +35,6 @@ export const widgets = {
     read: listSpaceFiles,
     view: LatestResults,
     icon: Files,
-    seeAll: "?view=all",
   },
   pinned: {
     surface: "pins",
