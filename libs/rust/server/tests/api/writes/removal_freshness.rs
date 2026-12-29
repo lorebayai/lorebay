@@ -58,18 +58,7 @@ impl HostRequestKind for FreshHostKind {
     }
 
     fn decisions(&self) -> Vec<KindDecision> {
-        vec![
-            KindDecision {
-                operation: KindOperation::Approve,
-                label: message!(messages, "ref-approve"),
-                required_parts: Vec::new(),
-            },
-            KindDecision {
-                operation: KindOperation::Decline,
-                label: message!(messages, "ref-decline"),
-                required_parts: Vec::new(),
-            },
-        ]
+        approval_decisions()
     }
 
     fn approval_fresh_sign_in<'a>(
