@@ -1,11 +1,12 @@
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm, GoalError,
     GoalHealthValue, GoalHistoryInput, GoalStandingInput, LibraryState, NewFinding, NewGoalBudget,
     NewPlanItem, NewPlanRevision, PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput,
-    TaskFinishInput, TaskReason, TaskTarget, add_finding, add_spend_report, answer_goal,
-    block_goal, change_goal, claim_task, confirm_goal, finish_task, get_goal_history,
+    TaskFinishInput, TaskReason, TaskSettings, TaskTarget, add_finding, add_spend_report,
+    answer_goal, block_goal, change_goal, claim_task, confirm_goal, finish_task, get_goal_history,
     make_goal_standing, revise_plan, set_goal, withdraw_person_request,
 };
 
@@ -14,7 +15,7 @@ use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
 use super::updates::{report, send};
 use super::{databases, input};
-use crate::helpers::{Fixture, SPACE, target};
+use crate::helpers::{Fixture, Gates, SPACE, target};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -694,29 +695,30 @@ async fn standing_health_history_uses_the_due_time_for_failed_tasks() {
     .await;
 }
 
+async fn silent_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
+    f.space().await;
+    let clock = super::health::clock();
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
+        task_timers: Some(TaskSettings {
+            goal_silent_after: Duration::from_secs(3 * 3600),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    let mut goal = input();
+    goal.due.clear();
+    goal.period = Some("day".into());
+    state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    (state, clock)
+}
+
 #[tokio::test]
 async fn standing_health_history_uses_the_due_time_for_silence() {
-    let silent_setup = async |f: &Fixture| {
-        f.space().await;
-        let clock = super::health::clock();
-        let state = f.state_with(crate::helpers::Gates {
-            clock: Some(clock.clone()),
-            personal_context_erasure: Some(f.personal_context_erasure.clone()),
-            task_timers: Some(lorebay_core::TaskSettings {
-                goal_silent_after: std::time::Duration::from_secs(3 * 3600),
-                ..Default::default()
-            }),
-            ..crate::helpers::Gates::default()
-        });
-        let mut goal = input();
-        goal.due.clear();
-        goal.period = Some("day".into());
-        state
-            .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
-            .await
-            .unwrap();
-        (state, clock)
-    };
     databases(async |f| {
         let (state, clock) = silent_setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
@@ -824,12 +826,12 @@ async fn standing_health_history_keeps_waiter_name_when_block_withdrawn_after_du
     databases(async |f| {
         f.space().await;
         let clock = Arc::new(StepClock::at(
-            std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600),
+            SystemTime::now() - Duration::from_secs(48 * 3600),
         ));
-        let state = f.state_with(crate::helpers::Gates {
+        let state = f.state_with(Gates {
             clock: Some(clock.clone()),
             personal_context_erasure: Some(f.personal_context_erasure.clone()),
-            ..crate::helpers::Gates::default()
+            ..Gates::default()
         });
         let mut input = input();
         input.due.clear();

@@ -379,6 +379,14 @@ pub(super) async fn capture_conversion(
     Ok(())
 }
 
+type SnapshotCapture = (
+    space_goal::Model,
+    DateTime<Utc>,
+    super::health_inputs::RuleInputs,
+    Option<space_goal_update::Model>,
+    Option<DateTime<FixedOffset>>,
+);
+
 pub(super) async fn capture(
     write: &Write<'_>,
     row: &space_goal::Model,
@@ -392,41 +400,9 @@ pub(super) async fn capture(
     if let Some(period) = periods.iter().find(|p| {
         p.health_reason.is_none() && p.ended_at.is_some_and(|end| end <= now) && p.due_at <= now
     }) {
-        let mut snapshot = row.clone();
-        let standing = row.kind == "standing";
-        let (at, period_snapshot, update, reset_at) = if standing {
-            let at = period.due_at.to_utc();
-            snapshot.terms_version =
-                periods::terms_version_at(write.transaction(), row, period.due_at).await?;
-            let loaded = health::load_facts_at(write, from_ref(&snapshot), at).await?;
-            let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
-                .await?
-                .pop();
-            let derived = loaded.derive(
-                &snapshot,
-                latest.as_ref(),
-                (at, write.task_settings().stalled_after),
-            )?;
-            snapshot.health = derived.health();
-            snapshot.health_rules = derived.rules_json();
-            let reset_at = loaded.reset_at(row.id);
-            let update = loaded.update(row.id).cloned();
-            (at, Some(period), (loaded.inputs, update), reset_at)
-        } else {
-            (
-                now,
-                None,
-                (
-                    super::health_inputs::RuleInputs::load(
-                        (write.transaction(), write.state()),
-                        from_ref(row),
-                    )
-                    .await?,
-                    reads.updates.get(&row.id).cloned(),
-                ),
-                reads.reset_times.get(&row.id).copied(),
-            )
-        };
+        let (snapshot, at, inputs, update, reset_at) =
+            capture_snapshot(write, row, period, &reads, now).await?;
+        let period_snapshot = (row.kind == "standing").then_some(period);
         let mut active = period.clone().into_active_model();
         active.health = Set(snapshot.health.clone());
         active.health_reason = Set(Some(
@@ -434,8 +410,8 @@ pub(super) async fn capture(
                 write,
                 &snapshot,
                 &reads,
-                &update.0,
-                (at, period_snapshot, update.1.as_ref(), reset_at),
+                &inputs,
+                (at, period_snapshot, update.as_ref(), reset_at),
             )
             .await?,
         ));
@@ -446,6 +422,47 @@ pub(super) async fn capture(
             .await?;
     }
     Ok(())
+}
+
+async fn capture_snapshot(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    period: &space_goal_period::Model,
+    reads: &UpdateReads,
+    now: DateTime<Utc>,
+) -> Result<SnapshotCapture, GoalError> {
+    let mut snapshot = row.clone();
+    if row.kind != "standing" {
+        let inputs = super::health_inputs::RuleInputs::load(
+            (write.transaction(), write.state()),
+            from_ref(row),
+        )
+        .await?;
+        return Ok((
+            snapshot,
+            now,
+            inputs,
+            reads.updates.get(&row.id).cloned(),
+            reads.reset_times.get(&row.id).copied(),
+        ));
+    }
+    let at = period.due_at.to_utc();
+    snapshot.terms_version =
+        periods::terms_version_at(write.transaction(), row, period.due_at).await?;
+    let loaded = health::load_facts_at(write, from_ref(&snapshot), at).await?;
+    let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
+        .await?
+        .pop();
+    let derived = loaded.derive(
+        &snapshot,
+        latest.as_ref(),
+        (at, write.task_settings().stalled_after),
+    )?;
+    snapshot.health = derived.health();
+    snapshot.health_rules = derived.rules_json();
+    let reset_at = loaded.reset_at(row.id);
+    let update = loaded.update(row.id).cloned();
+    Ok((snapshot, at, loaded.inputs, update, reset_at))
 }
 
 pub(in crate::domain) async fn missed_update_notes(
