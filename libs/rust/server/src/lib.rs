@@ -13,7 +13,7 @@ pub use listeners::*;
 pub use messages::*;
 pub use migration::*;
 pub use migrations::*;
-pub use operator::{AccountExportRecordsHook, OperatorHooks};
+pub use operator::{AccountExportRecordsHook, OperatorConfig, OperatorHooks};
 pub use org_directory::*;
 pub use refusals::ServerError;
 pub use signature::*;

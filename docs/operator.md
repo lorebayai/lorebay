@@ -31,8 +31,9 @@ stopped or deleting account is refused before anything is written or recorded.
 
 The command:
 
-1. Checks restore marks and creates `--to` with owner-only permissions (`0600` on
-   Unix); an existing path or symlink is refused before recording the act.
+1. Re-applies the erasure journal (when configured), checks restore marks, and
+   creates `--to` with owner-only permissions (`0600` on Unix); an existing path
+   or symlink is refused before recording the act.
 2. Locks the account, confirms eligibility and the resolved address binding, and
    records the act as `started`.
 3. Collects the account's allowlisted records and any Host records in one read
@@ -40,8 +41,10 @@ The command:
    space content, Personal context and Inbox items are excluded.
 4. Writes the JSON file and syncs it to disk, then marks the act `done` and
    appends the `account.exported` account event in one write (rechecking the
-   account and address binding). Any failure before this commit removes the file
-   and leaves the act incomplete.
+   account, address binding, and that no tenant that supplied live fields was
+   deleted during the export). Any failure before this commit removes the file
+   and leaves the act incomplete; if removing the file fails, the command prints
+   the cleanup error and path so the operator can remove it.
 5. Sends one security notice email if the server offers Security email, keeping
    the completed file and printing the address if delivery fails.
 

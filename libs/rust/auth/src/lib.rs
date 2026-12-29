@@ -39,8 +39,8 @@ pub use domain::{
     operator::{
         AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress,
         ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
-        ExportedLinkedSignIn, ExportedOrg, ExportedSession, OperatorAct, OperatorActState,
-        OperatorCommand, RecordExportInput, finish_export, list_operator_acts,
+        ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishExportInput, OperatorAct,
+        OperatorActState, OperatorCommand, RecordExportInput, finish_export, list_operator_acts,
         operator_act_reasons_in, read_account_export_in, record_export, resolve_account_target,
     },
     password::hash_password,

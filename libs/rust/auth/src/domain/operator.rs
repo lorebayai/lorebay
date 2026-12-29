@@ -8,6 +8,7 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_messages::{AccountLanguage, Locale};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones, guard_tombstones};
 use lorebay_types::HashKey;
 use sea_orm::{ActiveEnum, DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
@@ -82,6 +83,8 @@ pub struct AccountExportCore {
     pub orgs: Vec<ExportedOrg>,
     pub language: AccountLanguage,
     pub time_zone: String,
+    /// Live tenants that supplied fields in this snapshot; rechecked against tombstones on finish.
+    pub live_tenants: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -291,7 +294,7 @@ pub async fn read_account_export_in(
     let sessions = read_sessions(tx, account.id).await?;
     let devices = read_devices(tx, account.id).await?;
     let appearance = read_appearance(tx, account.id).await?;
-    let (username, orgs, cli_sign_ins, agent_sign_ins) =
+    let (username, orgs, cli_sign_ins, agent_sign_ins, live_tenants) =
         read_tenant_records(tx, account.id, account.namespace_tenant_id).await?;
     Ok(AccountExportCore {
         account: ExportedAccount {
@@ -312,28 +315,38 @@ pub async fn read_account_export_in(
         orgs,
         language,
         time_zone,
+        live_tenants,
     })
 }
 
-/// Write C: rechecks eligibility and binding, marks the act `done`, and appends `account.exported`.
+/// Input for Write C (`finish_export`), including live tenant IDs that supplied fields in Read B.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FinishExportInput {
+    pub act_id: Uuid,
+    pub binding: AccountExportBinding,
+    pub live_tenants: Vec<Uuid>,
+    pub now: SystemTime,
+}
+
+/// Write C: rechecks eligibility, binding, and live tenants, marks the act `done`, and appends `account.exported`.
 pub async fn finish_export(
     database: &Database,
     library: &LibraryState,
-    act_id: Uuid,
-    binding: &AccountExportBinding,
-    now: SystemTime,
+    input: FinishExportInput,
 ) -> Result<()> {
-    let now = DateTime::<Utc>::from(now).fixed_offset();
+    let now = DateTime::<Utc>::from(input.now).fixed_offset();
     let tx = database.begin_write().await?;
     let outcome = async {
-        lock_eligible_account(&tx, binding.account_id, None, Some(binding)).await?;
+        lock_eligible_account(&tx, input.binding.account_id, None, Some(&input.binding)).await?;
+        guard_live_tenants(&tx, &input.live_tenants).await?;
         let acts = OperatorActRepository::builder().connection(&tx).build();
         let row = acts
-            .lock_for_update(act_id)
+            .lock_for_update(input.act_id)
             .await?
             .ok_or_else(|| anyhow!("operator act no longer exists"))?;
         ensure!(
-            row.account_id == binding.account_id,
+            row.account_id == input.binding.account_id,
             "operator act belongs to a different account"
         );
         let started = OperatorActState::Started.to_value();
@@ -345,26 +358,46 @@ pub async fn finish_export(
 
         let mut record = account_scoped_record(
             WriteOperation::AddAccountEvent,
-            binding.account_id,
+            input.binding.account_id,
             "operator_act",
-            act_id,
+            input.act_id,
         );
         record.event_kind = Some(ACCOUNT_EXPORTED);
         record.refs = vec![
             Refs::builder()
                 .record(Some(
-                    RecordRef::builder().kind("operator_act").id(act_id).build(),
+                    RecordRef::builder()
+                        .kind("operator_act")
+                        .id(input.act_id)
+                        .build(),
                 ))
                 .build(),
         ];
         record
             .metadata
-            .insert("operator_act".into(), serde_json::json!(act_id));
+            .insert("operator_act".into(), serde_json::json!(input.act_id));
         record.occurred_at = Some(now.to_utc());
         Ok::<_, anyhow::Error>(PreparedWrite::records((), vec![record]))
     }
     .await;
     finish_write(library, tx, outcome, "operator export").await
+}
+
+async fn guard_live_tenants(tx: &DatabaseTransaction, live_tenants: &[Uuid]) -> Result<()> {
+    if live_tenants.is_empty() {
+        return Ok(());
+    }
+    let scopes: Vec<_> = live_tenants
+        .iter()
+        .map(|&id| Scope::builder().kind(ScopeKind::Tenant).id(id).build())
+        .collect();
+    guard_tombstones(tx, scopes.iter().copied()).await?;
+    let erased = covering_tombstones(tx, &scopes).await?;
+    ensure!(
+        erased.iter().all(|row| row.cause == ErasureCause::Removal),
+        "an organization included in the export was deleted during export"
+    );
+    Ok(())
 }
 
 /// Lists all recorded operator acts in ID order.
@@ -600,6 +633,7 @@ type TenantRecords = (
     Vec<ExportedOrg>,
     Vec<ExportedCliSignIn>,
     Vec<ExportedAgentSignIn>,
+    Vec<Uuid>,
 );
 
 async fn read_tenant_records(
@@ -628,13 +662,15 @@ async fn read_tenant_records(
     ids.extend(agent_rows.iter().map(|(r, _)| r.tenant_id.to_string()));
     let id_list: Vec<_> = ids.into_iter().collect();
     let tenants = tenants_by_id(tx, &id_list).await?;
+    let mut live_tenants: Vec<Uuid> = tenants.keys().filter_map(|id| id.parse().ok()).collect();
+    live_tenants.sort_unstable();
     let username = tenants
         .get(&namespace_id.to_string())
         .map(|tenant| tenant.slug.clone());
     let orgs = map_orgs(links, namespace_id, &tenants);
     let cli_sign_ins = map_cli_sign_ins(cli_rows, &tenants);
     let agent_sign_ins = map_agent_sign_ins(agent_rows, &tenants);
-    Ok((username, orgs, cli_sign_ins, agent_sign_ins))
+    Ok((username, orgs, cli_sign_ins, agent_sign_ins, live_tenants))
 }
 
 fn map_cli_sign_ins(

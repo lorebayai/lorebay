@@ -9,9 +9,10 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress, ExportedAgentSignIn,
     ExportedAppearance, ExportedCliSignIn, ExportedDevice, ExportedLinkedSignIn, ExportedOrg,
-    ExportedSession, RecordExportInput, finish_export, list_operator_acts, read_account_export_in,
-    record_export, resolve_account_target,
+    ExportedSession, FinishExportInput, RecordExportInput, finish_export, list_operator_acts,
+    read_account_export_in, record_export, resolve_account_target,
 };
+use lorebay_config::Group;
 use lorebay_core::LibraryState;
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue, message};
@@ -21,8 +22,9 @@ use lorebay_notifications::{
 };
 use lorebay_types::{Clock, HashKey};
 use sea_orm::DatabaseTransaction;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
@@ -88,9 +90,50 @@ pub(crate) struct ExportDeps<'a> {
     pub clock: &'a dyn Clock,
     pub notifier: &'a dyn Notifier,
     pub emails: &'a EmailSettings,
+    pub limits: OperatorLimits,
     pub web_base: &'a Url,
     pub catalogs: &'a Catalogs,
     pub hooks: &'a OperatorHooks,
+}
+
+/// The server config's `operator` section, as written.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct OperatorConfig {
+    /// Maximum characters in `--by` and each `--proof`, `1` to `1024`; `1024` by default.
+    pub text_limit: Option<usize>,
+    /// Maximum characters in `--reason`, `1` to `2048`; `2048` by default.
+    pub reason_limit: Option<usize>,
+}
+
+/// Validated operator command text limits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OperatorLimits {
+    pub text_limit: usize,
+    pub reason_limit: usize,
+}
+
+impl OperatorConfig {
+    pub(crate) fn check(&self, group: &mut Group<'_>) -> OperatorLimits {
+        let text_limit = check_limit(self.text_limit, MAX_TEXT, "text_limit", group);
+        let reason_limit = check_limit(self.reason_limit, MAX_REASON, "reason_limit", group);
+        OperatorLimits {
+            text_limit,
+            reason_limit,
+        }
+    }
+}
+
+fn check_limit(value: Option<usize>, max: usize, key: &str, group: &mut Group<'_>) -> usize {
+    match value {
+        None => max,
+        Some(limit) if (1..=max).contains(&limit) => limit,
+        Some(_) => {
+            group.refuse(key, format!("1 to {max}"));
+            max
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -118,9 +161,14 @@ struct ExportSettings {
 const MAX_TEXT: usize = 1024;
 const MAX_REASON: usize = 2048;
 
-pub(crate) async fn list_acts(database: &Database, by: &str, reason: &str) -> Result<String> {
-    validate_text("--by", by, MAX_TEXT)?;
-    validate_text("--reason", reason, MAX_REASON)?;
+pub(crate) async fn list_acts(
+    database: &Database,
+    limits: OperatorLimits,
+    by: &str,
+    reason: &str,
+) -> Result<String> {
+    validate_text("--by", by, limits.text_limit)?;
+    validate_text("--reason", reason, limits.reason_limit)?;
     let acts = list_operator_acts(database).await?;
     if acts.is_empty() {
         return Ok("No operator acts recorded.".to_owned());
@@ -147,9 +195,9 @@ pub(crate) async fn list_acts(database: &Database, by: &str, reason: &str) -> Re
 }
 
 pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> Result<String> {
-    let by = validate_text("--by", &cmd.by, MAX_TEXT)?;
-    let reason = validate_text("--reason", &cmd.reason, MAX_REASON)?;
-    let (proof_one, proof_two) = validate_proofs(&cmd.proofs)?;
+    let by = validate_text("--by", &cmd.by, deps.limits.text_limit)?;
+    let reason = validate_text("--reason", &cmd.reason, deps.limits.reason_limit)?;
+    let (proof_one, proof_two) = validate_proofs(&cmd.proofs, deps.limits.text_limit)?;
     let (account_id, expected_email_key) =
         resolve_account_target(deps.database, deps.hash_key, &cmd.account).await?;
     let mut file = create_owner_only_file(&cmd.to)?;
@@ -205,6 +253,7 @@ async fn run_export_steps(
     .await?;
     let (core, notifications, host) = read_snapshot(deps, &binding).await?;
     let language = core.language;
+    let live_tenants = core.live_tenants.clone();
     let document = build_document(core, notifications, host);
     let bytes = serde_json::to_vec_pretty(&document)?;
     file.write_all(&bytes)
@@ -213,9 +262,12 @@ async fn run_export_steps(
     finish_export(
         deps.database,
         deps.library,
-        act_id,
-        &binding,
-        deps.clock.now(),
+        FinishExportInput::builder()
+            .act_id(act_id)
+            .binding(binding.clone())
+            .live_tenants(live_tenants)
+            .now(deps.clock.now())
+            .build(),
     )
     .await?;
     Ok((act_id, binding.email, language))
@@ -327,10 +379,10 @@ fn validate_text(flag: &str, value: &str, max_chars: usize) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-fn validate_proofs(proofs: &[String]) -> Result<(String, String)> {
+fn validate_proofs(proofs: &[String], max_chars: usize) -> Result<(String, String)> {
     ensure!(proofs.len() == 2, "--proof must be given exactly twice");
-    let one = validate_text("--proof", &proofs[0], MAX_TEXT)?;
-    let two = validate_text("--proof", &proofs[1], MAX_TEXT)?;
+    let one = validate_text("--proof", &proofs[0], max_chars)?;
+    let two = validate_text("--proof", &proofs[1], max_chars)?;
     ensure!(one != two, "the two --proof values must differ");
     Ok((one, two))
 }

@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
-use lorebay_auth::{AuthState, NewOrg, account_purge_functions, create_org, delete_org_tenant};
+use lorebay_auth::{
+    AuthState, FinishExportInput, NewOrg, RecordExportInput, account_purge_functions, create_org,
+    delete_org_tenant, finish_export, read_account_export_in, record_export,
+};
 use lorebay_core::{ActorChannel, EventLog, EventWake, TenantDetails, TenantSlug};
-use lorebay_database::Database;
+use lorebay_database::{Database, begin_read};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{InboxQuery, list_deliveries, list_inbox};
 use lorebay_server::{
@@ -49,6 +52,11 @@ async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -
     let _alice = browser_session(internal, "alice").await;
     let account = account_id(&auth, "alice").await?;
     let out = fixture.directory.path().join("export.json");
+
+    // Unverified account is refused with valid arguments before verifying the address.
+    let valid = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
+    assert!(run_cmd(cfg.clone(), valid).await.is_err());
+    assert!(!out.exists());
 
     give_address(&auth, "alice").await?;
     assert_bad_args_refused(&cfg, account, &out).await?;
@@ -571,7 +579,11 @@ async fn operator_export_refuses_account_erased_in_journal() -> Result<()> {
     journal_and_drop_account_erasure(&cfg, &auth.database, account).await?;
     let out = fixture.directory.path().join("erased.json");
     let cmd = export_cmd(&account.to_string(), &out, "ops", REASON, &["m", "c"]);
-    assert!(run_cmd(cfg, cmd).await.is_err());
+    let err = run_cmd(cfg, cmd).await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("account is being deleted"),
+        "expected deletion refusal after journal replay, got: {err:#}"
+    );
     assert!(!out.exists());
     assert_eq!(act_count(&auth.database).await?, 0);
     serving.abort();
@@ -677,6 +689,62 @@ async fn operator_export_hides_erased_org_names() -> Result<()> {
         .context("missing agent")?;
     assert_eq!(agent["client_id"], Value::Null);
     assert_eq!(agent["client_name"], Value::Null);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_export_refuses_finish_when_included_org_deleted() -> Result<()> {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    cfg.users_file = Some(users);
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let _cookie = browser_session(internal, "alice").await;
+    let account = give_address(&auth, "alice").await?;
+    let org = create_org(
+        &auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Race Org".to_owned(),
+                TenantSlug::try_from("race-org".to_owned())?,
+            )?)
+            .creator(account)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let now = auth.clock.now();
+    let input = RecordExportInput::builder()
+        .account_id(account)
+        .expected_email_key(None)
+        .proof_one("mailbox")
+        .proof_two("phone")
+        .by_name("ops")
+        .reason(REASON)
+        .now(now)
+        .build();
+    let (act_id, binding) = record_export(&auth.database, &auth.library, input).await?;
+    let read_tx = begin_read(auth.database.connection()).await?;
+    let core = read_account_export_in(&read_tx, &binding, now).await?;
+    read_tx.commit().await?;
+    delete_org_tenant(&auth, None, &org.tenant.id).await?;
+    let finish = FinishExportInput::builder()
+        .act_id(act_id)
+        .binding(binding)
+        .live_tenants(core.live_tenants)
+        .now(now)
+        .build();
+    let err = finish_export(&auth.database, &auth.library, finish)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("deleted during export"),
+        "{err:#}"
+    );
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

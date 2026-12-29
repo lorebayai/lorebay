@@ -80,7 +80,7 @@ use crate::library::{library_settings, library_state};
 use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
-use crate::operator::{self, ExportCommand, ExportDeps, OperatorHooks};
+use crate::operator::{self, ExportCommand, ExportDeps, OperatorHooks, OperatorLimits};
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
     check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
@@ -535,7 +535,11 @@ impl ServerBuilder {
                 action: ActAction::List { by, reason },
             } => {
                 restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
-                operator::list_acts(database, &by, &reason).await
+                let limits = self
+                    .parts
+                    .get::<OperatorLimits>()
+                    .context("missing OperatorLimits")?;
+                operator::list_acts(database, limits, &by, &reason).await
             }
             _ => Err(anyhow!("unexpected operator command")),
         }
@@ -1520,6 +1524,10 @@ impl ServerBuilder {
             .parts
             .get::<EmailSettings>()
             .context("missing EmailSettings")?;
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
         let catalogs = self
             .parts
             .get::<Arc<Catalogs>>()
@@ -1531,6 +1539,7 @@ impl ServerBuilder {
             clock: clock.as_ref(),
             notifier: notifier.as_ref(),
             emails: &emails,
+            limits,
             web_base: &bases.web,
             catalogs: catalogs.as_ref(),
             hooks: &self.operator_hooks,
