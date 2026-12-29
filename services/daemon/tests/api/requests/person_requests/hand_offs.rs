@@ -878,17 +878,9 @@ async fn remove_member_passes_requests_to_named_person() {
         &server,
         (&alice, &agent),
         (&alice_id, &carol_id),
-        (&req_id, &req_key, &offer_id),
+        (&req_id, &req_key, &offer_id, &achievement_id),
     )
     .await;
-    let ach_after = list_page(
-        &server,
-        &alice,
-        &format!("{}/{achievement_id}", requests_path()),
-        &[],
-    )
-    .await;
-    assert_eq!(ach_after["waits_on"]["id"], alice_id);
     let second = ask_question(&server, &agent, &carol_id, "Unnamed removal?").await;
     body(
         request(
@@ -980,12 +972,20 @@ async fn assert_named_removal_effect(
     server: &Server,
     (alice, agent): (&Value, &Value),
     (alice_id, carol_id): (&str, &str),
-    (req_id, req_key, offer_id): (&str, &str, &str),
+    (req_id, req_key, offer_id, achievement_id): (&str, &str, &str, &str),
 ) {
     let after = list_page(server, alice, &format!("{}/{req_id}", requests_path()), &[]).await;
     assert_eq!(after["waits_on"]["id"], carol_id);
     assert_eq!(after["hand_offs"][0]["kind"], "reassigned");
     assert_eq!(after["hand_offs"][0]["by"]["id"], alice_id);
+    let ach_after = list_page(
+        server,
+        alice,
+        &format!("{}/{achievement_id}", requests_path()),
+        &[],
+    )
+    .await;
+    assert_eq!(ach_after["waits_on"]["id"], alice_id);
     let arrived = call(server, agent, "list_spaces", json!({"session_id": "ask"})).await;
     let expected_words =
         format!("{req_key} was reassigned to carol by alice: bob was removed from the space.");

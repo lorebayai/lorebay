@@ -919,10 +919,8 @@ async fn load_lookups(
     (groups, held_edits): (&mut [PendingGroup], HeldEdits),
 ) -> Result<HydrateLookups, PersonRequestError> {
     let tenant_id = caller.tenant_id.as_str();
+    let tenant_uuid = require_stored_id(tenant_id)?;
     let ids = collect_lookup_ids(groups);
-    let proposal_repo = KnowledgeProposalRepository::builder()
-        .connection(transaction)
-        .build();
     let knowledge_repo = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
@@ -932,13 +930,9 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
-    let proposals = load_effective_proposals(
-        &proposal_repo,
-        &ids.proposals,
-        caller,
-        (&entries, held_edits),
-    )
-    .await?;
+    let proposals =
+        load_effective_proposals(transaction, &ids.proposals, caller, (&entries, held_edits))
+            .await?;
     let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
@@ -955,13 +949,12 @@ async fn load_lookups(
     let people = people_names(transaction, tenant_id, &ids.people).await?;
     let agents = agent_names_for_caller(transaction, &[space_id], caller).await?;
     let marks = state
-        .agent_vendor_marks(transaction, require_stored_id(tenant_id)?, &ids.agents, now)
+        .agent_vendor_marks(transaction, tenant_uuid, &ids.agents, now)
         .await?;
-    let held = !active_space_holds(transaction, [(require_stored_id(tenant_id)?, space_id)])
+    let held = !active_space_holds(transaction, [(tenant_uuid, space_id)])
         .await?
         .is_empty();
     let viewed = load_viewed_hashes(transaction, caller, &ids.proposals).await?;
-    let reader_id = require_stored_id(caller.person_id())?;
     Ok(HydrateLookups {
         held,
         proposals,
@@ -973,7 +966,7 @@ async fn load_lookups(
         agents,
         marks,
         viewed,
-        reader_id,
+        reader_id: require_stored_id(caller.person_id())?,
         role,
         current_rule_chars,
     })
@@ -999,12 +992,16 @@ async fn load_viewed_hashes(
 }
 
 async fn load_effective_proposals(
-    repo: &KnowledgeProposalRepository<'_, DatabaseTransaction>,
+    transaction: &DatabaseTransaction,
     ids: &[Uuid],
     caller: &Caller,
     (entries, held_edits): (&HashMap<Uuid, entry::Model>, HeldEdits),
 ) -> Result<HashMap<Uuid, proposal::Model>, PersonRequestError> {
-    let rows = repo.by_ids(ids).await?;
+    let rows = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(ids)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|mut model| {
@@ -1291,37 +1288,27 @@ fn build_review(
         &row.dest_path_key,
         (&siblings, settings.core.spaces.neighbors_shown),
     );
-    let served = super::step_ups::step_up_served(settings);
-    let effects = proposal_effects(
-        (child, entry),
-        latest_version,
-        resolved.after_body,
-        (
-            lookups.current_rule_chars,
-            !served && !unfit_reversal(row, child, entry),
-            settings.core.texts.rules as u64,
-        ),
-    );
+    let rights = approval_rights(row, lookups, (child, entry), rule_change);
+    let viewed = review_viewed(lookups, &rights, child.id, &hash);
+    let reverses = row.meta.reverses_decision;
     let change_extra = (
         resolved.after_summary,
         resolved.after_body,
         hash.clone(),
         folder,
     );
-    let rights = approval_rights(
-        row,
-        lookups.role,
-        (lookups.reader_id, child, entry),
-        rule_change,
-    );
-    let viewed = review_viewed(lookups, &rights, child.id, &hash);
-    let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
         rule_change,
         before: proposal_before(child, entry, &lookups.versions),
         placement,
-        effects,
+        effects: review_effects(
+            row,
+            (child, entry),
+            latest_version,
+            resolved.after_body,
+            (lookups, settings),
+        ),
         change: build_change(
             (child, entry, resolved.dest_path, resolved.after_name),
             change_extra,
@@ -1332,6 +1319,26 @@ fn build_review(
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, parts, (settings, lookups))
+}
+
+fn review_effects(
+    row: &ClassifiedRow,
+    (child, entry): (&proposal::Model, &entry::Model),
+    latest_version: Option<&version::Model>,
+    after_body: &str,
+    (lookups, settings): (&HydrateLookups, &LibrarySettings),
+) -> Vec<String> {
+    let served = super::step_ups::step_up_served(settings);
+    proposal_effects(
+        (child, entry),
+        latest_version,
+        after_body,
+        (
+            lookups.current_rule_chars,
+            !served && !unfit_reversal(row, child, entry),
+            settings.core.texts.rules as u64,
+        ),
+    )
 }
 
 fn review_viewed(
@@ -1349,16 +1356,16 @@ fn review_viewed(
 
 fn approval_rights(
     row: &ClassifiedRow,
-    role: SpaceRole,
-    (reader_id, child, entry): (Uuid, &proposal::Model, &entry::Model),
+    lookups: &HydrateLookups,
+    (child, entry): (&proposal::Model, &entry::Model),
     rule_change: bool,
 ) -> ApprovalRights {
     let reverses = row.meta.reverses_decision;
     let viewable = if row.meta.status == "approved" && reverses.is_none() {
         // An effectively reopened approval resets its base when the due hold settles.
-        proposal_allowed(role, reader_id, child, entry, reverses)
+        proposal_allowed(lookups.role, lookups.reader_id, child, entry, reverses)
     } else {
-        proposal_viewable(role, reader_id, child, entry, reverses)
+        proposal_viewable(lookups.role, lookups.reader_id, child, entry, reverses)
     };
     if viewable {
         ApprovalRights::Approvable { rule_change }
