@@ -22,10 +22,10 @@ for the complete commands):
 2. Hash the initial password with `lorebayd hash-password`, write
    `/srv/inputs/users.yaml`, remove the plaintext password input, and supply a
    TLS certificate and unencrypted key.
-3. Run `python3 -B deploy/native/install.py install` with a persistent, empty
-   or missing local data directory outside the service's private temporary
-   directories (for example `/srv/lorebay-data`), then check `systemctl status`
-   and `curl https://lorebay.example.com/readyz`.
+3. Run `python3 -B deploy/native/install.py install` with a persistent local
+   folder, not a temporary one (empty or missing, for example
+   `/srv/lorebay-data`), then check `systemctl status` and
+   `curl https://lorebay.example.com/readyz`.
 
 Managed files: `/etc/lorebay/lorebayd.json` (`root:lorebay`, `0640`),
 `/etc/lorebay/web.env` (`root:root`, `0600`), `/etc/nginx/lorebay-tls/`

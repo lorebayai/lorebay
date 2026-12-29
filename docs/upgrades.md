@@ -65,18 +65,14 @@ Startup refuses before running migrations in two cases:
 - **Newer build (`MigrationRefusal::NewerBuild`):** `lorebay_migration` lists a
   migration version unknown to this binary.
 
-When starting fresh after an earlier-schema refusal:
-
-1. Preserve the old database, data directory, storage root and key file intact.
-2. Select a **new empty data directory** and an **unused storage root**
-   (`storage.root` / S3 prefix or bucket). Replacing only the SQLite file
-   inside an existing data directory keeps old restore marks under the same
-   storage root and puts the new database into a persistent
-   `503 server.restored` hold (this build has no release command).
-3. Start the new release and verify `GET /api/v1/discovery` returns `200`.
-4. Recreate accounts: with `users_file` set, startup recreates them and ensures
-   `server_admins` are org admins; without `users_file`, startup creates missing
-   `server_admins` accounts and prints setup links on stdout.
+In-place upgrades from an earlier incompatible schema are not supported.
+Preserve the old database, data directory, storage root and key file intact;
+start fresh with a new empty data directory and unused storage root (reusing an
+old data directory keeps its restore marks and puts the new database into a
+persistent `503 server.restored` hold with no release command), then verify
+`GET /api/v1/discovery` returns `200`. With `users_file`, startup recreates
+accounts and promotes `server_admins`; without it, startup creates missing
+`server_admins` accounts and prints setup links on stdout.
 
 ## Native nginx and Node.js maintenance
 
