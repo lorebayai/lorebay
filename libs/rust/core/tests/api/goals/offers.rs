@@ -234,7 +234,12 @@ async fn not_me_acceptance_returns_to_longest_owner_when_previous_owner_left() {
             .await
             .unwrap();
         let read = serde_json::to_value(read).unwrap();
-        assert!(read["words"]["ask"].as_str().unwrap().contains("ana stays the owner"));
+        assert!(
+            read["words"]["ask"]
+                .as_str()
+                .unwrap()
+                .contains("ana stays the owner")
+        );
         assert!(
             goal.waiting
                 .iter()
@@ -461,20 +466,40 @@ async fn not_me_acceptance_keeps_taken_back_offer_withdrawn() {
     databases(async |f| {
         let mut r = relay_setup(f, vec![pass_fail("Ready")], (false, false)).await;
         let agent = super::confirming::sign_in(&r.resolver, f.agent.clone(), false);
-        offer(&r.state, &r.quill, &f.person, Some("Please own this goal")).await.unwrap();
-        accept(&r.state, &agent, Some("I will own this goal")).await.unwrap();
-        let target = PersonRequestTarget::Space { space: SPACE, request: "R-1" };
+        offer(&r.state, &r.quill, &f.person, Some("Please own this goal"))
+            .await
+            .unwrap();
+        accept(&r.state, &agent, Some("I will own this goal"))
+            .await
+            .unwrap();
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: "R-1",
+        };
         let input: lorebay_core::NotMeRequestInput = serde_json::from_value(json!({})).unwrap();
-        let error = r.state.run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await).await.unwrap_err();
-        let lorebay_core::PersonRequestError::ConfirmRequired { preview, .. } = error else { panic!("expected preview") };
-        let input = serde_json::from_value(json!({"confirm":true,"preview":preview.iter().map(|m| m.english()).collect::<Vec<_>>()})).unwrap();
-        r.state.run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await).await.unwrap();
+        let error = r
+            .state
+            .run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await)
+            .await
+            .unwrap_err();
+        let lorebay_core::PersonRequestError::ConfirmRequired { preview, .. } = error else {
+            panic!("expected preview")
+        };
+        let preview: Vec<_> = preview.iter().map(|m| m.english()).collect();
+        let input = serde_json::from_value(json!({"confirm":true,"preview":preview})).unwrap();
+        r.state
+            .run_write(async |w| lorebay_core::not_me_request(w, &r.sam, target, input).await)
+            .await
+            .unwrap();
         r.sam = f.person.clone();
         let answer = super::proposing::relayed_decision(&r, "R-1").await;
         confirm_not_me(&r, "R-1", answer).await;
-        let read = read_person_request(&r.state, &r.sam, SPACE, "R-1").await.unwrap();
+        let read = read_person_request(&r.state, &r.sam, SPACE, "R-1")
+            .await
+            .unwrap();
         assert_eq!(serde_json::to_value(read).unwrap()["state"], "withdrawn");
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
