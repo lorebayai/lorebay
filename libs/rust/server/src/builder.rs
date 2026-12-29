@@ -80,6 +80,7 @@ use crate::library::{library_settings, library_state};
 use crate::listeners::BoundAddresses;
 use crate::notification_directory::ServerNotificationDirectory;
 use crate::openapi;
+use crate::operator::{self, ExportCommand, ExportDeps, OperatorHooks, OperatorLimits};
 use crate::preview_grants::{PreviewGrantKeys, preview_grant_purge_functions};
 use crate::refusals::{
     check_catalogs, check_problem_codes, check_public_routes, check_request_kinds, check_routes,
@@ -89,9 +90,9 @@ use crate::release_gates::released;
 use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
-    AllowlistAction, AppState, HostExtension, HostRoute, MigrationRefusal, OrgDirectory,
-    OssMigrator, ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs,
-    default_org_directory,
+    AccountAction, ActAction, AllowlistAction, AppState, HostExtension, HostRoute,
+    MigrationRefusal, OrgDirectory, OssMigrator, ServerCommand, ServerConfig, ServerError,
+    ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
 use crate::{messages, server_admins};
@@ -113,6 +114,7 @@ pub struct ServerBuilder {
     initialize: Option<Initializer>,
     library_hook: Option<LibraryHook>,
     accounts_hook: Option<AccountsHook>,
+    operator_hooks: OperatorHooks,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -166,6 +168,7 @@ impl Server {
             initialize: None,
             library_hook: None,
             accounts_hook: None,
+            operator_hooks: OperatorHooks::default(),
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -197,6 +200,12 @@ impl ServerBuilder {
         hook: impl FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync + 'static,
     ) -> Self {
         self.library_hook = Some(Box::new(hook));
+        self
+    }
+
+    /// Sets optional Host hooks for operator commands.
+    pub fn operator(mut self, hooks: OperatorHooks) -> Self {
+        self.operator_hooks = hooks;
         self
     }
 
@@ -449,8 +458,15 @@ impl ServerBuilder {
         writeln!(io::stdout().lock(), "{message}").context("could not write command result")
     }
 
-    async fn execute_command(&self, database: &Database, command: ServerCommand) -> Result<String> {
+    async fn execute_command(
+        &mut self,
+        database: &Database,
+        command: ServerCommand,
+    ) -> Result<String> {
         match command {
+            ServerCommand::Account { .. } | ServerCommand::Act { .. } => {
+                self.operator_command(database, command).await
+            }
             ServerCommand::Allowlist { action } => {
                 let (change, address) = match action {
                     AllowlistAction::Add { address } => (AllowlistChange::Add, address),
@@ -487,6 +503,45 @@ impl ServerBuilder {
                 restore::command(&self.config, &self.parts, database, action).await
             }
             ServerCommand::Serve => Err(anyhow!("unexpected serve command")),
+        }
+    }
+
+    async fn operator_command(
+        &mut self,
+        database: &Database,
+        command: ServerCommand,
+    ) -> Result<String> {
+        match command {
+            ServerCommand::Account {
+                action:
+                    AccountAction::Export {
+                        account,
+                        to,
+                        by,
+                        reason,
+                        proofs,
+                    },
+            } => {
+                let cmd = ExportCommand {
+                    account,
+                    to,
+                    by,
+                    reason,
+                    proofs,
+                };
+                self.run_account_export(database, cmd).await
+            }
+            ServerCommand::Act {
+                action: ActAction::List { by, reason },
+            } => {
+                restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+                let limits = self
+                    .parts
+                    .get::<OperatorLimits>()
+                    .context("missing OperatorLimits")?;
+                operator::list_acts(database, limits, &by, &reason).await
+            }
+            _ => Err(anyhow!("unexpected operator command")),
         }
     }
 
@@ -1398,7 +1453,106 @@ impl ServerBuilder {
         Ok(settings)
     }
 
+    async fn prepare_export_parts(&mut self, database: &Database) -> Result<Bases> {
+        let (released, _) = released(&self.config, self.surfaces);
+        self.register_notification_types(&released)?;
+        self.parts.insert(released);
+        let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
+        self.parts.insert(Arc::new(catalogs));
+        self.load_email()?;
+        let bases = resolve_bases(&self.config.bases)?;
+        self.parts.insert(bases.clone());
+        self.parts
+            .insert(default_preview_renderer(&self.config.previews)?);
+        let store = self
+            .parts
+            .get::<Arc<dyn AccountStore>>()
+            .unwrap_or_else(default_account_store);
+        self.parts.insert(store);
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
+        let blobs = default_blob_store(&self.config.storage, &storage)
+            .await
+            .context("could not open the blob store selected by storage.blob_store")?;
+        self.parts.insert(blobs.clone());
+        self.parts.insert(database.clone());
+        self.parts.insert(database.connection().clone());
+        insert_rate_limit_store(&mut self.parts, database)?;
+        self.prepare_live(database).await?;
+        let erasure = self
+            .parts
+            .get::<ErasureRegistry>()
+            .context("missing ErasureRegistry")?;
+        reapply_journal(database, blobs.as_ref(), &erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        restore::ensure_not_held(&self.config.storage, &self.parts, database).await?;
+        register_log_positions(&self.parts, database).await?;
+        self.parts.insert(OrgTenant::default());
+        self.open_library_state(database, false).await?;
+        Ok(bases)
+    }
+
+    async fn run_account_export(
+        &mut self,
+        database: &Database,
+        cmd: ExportCommand,
+    ) -> Result<String> {
+        let bases = self.prepare_export_parts(database).await?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let hash_key = HashKey::from_hex(
+            self.config
+                .identity
+                .hash_key
+                .as_ref()
+                .context("missing identity.hash_key")?
+                .expose(),
+        )?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        let emails = self
+            .parts
+            .get::<EmailSettings>()
+            .context("missing EmailSettings")?;
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let deps = ExportDeps {
+            database,
+            library: &library,
+            hash_key: &hash_key,
+            clock: clock.as_ref(),
+            notifier: notifier.as_ref(),
+            emails: &emails,
+            limits,
+            web_base: &bases.web,
+            catalogs: catalogs.as_ref(),
+            hooks: &self.operator_hooks,
+        };
+        operator::export_account(deps, cmd).await
+    }
+
     async fn open_library(&mut self, database: &Database) -> Result<()> {
+        self.open_library_state(database, true).await
+    }
+
+    async fn open_library_state(&mut self, database: &Database, run_hook: bool) -> Result<()> {
         let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(
             Identity::new(
@@ -1424,7 +1578,7 @@ impl ServerBuilder {
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
             accounts.bind_library(&shared_library)?;
         }
-        if let Some(hook) = self.library_hook.take() {
+        if run_hook && let Some(hook) = self.library_hook.take() {
             hook(&shared_library)?;
         }
         self.parts.insert(shared_library);

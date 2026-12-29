@@ -4,17 +4,16 @@ import { copyText } from "../../../../shell/copy-text";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { commentLauncher } from "../../comments/comments-panel";
-import { Badge } from "@lorebay/ui/badge";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Ellipsis, History, Info, MessageSquare } from "lucide-react";
+import { Ellipsis, MessageSquare } from "lucide-react";
 import { useRef, useState } from "react";
 import { AskSponsorDialog, StopPromptDialog } from "./decision-dialogs";
 import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
-import { hasDetails, isResultPage } from "./review-bar";
+import { isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
-import { VersionSwitcher, resultChoices } from "./version-switcher";
+import { resultChoices } from "./version-switcher";
 import css from "./frame.module.css";
 
 export function TitleTools({
@@ -27,7 +26,7 @@ export function TitleTools({
   const t = useTranslations();
   const { scene } = view;
   const verdictOnly = view.phone && Boolean(view.onCloseFocus);
-  const [action, setAction] = useState<{ task: string; sponsor: boolean }>();
+  const [action, setAction] = useState<{ taskId: string; sponsor: boolean }>();
   const [sent, setSent] = useState(false);
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState<{ link: string; value: string }>();
@@ -39,30 +38,33 @@ export function TitleTools({
   const offer = view.offer;
   const canOffer = !verdictOnly && view.canAct ? offer?.mode : undefined;
   const choices = resultChoices(view, t);
-  const resultPage = hasDetails(view);
-  const history = view.content.history;
-  const lastCheckpoint = history?.at(-1);
-  const phoneHistory =
-    view.phone && resultPage && !verdictOnly ? lastCheckpoint : undefined;
-  const versionHere = choices.length > 1 && !(view.phone && isResultPage(view));
+  const compareDocs = view.documents.filter((doc) => !doc.singleVersion);
+  const canCompareInMenu =
+    isResultPage(view) &&
+    choices.length > 1 &&
+    compareDocs.length > 0 &&
+    !view.compareOpen;
+  const showReviewMenu =
+    view.supplementVerdicts ||
+    (view.canDecideResult &&
+      !view.historyRequest &&
+      scene.status !== "accepted");
   const showTools =
     !view.historyRequest &&
     Boolean(
-      (!phoneHeader && !verdictOnly && (view.resultComments || versionHere)) ||
-      (!phoneHeader && resultPage) ||
-      (phoneHeader && (view.resultComments || resultPage)) ||
-      phoneHistory ||
+      (!phoneHeader && !verdictOnly && Boolean(view.resultComments)) ||
+      (phoneHeader && view.resultComments) ||
       link ||
       canCancelTask ||
       canOffer ||
-      view.supplementVerdicts,
+      showReviewMenu,
     );
   const stop =
     showTools &&
     view.canAct &&
     view.isWorking &&
     link &&
-    action?.task === scene.key &&
+    action?.taskId === scene.id &&
     action.sponsor === view.isSponsor
       ? {
           phone: view.phone,
@@ -87,16 +89,7 @@ export function TitleTools({
       data-result-comments={
         (!phoneHeader && Boolean(view.resultComments)) || undefined
       }
-      data-extra-result-actions={
-        (!phoneHeader && Boolean(view.resultComments && versionHere)) ||
-        undefined
-      }
     >
-      {!phoneHeader &&
-        !view.phone &&
-        !verdictOnly &&
-        !resultPage &&
-        versionHere && <VersionSwitcher view={view} />}
       {!phoneHeader && view.resultComments && !verdictOnly && (
         <Button
           variant="ghost"
@@ -111,50 +104,11 @@ export function TitleTools({
           {commentLauncher(t, view.resultComments, " ")}
         </Button>
       )}
-      {!phoneHeader && resultPage && !verdictOnly && (
-        <>
-          {view.phone ? (
-            <IconButton
-              icon={Info}
-              label={t("web.tasks.taskPage.detailsTab")}
-              size="touch"
-              onClick={() => {
-                view.setDetailsOpen(true);
-              }}
-            />
-          ) : (
-            <Button
-              variant="ghost"
-              leadingIcon={Info}
-              onClick={() => {
-                view.setDetailsOpen(true);
-              }}
-            >
-              {t("web.tasks.taskPage.detailsTab")}
-            </Button>
-          )}
-          {!view.phone && lastCheckpoint && (
-            <Button
-              variant="ghost"
-              leadingIcon={History}
-              onClick={() => {
-                view.openHistory(lastCheckpoint.number);
-              }}
-            >
-              {t("web.tasks.taskPage.historyLabel")}
-              <Badge variant="total" size="sm" className={css.count}>
-                {view.historyPage?.total ?? history?.length}
-              </Badge>
-            </Button>
-          )}
-        </>
-      )}
       {(link ||
         canOffer ||
         canCancelTask ||
         view.supplementVerdicts ||
-        phoneHistory ||
-        (phoneHeader && (view.resultComments || resultPage))) && (
+        (phoneHeader && view.resultComments)) && (
         <Menu presentation={view.phone ? "sheet" : "popover"}>
           <MenuTrigger
             render={
@@ -180,25 +134,7 @@ export function TitleTools({
                 {commentLauncher(t, view.resultComments, " ")}
               </MenuItem>
             )}
-            {phoneHistory && (
-              <MenuItem
-                onSelect={() => {
-                  view.openHistory(phoneHistory.number);
-                }}
-              >
-                {t("web.tasks.taskPage.historyLabel")}
-              </MenuItem>
-            )}
-            {view.phone && view.canDecideResult && !view.supplementVerdicts && (
-              <MenuItem
-                onSelect={() => {
-                  view.openReview();
-                }}
-              >
-                {t("web.tasks.taskReview.reviewAct")}
-              </MenuItem>
-            )}
-            {view.supplementVerdicts && (
+            {showReviewMenu && (
               <>
                 <MenuItem
                   onSelect={() => {
@@ -207,7 +143,8 @@ export function TitleTools({
                 >
                   {t("web.tasks.taskReview.reviewAct")}
                 </MenuItem>
-                {view.canAccept &&
+                {view.supplementVerdicts &&
+                  view.canAccept &&
                   scene.status !== "accepted" &&
                   (scene.status === "returned" ||
                     (!view.decisionAsk &&
@@ -224,10 +161,10 @@ export function TitleTools({
                       {t("web.tasks.taskReview.acceptResultEllipsis")}
                     </MenuItem>
                   )}
-                {scene.status !== "returned" && (
+                {scene.status !== "returned" && view.canRequestChanges && (
                   <MenuItem
                     onSelect={() => {
-                      view.showVerdictDialog("changes");
+                      view.openReview("changes");
                     }}
                   >
                     {t("web.tasks.taskReview.requestChangesEllipsis")}
@@ -235,7 +172,7 @@ export function TitleTools({
                 )}
                 <MenuItem
                   onSelect={() => {
-                    view.showVerdictDialog("declined");
+                    view.openReview("declined");
                   }}
                 >
                   {t("web.tasks.taskReview.declineEllipsis")}
@@ -249,7 +186,7 @@ export function TitleTools({
                 <MenuItem
                   onSelect={() => {
                     setSent(false);
-                    setAction({ task: scene.key, sponsor: view.isSponsor });
+                    setAction({ taskId: scene.id, sponsor: view.isSponsor });
                   }}
                 >
                   {view.isSponsor
@@ -276,6 +213,24 @@ export function TitleTools({
                 }}
               >
                 {t("web.tasks.taskPage.cancelTaskEllipsis")}
+              </MenuItem>
+            )}
+            {choices.length > 1 && (
+              <MenuItem
+                onSelect={() => {
+                  view.openEarlierVersions();
+                }}
+              >
+                {t("web.tasks.taskPage.earlierVersionsTitle")}
+              </MenuItem>
+            )}
+            {canCompareInMenu && (
+              <MenuItem
+                onSelect={() => {
+                  view.openCompare();
+                }}
+              >
+                {t("web.tasks.taskPage.compareAction")}
               </MenuItem>
             )}
             {link && (

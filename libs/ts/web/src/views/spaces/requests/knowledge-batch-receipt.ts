@@ -3,6 +3,7 @@ import {
   inboxKnowledgeProposals,
   type InboxRequest,
 } from "../../../api/requests";
+import { erasedProposalName } from "../../../tables/request-name";
 import { isKnowledgeProposal } from "../../../tables/request-notice";
 
 type DecisionCounts = {
@@ -100,7 +101,9 @@ export function knowledgeBatchOutcome(
     last && (!previous || last.decided_at !== previous.decided_at)
       ? last
       : undefined;
-  const title = closing?.proposed_title;
+  const title = closing?.erased
+    ? erasedProposalName(t, closing.erased)
+    : closing?.proposed_title;
   const takenBackBy =
     closing?.taken_back_by ??
     (not_me?.state === "voided" ? not_me.voided_by.name : undefined);
@@ -128,7 +131,7 @@ export function knowledgeBatchOutcome(
       return {
         id: proposal.id,
         words: t("web.requests.resolved.knowledgeChangeOutcome", {
-          title: `\u2068${proposal.proposed_title}\u2069`,
+          title: `\u2068${proposal.erased ? erasedProposalName(t, proposal.erased) : proposal.proposed_title}\u2069`,
           status: proposal.taken_back_by ? "takenBack" : proposal.status,
           name: proposal.taken_back_by
             ? `\u2068${proposal.taken_back_by}\u2069`

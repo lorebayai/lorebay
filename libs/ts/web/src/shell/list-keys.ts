@@ -37,15 +37,56 @@ export function findPageSearch(
   return visible.find((node) => node instanceof HTMLInputElement) ?? visible[0];
 }
 
-export function focusPageSearch(root: HTMLElement | null): boolean {
+export function focusPageSearch(
+  root: HTMLElement | null,
+  words?: string,
+  onCancel?: (cancel: () => void) => void,
+): boolean {
   const control = findPageSearch(root);
   if (!control) return false;
   control.focus({ preventScroll: true });
   if (control.ownerDocument.activeElement !== control) return false;
   control.scrollIntoView({ block: "nearest" });
-  if (control instanceof HTMLButtonElement) control.click();
-  else control.select();
+  const trimmed = words?.trim();
+  if (control instanceof HTMLInputElement) {
+    if (trimmed) fillSearchInput(control, trimmed);
+    else control.select();
+    return true;
+  }
+  control.click();
+  if (!trimmed || !root) return true;
+  let canceled = false;
+  let frame = 0;
+  let tries = 0;
+  const fillWhenReady = () => {
+    if (canceled || !root.isConnected) return;
+    const next = findPageSearch(root);
+    if (next instanceof HTMLInputElement) {
+      next.focus({ preventScroll: true });
+      fillSearchInput(next, trimmed);
+      return;
+    }
+    tries += 1;
+    if (tries < 2) frame = requestAnimationFrame(fillWhenReady);
+  };
+  frame = requestAnimationFrame(fillWhenReady);
+  onCancel?.(() => {
+    canceled = true;
+    cancelAnimationFrame(frame);
+  });
   return true;
+}
+
+function fillSearchInput(input: HTMLInputElement, words: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  );
+  if (!descriptor?.set) return;
+  // A plain input.value assignment is invisible to React's onChange tracking.
+  descriptor.set.call(input, words);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.select();
 }
 
 function listEntries(list: HTMLElement) {

@@ -89,10 +89,6 @@
     "title": "Space settings",
     "ariaLabel": "Loading space settings"
   },
-  "widgets": {
-    "latestResults": "Latest results",
-    "pinned": "Pinned"
-  },
   "spaceAction": {
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "pageUnavailable": "This page is unavailable."

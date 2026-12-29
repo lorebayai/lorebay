@@ -776,13 +776,14 @@ function agentEffects(
     planned_tasks_returned: number;
     requests_withdrawn: number;
   },
-): { label: string }[] {
-  const effects: { label: string }[] = [];
+): { label: string; outcome: string }[] {
+  const effects: { label: string; outcome: string }[] = [];
   if (item.goals_released > 0) {
     effects.push({
       label: t("web.spaceManage.membersData.goalLosesAgent", {
         count: item.goals_released,
       }),
+      outcome: t("web.spaceManage.membersData.outcomeFreeForOthers"),
     });
   }
   if (item.tasks_canceled > 0) {
@@ -790,6 +791,7 @@ function agentEffects(
       label: t("web.spaceManage.membersData.tasksCanceled", {
         count: item.tasks_canceled,
       }),
+      outcome: t("web.spaceManage.membersData.outcomeCanceled"),
     });
   }
   if (item.planned_tasks_returned > 0) {
@@ -797,6 +799,7 @@ function agentEffects(
       label: t("web.spaceManage.membersData.plannedTasksReturned", {
         count: item.planned_tasks_returned,
       }),
+      outcome: t("web.spaceManage.membersData.outcomeFreeForOthers"),
     });
   }
   if (item.requests_withdrawn > 0) {
@@ -804,6 +807,7 @@ function agentEffects(
       label: t("web.spaceManage.membersData.requestsWithdrawn", {
         count: item.requests_withdrawn,
       }),
+      outcome: t("web.spaceManage.membersData.outcomeWithdrawn"),
     });
   }
   return effects;
@@ -823,7 +827,14 @@ export function buildRemovalData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(t, item) };
+    return {
+      agent,
+      effects: agentEffects(t, item),
+      tasksCanceled: item.tasks_canceled,
+      plannedTasksReturned: item.planned_tasks_returned,
+      requestsWithdrawn: item.requests_withdrawn,
+      goalsReleased: item.goals_released,
+    };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -837,19 +848,18 @@ export function buildRemovalData(
     .filter((group) => group.count > 0)
     .map((group) => ({
       id: `requests:${group.recipient.id}`,
-      label: t("web.spaceManage.membersData.requestsWillPassTo", {
+      label: t("web.spaceManage.membersData.requestsCountOnly", {
         count: group.count,
-        recipient: `\u2068${group.recipient.name}\u2069`,
       }),
+      count: group.count,
+      defaultId: group.recipient.id,
+      defaultName: group.recipient.name,
     }));
-
-  const singleRequest =
-    requestGroups.length === 1 ? requestGroups[0] : undefined;
 
   return {
     agents,
     goals,
-    ...(singleRequest ? { requests: singleRequest } : {}),
+    ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
   };
 }
@@ -863,6 +873,7 @@ export function buildLeaveData(
     label: (count: number) => string;
     fallback: string;
   },
+  overrideRequestRecipient?: string,
 ): RemovalData {
   const recipients = rows
     .filter(
@@ -880,7 +891,14 @@ export function buildLeaveData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(t, item) };
+    return {
+      agent,
+      effects: agentEffects(t, item),
+      tasksCanceled: item.tasks_canceled,
+      plannedTasksReturned: item.planned_tasks_returned,
+      requestsWithdrawn: item.requests_withdrawn,
+      goalsReleased: item.goals_released,
+    };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -896,35 +914,36 @@ export function buildLeaveData(
     (sum, group) => sum + group.count,
     0,
   );
-  const ownerIds = new Set(
-    rows
-      .filter(
-        (entry) =>
-          !entry.left && entry.id !== person.id && entry.role === "Owner",
-      )
-      .map((entry) => entry.id),
-  );
-  const defaultRecipient =
-    positiveRequests.find((group) => ownerIds.has(group.recipient.id))
-      ?.recipient ?? positiveRequests[0]?.recipient;
-  const requestGroups =
-    totalRequests > 0 && defaultRecipient
-      ? [
-          {
-            id: "requests",
-            label: requestsCopy.label(totalRequests),
-            defaultId: defaultRecipient.id,
-            defaultName: defaultRecipient.name,
-            note: requestsCopy.fallback,
-            recipients,
-          },
-        ]
-      : [];
+  const requestGroups = positiveRequests.map((group) => ({
+    id: `requests:${group.recipient.id}`,
+    label: t("web.spaceManage.membersData.requestsCountOnly", {
+      count: group.count,
+    }),
+    count: group.count,
+    defaultId: group.recipient.id,
+    defaultName: group.recipient.name,
+  }));
+  const requestOverride =
+    totalRequests > 0 || Boolean(overrideRequestRecipient)
+      ? {
+          id: "requests",
+          label: requestsCopy.label(totalRequests),
+          count: totalRequests,
+          defaultId: overrideRequestRecipient,
+          defaultName: recipients.find(
+            ({ id }) => id === overrideRequestRecipient,
+          )?.name,
+          note: requestsCopy.fallback,
+          recipients,
+        }
+      : undefined;
 
   return {
     agents,
     goals,
+    ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
+    ...(requestOverride ? { requestOverride } : {}),
   };
 }
 

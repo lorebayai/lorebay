@@ -70,7 +70,7 @@ test("web/spaces/spaces: Copy the join prompt and leave a space from its sidebar
   await viewer.page.getByRole("menuitem", { name: "Leave" }).click();
   await viewer.page
     .getByRole("alertdialog")
-    .getByRole("button", { name: "Leave Partner launch" })
+    .getByRole("button", { name: "Leave", exact: true })
     .click();
 
   await expect(viewer.page).toHaveURL(at(web, org.slug).href);

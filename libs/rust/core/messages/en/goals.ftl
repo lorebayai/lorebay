@@ -324,6 +324,9 @@ goal-change-field-kind = kind
 goal-change-field-decider = decider
 goal-change-field-target = target
 goal-change-field-gate = gate
+goal-change-part-inferred = [inferred: { $text }]
+goal-change-part-quoted = { $text } [quoted]
+goal-change-part-quoted-by = { $text } [quoted by { $by }]
 
 goal-changes-waiting = { $count } { $count ->
     [one] change waiting
@@ -374,6 +377,15 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = No check passed at { $share }% of time
+goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = { $agent } has written nothing for { $days } d
+goal-health-question-shared = A question waiting { $days } d
+goal-health-question-waiter = { " " }on { $person }
+goal-health-question-waiting = { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = { $total } · spend partly reported
+goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = { $goal } is { $state ->
     [achieved] achieved

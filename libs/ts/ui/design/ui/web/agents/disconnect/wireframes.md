@@ -10,6 +10,11 @@ own chat, and places Copy a stop prompt below that guidance. Remove from
 a space uses the same dialog for that space alone. Its last line reads
 "It can come back only with an owner's or admin's OK."
 
+For the sponsor, What stays includes a link to the Inbox's Recorded by agents
+view ("See what Moss recorded in your name", or "See what agents recorded in
+your name" for multi-agent and all-agent disconnects), passing the stable
+agent ID when one agent is targeted.
+
 When one of Moss's sign-ins also carries another agent, the dialog names
 that tool and the agent it keeps serving. Moss is cut off and the sign-in
 keeps serving Tern. The last line reads "To bring Moss back, paste a join

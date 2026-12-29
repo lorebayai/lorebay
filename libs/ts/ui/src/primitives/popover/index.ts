@@ -12,3 +12,4 @@ export {
   PopoverClose,
   type PopoverCloseProps,
 } from "./popover";
+export { usePhonePreference } from "./use-opens-as-sheet";

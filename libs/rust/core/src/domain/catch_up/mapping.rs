@@ -52,6 +52,7 @@ const IGNORED: &[&str] = &[
     "knowledge.marked_up_to_date",
     "knowledge.out_of_date",
     "knowledge.proposal_ended",
+    "knowledge.proposal_erased",
     "knowledge.review_date_set",
     "knowledge.taken_back",
     "knowledge.proposed",
@@ -132,6 +133,7 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
         "request.decision_voided" => ("answers", "decision_voided"),
         "knowledge.written" => ("knowledge", "knowledge_written"),
         "knowledge.edited" => ("knowledge", "knowledge_edited"),
+        "knowledge.moved" => ("knowledge", "knowledge_moved"),
         "knowledge.removed" => ("knowledge", "knowledge_removed"),
         "knowledge.restored" => ("knowledge", "knowledge_restored"),
         "knowledge.rule_changed" => ("knowledge", "knowledge_rule_changed"),
@@ -615,34 +617,36 @@ fn anchor_task(event: &Event, record: &RecordRef, tasks: &RequestTargets) -> Opt
 }
 
 fn change_values(event: &Event) -> Value {
-    Value::Object(
-        [
-            "action",
-            "decision",
-            "edited",
-            "kind",
-            "relayed",
-            "request",
-            "verdict",
-            "before",
-            "after",
-            "finding_id",
-            "plan_id",
-            "agent_id",
-            "from",
-            "to",
-            "headline",
-            "stated_health",
-            "health",
-            "to_version",
-        ]
-        .into_iter()
-        .filter_map(|field| {
-            let value = change_value(event, field)?;
-            Some((field.into(), value))
-        })
-        .collect(),
-    )
+    let mut values: serde_json::Map<String, Value> = [
+        "action",
+        "decision",
+        "edited",
+        "kind",
+        "relayed",
+        "request",
+        "verdict",
+        "before",
+        "after",
+        "finding_id",
+        "plan_id",
+        "agent_id",
+        "from",
+        "to",
+        "headline",
+        "stated_health",
+        "health",
+        "to_version",
+    ]
+    .into_iter()
+    .filter_map(|field| {
+        let value = change_value(event, field)?;
+        Some((field.into(), value))
+    })
+    .collect();
+    if event.kind == "member.left" {
+        values.insert("left".into(), json!(true));
+    }
+    Value::Object(values)
 }
 
 pub(super) fn anchor(change: &indexed_change::Model) -> Anchor {

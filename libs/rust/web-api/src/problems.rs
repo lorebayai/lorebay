@@ -46,6 +46,12 @@ pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     title: "Path taken",
     exit_code: 1,
 };
+pub(crate) const KNOWLEDGE_PROPOSAL_OPEN: ErrorCode = ErrorCode {
+    code: "knowledge.proposal_open",
+    status: 409,
+    title: "Proposal is still open",
+    exit_code: 1,
+};
 pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
     code: "knowledge.proposal_out_of_date",
     status: 409,
@@ -752,6 +758,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Access(error) => error.into(),
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
+            KnowledgeError::ProposalOpen { .. } => Self::new(KNOWLEDGE_PROPOSAL_OPEN, detail),
             KnowledgeError::ConfirmMismatch => {
                 Self::new(KNOWLEDGE_CONFIRM_MISMATCH, error.message())
             }

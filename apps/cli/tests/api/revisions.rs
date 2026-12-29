@@ -115,8 +115,7 @@ async fn request_list_marks_only_outdated_proposals() {
     assert_eq!(
         text,
         format!(
-            "Key\tStatus\tWaits on\tAsk\tProposals\nR-3\tresolved\t{}\tcreate Decided\t{} K-3 Decided revision 1 rejected create Withdrawn\nR-2\tpending\t{}\tcreate Available\t{} K-2 Available revision 1 pending create Current\nR-1\tpending\t{}\tchange Guide\t{} K-1 Guide revision 1 pending change (needs redoing) \n",
-            server.username,
+            "Key\tStatus\tWaits on\tAsk\tProposals\nR-3\tresolved\tNobody\tcreate Decided\t{} K-3 Decided revision 1 rejected create Withdrawn\nR-2\tpending\t{}\tcreate Available\t{} K-2 Available revision 1 pending create Current\nR-1\tpending\t{}\tchange Guide\t{} K-1 Guide revision 1 pending change (needs redoing) \n",
             show_person_request(&server, &space, "R-3").await["proposals"][0]["id"]
                 .as_str()
                 .unwrap(),
@@ -131,6 +130,9 @@ async fn request_list_marks_only_outdated_proposals() {
         )
     );
     let listed = person_request_json(&server, &["list", "--space", &space]).await;
+    assert_eq!(listed[0]["waits_on"]["name"], server.username);
+    assert_eq!(listed[1]["waits_on"]["name"], server.username);
+    assert_eq!(listed[2]["waits_on"]["name"], server.username);
     assert!(listed[0]["proposals"][0].get("outdated").is_none());
     assert_eq!(listed[1]["proposals"][0]["outdated"], false);
     assert_eq!(listed[2]["proposals"][0]["outdated"], true);

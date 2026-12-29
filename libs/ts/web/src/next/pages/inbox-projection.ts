@@ -11,6 +11,7 @@ import {
   type InboxDecision,
   type InboxRequest,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import type { InboxAgent, InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
@@ -22,6 +23,7 @@ import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
 import { refusalText } from "../../shell/action-result";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import type { ActivityKind } from "@lorebay/ui/kind-mark";
 import {
   type Activity,
   listUpdateActivity,
@@ -333,11 +335,8 @@ function removedKnowledgeFromRow(
       words && "proposals" in words
         ? words.proposals.find((entry) => entry.id === proposal.id)
         : undefined;
-    const difference =
-      item && "difference" in item && Array.isArray(item.difference)
-        ? item.difference
-        : [];
-    const rule = difference.includes("Takes off Rule") || undefined;
+    const comparison = item && "difference" in item ? item : undefined;
+    const difference = comparison?.difference ?? [];
     const body = difference
       .map((line) => markedRevision(line))
       .filter((part) => part.marked)
@@ -356,7 +355,7 @@ function removedKnowledgeFromRow(
       ...(proposal.target.key ? { key: proposal.target.key } : {}),
       title: live?.title ?? (proposal.target.title || proposal.proposed_title),
       ...(href ? { href } : {}),
-      ...(rule ? { rule } : {}),
+      ...(comparison?.removes_rule ? { rule: true } : {}),
       ...(body ? { body } : {}),
     };
   });
@@ -406,7 +405,11 @@ export function requestView(
       ? focusTarget.kind === "knowledge"
         ? routePath("knowledge", {
             ...scoped,
-            path: history ? `${focusTarget.path}/history` : focusTarget.path,
+            path: history
+              ? `${focusTarget.path}/history`
+              : row.kind === "approval" && row.target?.kind === "entry"
+                ? row.target.id
+                : focusTarget.path,
           })
         : routePath(focusTarget.kind, { ...scoped, key: focusTarget.key })
       : undefined;
@@ -428,6 +431,10 @@ export function requestView(
     reader && row.asker.kind === "agent" && row.asker.name
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : undefined;
+  const approvalEntryTitle =
+    row.kind === "approval" && row.target?.kind === "entry" && row.target.path
+      ? row.target.path
+      : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
       ? spaceOnlyTarget(
@@ -439,7 +446,7 @@ export function requestView(
       : {
           spaceId: space?.id ?? "",
           section,
-          title: shownTitle(t, row, reader) ?? "",
+          title: approvalEntryTitle ?? shownTitle(t, row, reader) ?? "",
           href,
           objectKey: row.target?.key ?? undefined,
           ...(history ? { history: true } : {}),
@@ -625,17 +632,23 @@ export function questionReceiptTrail(
 }
 
 export function reversalBinding(target: NotMe): InboxDecisionBinding {
-  return target.operation === "not_me_request"
-    ? {
-        operation: target.operation,
-        targetId: target.request.id,
-        version: target.decision,
-      }
-    : {
-        operation: target.operation,
-        targetId: target.entry.id,
-        version: target.version ?? target.mark,
-      };
+  if (target.operation === "not_me_request")
+    return {
+      operation: target.operation,
+      targetId: target.request.id,
+      version: target.decision,
+    };
+  if (target.operation === "not_me_task")
+    return {
+      operation: target.operation,
+      targetId: target.task.task_id,
+      version: target.decision,
+    };
+  return {
+    operation: target.operation,
+    targetId: target.entry.id,
+    version: target.version ?? target.mark,
+  };
 }
 
 function receiptReversal(target: NotMe | null | undefined) {
@@ -937,8 +950,154 @@ export function inboxFilterChoices(
   ];
 }
 
+export function canReverseRelayed({
+  navigation,
+}: Extract<InboxDetail, { kind: "relayed" }>) {
+  return !!navigation && routeIsVisible(navigation, "inbox");
+}
+
+function relayedKind(item: RelayedDecisionItem): ActivityKind {
+  switch (item.request_kind) {
+    case "question":
+      return "Question";
+    case "approval":
+      return "Approval";
+    case "result":
+      return "Result";
+    case "proposal":
+      return item.target?.kind === "goal" ? "Goal decision" : "Knowledge";
+    case "achievement":
+    case "blocked":
+    case "blocked_goal":
+      return "Goal decision";
+    case "ownership":
+      return "Goal decision";
+  }
+  switch (item.operation) {
+    case "up_to_date_knowledge":
+      return "Knowledge";
+    case "accept_task":
+    case "return_task":
+    case "decline_task":
+      return "Result";
+    case "answer_goal":
+      return "Goal decision";
+  }
+  switch (item.target?.kind) {
+    case "entry":
+      return "Knowledge";
+    case "goal":
+      return "Goal";
+    case "task":
+      return "Task";
+    default:
+      return "Question";
+  }
+}
+
+export function relayedDecisionActivity(
+  item: RelayedDecisionItem,
+  now: number,
+  base: string,
+  detail: Extract<InboxDetail, { kind: "relayed" }> | undefined,
+  t: Translate,
+  reader?: string,
+  canReverseList = false,
+): Activity {
+  const nav = detail?.navigation;
+  const scope = { spaceId: item.space.id };
+  const link = (
+    href: string | null | undefined,
+    routes?: readonly RouteId[],
+  ) =>
+    nav
+      ? allowedRouteHref(base, nav, href ?? undefined, routes, scope)
+      : undefined;
+  const current = detail?.item ?? item;
+  const target = current.not_me;
+  const quote = (current.relay.quote ?? "").trim();
+  const outcome = current.outcome.trim();
+  const words = quote || outcome;
+  const distinctOutcome =
+    quote && outcome && quote !== outcome ? outcome : undefined;
+  const channel = channelWords(t, current);
+  const attribution = current.relay.attribution ?? undefined;
+  const relayAgent = agentName(
+    t,
+    current.relay.agent.name,
+    current.relay.sponsor,
+    reader,
+  );
+  const allowReverse = detail ? canReverseRelayed(detail) : canReverseList;
+  const receipt = {
+    verb: target?.state === "voided" ? "Taken back" : (distinctOutcome ?? ""),
+    text:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBackByShort", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
+        : "",
+    closingDecision:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
+        : (distinctOutcome ?? ""),
+    channel,
+    channelCode: current.channel_code ?? undefined,
+    attribution,
+    ...(allowReverse ? receiptReversal(target) : {}),
+  };
+  return {
+    id: current.id,
+    actor: relayAgent,
+    actorType: "agent",
+    actorInitial: Array.from(current.relay.agent.name)[0],
+    by: relayAgent,
+    text: words,
+    title: words,
+    object: current.target?.title ?? current.request?.key ?? undefined,
+    note: relayProvenance(channel, attribution) ?? relayAgent,
+    kind: relayedKind(current),
+    group: "Requests",
+    space: current.space.id,
+    spaceName: current.space.name,
+    minutes: (now - Date.parse(current.decided_at)) / minute,
+    approvedText:
+      target?.state === "available" ? detail?.approvedText : undefined,
+    href:
+      link(detail?.destination, [
+        "task",
+        "file",
+        "knowledge",
+        "request",
+        "goal",
+      ]) ??
+      link(current.request?.short_link ?? current.target?.short_link, [
+        "request_link",
+        "goal_link",
+        "task_link",
+        "knowledge_link",
+        "file_link",
+        "space_link",
+        "step_up_link",
+      ]),
+    state:
+      target?.state === "voided"
+        ? t("web.catchUp.inbox.takenBack")
+        : (distinctOutcome ?? ""),
+    receipt,
+  };
+}
+
 export function readFocus(item: InboxItem): InboxFocus {
-  return "row" in item
-    ? { request: asRequestAddress(item.row) }
-    : { update: item.update.id };
+  if ("row" in item) return { request: asRequestAddress(item.row) };
+  if ("update" in item) return { update: item.update.id };
+  return {
+    relayed: {
+      id: item.relayed.id,
+      space: { id: item.relayed.space.id, slug: item.relayed.space.slug },
+      agentId: item.relayed.relay.agent.id,
+    },
+  };
 }

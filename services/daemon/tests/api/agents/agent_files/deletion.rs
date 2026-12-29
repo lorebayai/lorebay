@@ -69,6 +69,7 @@ async fn delete_file_version_maps_preview_and_tombstone() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let deleted = response.json::<Value>().await.unwrap();
+    assert_eq!(deleted["id"], file["id"]);
     assert_eq!(deleted["tombstone_code"], "file_gone.deleted");
     assert_eq!(deleted["tombstone_values"]["reason"], "Outdated");
     server.stop().await;
@@ -112,6 +113,7 @@ async fn demoted_lead_cannot_replay_file_deletion() {
     )
     .await;
     let tombstone = list_page(&server, &owner, &file_path(&file), &[("v", "1")]).await;
+    assert!(tombstone.get("id").is_none());
     assert_eq!(tombstone["tombstone_values"]["by"], "bob");
     assert_eq!(tombstone["tombstone_values"]["reason"], "Outdated");
     server.stop().await;
