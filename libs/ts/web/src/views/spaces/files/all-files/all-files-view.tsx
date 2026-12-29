@@ -17,6 +17,11 @@ import {
 import { NoListMatches } from "../../../../shell/state-view";
 import { CardTitle } from "@lorebay/ui/card";
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { FileListRow, type FileListRowProps } from "@lorebay/ui/file-list-row";
 import {
   FilterBar,
@@ -35,12 +40,16 @@ import { Tabs, TabsList, TabsTab } from "@lorebay/ui/tabs";
 import { useContext, useId, type ReactNode } from "react";
 import css from "./all-files-view.module.css";
 
+type RowItem = FileListRowProps & {
+  details?: { label: string; text: string };
+};
+
 type Group = {
   id: string;
   title: string;
   byline?: ReactNode;
   summary: string;
-  rows: readonly FileListRowProps[];
+  rows: readonly RowItem[];
   more?: { label: string; show: () => void };
 };
 export type AllFilesViewProps = SceneNavigation & {
@@ -281,14 +290,14 @@ export function AllFilesView(props: AllFilesViewProps) {
               </ul>
             );
             return props.phone && props.matches.length > 1 ? (
-              <details className={css.matchesDisclosure}>
-                <summary className={css.matchesSummary}>
+              <Disclosure className={css.matchesDisclosure}>
+                <DisclosureTrigger variant="inline">
                   {t("web.files.allFiles.tasksWithMatchesCount", {
                     count: props.matches.length,
                   })}
-                </summary>
-                {matchList}
-              </details>
+                </DisclosureTrigger>
+                <DisclosurePanel>{matchList}</DisclosurePanel>
+              </Disclosure>
             ) : (
               <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
                 <CardTitle>
@@ -338,13 +347,27 @@ export function AllFilesView(props: AllFilesViewProps) {
                 <span className={css.groupSummary}>{group.summary}</span>
               )}
             </li>,
-            ...group.rows.map((file) => (
+            ...group.rows.flatMap(({ details, ...file }) => [
               <FileListRow
                 key={`file:${file.id}`}
                 {...admittedFile(file)}
                 phone={props.phone}
-              />
-            )),
+              />,
+              ...(details
+                ? [
+                    <li key={`details:${file.id}`} className={css.rowDetails}>
+                      <Disclosure>
+                        <DisclosureTrigger variant="inline">
+                          {details.label}
+                        </DisclosureTrigger>
+                        <DisclosurePanel>
+                          <p className={css.rowDetailsText}>{details.text}</p>
+                        </DisclosurePanel>
+                      </Disclosure>
+                    </li>,
+                  ]
+                : []),
+            ]),
             group.more && (
               <li key={`more:${group.id}`} className={css.groupMore}>
                 <Button

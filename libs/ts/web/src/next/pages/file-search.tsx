@@ -18,6 +18,7 @@ import {
 import { knowledgeSearchCharacters } from "../../api/knowledge-search";
 import { useAppRefresh } from "../../shell/navigation";
 import { useWebSettings } from "../../shell/web-settings";
+import { watchReadReturn } from "./use-fresh-read";
 
 export type FileSearchStatus = "loading" | "ready" | "failed" | "offline";
 export type FileSearchOrder = "match" | "newest";
@@ -107,7 +108,7 @@ export function searchHitMeta(
 ): {
   matchedVersion: number | undefined;
   olderMatch: boolean;
-  items: string[];
+  primary: string[];
   secondary: string[];
   duplicateHost: boolean;
 } {
@@ -117,20 +118,19 @@ export function searchHitMeta(
     match.version !== null &&
     file.version !== undefined &&
     match.version !== file.version;
-  const items: string[] = [];
+  const primary: string[] = [];
   const secondary: string[] = [];
   if (match.place === "key") {
-    items.push(file.key);
+    primary.push(file.key);
   }
-  if (olderMatch && match.version !== null && file.version !== undefined) {
-    items.push(
-      t("web.files.filesClient.matchedOlderVersion", {
-        matched: match.version,
+  primary.push(matchPlaceLabel(t, match));
+  if (olderMatch && file.version !== undefined) {
+    secondary.push(
+      t("web.files.filesClient.latestVersionNote", {
         latest: file.version,
       }),
     );
   }
-  items.push(matchPlaceLabel(t, match));
   if (match.searched_bytes !== null) {
     secondary.push(
       t("web.files.filesClient.searchedFirst", {
@@ -147,9 +147,9 @@ export function searchHitMeta(
     snippet.toLowerCase() === host.toLowerCase(),
   );
   if (!omitSnippet && snippet !== "" && snippet !== file.title.trim()) {
-    items.push(isolate(snippet));
+    secondary.push(isolate(snippet));
   }
-  return { matchedVersion, olderMatch, items, secondary, duplicateHost };
+  return { matchedVersion, olderMatch, primary, secondary, duplicateHost };
 }
 
 interface SearchState {
@@ -259,8 +259,11 @@ export function useFileSearch({
 
   const [epoch, setEpoch] = useState(0);
   const [state, setState] = useState<SearchState>();
+  const [hiddenCleared, setHiddenCleared] = useState(false);
   const requestId = `${requestKey}#${String(epoch)}`;
   const activeIdRef = useRef(requestId);
+  const firstTimerRef = useRef<number>(undefined);
+  const firstControllerRef = useRef<AbortController>(undefined);
   const pageControllerRef = useRef<AbortController>(undefined);
   const pendingPageRef = useRef<string>(undefined);
   const refusedRef = useRef<string>(undefined);
@@ -274,15 +277,25 @@ export function useFileSearch({
     refresh();
   };
 
-  // Clear sensitive snippets when the tab hides and recheck access on return.
+  const stopRequests = () => {
+    window.clearTimeout(firstTimerRef.current);
+    firstTimerRef.current = undefined;
+    firstControllerRef.current?.abort();
+    firstControllerRef.current = undefined;
+    pageControllerRef.current?.abort();
+    pageControllerRef.current = undefined;
+    pendingPageRef.current = undefined;
+  };
+
+  // Clear sensitive snippets and cancel all pending requests on tab hide; recheck on return.
   useEffect(() => {
     if (!enabled) return;
     const hide = () => {
-      pageControllerRef.current?.abort();
-      pageControllerRef.current = undefined;
-      pendingPageRef.current = undefined;
+      activeIdRef.current = "";
+      stopRequests();
       flushSync(() => {
         setState(undefined);
+        setHiddenCleared(true);
       });
     };
     const resume = () => {
@@ -290,31 +303,17 @@ export function useFileSearch({
       skipDelayRef.current = true;
       setEpoch((value) => value + 1);
     };
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") hide();
-      else resume();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) resume();
-    };
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", onPageShow);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", onPageShow);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
+    // Keep same-panel Back untouched; only tab hide/return clears and rechecks.
+    return watchReadReturn(hide, resume, () => {});
   }, [enabled]);
 
   useEffect(() => {
     activeIdRef.current = requestId;
-    pageControllerRef.current?.abort();
-    pageControllerRef.current = undefined;
-    pendingPageRef.current = undefined;
-    if (!searching) return;
+    stopRequests();
+    if (!searching || document.visibilityState === "hidden") return;
 
     const controller = new AbortController();
+    firstControllerRef.current = controller;
     const wait = skipDelayRef.current ? 0 : delayMs;
     skipDelayRef.current = false;
     const askedId = requestId;
@@ -334,6 +333,7 @@ export function useFileSearch({
         return;
       }
       if (result.kind === "error") {
+        setHiddenCleared(false);
         setState({
           requestId: askedId,
           requestKey,
@@ -344,6 +344,7 @@ export function useFileSearch({
         });
         return;
       }
+      setHiddenCleared(false);
       setState({
         requestId: askedId,
         requestKey,
@@ -354,20 +355,16 @@ export function useFileSearch({
       });
     };
 
-    const timer = window.setTimeout(() => void run(), wait);
+    firstTimerRef.current = window.setTimeout(() => void run(), wait);
     return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-      pageControllerRef.current?.abort();
-      pageControllerRef.current = undefined;
-      pendingPageRef.current = undefined;
+      stopRequests();
     };
   }, [searching, requestId, requestKey, revision, delayMs, refresh]);
 
   function writeAddress(nextQuery: string, nextSort: FileSearchOrder) {
     if (!enabled || panelOpen) return;
     const address = new URL(window.location.href);
-    if (canonicalName && name && canonicalName !== name) {
+    if (canonicalName && canonicalName !== address.searchParams.get("name")) {
       address.searchParams.set("name", canonicalName);
     }
     if (nextQuery.trim()) {
@@ -473,13 +470,15 @@ export function useFileSearch({
       : "loading";
   const failedOrOffline = status === "failed" || status === "offline";
   const groups =
-    invalidated || failedOrOffline
+    invalidated || hiddenCleared || failedOrOffline
       ? []
       : current
         ? current.groups
         : (state?.groups ?? []);
   const matches =
-    invalidated || failedOrOffline || !current ? [] : current.matches;
+    invalidated || hiddenCleared || failedOrOffline || !current
+      ? []
+      : current.matches;
 
   return {
     query,

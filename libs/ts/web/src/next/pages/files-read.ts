@@ -48,7 +48,15 @@ async function resolveBrowseFilter(
       name: `${detail.task.key}/${detail.title}`,
     };
   } catch (error) {
-    if (error instanceof WebApiError && error.status === 404) return null;
+    if (error instanceof WebApiError && error.status === 404) {
+      // Recheck space access so lost membership returns 404 instead of an empty page.
+      await call(listSpaceFiles, {
+        namespace: query.namespace,
+        space: query.space,
+        limit: 1,
+      });
+      return null;
+    }
     throw error;
   }
 }
@@ -63,8 +71,17 @@ export async function readFiles({
   latest?: "1";
 }) {
   const { namespace, space } = query;
-  const [listQuery, results] = await Promise.all([
-    resolveBrowseFilter(query),
+  const limit = getConfig().lists.largeRows;
+  const directBrowse = !query.name || isBrowseFileName(query.name);
+  const listPromise = directBrowse
+    ? call(listSpaceFiles, { ...query, limit })
+    : resolveBrowseFilter(query).then((listQuery) =>
+        listQuery
+          ? call(listSpaceFiles, { ...listQuery, limit })
+          : { items: [] as const, next_cursor: null },
+      );
+  const [answer, results] = await Promise.all([
+    listPromise,
     latest
       ? call(listNamespaceResults, {
           namespace,
@@ -75,12 +92,6 @@ export async function readFiles({
         })
       : undefined,
   ]);
-  const answer = listQuery
-    ? await call(listSpaceFiles, {
-        ...listQuery,
-        limit: getConfig().lists.largeRows,
-      })
-    : { items: [] as const, next_cursor: null };
   return { ...answer, results: results?.items ?? [], readAt: Date.now() };
 }
 

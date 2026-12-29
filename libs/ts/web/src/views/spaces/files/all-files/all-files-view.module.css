@@ -104,11 +104,17 @@
   min-inline-size: 0;
 }
 
-.matchesSummary {
-  cursor: pointer;
+.rowDetails {
+  padding-inline: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.rowDetailsText {
+  margin: 0;
+  padding-block-end: var(--space-xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  padding-block: var(--space-2xs);
+  overflow-wrap: anywhere;
 }
 
 .matches,

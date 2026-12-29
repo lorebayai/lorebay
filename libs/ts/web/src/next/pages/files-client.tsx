@@ -164,13 +164,13 @@ function filterGroupsBySearch(
   });
 }
 
-function resolveFileSelector(
+function matchFilesBySelector(
   groups: readonly {
     readonly task: FileGroup["task"];
     readonly files: readonly SpaceFileSummary[];
   }[],
   selector: string,
-): SpaceFileSummary | undefined {
+): SpaceFileSummary[] {
   const entries = new Map<
     string,
     { task: FileGroup["task"]; file: SpaceFileSummary }
@@ -183,7 +183,7 @@ function resolveFileSelector(
     }
   }
   const byId = entries.get(selector);
-  if (byId) return byId.file;
+  if (byId) return [byId.file];
   const list = [...entries.values()];
   const slash = selector.indexOf("/");
   if (slash > 0) {
@@ -194,14 +194,14 @@ function resolveFileSelector(
         (task.task_id === owner || task.key === owner) &&
         file.title === remainder,
     );
-    if (byOwnerTitle.length === 1) return byOwnerTitle[0]?.file;
+    if (byOwnerTitle.length > 0) return byOwnerTitle.map(({ file }) => file);
   }
   const byKey = list.filter(({ file }) => file.key === selector);
-  if (byKey.length === 1) return byKey[0]?.file;
+  if (byKey.length > 0) return byKey.map(({ file }) => file);
   const byName = list.filter(({ file }) => file.name === selector);
-  if (byName.length === 1) return byName[0]?.file;
+  if (byName.length > 0) return byName.map(({ file }) => file);
   const byTitle = list.filter(({ file }) => file.title === selector);
-  return byTitle.length === 1 ? byTitle[0]?.file : undefined;
+  return byTitle.length > 0 ? byTitle.map(({ file }) => file) : [];
 }
 
 function linkHost(address: string): string {
@@ -315,33 +315,35 @@ export function FilesClient({
     first !== null &&
     allItemsCount > 0 &&
     (fewFiles || usableCardCount === 0);
-  const initialCanonicalName =
-    query.name && first
-      ? resolveFileSelector(first.items, query.name)?.id
-      : undefined;
+  const initialMatches =
+    query.name && first ? matchFilesBySelector(first.items, query.name) : [];
+  const uniqueInitialId =
+    initialMatches.length === 1 ? initialMatches[0]?.id : undefined;
+  const [lockedFile, setLockedFile] = useState<{ from: string; id: string }>();
+  const lockedFileId =
+    query.name && lockedFile?.from === query.name ? lockedFile.id : undefined;
+  if (query.name && uniqueInitialId && lockedFileId !== uniqueInitialId) {
+    setLockedFile({ from: query.name, id: uniqueInitialId });
+  }
+  const effectiveName = lockedFileId ?? uniqueInitialId ?? query.name;
+  const missingSelectedFile = Boolean(
+    query.name &&
+    !isBrowseFileName(query.name) &&
+    first &&
+    first.items.length === 0,
+  );
   const fileSearch = useFileSearch({
     baseUrl: filesApiBase,
     namespaceId: scene.navigation.namespaceId ?? scene.namespace,
     spaceId: scene.spaceId,
     task: query.task,
-    name: query.name,
-    canonicalName: initialCanonicalName,
-    // Wait for the Files landing layout before adopting address words so plain lists never search.
-    enabled:
-      searchReleased && (query.all || (first !== undefined && !isPlainList)),
-    invalidated: refusedHere,
+    name: effectiveName,
+    canonicalName: lockedFileId ?? uniqueInitialId,
+    // Require a successful landing read before adopting `?q=` so failed or plain lists never search.
+    enabled: searchReleased && (query.all || (Boolean(first) && !isPlainList)),
+    invalidated: refusedHere || missingSelectedFile,
     revision: readAt,
     panelOpen,
-    onClearWords: () => {
-      if (query.name && !isBrowseFileName(query.name)) {
-        replaceQuery({
-          q: undefined,
-          sort: undefined,
-          task: query.task,
-          name: undefined,
-        });
-      }
-    },
   });
   const [stored, setWindow] = useState<FilesWindow>();
   const pending = useRef<FilesAnswer | undefined>(undefined);
@@ -593,16 +595,29 @@ export function FilesClient({
   }
   const allFileEntries = [...uniqueFiles.values()];
   const fileTitleCounts = new Map<string, number>();
-  for (const { file } of allFileEntries) {
+  const fileTitleTaskCounts = new Map<string, number>();
+  for (const { task, file } of allFileEntries) {
     fileTitleCounts.set(file.title, (fileTitleCounts.get(file.title) ?? 0) + 1);
+    const pairKey = `${task.task_id}:${file.title}`;
+    fileTitleTaskCounts.set(
+      pairKey,
+      (fileTitleTaskCounts.get(pairKey) ?? 0) + 1,
+    );
   }
-  const fileOptionLabel = (task: FileGroup["task"], file: SpaceFileSummary) =>
-    (fileTitleCounts.get(file.title) ?? 0) > 1
+  const fileOptionLabel = (task: FileGroup["task"], file: SpaceFileSummary) => {
+    const pairKey = `${task.task_id}:${file.title}`;
+    if ((fileTitleTaskCounts.get(pairKey) ?? 0) > 1) {
+      return `${file.title} (${file.link ? linkHost(file.link.address) : file.key})`;
+    }
+    return (fileTitleCounts.get(file.title) ?? 0) > 1
       ? `${file.title} (${task.key})`
       : file.title;
-  const selectedFile = query.name
-    ? resolveFileSelector(optionGroups, query.name)
-    : undefined;
+  };
+  const activeNameSelector = effectiveName ?? query.name;
+  const matchedFiles = activeNameSelector
+    ? matchFilesBySelector(optionGroups, activeNameSelector)
+    : [];
+  const selectedFile = matchedFiles.length === 1 ? matchedFiles[0] : undefined;
   const selectedFileEntry = selectedFile
     ? uniqueFiles.get(selectedFile.id)
     : undefined;
@@ -611,6 +626,10 @@ export function FilesClient({
     label: fileOptionLabel(task, file),
     taskId: task.task_id,
   }));
+  const activeTaskId = selectedTask?.task_id ?? query.task;
+  const inlineScopedOptions = activeTaskId
+    ? scopedFileOptions.filter((opt) => opt.taskId === activeTaskId)
+    : scopedFileOptions;
   const fileOptions = query.name
     ? [
         {
@@ -620,7 +639,7 @@ export function FilesClient({
             : fileBasename(query.name),
         },
       ]
-    : scopedFileOptions.map(({ value, label }) => ({ value, label }));
+    : inlineScopedOptions.map(({ value, label }) => ({ value, label }));
 
   const fields: FilterField[] = [
     ...(taskOptions.length
@@ -629,7 +648,6 @@ export function FilesClient({
             id: "task",
             label: t("web.files.filesClient.filterTask"),
             single: true,
-            clears: ["name"],
             options: taskOptions,
           },
         ]
@@ -649,7 +667,10 @@ export function FilesClient({
                     ? scopedFileOptions
                         .filter((opt) => opt.taskId === chosenTask)
                         .map(({ value, label }) => ({ value, label }))
-                    : fileOptions;
+                    : scopedFileOptions.map(({ value, label }) => ({
+                        value,
+                        label,
+                      }));
                 },
           },
         ]
@@ -665,12 +686,12 @@ export function FilesClient({
       : {}),
   };
 
+  const matchedIds = new Set(matchedFiles.map((file) => file.id));
   const browseFiltered =
     query.name && !isBrowseFileName(query.name)
       ? browseGroups.flatMap((group) => {
-          if (!selectedFile) return [];
-          const matching = group.files.filter(
-            (file) => file.id === selectedFile.id,
+          const matching = group.files.filter((file) =>
+            matchedIds.has(file.id),
           );
           return matching.length > 0
             ? [{ task: group.task, files: matching }]
@@ -788,29 +809,56 @@ export function FilesClient({
     const olderMatch = hitMeta?.olderMatch ?? false;
     const href = spaceFileHref(webBase, scene, file.id, version);
     const coverKind = file.link ? ("link" as const) : fileNameKind(file.title);
-    const currentDetails = [
+    const browseDetails = [
+      workState(t, file.state, true),
+      ...(host
+        ? [host]
+        : [file.size !== undefined ? format.size(file.size) : undefined]),
+      fileAttribution(t, file.added_by?.name),
+      file.summary,
+    ];
+    const currentHitExtras = [
       workState(t, file.state, true),
       ...(host && !hitMeta?.duplicateHost
         ? [host]
-        : !file.link && !phone && file.size !== undefined
+        : !file.link && file.size !== undefined
           ? [format.size(file.size)]
           : []),
-      ...(!phone ? [fileAttribution(t, file.added_by?.name)] : []),
+      fileAttribution(t, file.added_by?.name),
     ];
-    const detail = hitMeta
+    const primaryHitLine = hitMeta
       ? (olderMatch
-          ? [...hitMeta.items, ...hitMeta.secondary]
-          : phone
-            ? [
-                workState(t, file.state, true),
-                ...hitMeta.items,
-                ...hitMeta.secondary,
-              ]
-            : [...currentDetails, ...hitMeta.items, ...hitMeta.secondary]
+          ? hitMeta.primary
+          : [workState(t, file.state, true), ...hitMeta.primary]
         )
           .filter(Boolean)
           .join(" · ")
-      : [...currentDetails, file.summary].filter(Boolean).join(" · ");
+      : "";
+    const secondaryHitText = hitMeta
+      ? (olderMatch
+          ? hitMeta.secondary
+          : phone
+            ? [...currentHitExtras.slice(1), ...hitMeta.secondary]
+            : [...currentHitExtras, ...hitMeta.secondary]
+        )
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+    const detail = hitMeta
+      ? phone
+        ? primaryHitLine
+        : [
+            ...(olderMatch
+              ? [...hitMeta.primary, ...hitMeta.secondary]
+              : [
+                  ...currentHitExtras,
+                  ...hitMeta.primary,
+                  ...hitMeta.secondary,
+                ]),
+          ]
+            .filter(Boolean)
+            .join(" · ")
+      : browseDetails.filter(Boolean).join(" · ");
     const unscanned = !olderMatch && !file.link && file.scanned === false;
     return {
       id: file.id,
@@ -828,6 +876,13 @@ export function FilesClient({
             {detail}
           </span>
         ),
+      details:
+        phone && hitMeta && secondaryHitText
+          ? {
+              label: t("web.files.filesClient.rowDetails"),
+              text: secondaryHitText,
+            }
+          : undefined,
       cover: {
         kind: coverKind,
         image:
@@ -889,9 +944,22 @@ export function FilesClient({
         onSearch: searchReleased ? fileSearch.setQuery : setSearch,
         filters,
         onFilters: (next: FilterSelections) => {
+          const nextTask = next.task?.[0];
+          const chosenFile = next.name?.[0];
+          const chosenEntry = chosenFile
+            ? uniqueFiles.get(chosenFile)
+            : undefined;
+          const compatibleName =
+            chosenFile &&
+            (!nextTask ||
+              !chosenEntry ||
+              chosenEntry.task.task_id === nextTask ||
+              chosenEntry.task.key === nextTask)
+              ? chosenFile
+              : undefined;
           replaceQuery({
-            task: next.task?.[0],
-            name: next.name?.[0],
+            task: nextTask,
+            name: compatibleName,
             all: libraryAvailable ? true : undefined,
           });
         },
@@ -921,20 +989,19 @@ export function FilesClient({
           (searchReleased ? fileSearch.query : search)
             ? () => {
                 if (searchReleased) {
-                  fileSearch.setQuery("");
-                  const searchOnlyName = Boolean(
-                    query.name && !isBrowseFileName(query.name),
-                  );
-                  if (query.task || query.name) {
-                    replaceQuery({
-                      q: undefined,
-                      sort: undefined,
-                      task: activeSearch ? query.task : undefined,
-                      name:
-                        activeSearch && !searchOnlyName
-                          ? query.name
-                          : undefined,
-                    });
+                  if (activeSearch) {
+                    fileSearch.setQuery("");
+                    if (query.task || query.name) {
+                      replaceQuery({
+                        q: undefined,
+                        sort: undefined,
+                        task: query.task,
+                        name: effectiveName ?? query.name,
+                      });
+                    }
+                  } else {
+                    fileSearch.setQuery("");
+                    if (query.task || query.name) replaceQuery({});
                   }
                 } else {
                   setSearch("");
