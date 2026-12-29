@@ -38,11 +38,19 @@ impl RuleInputs {
         (tx, state): (&DatabaseTransaction, &LibraryState),
         goals: &[space_goal::Model],
     ) -> Result<Self, DbErr> {
+        Self::load_at((tx, state), goals, state.read_time()).await
+    }
+
+    pub(super) async fn load_at(
+        (tx, state): (&DatabaseTransaction, &LibraryState),
+        goals: &[space_goal::Model],
+        now: DateTime<Utc>,
+    ) -> Result<Self, DbErr> {
         let Some(first) = goals.first() else {
             return Ok(Self::default());
         };
         let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
-        let (tasks, reports) = spend_inputs((tx, state), goals).await?;
+        let (tasks, reports) = spend_inputs((tx, state), goals, now).await?;
         let (questions, waits, hold_due) = load_questions((tx, state), goals).await?;
         let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
         let serving = GoalPlanRepository::builder()
@@ -59,7 +67,7 @@ impl RuleInputs {
             .map(|(g, a, at)| ((g, a), at.to_utc()))
             .collect();
         Ok(Self {
-            periods: super::periods::standing_clocks(tx, &ids, state.read_time()).await?,
+            periods: super::periods::standing_clocks(tx, &ids, now).await?,
             tasks,
             reports,
             questions,
@@ -269,6 +277,7 @@ fn share_time(start: DateTime<Utc>, span: chrono::Duration, share: f64) -> Optio
 pub(super) async fn spend_inputs(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     goals: &[space_goal::Model],
+    now: DateTime<Utc>,
 ) -> Result<(Vec<space_task::Model>, Vec<space_goal_spend_report::Model>), DbErr> {
     let Some(first) = goals.first() else {
         return Ok((Vec::new(), Vec::new()));
@@ -289,7 +298,7 @@ pub(super) async fn spend_inputs(
         .await?;
     let repo = GoalSpendReportRepository::builder().connection(tx).build();
     let mut reports = repo.latest_for(first.tenant_id, &ids).await?;
-    let clocks = super::periods::standing_clocks(tx, &ids, state.read_time()).await?;
+    let clocks = super::periods::standing_clocks(tx, &ids, now).await?;
     let periodic = repo.period_reports(first.tenant_id, &ids).await?;
     for (id, clock) in clocks {
         reports.retain(|r| r.goal_id != id);

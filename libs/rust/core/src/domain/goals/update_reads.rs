@@ -313,9 +313,28 @@ pub(super) async fn capture(
     if let Some(period) = periods.iter().find(|p| {
         p.health_reason.is_none() && p.ended_at.is_some_and(|end| end <= now) && p.due_at <= now
     }) {
+        let mut snapshot = row.clone();
+        let at = if row.kind == "standing" {
+            period.due_at.to_utc()
+        } else {
+            now
+        };
+        let loaded = health::load_facts_at(write, from_ref(row), at).await?;
+        if row.kind == "standing" {
+            let latest = super::pursuit::latest_row(write, row.id).await?;
+            let derived = loaded.derive(
+                row,
+                latest.as_ref(),
+                (at, write.task_settings().stalled_after),
+            )?;
+            snapshot.health = derived.health();
+            snapshot.health_rules = derived.rules_json();
+        }
         let mut active = period.clone().into_active_model();
-        active.health = Set(row.health.clone());
-        active.health_reason = Set(Some(capture_reason(write, row, &reads).await?));
+        active.health = Set(snapshot.health.clone());
+        active.health_reason = Set(Some(
+            capture_reason(write, &snapshot, &reads, &loaded.inputs, at).await?,
+        ));
         GoalPeriodRepository::builder()
             .connection(write.transaction())
             .build()
@@ -403,6 +422,8 @@ async fn capture_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
     reads: &UpdateReads,
+    inputs: &super::health_inputs::RuleInputs,
+    now: DateTime<Utc>,
 ) -> Result<String, GoalError> {
     if row.state != "active" {
         return Ok(message!(
@@ -419,13 +440,11 @@ async fn capture_reason(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    let inputs =
-        super::health_inputs::RuleInputs::load((write.transaction(), write.state()), from_ref(row))
-            .await?;
     let contexts = super::health_reads::load(
         (write.transaction(), write.state(), None),
         from_ref(row),
-        &inputs,
+        inputs,
+        now,
     )
     .await?;
     let context = contexts

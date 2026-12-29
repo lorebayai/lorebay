@@ -777,7 +777,9 @@ pub(in crate::domain) async fn summaries_with_updates(
     let inputs = RuleInputs::load((tx, state), &rows).await?;
     let mut spends = read_spends(context, &rows, &terms, (&names, &pursuers, &inputs)).await?;
     let mut standing = super::standing_reads::reads(tx, &rows, &spends, state.read_time()).await?;
-    let health_reads = super::health_reads::load((tx, state, Some(caller)), &rows, &inputs).await?;
+    let health_reads =
+        super::health_reads::load((tx, state, Some(caller)), &rows, &inputs, state.read_time())
+            .await?;
     rows.into_iter()
         .map(|row| {
             let pursuer = pursuers.remove(&row.id);
@@ -978,7 +980,13 @@ async fn render_health(
     inputs: &RuleInputs,
 ) -> Result<(GoalHealth, Option<String>), GoalError> {
     let (tx, state, caller) = context;
-    let reads = super::health_reads::load((tx, state, Some(caller)), from_ref(row), inputs).await?;
+    let reads = super::health_reads::load(
+        (tx, state, Some(caller)),
+        from_ref(row),
+        inputs,
+        state.read_time(),
+    )
+    .await?;
     let read = reads
         .get(&row.id)
         .ok_or_else(|| anyhow::anyhow!("Missing goal health words"))?;
@@ -1300,6 +1308,7 @@ async fn draft_health(
         from_ref(&facts),
         inputs,
         from_ref(&draft.terms),
+        state.read_time(),
     )
     .await?;
     let read = reads.get(&row.id).ok_or(GoalError::NotFound)?;

@@ -290,7 +290,7 @@ pub(super) fn now(write: &Write<'_>) -> Result<DateTime<Utc>, GoalError> {
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LoadedFacts {
     terms: HashMap<Uuid, space_goal_terms::Model>,
-    inputs: super::health_inputs::RuleInputs,
+    pub inputs: super::health_inputs::RuleInputs,
     settings: crate::TaskSettings,
     reset_times: HashMap<Uuid, DateTime<chrono::FixedOffset>>,
     standings: HashMap<Uuid, Vec<CheckStanding>>,
@@ -403,6 +403,19 @@ pub(super) async fn load_facts(
     write: &Write<'_>,
     goals: &[space_goal::Model],
 ) -> Result<LoadedFacts, DbErr> {
+    load_facts_at(
+        write,
+        goals,
+        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
+    )
+    .await
+}
+
+pub(super) async fn load_facts_at(
+    write: &Write<'_>,
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+) -> Result<LoadedFacts, DbErr> {
     let tx = write.transaction();
     let pairs: Vec<_> = goals
         .iter()
@@ -417,21 +430,10 @@ pub(super) async fn load_facts(
         .into_iter()
         .map(|row| (row.goal_id, row))
         .collect();
-    let standings = load_standings(write, &pairs, &ids).await?;
-    let totals = load_spend_totals(
-        tx,
-        goals,
-        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
-    )
-    .await?;
+    let standings = load_standings(write, &pairs, &ids, now).await?;
+    let totals = load_spend_totals(tx, goals, now).await?;
     let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in super::periods::health_rows(
-        tx,
-        &ids,
-        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
-    )
-    .await?
-    {
+    for period in super::periods::health_rows(tx, &ids, now).await? {
         periods.entry(period.goal_id).or_default().push(period);
     }
     let updates = crate::repository::GoalUpdateRepository::builder()
@@ -444,7 +446,7 @@ pub(super) async fn load_facts(
         .collect();
     let reset_times = check_reset_times(tx, &pairs).await?;
     Ok(LoadedFacts {
-        inputs: super::health_inputs::RuleInputs::load((tx, write.state()), goals).await?,
+        inputs: super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?,
         settings: write.task_settings().clone(),
         periods,
         updates,
@@ -526,14 +528,10 @@ async fn load_standings(
     write: &Write<'_>,
     pairs: &[(Uuid, i64)],
     ids: &[Uuid],
+    now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, Vec<CheckStanding>>, DbErr> {
     let tx = write.transaction();
-    let bounds = super::periods::finding_bounds(
-        tx,
-        ids,
-        now(write).map_err(|e| DbErr::Custom(e.to_string()))?,
-    )
-    .await?;
+    let bounds = super::periods::finding_bounds(tx, ids, now).await?;
     let mut standings = HashMap::<_, Vec<_>>::new();
     for check in GoalFindingRepository::builder()
         .connection(tx)

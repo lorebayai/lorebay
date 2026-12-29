@@ -347,7 +347,9 @@ pub(super) async fn preview(
     let names =
         super::words::names(tx, &caller.tenant_id, (goals, iter::empty()), terms, &[]).await?;
     let pursuers = super::pursuit::current_pursuers((tx, write.state()), caller, goals).await?;
-    let (tasks, reports) = super::health_inputs::spend_inputs((tx, write.state()), goals).await?;
+    let (tasks, reports) =
+        super::health_inputs::spend_inputs((tx, write.state()), goals, write.state().read_time())
+            .await?;
     let mut inputs = RuleInputs::default();
     inputs.tasks = tasks;
     inputs.reports = reports;

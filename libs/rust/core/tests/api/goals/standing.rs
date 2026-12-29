@@ -342,3 +342,39 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
     })
     .await;
 }
+
+#[tokio::test]
+async fn standing_health_history_uses_the_ended_periods_checks_and_spend() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        finding(&state, &f.person, fail()).await;
+        clock.advance(FIRST_DUE);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(goal.health.history[0].reason.contains("C-1 failed"));
+    })
+    .await;
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        spend(&state, &f.agent, 1, Figure::Split(120.0)).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let goal = read(&state, &f.person, "G-1").await;
+        assert_eq!(
+            goal.health.history[0].health,
+            Some(GoalHealthValue::OffTrack)
+        );
+        assert!(goal.health.history[0].reason.contains("120%"));
+    })
+    .await;
+}
