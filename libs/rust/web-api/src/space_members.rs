@@ -60,7 +60,7 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// False previews making a member a Viewer. True confirms it. An agent leaves it out.
+    /// False previews making a member a Viewer. True confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
     #[builder(default = None)]
     #[serde(
         default,
@@ -479,7 +479,7 @@ async fn add_attempt(
         (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer needs `confirm`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer requires confirmation or when making an agent a Viewer with `confirm: false`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",

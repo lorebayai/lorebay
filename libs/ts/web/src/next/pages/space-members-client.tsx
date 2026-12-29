@@ -454,12 +454,11 @@ export function SpaceMembersClient({
     return rows.some((entry) => entry.agents.some((agent) => agent.id === id));
   }
 
-  // A person is named by username; an agent by its ID and its sponsor's.
+  // The preview and confirmation use the same stable IDs.
   function roleSubject(id: string) {
     for (const person of rows) {
-      if (person.left || !person.username) continue;
-      if (person.id === id)
-        return { person, member: { member: person.username } };
+      if (person.left) continue;
+      if (person.id === id) return { person, member: { member: person.id } };
       const agent = person.agents.find((entry) => entry.id === id);
       if (agent)
         return {
