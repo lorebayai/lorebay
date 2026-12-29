@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_timeout};
+use lorebay_types::CALLER_ACCOUNT_DELETED_CODE;
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -271,6 +272,9 @@ impl IntoResponse for OAuthError {
                 ErrorResponse::builder()
                     .error(code)
                     .error_description(description)
+                    .code(
+                        matches!(self, Self::AccountDeleted).then_some(CALLER_ACCOUNT_DELETED_CODE),
+                    )
                     .build(),
             );
             (status, no_store_headers(), body).into_response()
@@ -309,6 +313,8 @@ pub fn no_store_headers() -> [(header::HeaderName, &'static str); 2] {
 struct ErrorResponse<'a> {
     error: &'static str,
     error_description: Cow<'a, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 fn invalid_client_details(status: StatusCode) -> (StatusCode, &'static str, &'static str) {

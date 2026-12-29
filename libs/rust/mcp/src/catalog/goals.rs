@@ -11,13 +11,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         approve_goal(texts),
         decline_goal(texts),
         get_goal(),
-        tool(
-            ToolName::GetGoalHistory,
-            "Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. Send a small limit; pass the returned cursor for older chapters, or chapter for one chapter without cursor.",
-            paged(json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer", "minimum":1}})),
-            &["goal_id"],
-            true,
-        ),
+        get_goal_history(),
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",
@@ -51,7 +45,31 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         revise_plan(limits, texts),
         confirm_goal(texts),
         not_yet_goal(texts),
+        tool(
+            ToolName::BlockGoal,
+            "Block a goal you pursue on a non-Viewer person of its space, with exactly what you need. Returns the goal and its waiting requests.",
+            json!({"goal_id":{"type":"string"},"on":{"type":"string"},"needs":{"type":"string","minLength":1,"maxLength":texts.note}}),
+            &["goal_id", "on", "needs"],
+            false,
+        ),
+        tool(
+            ToolName::AnswerGoal,
+            "Relay your person's answer to a blocked goal with quote. Only the person named by the request may answer. Give request when several wait on your person. Returns the goal; the current pursuer hears the answer at its next call.",
+            json!({"goal_id":{"type":"string"},"request":{"type":"string"},"answer":{"type":"string","minLength":1,"maxLength":texts.note},"quote":{"type":"string","maxLength":texts.note}}),
+            &["goal_id", "answer"],
+            false,
+        ),
     ]
+}
+
+fn get_goal_history() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetGoalHistory,
+        "Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. Send a small limit; pass the returned cursor for older chapters, or chapter for one chapter without cursor.",
+        paged(json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer", "minimum":1}})),
+        &["goal_id"],
+        true,
+    )
 }
 
 pub(super) fn list_goals() -> (ToolName, Tool) {

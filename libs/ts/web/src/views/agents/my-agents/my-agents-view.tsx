@@ -1283,8 +1283,6 @@ export function MyAgentsView({
       }
       onClose={close}
     />
-  ) : joinFlowProps && !phone ? (
-    <JoinFlow {...joinFlowProps} />
   ) : !phone &&
     answer?.request &&
     !visible.some(({ id }) => id === answer.id) ? (
@@ -1832,11 +1830,11 @@ export function MyAgentsView({
         </AgentPane>
       )}
       {phone && pane}
-      {phone && (
-        <OverlayPresence selection={joinFlowProps}>
-          {(flow, lifecycle) => <JoinFlow {...flow} lifecycle={lifecycle} />}
-        </OverlayPresence>
-      )}
+      <OverlayPresence selection={joinFlowProps}>
+        {(flow, lifecycle) => (
+          <JoinFlow {...flow} overlay lifecycle={lifecycle} />
+        )}
+      </OverlayPresence>
       <DisconnectDialog
         selection={disconnect}
         phone={phone}

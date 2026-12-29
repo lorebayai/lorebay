@@ -70,8 +70,7 @@ async fn mcp_missing_task_finish_admits_eight_default_escaped_notes() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["result"]["isError"], true, "{body}");
     assert_eq!(
-        body["result"]["structuredContent"]["code"],
-        "not_found.generic",
+        body["result"]["structuredContent"]["code"], "not_found.generic",
         "{body}"
     );
     server.stop().await;

@@ -35,6 +35,7 @@ mod languages;
 mod large_bodies;
 mod namespaces;
 mod notifications;
+mod operator;
 mod org_directory;
 mod reference_host;
 mod refusals;

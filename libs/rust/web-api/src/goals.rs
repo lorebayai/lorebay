@@ -52,6 +52,10 @@ pub(crate) fn findings_route<S: WebApiState>(sizes: &RequestSizes) -> Router<S> 
 pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
     apply_body_limit(
         Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
+                post(writes::block::<S>),
+            )
             .route(spend::SPEND_ROUTE, post(spend::add::<S>))
             .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
             .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
@@ -80,7 +84,12 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
         sizes.plan,
     ))
     .merge(apply_body_limit(
-        Router::new().route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>)),
+        Router::new()
+            .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
+                post(writes::answer::<S>),
+            ),
         sizes.round,
     ))
 }

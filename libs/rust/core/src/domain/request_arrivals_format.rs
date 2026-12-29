@@ -724,7 +724,7 @@ pub(super) fn format_pursuit_released(
     ))
 }
 
-fn format_goal_notice(
+pub(super) fn format_goal_notice(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
     kind: &'static str,
@@ -760,6 +760,7 @@ fn format_goal_notice(
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
         };
@@ -807,6 +808,20 @@ fn private_goal_notice_words(
                 .and_then(|id| lookups.pursuits.get(&id))
                 .is_some_and(|pursuit| pursuit.ended_at.is_some());
             reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
+        }
+        "goal_answered" => {
+            let request = lookups.requests.get(&row.request_id?)?;
+            if request.status == "pending" {
+                format!(
+                    "{actor} took back the answer on {goal_key}; it is blocked again: {}",
+                    request.prompt.as_deref().unwrap_or_default()
+                )
+            } else {
+                format!(
+                    "{actor} answered on {goal_key}: {}",
+                    request.resolution_text.as_deref()?
+                )
+            }
         }
         "goal_not_yet" => {
             let reason = match row.request_id {

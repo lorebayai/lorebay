@@ -196,6 +196,7 @@ impl DeliveryWorker {
             task_names: TaskNames::Keys,
             agent_person: None,
             quote: self.settings.emails.quote,
+            operator_reason: facts.operator_reason,
         }
     }
 
