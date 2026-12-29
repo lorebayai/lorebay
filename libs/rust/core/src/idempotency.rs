@@ -1,5 +1,6 @@
 use lorebay_http::{
-    Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
+    IdempotencyError, KeyedWrite, RecordedOutcome, RecordedRun, RunClaim, claim_write_run,
+    find_outcome, find_write_run,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -65,19 +66,16 @@ where
     };
     let outcome = state
         .run_server_read(async |handle| {
-            find_outcome(handle.transaction(), keyed)
+            find_write_run(handle.transaction(), keyed)
                 .await
                 .map_err(E::from)
         })
         .await?;
     if let Some(found) = &outcome {
         authorize_repeat(state, call.caller, call.operation, call.target).await?;
-        state
-            .journal_replayed_erasure(found.erasure_entry_id)
-            .await
-            .map_err(E::from)?;
+        journal_repeat(state, found).await.map_err(E::from)?;
     }
-    Ok(outcome)
+    Ok(outcome.map(|run| run.outcome))
 }
 
 /// Either commits a completed outcome or releases the claim while keeping a valid draft.
@@ -168,23 +166,23 @@ where
     E: From<IdempotencyError> + From<anyhow::Error>,
 {
     let run = match keyed {
-        Some(keyed) => match claim_write(context.transaction(), keyed)
+        Some(keyed) => match claim_write_run(context.transaction(), keyed)
             .await
             .map_err(E::from)
             .map_err(Exit::Failed)?
         {
-            Claim::Fresh(run) => {
+            RunClaim::Fresh(run) => {
                 context.keyed_write = Some(keyed.clone());
                 Some(run)
             }
-            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+            RunClaim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
         },
         None => None,
     };
     // Boxed once: inline, a large write overflows a debug worker's stack.
     let (value, outcome) = Box::pin(write(context)).await.map_err(Exit::Failed)?;
     if let Some(run) = run {
-        run.record(context.transaction(), &outcome)
+        run.record_with_erasures(context.transaction(), &outcome, context.erasure_entry_ids())
             .await
             .map_err(E::from)
             .map_err(Exit::Failed)?;
@@ -201,13 +199,13 @@ where
     E: From<IdempotencyError> + From<anyhow::Error>,
 {
     let run = match keyed {
-        Some(keyed) => match claim_write(context.transaction(), keyed)
+        Some(keyed) => match claim_write_run(context.transaction(), keyed)
             .await
             .map_err(E::from)
             .map_err(Exit::Failed)?
         {
-            Claim::Fresh(run) => Some(run),
-            Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+            RunClaim::Fresh(run) => Some(run),
+            RunClaim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
         },
         None => None,
     };
@@ -215,7 +213,7 @@ where
     let decision = Box::pin(write(context)).await.map_err(Exit::Failed)?;
     match (decision, run) {
         (OnceOutcome::Record(value, outcome), Some(run)) => {
-            run.record(context.transaction(), &outcome)
+            run.record_with_erasures(context.transaction(), &outcome, context.erasure_entry_ids())
                 .await
                 .map_err(E::from)
                 .map_err(Exit::Failed)?;
@@ -245,13 +243,22 @@ where
         Err(Exit::Failed(error)) => Err(error),
         Err(Exit::Repeated(outcome)) => {
             authorize().await?;
-            state
-                .journal_replayed_erasure(outcome.erasure_entry_id)
-                .await
-                .map_err(E::from)?;
-            Ok(Written::Repeated(outcome))
+            journal_repeat(state, &outcome).await.map_err(E::from)?;
+            Ok(Written::Repeated(outcome.outcome))
         }
     }
+}
+
+async fn journal_repeat(state: &LibraryState, run: &RecordedRun) -> anyhow::Result<()> {
+    for id in run
+        .outcome
+        .erasure_entry_id
+        .into_iter()
+        .chain(run.additional_erasures.iter().copied())
+    {
+        state.journal_replayed_erasure(Some(id)).await?;
+    }
+    Ok(())
 }
 
 /// Repeats a stale decision up to `repeats` times after the first attempt, returning the last error.
@@ -272,7 +279,7 @@ pub async fn retry_stale_plan<T, E, F: Future<Output = Result<T, E>>>(
 
 enum Exit<E> {
     Failed(E),
-    Repeated(RecordedOutcome),
+    Repeated(RecordedRun),
 }
 impl<E: From<anyhow::Error>> From<anyhow::Error> for Exit<E> {
     fn from(error: anyhow::Error) -> Self {
