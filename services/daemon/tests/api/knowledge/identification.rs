@@ -934,3 +934,31 @@ async fn assert_live_owner_writes(server: &Server, alice: &Value, old: &str) {
     .await;
     assert_eq!(owner_removed["id"], live_owner["id"]);
 }
+
+#[tokio::test]
+async fn title_change_records_history_and_refuses_stale_version() {
+    let (server, alice) = setup().await;
+    let root = knowledge_path();
+    let entry = format!("{root}/guides/rates");
+    let first = seed(&server, &alice, "guides/rates").await;
+    let named = change(&server, &alice, &entry, json!({"name":"Partner rates"})).await;
+    assert_eq!(named["version"], 2);
+    assert_eq!(named["name"], "Partner rates");
+    let history = list_page(&server, &alice, &format!("{entry}/history"), &[]).await;
+    assert_eq!(history["items"][0]["version"], 2);
+    assert_eq!(history["items"][0]["previous_name"], first["name"]);
+    assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::PATCH,
+            &entry,
+            json!({"version":1,"summary":"Stale"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.version_changed",
+    )
+    .await;
+    server.stop().await;
+}
