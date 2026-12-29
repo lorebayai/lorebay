@@ -292,7 +292,6 @@ export const EntryAliasAfterEditing: Story = {
       canvas.getByRole("textbox", { name: "In one sentence" }),
       "The current contacts for launch review.",
     );
-    await userEvent.click(canvas.getByRole("radio", { name: "Write" }));
     await userEvent.type(
       canvas.getByRole("textbox", { name: "Body" }),
       "Ask the launch lead to confirm contact details.",

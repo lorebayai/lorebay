@@ -357,6 +357,9 @@
   min-block-size: 4lh;
   max-block-size: none;
   padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
   font: var(--type-body-lg);
   resize: none;

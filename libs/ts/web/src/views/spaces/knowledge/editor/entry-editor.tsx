@@ -409,6 +409,9 @@ export function EntryEditor({
   const format = useFormats();
   const [mode, setMode] = useState<"write" | "preview">("write");
   const [formatting, setFormatting] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const newFolderInput = useRef<HTMLInputElement>(null);
+  const focusNewFolder = useRef(false);
   const folderInBody = !header || !phone || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
@@ -559,6 +562,10 @@ export function EntryEditor({
             setNewFolder("");
             setNamingFolder(true);
             update({ ...draft, folder: "", folderPath: undefined });
+            if (!folderInBody) {
+              focusNewFolder.current = true;
+              setOptionsOpen(false);
+            }
           } else if (typeof value === "string") {
             const picked = folderOptions.find((option) => option.key === value);
             setNamingFolder(false);
@@ -724,7 +731,17 @@ export function EntryEditor({
     </div>
   );
   const editorOptions = (
-    <Popover presentation={phone ? "sheet" : "popover"}>
+    <Popover
+      presentation={phone ? "sheet" : "popover"}
+      open={optionsOpen}
+      onOpenChange={setOptionsOpen}
+      onOpenChangeComplete={(open) => {
+        if (!open && focusNewFolder.current) {
+          focusNewFolder.current = false;
+          newFolderInput.current?.focus();
+        }
+      }}
+    >
       <PopoverTrigger
         render={
           <IconButton
@@ -973,6 +990,7 @@ export function EntryEditor({
             <label className={css.editField}>
               {t("web.library.editor.newFolderName")}
               <Input
+                ref={newFolderInput}
                 value={newFolder}
                 onChange={(event) => {
                   const name = event.target.value;
