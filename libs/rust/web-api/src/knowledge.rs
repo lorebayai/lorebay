@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
+use futures_util::FutureExt;
 use lorebay_core::{
     CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryFile,
     KnowledgeEntryState, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
@@ -1628,12 +1629,9 @@ async fn execute_operation<S: WebApiState>(
         }
         (other, input) => {
             // Keep the large write future out of every enclosing dispatcher future.
-            Box::pin(execute_write_action(
-                (state_extract, caller),
-                (path, other),
-                (input, key),
-            ))
-            .await
+            execute_write_action((state_extract, caller), (path, other), (input, key))
+                .boxed()
+                .await
         }
     }
 }
@@ -1653,7 +1651,8 @@ async fn execute_write_action<S: WebApiState>(
     };
     match (action, prepared) {
         (EntryAction::Attach, PreparedInput::Attach(body)) => {
-            attach(state_extract, caller, path, key, body).await
+            // Attachment uploads can otherwise exhaust the server stack during text edits.
+            attach(state_extract, caller, path, key, body).boxed().await
         }
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
             erase(state_extract, caller, path, key, body).await
