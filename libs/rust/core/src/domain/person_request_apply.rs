@@ -34,13 +34,14 @@ use super::knowledge::{
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_input::{KnowledgeInputError, stored_derived_display_name};
+use super::knowledge_proposals::proposal_viewable;
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::knowledge_rules::{check_proposal_rules_limit, is_rule_change};
 use super::lock_tenant_for_write;
 use super::people::people_names;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
-use super::person_request_list::proposal_difference_for;
+use super::person_request_list::{proposal_difference_for, proposal_outdated};
 use super::person_request_revise::{proposal_snapshot, refresh_reserved_entry};
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, person_request_result_mode};
@@ -1041,6 +1042,9 @@ async fn check_parent_child_state(
     if parent.status != "pending" || child.status != "pending" {
         return Err(proposal_decided_error(write, child, operation).await?);
     }
+    if operation == WriteOperation::ViewKnowledge {
+        check_view_eligibility(caller, (parent, child, entry), decider_role)?;
+    }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
         let number = parent.number.ok_or(PersonRequestError::NotFound)?;
         return Err(super::request_ask::invalid(
@@ -1051,6 +1055,29 @@ async fn check_parent_child_state(
                 request = MessageValue::Text(format_key(KeyKind::Request, number))
             ),
         ));
+    }
+    Ok(())
+}
+
+fn check_view_eligibility(
+    caller: &Caller,
+    (parent, child, entry): (&person_request::Model, &proposal::Model, &entry::Model),
+    decider_role: SpaceRole,
+) -> Result<(), PersonRequestError> {
+    if proposal_outdated(child, entry) {
+        return Err(PersonRequestError::Outdated {
+            written_for: child.base_version,
+        });
+    }
+    let person_id = require_stored_id(caller.person_id())?;
+    if !proposal_viewable(
+        decider_role,
+        person_id,
+        child,
+        entry,
+        parent.reverses_decision,
+    ) {
+        return Err(SpaceAccessError::PermissionRequired.into());
     }
     Ok(())
 }

@@ -9,7 +9,9 @@ use crate::idempotency;
 use crate::knowledge::helpers::seed;
 use crate::tasks::helpers::{create as create_task, space_member};
 
-use super::helpers::{body, by_key, creation, knowledge_path, read, setup, submit_path};
+use super::helpers::{
+    body, by_key, change_entry, creation, knowledge_path, read, setup, submit, submit_path,
+};
 
 #[tokio::test]
 async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
@@ -881,5 +883,54 @@ async fn get_request_counts_proposals_viewed() {
     )
     .await;
     assert_eq!(owner_list["items"][0]["viewed_count"], "2 of 2 viewed");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn view_knowledge_refuses_outdated_proposal() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let proposal_request = submit(
+        &server,
+        &agent,
+        json!({"action": "delete", "version": 1, "target_key": entry["key"], "rationale": "Obsolete"}),
+    )
+    .await;
+    let proposal = &proposal_request["proposals"][0];
+    change_entry(
+        &server,
+        &owner,
+        entry["key"].as_str().unwrap(),
+        json!({"summary": "Updated summary"}),
+    )
+    .await;
+
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &view_proposal_path(proposal["id"].as_str().unwrap()),
+            json!({"hash": proposal["hash"]}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_out_of_date",
+    )
+    .await;
+    let listed = list_page(
+        &server,
+        &owner,
+        &format!("{}/proposals", knowledge_path()),
+        &[],
+    )
+    .await;
+    assert_eq!(listed["items"][0]["viewed_count"], Value::Null);
+    assert_eq!(listed["items"][0]["proposals"][0]["viewed"], false);
+    assert_eq!(
+        read(&server, &owner, proposal_request["key"].as_str().unwrap()).await["proposals"][0]["viewed"],
+        false
+    );
     server.stop().await;
 }
