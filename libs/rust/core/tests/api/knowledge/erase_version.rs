@@ -209,7 +209,7 @@ async fn withdraws_proposals(f: &Fixture) {
                         None,
                     )
                     .unwrap(),
-                    rationale: None,
+                    rationale: Some("Clarify the guide".into()),
                 },
             )
             .await
