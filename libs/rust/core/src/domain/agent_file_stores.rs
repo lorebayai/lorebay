@@ -791,7 +791,9 @@ async fn run_fenced_person_write(
                         .await?
                         {
                             Ok(live) => live,
-                            Err(refreshed) => return Err(FencedStep::RefreshCaller(refreshed)),
+                            Err(refreshed) => {
+                                return Err(FencedStep::RefreshCaller(Box::new(refreshed)));
+                            }
                         };
                         run_fenced_step(write, &live, step)
                             .await
@@ -801,7 +803,7 @@ async fn run_fenced_person_write(
                 match outcome {
                     Ok(completed) => return Ok(completed),
                     Err(FencedStep::RefreshCaller(refreshed)) if attempt < reruns => {
-                        current = refreshed;
+                        current = *refreshed;
                     }
                     Err(FencedStep::RefreshCaller(_)) => {
                         return Err(AgentFileError::Access(SpaceAccessError::StalePlan.into()));
@@ -950,7 +952,7 @@ fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), A
 
 enum FencedStep {
     Failed(AgentFileError),
-    RefreshCaller(Caller),
+    RefreshCaller(Box<Caller>),
 }
 
 impl From<AgentFileError> for FencedStep {
