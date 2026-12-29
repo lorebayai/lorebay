@@ -294,7 +294,7 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
   );
   const versions = [];
   for (const [description, line] of [
-    ["Draft weekly counts", "Draft count: 12"],
+    ["Draft weekly counts", "Draft count: 12\u2028- Check the forecast"],
     ["Published weekly counts", "Published count: 9"],
   ] as const) {
     versions.push(
@@ -353,8 +353,22 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     dialog.getByText("Couldn’t check the version history."),
   ).toBeVisible();
   await expect(confirm).toBeDisabled();
-  await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(dialog).toBeHidden();
+  const failRead = Promise.withResolvers<undefined>();
+  await page.route(
+    "**/web/file-detail?*",
+    async (read) => {
+      await failRead.promise;
+      await read.abort();
+    },
+    { times: 1 },
+  );
+  try {
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(restore).toHaveCount(0);
+  } finally {
+    failRead.resolve(undefined);
+  }
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(versions).toContainText(/Restored by .+ from v1/u);
   await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
   await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
@@ -390,6 +404,11 @@ async function readPublishedComparison(reader: Page, address: URL) {
     secondTab.getByRole("combobox", { name: "To version" }),
   ).toContainText("File v2");
   await secondTab.close();
+  await reader.goto(`${address.href}?compare=1..3`);
+  await expect(
+    preview.getByText("Both versions have the same text."),
+  ).toBeVisible();
+  await expect(source).toHaveCount(0);
 }
 
 test("web/spaces/files: Restore an earlier version and compare as a member", async ({
@@ -445,6 +464,11 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   else {
     await reader.goto(`${address.href}?compare=1..2`);
     await expect(reader).toHaveURL(address.href);
+    await expect(
+      reader
+        .getByRole("region", { name: "Versions" })
+        .getByRole("link", { name: /^File v3/u }),
+    ).toBeVisible();
     await expect(
       reader.getByRole("button", { name: "Compare", exact: true }),
     ).toHaveCount(0);
