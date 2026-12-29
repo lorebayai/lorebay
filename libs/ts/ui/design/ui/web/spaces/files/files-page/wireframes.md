@@ -30,9 +30,9 @@ title, version, match place, snippet, warnings, and `Searched the first {amount}
 when indexed text was capped. Opening a hit opens the matched version. Range
 and Previous/Next controls page through hits.
 
-When `file_search` is off, typing without `?q=` filters the loaded files by
-task, title, file name, summary, and link address. An explicit `?q=` shows
-the failed state while keeping the query visible.
+When `file_search` is off, the search field stays hidden unless `?q=` is
+present in the address. An explicit `?q=` shows the failed state while keeping
+the query visible.
 
 ## Nothing found
 
@@ -59,7 +59,11 @@ button.
 ## Phone, Files list
 
 Phone rows are flat 56 px lines: 36 px thumbnail, one-line title with ellipsis,
-and `To review` together with any warnings (or the first toggled Display fact
-when there is no status). Warnings never hide behind `To review` or each other.
-Display opens as a bottom sheet from an explicit `Display` button offering one
-optional fact at a time.
+and compact status marks (short `To review` when alone, or distinct labeled
+icon marks when warnings are present) or the first toggled Display fact when
+there is no status. Warnings never hide behind `To review` or each other, and
+the title stays readable at 320 px and 200% text size. Phone search hit rows are
+single tappable rows with a decorative chevron that expand to show version,
+match place, snippet, searched prefix cap, and `Open file`. Display opens as a
+bottom sheet from an explicit `Display` button offering one optional fact at a
+time.

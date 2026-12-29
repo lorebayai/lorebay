@@ -86,7 +86,6 @@ async function FilesPage({
         webBase={host.bases.web}
         reader={namespace.person_id ?? space.caller_person}
         space={{ name: space.name, role: space.role, closed }}
-        fileCount={space.counts.files}
         query={query}
         readAt={readAt}
       />

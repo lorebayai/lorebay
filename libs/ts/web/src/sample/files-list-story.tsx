@@ -127,7 +127,7 @@ const sampleHits: readonly FilesHitGroup[] = [
         version: 1,
         place: "in the description",
         snippet: "Covers rollout timing and customer support ownership.",
-        warnings: [],
+        warnings: ["Not scanned for secrets"],
         cover: { kind: "deck" },
       },
     ],

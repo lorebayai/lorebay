@@ -23,19 +23,15 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tag } from "@lorebay/ui/tag";
 import {
   ChevronDown,
-  ChevronUp,
+  Clock,
   ListFilter,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
+  TriangleAlert,
   X,
 } from "lucide-react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { filesTitle } from "./files-loading";
 import css from "./files-list-view.module.css";
@@ -111,11 +107,7 @@ export type FilesListViewProps = {
     failed?: boolean;
     onRetry: () => void;
   };
-  notice?: {
-    readonly text: string;
-    readonly actionLabel?: string;
-    readonly onAction?: () => void;
-  };
+  hasQuery?: boolean;
   paging?: {
     rangeLabel?: string;
     canPrev?: boolean;
@@ -158,6 +150,209 @@ function StatusMarks({
         </span>
       ))}
     </>
+  );
+}
+
+function PhoneStatusMarks({
+  toReview,
+  warnings,
+}: {
+  toReview?: boolean;
+  warnings: readonly string[];
+}) {
+  const t = useTranslations();
+  const toReviewLabel = t("web.files.filesPage.toReview");
+  const notScannedLabel = t("web.files.filesClient.notScanned");
+  if (!toReview && warnings.length === 0) return null;
+  if (toReview && warnings.length === 0) {
+    return (
+      <span className={css.phoneStatusShort} data-tone="to-review">
+        <span className={css.dot} aria-hidden="true" />
+        <span className={css.phoneStatusText}>{toReviewLabel}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={css.phoneMarksInline}>
+      {toReview && (
+        <span
+          className={css.phoneMark}
+          data-tone="to-review"
+          role="img"
+          aria-label={toReviewLabel}
+          title={toReviewLabel}
+        >
+          <Clock size={14} aria-hidden="true" />
+        </span>
+      )}
+      {warnings.map((warning) => (
+        <span
+          key={warning}
+          className={css.phoneMark}
+          data-tone="warning"
+          role="img"
+          aria-label={warning}
+          title={warning}
+        >
+          {warning === notScannedLabel ? (
+            <ShieldAlert size={14} aria-hidden="true" />
+          ) : (
+            <TriangleAlert size={14} aria-hidden="true" />
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function PhoneHitRow({
+  hit,
+  isExpanded,
+  onToggle,
+}: {
+  hit: FilesHitItem;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const t = useTranslations();
+  const detailsId = useId();
+  return (
+    <div className={css.hitPhoneWrap}>
+      <button
+        type="button"
+        className={css.hitPhoneTop}
+        aria-expanded={isExpanded}
+        aria-controls={detailsId}
+        onClick={onToggle}
+      >
+        <span className={css.phoneThumb} aria-hidden="true">
+          <FileThumbnail
+            preview={{ kind: "cover", file: hit.cover }}
+            size="xs"
+          />
+        </span>
+        <span className={css.phoneTitle} title={hit.title}>
+          {hit.title}
+        </span>
+        {hit.warnings.length > 0 && (
+          <PhoneStatusMarks warnings={hit.warnings} />
+        )}
+        <ChevronDown
+          size={18}
+          aria-hidden="true"
+          className={css.hitPhoneChevron}
+          data-expanded={isExpanded ? "" : undefined}
+        />
+      </button>
+      {isExpanded && (
+        <div id={detailsId} className={css.hitPhoneDetails}>
+          <span className={css.hitHeader}>
+            {hit.version !== undefined && (
+              <Tag truncate={false}>
+                {t("web.files.filesPage.versionTag", {
+                  version: hit.version,
+                })}
+              </Tag>
+            )}
+            <span className={css.hitMeta}>{hit.place}</span>
+          </span>
+          {hit.snippet && (
+            <p className={css.hitSnippet} dir="auto">
+              {hit.snippet}
+            </p>
+          )}
+          {hit.searchedLabel && (
+            <span className={css.hitMeta}>{hit.searchedLabel}</span>
+          )}
+          {hit.onOpen && (
+            <div className={css.hitPhoneActions}>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-open-file=""
+                onClick={hit.onOpen}
+              >
+                {t("web.files.filesPage.openFile")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SearchForm({
+  inputRef,
+  phone,
+  searchValue,
+  searchOpenByDefault,
+  onSearchChange,
+  onSearchSubmit,
+  onSearchFocusChange,
+  onClose,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  phone: boolean;
+  searchValue: string;
+  searchOpenByDefault: boolean;
+  onSearchChange: (value: string) => void;
+  onSearchSubmit?: () => void;
+  onSearchFocusChange?: (focused: boolean) => void;
+  onClose: (clear: boolean) => void;
+}) {
+  const t = useTranslations();
+  const focusChangeRef = useRef(onSearchFocusChange);
+  useEffect(() => {
+    focusChangeRef.current = onSearchFocusChange;
+  }, [onSearchFocusChange]);
+  useEffect(
+    () => () => {
+      focusChangeRef.current?.(false);
+    },
+    [],
+  );
+  return (
+    <form
+      className={css.searchWrap}
+      data-section-search=""
+      onFocus={() => {
+        onSearchFocusChange?.(true);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          onSearchFocusChange?.(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !searchOpenByDefault && !searchValue) {
+          event.preventDefault();
+          onClose(false);
+        }
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSearchSubmit?.();
+      }}
+    >
+      <SearchField
+        inputRef={inputRef}
+        variant={phone ? "phone" : "list"}
+        label={t("web.files.filesPage.searchFiles")}
+        placeholder={t("web.files.filesPage.searchPlaceholder")}
+        value={searchValue}
+        onValueChange={onSearchChange}
+        onCancel={
+          !searchOpenByDefault
+            ? () => {
+                onClose(false);
+              }
+            : () => {
+                inputRef.current?.blur();
+              }
+        }
+      />
+    </form>
   );
 }
 
@@ -262,23 +457,6 @@ function TaskFilterMenu({
   );
 }
 
-function useWideGrid(): boolean {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (typeof window === "undefined") return () => {};
-      const query = window.matchMedia("(min-width: 1500px)");
-      query.addEventListener("change", onStoreChange);
-      return () => {
-        query.removeEventListener("change", onStoreChange);
-      };
-    },
-    () =>
-      typeof window !== "undefined" &&
-      window.matchMedia("(min-width: 1500px)").matches,
-    () => false,
-  );
-}
-
 function MatchCountStrip({
   counts,
   phone,
@@ -341,7 +519,6 @@ export function FilesListView(props: FilesListViewProps) {
   const title = filesTitle(t);
   const [searchOpened, setSearchOpened] = useState(false);
   const [expandedHit, setExpandedHit] = useState<string | undefined>();
-  const wideGrid = useWideGrid();
   const inputRef = useRef<HTMLInputElement>(null);
   const searchIconRef = useRef<HTMLButtonElement>(null);
   const restoreIconFocus = useRef(false);
@@ -352,9 +529,13 @@ export function FilesListView(props: FilesListViewProps) {
 
   useEffect(() => {
     if (searchOpened) inputRef.current?.focus();
-    else if (restoreIconFocus.current) {
+    else if (
+      restoreIconFocus.current &&
+      !searchExpanded &&
+      searchIconRef.current
+    ) {
       restoreIconFocus.current = false;
-      searchIconRef.current?.focus();
+      searchIconRef.current.focus();
     }
   }, [searchOpened, searchExpanded]);
 
@@ -362,6 +543,7 @@ export function FilesListView(props: FilesListViewProps) {
     props.empty?.kind === "space" ||
     (props.empty?.kind === "error" &&
       !props.searchValue &&
+      !props.hasQuery &&
       !(props.activeFilters && props.activeFilters.length > 0));
   const showPinned = Boolean(
     props.pinned &&
@@ -372,10 +554,10 @@ export function FilesListView(props: FilesListViewProps) {
   const hitGroups = props.hitGroups ?? [];
   const activeFilters = props.activeFilters ?? [];
 
-  function closeSearch() {
+  function closeSearch(clear: boolean) {
     restoreIconFocus.current = true;
     setSearchOpened(false);
-    props.onSearchChange("");
+    if (clear) props.onSearchChange("");
   }
 
   const filterAndDisplay = (
@@ -420,52 +602,16 @@ export function FilesListView(props: FilesListViewProps) {
 
       {!hideHeading && searchExpanded && (
         <div className={css.toolbar}>
-          <form
-            className={css.searchWrap}
-            data-section-search=""
-            onFocus={() => {
-              props.onSearchFocusChange?.(true);
-            }}
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                props.onSearchFocusChange?.(false);
-              }
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Escape" &&
-                !props.searchOpenByDefault &&
-                !props.searchValue
-              ) {
-                event.preventDefault();
-                closeSearch();
-              }
-            }}
-            onSubmit={(event) => {
-              event.preventDefault();
-              props.onSearchSubmit?.();
-            }}
-          >
-            <SearchField
-              inputRef={inputRef}
-              variant={props.phone ? "phone" : "list"}
-              label={t("web.files.filesPage.searchFiles")}
-              placeholder={t("web.files.filesPage.searchPlaceholder")}
-              value={props.searchValue}
-              onValueChange={props.onSearchChange}
-              onCancel={
-                props.searchValue
-                  ? () => {
-                      props.onSearchChange("");
-                    }
-                  : !props.searchOpenByDefault
-                    ? closeSearch
-                    : () => {
-                        inputRef.current?.blur();
-                      }
-              }
-            />
-          </form>
+          <SearchForm
+            inputRef={inputRef}
+            phone={props.phone}
+            searchValue={props.searchValue}
+            searchOpenByDefault={props.searchOpenByDefault}
+            onSearchChange={props.onSearchChange}
+            onSearchSubmit={props.onSearchSubmit}
+            onSearchFocusChange={props.onSearchFocusChange}
+            onClose={closeSearch}
+          />
           {props.showFilterControl &&
             props.taskChoices &&
             props.onSelectTask && (
@@ -504,21 +650,6 @@ export function FilesListView(props: FilesListViewProps) {
       )}
 
       <FrameOfflineNotice />
-
-      {props.notice && (
-        <div className={css.activeFilters} role="status">
-          <span className={css.statusNote}>{props.notice.text}</span>
-          {props.notice.actionLabel && props.notice.onAction && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={props.notice.onAction}
-            >
-              {props.notice.actionLabel}
-            </Button>
-          )}
-        </div>
-      )}
 
       {props.loading ? (
         <div
@@ -624,80 +755,13 @@ export function FilesListView(props: FilesListViewProps) {
                     if (props.phone) {
                       return (
                         <li key={hitKey} data-file="">
-                          <div className={css.hitPhoneWrap}>
-                            <div className={css.hitPhoneTop}>
-                              <span
-                                className={css.phoneThumb}
-                                aria-hidden="true"
-                              >
-                                <FileThumbnail
-                                  preview={{ kind: "cover", file: hit.cover }}
-                                  size="xs"
-                                />
-                              </span>
-                              <span className={css.phoneBody}>
-                                <span
-                                  className={css.phoneTitle}
-                                  title={hit.title}
-                                >
-                                  {hit.title}
-                                </span>
-                                {hit.warnings.length > 0 && (
-                                  <span className={css.phoneMarks}>
-                                    <StatusMarks warnings={hit.warnings} />
-                                  </span>
-                                )}
-                              </span>
-                              <IconButton
-                                icon={isExpanded ? ChevronUp : ChevronDown}
-                                label={t("web.files.filesPage.details")}
-                                aria-expanded={isExpanded}
-                                onClick={() => {
-                                  setExpandedHit(
-                                    isExpanded ? undefined : hitKey,
-                                  );
-                                }}
-                              />
-                            </div>
-                            {isExpanded && (
-                              <div className={css.hitPhoneDetails}>
-                                <span className={css.hitHeader}>
-                                  {hit.version !== undefined && (
-                                    <Tag truncate={false}>
-                                      {t("web.files.filesPage.versionTag", {
-                                        version: hit.version,
-                                      })}
-                                    </Tag>
-                                  )}
-                                  <span className={css.hitMeta}>
-                                    {hit.place}
-                                  </span>
-                                </span>
-                                {hit.snippet && (
-                                  <p className={css.hitSnippet} dir="auto">
-                                    {hit.snippet}
-                                  </p>
-                                )}
-                                {hit.searchedLabel && (
-                                  <span className={css.hitMeta}>
-                                    {hit.searchedLabel}
-                                  </span>
-                                )}
-                                {hit.onOpen && (
-                                  <div className={css.hitPhoneActions}>
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      data-open-file=""
-                                      onClick={hit.onOpen}
-                                    >
-                                      {t("web.files.filesPage.openFile")}
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                          <PhoneHitRow
+                            hit={hit}
+                            isExpanded={isExpanded}
+                            onToggle={() => {
+                              setExpandedHit(isExpanded ? undefined : hitKey);
+                            }}
+                          />
                         </li>
                       );
                     }
@@ -754,7 +818,7 @@ export function FilesListView(props: FilesListViewProps) {
           data-list-opener="[data-open-file]"
         >
           {items.map((item) => {
-            const markCount = (item.toReview ? 1 : 0) + item.warnings.length;
+            const hasStatus = item.toReview || item.warnings.length > 0;
             return (
               <li key={item.id} data-file="">
                 <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
@@ -764,38 +828,20 @@ export function FilesListView(props: FilesListViewProps) {
                       size="xs"
                     />
                   </span>
-                  {markCount >= 2 ? (
-                    <span className={css.phoneBody}>
-                      <span className={css.phoneTitle} title={item.title}>
-                        {item.title}
-                      </span>
-                      <span className={css.phoneMarks}>
-                        <StatusMarks
-                          toReview={item.toReview}
-                          warnings={item.warnings}
-                        />
-                      </span>
-                    </span>
+                  <span className={css.phoneTitle} title={item.title}>
+                    {item.title}
+                  </span>
+                  {hasStatus ? (
+                    <PhoneStatusMarks
+                      toReview={item.toReview}
+                      warnings={item.warnings}
+                    />
                   ) : (
-                    <>
-                      <span className={css.phoneTitle} title={item.title}>
-                        {item.title}
+                    item.facts[0] && (
+                      <span className={css.phoneFact} title={item.facts[0]}>
+                        {item.facts[0]}
                       </span>
-                      {markCount === 1 ? (
-                        <span className={css.phoneMarksInline}>
-                          <StatusMarks
-                            toReview={item.toReview}
-                            warnings={item.warnings}
-                          />
-                        </span>
-                      ) : (
-                        item.facts[0] && (
-                          <span className={css.phoneFact} title={item.facts[0]}>
-                            {item.facts[0]}
-                          </span>
-                        )
-                      )}
-                    </>
+                    )
                   )}
                 </ItemShell>
               </li>
@@ -844,7 +890,6 @@ export function FilesListView(props: FilesListViewProps) {
       ) : (
         <ul
           className={css.grid}
-          data-cols={wideGrid ? "5" : "4"}
           role="list"
           aria-label={title}
           data-list-keys="[data-file]"

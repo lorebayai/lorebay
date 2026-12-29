@@ -8,11 +8,18 @@ import {
   type FileMatchCount,
   type RankedSpaceFile,
 } from "../../api/files";
+import { listTasks } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { busyResponse, emptyResponse, readFailure } from "../handlers/response";
+
+export type FilesTaskOption = {
+  readonly task_id: string;
+  readonly key: string;
+  readonly title: string;
+};
 
 export type FilesListPayload = {
   readonly mode: "list";
@@ -21,6 +28,9 @@ export type FilesListPayload = {
   readonly items: readonly RankedSpaceFile[];
   readonly next_cursor: string | null;
   readonly hasAgent?: boolean;
+  readonly spaceIsLarge: boolean;
+  readonly hasFiles: boolean;
+  readonly tasks?: readonly FilesTaskOption[];
   readonly readAt: number;
 };
 
@@ -31,12 +41,33 @@ export type FilesSearchPayload = {
   readonly items: readonly FileHitGroup[];
   readonly matches: readonly FileMatchCount[];
   readonly next_cursor: string | null;
+  readonly spaceIsLarge: boolean;
+  readonly hasFiles: boolean;
   readonly readAt: number;
 };
 
 export type FilesPayload = FilesListPayload | FilesSearchPayload;
 
 const searchValidationFields = ["q", "sort", "group", "task", "name"];
+
+function probeFileThreshold(
+  namespace: string,
+  space: string,
+  searchAfter: number,
+) {
+  return call(listSpaceFilesRanked, {
+    namespace,
+    space,
+    group: "none",
+    limit: searchAfter + 1,
+  })
+    .then((probe) => ({
+      spaceIsLarge:
+        probe.items.length > searchAfter || probe.next_cursor !== null,
+      hasFiles: probe.items.length > 0,
+    }))
+    .catch(() => ({ spaceIsLarge: false, hasFiles: false }));
+}
 
 export async function readFiles(input: {
   namespace: string;
@@ -48,22 +79,25 @@ export async function readFiles(input: {
   cursor?: string;
   checkAgent?: "1";
 }): Promise<FilesPayload | Response> {
-  const limit = getConfig().lists.largeRows;
+  const { largeRows: limit, searchAfter } = getConfig().lists;
   if (input.q !== undefined) {
     const released = await readReleasedSurfaces();
     if (!isReleased("file_search", released)) return emptyResponse(501);
     try {
-      const answer = await call(searchSpaceFiles, {
-        namespace: input.namespace,
-        space: input.space,
-        q: input.q,
-        sort: input.sort,
-        group: "task",
-        task: input.task,
-        name: input.name,
-        cursor: input.cursor,
-        limit,
-      });
+      const [answer, threshold] = await Promise.all([
+        call(searchSpaceFiles, {
+          namespace: input.namespace,
+          space: input.space,
+          q: input.q,
+          sort: input.sort,
+          group: "task",
+          task: input.task,
+          name: input.name,
+          cursor: input.cursor,
+          limit,
+        }),
+        probeFileThreshold(input.namespace, input.space, searchAfter),
+      ]);
       return {
         mode: "search",
         namespaceId: input.namespace,
@@ -71,6 +105,8 @@ export async function readFiles(input: {
         items: answer.items,
         matches: answer.matches,
         next_cursor: answer.next_cursor,
+        spaceIsLarge: threshold.spaceIsLarge,
+        hasFiles: threshold.hasFiles,
         readAt: Date.now(),
       };
     } catch (error) {
@@ -83,15 +119,37 @@ export async function readFiles(input: {
     }
   }
 
-  const answer = await call(listSpaceFilesRanked, {
-    namespace: input.namespace,
-    space: input.space,
-    group: "none",
-    task: input.task,
-    name: input.name,
-    cursor: input.cursor,
-    limit,
-  });
+  const isUnfilteredFirstPage = !input.task && !input.name && !input.cursor;
+  const [answer, threshold, taskList] = await Promise.all([
+    call(listSpaceFilesRanked, {
+      namespace: input.namespace,
+      space: input.space,
+      group: "none",
+      task: input.task,
+      name: input.name,
+      cursor: input.cursor,
+      limit,
+    }),
+    isUnfilteredFirstPage
+      ? undefined
+      : probeFileThreshold(input.namespace, input.space, searchAfter),
+    call(listTasks, {
+      namespace: input.namespace,
+      space: input.space,
+      without_prompt: true,
+      limit: 100,
+    }).catch(() => undefined),
+  ]);
+
+  const spaceIsLarge = threshold
+    ? threshold.spaceIsLarge
+    : answer.items.length > searchAfter || answer.next_cursor !== null;
+  const hasFiles = threshold ? threshold.hasFiles : answer.items.length > 0;
+  const tasks = taskList?.items.map((task) => ({
+    task_id: task.task_id,
+    key: task.key,
+    title: task.title,
+  }));
 
   let hasAgent: boolean | undefined;
   const trulyEmpty =
@@ -123,6 +181,9 @@ export async function readFiles(input: {
     items: answer.items,
     next_cursor: answer.next_cursor,
     ...(hasAgent !== undefined ? { hasAgent } : {}),
+    spaceIsLarge,
+    hasFiles,
+    ...(tasks ? { tasks } : {}),
     readAt: Date.now(),
   };
 }

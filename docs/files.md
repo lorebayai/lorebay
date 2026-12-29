@@ -11,8 +11,7 @@ starts open. When a hit matches indexed stored text, the row shows how much of
 the file was searched (for example, `Searched the first 1 MB`). If search fails
 or `release.file_search` is off, the page keeps the query and shows a failed
 state with `Load again` instead of reporting no matches. When `file_search` is
-off, typing in the search field without `?q=` in the address still filters the
-loaded files by task, name, title, summary, and link address.
+off, the search field stays hidden unless `?q=` is present in the address.
 
 ## What search covers
 

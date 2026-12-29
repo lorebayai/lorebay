@@ -134,7 +134,6 @@ export function FilesClient({
   webBase,
   reader,
   space,
-  fileCount,
   query,
   readAt,
 }: {
@@ -148,7 +147,6 @@ export function FilesClient({
   webBase: string;
   reader: string;
   space: TaskSpaceAccess & { name: string };
-  fileCount: number;
   query: FilesQuery;
   readAt: number;
 }) {
@@ -158,7 +156,7 @@ export function FilesClient({
   const searchParams = useSearchParams();
   const refresh = useAppRefresh();
   const phone = usePhone();
-  const { forms, lists } = useWebSettings();
+  const { forms } = useWebSettings();
 
   const fileSearchReleased = isReleased(
     "file_search",
@@ -179,15 +177,16 @@ export function FilesClient({
 
   const rawQ = searchParams.get("q");
   const urlQ = rawQ?.trim() || undefined;
-  const explicitQ = rawQ !== null || Boolean(query.explicitQ);
+  const explicitQ = rawQ !== null;
   const rawSort = searchParams.get("sort");
-  const urlSort =
-    rawSort === "newest" ? "newest" : rawSort === "best" ? "best" : query.sort;
+  const urlSort = rawSort === "newest" ? "newest" : "best";
   const urlTask = searchParams.get("task") || undefined;
   const urlName = searchParams.get("name") || undefined;
   const urlCursor = searchParams.get("cursor") || undefined;
+  const searchKey = searchParams.toString();
+  const filterKey = `${urlQ ?? ""}\0${urlSort}\0${urlTask ?? ""}\0${urlName ?? ""}`;
 
-  const [draft, setDraft] = useState(query.q ?? "");
+  const [draft, setDraft] = useState(urlQ ?? query.q ?? "");
   const [attempt, setAttempt] = useState(0);
   const [promptCopied, setPromptCopied] = useState(false);
   const searchFocusedRef = useRef(false);
@@ -195,6 +194,24 @@ export function FilesClient({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const pushedCursorsRef = useRef<{ key: string; cursors: Set<string> }>({
+    key: filterKey,
+    cursors: new Set(),
+  });
+
+  useEffect(() => {
+    if (pushedCursorsRef.current.key !== filterKey) {
+      pushedCursorsRef.current = { key: filterKey, cursors: new Set() };
+    }
+  }, [filterKey]);
+
+  // Cancel any pending debounced update when navigation changes search params.
+  useEffect(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = undefined;
+    }
+  }, [searchKey]);
 
   // Sync the field from back/forward or link navigation only when it isn't focused.
   useEffect(() => {
@@ -303,9 +320,8 @@ export function FilesClient({
   const pageError = outcome !== undefined && (!outcome || !outcome.ok);
   const payload = outcome?.ok ? outcome.data : undefined;
   const searchActive = Boolean(urlQ);
-  const spaceIsLarge =
-    fileCount > lists.searchAfter ||
-    (!urlCursor && Boolean(payload?.next_cursor));
+  const spaceIsLarge = payload?.spaceIsLarge ?? false;
+  const hasFiles = payload?.hasFiles ?? false;
 
   function navigateUrl(
     next: {
@@ -333,14 +349,21 @@ export function FilesClient({
 
   function handleSearchChange(value: string) {
     setDraft(value);
-    if (!fileSearchReleased) return;
-    if (debounceRef.current) clearTimeout(debounceRef.current);
     if (!value.trim()) {
-      navigateUrl({ task: urlTask, name: urlName }, "replace");
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
+      if (fileSearchReleased || urlQ || explicitQ) {
+        navigateUrl({ task: urlTask, name: urlName }, "replace");
+      }
       return;
     }
+    if (!fileSearchReleased) return;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     const nextQ = value.trim();
     debounceRef.current = setTimeout(() => {
+      debounceRef.current = undefined;
       navigateUrl(
         { q: nextQ, sort: urlSort, task: urlTask, name: urlName },
         "replace",
@@ -363,6 +386,9 @@ export function FilesClient({
 
   const knownTasks = new Map<string, string>();
   if (payload?.mode === "list") {
+    for (const task of payload.tasks ?? []) {
+      knownTasks.set(task.task_id, `${task.key} · ${task.title}`);
+    }
     for (const item of payload.items) {
       knownTasks.set(
         item.task.task_id,
@@ -383,10 +409,14 @@ export function FilesClient({
 
   let resolvedTaskId = urlTask;
   if (urlTask && payload?.mode === "list") {
-    const match = payload.items.find(
+    const taskMatch = payload.tasks?.find(
+      (task) => task.key === urlTask || task.task_id === urlTask,
+    );
+    const itemMatch = payload.items.find(
       (item) => item.task.key === urlTask || item.task.task_id === urlTask,
     );
-    if (match) resolvedTaskId = match.task.task_id;
+    if (taskMatch) resolvedTaskId = taskMatch.task_id;
+    else if (itemMatch) resolvedTaskId = itemMatch.task.task_id;
   } else if (urlTask && payload?.mode === "search") {
     const match = payload.matches.find(
       (entry) => entry.key === urlTask || entry.task_id === urlTask,
@@ -529,7 +559,8 @@ export function FilesClient({
       };
 
   const goBack = () => {
-    if (window.history.length > 1) {
+    if (urlCursor && pushedCursorsRef.current.cursors.has(urlCursor)) {
+      pushedCursorsRef.current.cursors.delete(urlCursor);
       router.back();
       return;
     }
@@ -553,6 +584,7 @@ export function FilesClient({
         onPrev: goBack,
         onNext: () => {
           if (payload.next_cursor) {
+            pushedCursorsRef.current.cursors.add(payload.next_cursor);
             navigateUrl(
               {
                 q: urlQ,
@@ -598,19 +630,21 @@ export function FilesClient({
       );
     },
     searchValue: draft,
+    hasQuery: Boolean(urlQ || explicitQ),
     searchOpenByDefault:
       (fileSearchReleased && spaceIsLarge) || explicitQ || searchActive,
     showSearchControl: fileSearchReleased
-      ? fileCount > 0 ||
-        explicitQ ||
-        searchActive ||
-        Boolean(urlTask || urlName)
+      ? hasFiles || explicitQ || searchActive || Boolean(urlTask || urlName)
       : explicitQ,
     showFilterControl: spaceIsLarge || Boolean(urlTask || urlName),
     onSearchChange: handleSearchChange,
     onSearchSubmit: handleSearchSubmit,
     onSearchFocusChange: (focused: boolean) => {
       searchFocusedRef.current = focused;
+      if (!focused && debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
     },
     pinned: pinnedProp,
   };
