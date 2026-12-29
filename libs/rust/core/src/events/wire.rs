@@ -1447,10 +1447,7 @@ async fn complete(
         {
             take_owner(event)
         }
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
+        PERSON_ADDED => person_moment(transaction, event).await.map(|_| ()),
         PERSON_REMOVED => {
             let left = person_moment(transaction, event).await?;
             event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
