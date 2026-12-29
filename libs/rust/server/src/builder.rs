@@ -558,21 +558,15 @@ impl ServerBuilder {
                 stop_jobs(jobs, server.shutdown_time).await;
                 return Ok(());
             }
-            ready.store(
-                !matches!(blocked, Some(RestoreBlock::Waiting(_))),
-                Ordering::Release,
-            );
+            let is_ready = !matches!(blocked, Some(RestoreBlock::Waiting(_)));
+            ready.store(is_ready, Ordering::Release);
+            let shutdown = restore::shutdown(shutdown, blocked);
             serve_until_shutdown(
                 (listeners, addresses),
                 routers,
                 ready,
                 jobs,
-                (
-                    restore::shutdown(shutdown, blocked),
-                    hub_stop.clone(),
-                    server,
-                    http,
-                ),
+                (shutdown, hub_stop.clone(), server, http),
             )
             .await
         }
