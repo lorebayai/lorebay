@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
-use super::super::{GoalError, GoalPlanCheckRef, bearings, spend_words};
+use super::super::{GoalError, GoalPlanCheckRef, GoalPlanItem, bearings, spend_words};
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
 use crate::domain::notification_reads::format_month_day;
@@ -211,29 +211,7 @@ pub(super) fn selected(
     if ch.heading.state == "live" {
         if let Some(plan) = &data.header.plan {
             lines.push(format!("Plan rev {}:", plan.number).into());
-            let keys = |checks: &[GoalPlanCheckRef]| {
-                checks
-                    .iter()
-                    .map(|c| c.key.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            lines.extend(plan.items.iter().map(|i| {
-                format!(
-                    "- {}: {} · {:?} · serves {} · verifies {} · planned by {} · {}",
-                    i.key,
-                    cap(&i.title, 200),
-                    i.state,
-                    keys(&i.serves),
-                    keys(&i.verifies),
-                    cap(
-                        forms.name(Some(&i.planned_by.id.to_string()), &i.planned_by.name),
-                        100
-                    ),
-                    task_date(data, &i.key)
-                )
-                .into()
-            }));
+            lines.extend(plan.items.iter().map(|i| plan_item(data, i, forms)));
         }
         lines.extend(data.objects.values().filter_map(|o| {
             match o {
@@ -907,4 +885,28 @@ pub(super) fn oldest_objects(data: &Loaded) -> Vec<Position> {
         .collect::<Vec<_>>();
     keys.sort_by_key(|k| (k.2, k.3, k.1));
     keys
+}
+
+fn plan_item(data: &Loaded, i: &GoalPlanItem, forms: AgentForms<'_>) -> Marked {
+    let keys = |checks: &[GoalPlanCheckRef]| {
+        checks
+            .iter()
+            .map(|c| c.key.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "- {}: {} · {:?} · serves {} · verifies {} · planned by {} · {}",
+        i.key,
+        cap(&i.title, 200),
+        i.state,
+        keys(&i.serves),
+        keys(&i.verifies),
+        cap(
+            forms.name(Some(&i.planned_by.id.to_string()), &i.planned_by.name),
+            100
+        ),
+        task_date(data, &i.key)
+    )
+    .into()
 }
