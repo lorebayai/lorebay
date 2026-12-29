@@ -3,20 +3,19 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, Func, JoinType, LockType, Order, Query, SimpleExpr,
+    CaseStatement, Expr, ExprTrait, Func, LockType, Order, Query, SimpleExpr,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{NameKind, SearchNameRepository};
-use crate::domain::id::decode_task_id;
-use crate::domain::key::{ItemRef, KeyKind};
-use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
+use crate::domain::key::ItemRef;
+use crate::domain::stored::{stored_id, stored_micros, stored_time};
+use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_agent_file_version as version, space_task};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -71,29 +70,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         .await
     }
 
-    fn space_files(
+    fn resolved_space_files(
         &self,
-        space: &str,
-        filters: &crate::SpaceFileFilters,
+        (tenant, space): (Uuid, Uuid),
+        task: Option<Uuid>,
+        files: Option<&[Uuid]>,
     ) -> sea_orm::Select<Entity> {
         let mut query = visible_files_query()
-            .join(JoinType::InnerJoin, Relation::SpaceTask.def())
-            .filter(Column::SpaceId.eq(stored_id(space)));
-        if let Some(task) = &filters.task {
-            query = query.filter(match ItemRef::parse(KeyKind::Task, task) {
-                ItemRef::Key(number) => space_task::Column::Number.eq(number),
-                ItemRef::Id(id) => space_task::Column::RandomId.eq(decode_task_id(id)),
-            });
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.is_not_null());
+        if let Some(task) = task {
+            query = query.filter(Column::TaskId.eq(task));
         }
-        if let Some(name) = &filters.name {
-            let (task, name) = name.split_once('/').unwrap_or(("", ""));
-            let number = match ItemRef::parse(KeyKind::Task, task) {
-                ItemRef::Key(number) => Some(number),
-                _ => None,
-            };
-            query = query
-                .filter(space_task::Column::Number.eq(number))
-                .filter(file_name_condition(name));
+        if let Some(files) = files {
+            query = query.filter(Column::Id.is_in(files.iter().copied()));
         }
         query
     }
@@ -103,7 +94,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         request: SpaceFileListRequest<'_>,
     ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
         let mut query = self
-            .space_files(request.space, request.filters)
+            .resolved_space_files((request.tenant, request.space), request.task, request.files)
             .select_only()
             .column(Column::TaskId)
             .column_as(Column::CompletedAt.max(), "latest")
@@ -131,13 +122,42 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn files_in_tasks(
         &self,
-        space: &str,
-        filters: &crate::SpaceFileFilters,
+        (tenant, space): (Uuid, Uuid),
+        files_filter: Option<&[Uuid]>,
         tasks: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        self.space_files(space, filters)
+        self.resolved_space_files((tenant, space), None, files_filter)
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
             .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn recent_space_files(
+        &self,
+        request: RankedFileListRequest<'_>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query =
+            self.resolved_space_files((request.tenant, request.space), request.task, request.files);
+        if let Some(extra) = request.extra {
+            query = query.filter(extra);
+        }
+        if let Some((completed_at, file)) = request.after {
+            let time = stored_micros(completed_at).ok_or_else(|| {
+                DbErr::Type(format!("Invalid stored Unix microseconds: {completed_at}"))
+            })?;
+            query = query.filter(
+                Condition::any().add(Column::CompletedAt.lt(time)).add(
+                    Condition::all()
+                        .add(Column::CompletedAt.eq(time))
+                        .add(Column::Id.lt(file)),
+                ),
+            );
+        }
+        query
+            .order_by_desc(Column::CompletedAt)
+            .order_by_desc(Column::Id)
+            .limit(request.limit)
             .all(self.connection)
             .await
     }
@@ -492,9 +512,23 @@ pub(crate) struct SpaceFileAfter {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceFileListRequest<'a> {
-    pub space: &'a str,
-    pub filters: &'a crate::SpaceFileFilters,
+    pub tenant: Uuid,
+    pub space: Uuid,
+    pub task: Option<Uuid>,
+    pub files: Option<&'a [Uuid]>,
     pub after: Option<SpaceFileAfter>,
+    pub limit: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RankedFileListRequest<'a> {
+    pub tenant: Uuid,
+    pub space: Uuid,
+    pub task: Option<Uuid>,
+    pub files: Option<&'a [Uuid]>,
+    pub extra: Option<Condition>,
+    pub after: Option<(i64, Uuid)>,
     pub limit: u64,
 }
 

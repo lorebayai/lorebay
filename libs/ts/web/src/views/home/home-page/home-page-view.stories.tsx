@@ -1129,7 +1129,7 @@ function HomeResultFilesSession() {
 
 export const HomeCrewResultFiles: Story = {
   ...Balanced,
-  name: "Home opens All files for the Crew FAQ task",
+  name: "Home opens Files for the Crew FAQ task",
   render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
@@ -1137,7 +1137,7 @@ export const HomeCrewResultFiles: Story = {
       await page.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
     await expect(
-      await page.findByRole("heading", { name: "All files" }),
+      await page.findByRole("heading", { name: "Files" }),
     ).toBeVisible();
     await expect(
       page.getByLabelText("Opened Home destination").textContent,
