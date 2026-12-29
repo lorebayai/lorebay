@@ -587,7 +587,10 @@ export function TaskClient({
   );
   const versionConflict = verdicts.conflict;
   const staleVersion =
-    versionConflict?.kind === "version_changed" ? versionConflict : undefined;
+    versionConflict?.kind === "version_changed" &&
+    versionConflict.fromVersion === version
+      ? versionConflict
+      : undefined;
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion

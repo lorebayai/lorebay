@@ -234,6 +234,10 @@
   text-wrap: pretty;
 }
 
+.page[data-phone] [data-task-heading] {
+  scroll-margin-block-start: calc(var(--space-target-touch) + var(--space-md));
+}
+
 .barLine {
   display: -webkit-box;
   overflow: clip;

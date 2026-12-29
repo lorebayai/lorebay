@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState } from "react";
 import { TaskFold } from "../tasks-list/task-fold";
 import { DetailsTab } from "./details-tab";
@@ -161,6 +162,9 @@ export function TaskFolds({
                   record.id ?? `${String(record.version)}-${record.at ?? ""}`
                 }
                 record={record}
+                buttonSize={view.buttonSize}
+                onNotMe={view.takeBackVerdict(record.id)}
+                notMePending={view.pendingTakeBackVerdictId === record.id}
               />
             ))}
           </div>
@@ -238,6 +242,11 @@ export function TaskFolds({
             onOpenChange={view.setDetailsOpen}
           >
             <div className={css.foldBody}>
+              {view.notMeError && (
+                <Notice tone="danger" role="alert">
+                  {view.notMeError}
+                </Notice>
+              )}
               <Facts view={view} />
               <TaskStateDetails view={view} />
               <DetailsTab view={view} />

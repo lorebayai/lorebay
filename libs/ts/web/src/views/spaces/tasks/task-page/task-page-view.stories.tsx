@@ -1372,15 +1372,38 @@ const phoneViewport = { viewport: { value: "phone", isRotated: false } };
 const takeBackDialogName = "Take back your decision?";
 const notMe = "Not me";
 
-async function openEarlierVerdicts(canvasElement: HTMLElement) {
+async function openFoldSection(canvasElement: HTMLElement, name: RegExp) {
   const canvas = within(canvasElement);
   const page = within(canvasElement.ownerDocument.body);
-  await userEvent.click(await canvas.findByRole("button", { name: "Details" }));
-  const details = await page.findByRole("dialog", { name: "Details" });
-  await userEvent.click(
-    await within(details).findByRole("button", { name: /^Earlier verdicts/u }),
-  );
-  return within(details);
+  let scope = canvas;
+  const openDialog = page.queryByRole("dialog", { name: "Details" });
+  if (openDialog) {
+    scope = within(openDialog);
+  } else {
+    const seeDetails = canvas.queryByRole("button", { name: "See details" });
+    if (seeDetails) {
+      await userEvent.click(seeDetails);
+      scope = within(await page.findByRole("dialog", { name: "Details" }));
+    }
+  }
+  const trigger = await scope.findByRole("button", { name });
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    await userEvent.click(trigger);
+  }
+  const panelId = trigger.getAttribute("aria-controls");
+  const panel = panelId
+    ? canvasElement.ownerDocument.getElementById(panelId)
+    : null;
+  if (panel) {
+    await waitFor(async () => {
+      await expect(panel).toBeVisible();
+    });
+  }
+  return panel ? within(panel) : scope;
+}
+
+async function openEarlierVerdicts(canvasElement: HTMLElement) {
+  return openFoldSection(canvasElement, /^Earlier verdicts(?:\s|\u00b7)+\d+$/u);
 }
 
 const takeBackStanding: NonNullable<Story["play"]> = async ({
@@ -1412,7 +1435,11 @@ const takeBackStanding: NonNullable<Story["play"]> = async ({
   await expect(
     canvas.queryByRole("button", { name: notMe }),
   ).not.toBeInTheDocument();
-  await userEvent.click(canvas.getByRole("button", { name: "Version 2" }));
+  const versions = await openFoldSection(
+    canvasElement,
+    /^Earlier versions(?:\s|\u00b7)+\d+$/u,
+  );
+  await userEvent.click(versions.getByRole("button", { name: "Version 2" }));
   await waitFor(async () => {
     await expect(
       page.getByRole("button", {
@@ -1531,35 +1558,22 @@ export const RelayedVerdictsOtherReaderPhone: Story = {
 export const RelayedVerdictHistory: Story = {
   name: "Returned · taken-back verdict in next attempt History",
   args: { state: "relayed-verdict" },
-  play: async ({ canvas, canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const activityButton = canvas.queryByRole("button", {
-      name: /^Activity(?:\s|\u00b7)+\d+$/i,
-    });
-    const historyButton = canvas.queryByRole("button", { name: /^History\b/i });
-    if (activityButton) {
-      await userEvent.click(activityButton);
-    } else if (historyButton) {
-      await userEvent.click(historyButton);
-    } else {
-      await userEvent.click(
-        await canvas.findByRole("button", { name: /^More for /i }),
-      );
-      await userEvent.click(
-        await page.findByRole("menuitem", { name: "History" }),
-      );
-    }
-    await expect(
-      await canvas.findByRole("heading", { name: "How it got here" }),
-    ).toBeVisible();
-    await userEvent.click(
-      await canvas.findByRole("button", { name: "Previous chapter" }),
+  play: async ({ canvasElement }) => {
+    const activity = await openFoldSection(
+      canvasElement,
+      /^Activity(?:\s|\u00b7)+\d+$/i,
     );
     await expect(
-      await canvas.findByText(/taken back by Elena Ortiz \(Not me\)/),
+      await activity.findByRole("heading", { name: "How it got here" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await activity.findByRole("button", { name: "Previous chapter" }),
+    );
+    await expect(
+      await activity.findByText(/taken back by Elena Ortiz \(Not me\)/),
     ).toBeVisible();
     await expect(
-      canvas.getByText(/Hold off until answer 9 links the sheet/),
+      activity.getByText(/Hold off until answer 9 links the sheet/),
     ).toBeVisible();
   },
 };

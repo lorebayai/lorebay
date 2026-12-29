@@ -128,7 +128,7 @@
     "agentHarness": "{agent}, {harness}"
   },
   "fold": {
-    "count": "<label></label><number> {count, number}</number>",
+    "count": "<label></label> <number>{count, number}</number>",
     "fewer": "Show fewer",
     "oldest": "{count, plural, one {+ # more, oldest first} other {+ # more, oldest first}}",
     "more": "{count, plural, one {+ # more} other {+ # more}}"
