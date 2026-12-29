@@ -69,3 +69,21 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
             .await
     }
 }
+
+impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
+    pub async fn for_periods(
+        &self,
+        (tenant, goal): (Uuid, Uuid),
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::PeriodId.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+}

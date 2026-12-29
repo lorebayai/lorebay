@@ -85,7 +85,7 @@ pub async fn lock_person_control_change(
         .collect::<Vec<_>>();
     let extra = person_departure_requests(tx, tenant, person, approved).await?;
     lock_sponsor_work(
-        tx,
+        write,
         (&spaces, &agents),
         &member_ids,
         (person, &extra, &owned),
