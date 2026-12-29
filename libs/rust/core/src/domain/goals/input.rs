@@ -279,6 +279,20 @@ fn length_error(field: &'static str, length: OverLimit) -> GoalError {
     )
 }
 
+fn clean_trimmed(
+    text: &mut String,
+    field: &'static str,
+    limit: usize,
+    stored: Option<&str>,
+) -> Result<(), GoalError> {
+    clean_changed(text, field, limit, stored)?;
+    let trimmed = text.trim();
+    if trimmed.len() != text.len() {
+        *text = trimmed.to_owned();
+    }
+    validate_nonempty_no_nul(text, field).map_err(|error| invalid(field, error.message()))
+}
+
 fn validate_target(
     check: &mut NewGoalCheck,
     number: usize,
@@ -291,15 +305,13 @@ fn validate_target(
             message!(messages, "core-validation-failed-goal-target-required"),
         )
     })?;
-    target.name = target.name.trim().to_owned();
-    clean_changed(
+    clean_trimmed(
         &mut target.name,
         "checks.target.name",
         limits.title,
         prior.map(|target| target.name.as_str()),
     )?;
-    target.unit = target.unit.trim().to_owned();
-    clean_changed(
+    clean_trimmed(
         &mut target.unit,
         "checks.target.unit",
         limits.unit,
@@ -312,7 +324,11 @@ fn validate_target(
         ));
     }
     if let Some(unit) = &mut target.baseline_unit {
-        *unit = unit.trim().to_owned();
+        clean_form(unit, "checks.target.baseline_unit")?;
+        let trimmed = unit.trim();
+        if trimmed.len() != unit.len() {
+            *unit = trimmed.to_owned();
+        }
         if unit != &target.unit {
             return Err(GoalError::UnitMismatch {
                 check: number,
@@ -383,8 +399,7 @@ fn validate_budget(
                 message!(messages, "core-validation-failed-goal-budget-amount"),
             ));
         }
-        budget.unit = budget.unit.trim().to_owned();
-        clean_changed(
+        clean_trimmed(
             &mut budget.unit,
             "budget.unit",
             limits.unit,

@@ -927,6 +927,9 @@ async fn change_difference_tags_budget_add_and_clear() {
         assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["amount"], 400.0);
         assert_eq!(added["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         approve(&f.state, &f.person, &add_key, 1, None).await.unwrap();
+        let hidden_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":{"amount":400,"unit":"USD \u{200b}","words":{"parts":[{"quoted":"400 USD"}]}}}))).await);
+        let hidden = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &hidden_key).await.unwrap()).unwrap();
+        assert_eq!(hidden["words"]["proposals"][0]["goal"]["spend"]["budget"]["unit"], "USD");
         let clear_key = request(&propose(&f.state, &f.agent, change(2, json!({"budget":null}))).await);
         let cleared = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &clear_key).await.unwrap()).unwrap();
         assert!(cleared["words"]["proposals"][0]["goal"]["spend"]["budget"].is_null());
