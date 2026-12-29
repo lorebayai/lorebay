@@ -468,26 +468,8 @@ async fn load_facts_with(
         .collect();
     let standings = load_standings(write, &pairs, &ids, now).await?;
     let totals = load_spend_totals(tx, goals, now).await?;
-    let mut periods = HashMap::<_, Vec<_>>::new();
-    for period in crate::repository::GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?
-    {
-        periods.entry(period.goal_id).or_default().push(period);
-    }
-    let update_repo = crate::repository::GoalUpdateRepository::builder()
-        .connection(tx)
-        .build();
-    let updates = if historical {
-        update_repo.latest_through(&ids, now).await?
-    } else {
-        update_repo.latest_for(&ids).await?
-    }
-    .into_iter()
-    .map(|u| (u.goal_id, u))
-    .collect();
+    let periods = load_periods(tx, &ids).await?;
+    let updates = load_updates(tx, &ids, now, historical).await?;
     let reset_times = check_reset_times(tx, &pairs).await?;
     let rests = if historical {
         super::requests::rest_until_at(tx, &terms, &ids, now).await?
@@ -512,6 +494,39 @@ async fn load_facts_with(
         totals,
         waiting: super::confirmation::waiting_goals(write, goals).await?,
     })
+}
+
+async fn load_periods(
+    tx: &sea_orm::DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<space_goal_period::Model>>, DbErr> {
+    let mut periods = HashMap::<_, Vec<_>>::new();
+    for period in crate::repository::GoalPeriodRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(ids)
+        .await?
+    {
+        periods.entry(period.goal_id).or_default().push(period);
+    }
+    Ok(periods)
+}
+
+async fn load_updates(
+    tx: &sea_orm::DatabaseTransaction,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+    historical: bool,
+) -> Result<HashMap<Uuid, space_goal_update::Model>, DbErr> {
+    let repo = crate::repository::GoalUpdateRepository::builder()
+        .connection(tx)
+        .build();
+    let rows = if historical {
+        repo.latest_through(ids, now).await?
+    } else {
+        repo.latest_for(ids).await?
+    };
+    Ok(rows.into_iter().map(|u| (u.goal_id, u)).collect())
 }
 
 /// Loads the latest `made_at` among terms versions that changed any check in the goal's history.

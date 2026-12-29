@@ -360,8 +360,13 @@ pub(super) async fn capture_conversion(
         write,
         row,
         &reads,
-        &inputs,
-        (now, None, reads.updates.get(&row.id), reset_at),
+        &CaptureContext {
+            inputs: &inputs,
+            now,
+            period: None,
+            update: reads.updates.get(&row.id),
+            reset_at,
+        },
     )
     .await?;
     GoalPeriodRepository::builder()
@@ -379,13 +384,22 @@ pub(super) async fn capture_conversion(
     Ok(())
 }
 
-type SnapshotCapture = (
-    space_goal::Model,
-    DateTime<Utc>,
-    super::health_inputs::RuleInputs,
-    Option<space_goal_update::Model>,
-    Option<DateTime<FixedOffset>>,
-);
+struct SnapshotCapture<'a> {
+    row: space_goal::Model,
+    now: DateTime<Utc>,
+    inputs: super::health_inputs::RuleInputs,
+    period: Option<&'a space_goal_period::Model>,
+    update: Option<space_goal_update::Model>,
+    reset_at: Option<DateTime<FixedOffset>>,
+}
+
+struct CaptureContext<'a> {
+    inputs: &'a super::health_inputs::RuleInputs,
+    now: DateTime<Utc>,
+    period: Option<&'a space_goal_period::Model>,
+    update: Option<&'a space_goal_update::Model>,
+    reset_at: Option<DateTime<FixedOffset>>,
+}
 
 pub(super) async fn capture(
     write: &Write<'_>,
@@ -400,21 +414,17 @@ pub(super) async fn capture(
     if let Some(period) = periods.iter().find(|p| {
         p.health_reason.is_none() && p.ended_at.is_some_and(|end| end <= now) && p.due_at <= now
     }) {
-        let (snapshot, at, inputs, update, reset_at) =
-            capture_snapshot(write, row, period, &reads, now).await?;
-        let period_snapshot = (row.kind == "standing").then_some(period);
+        let cap = capture_snapshot(write, row, period, &reads, now).await?;
         let mut active = period.clone().into_active_model();
-        active.health = Set(snapshot.health.clone());
-        active.health_reason = Set(Some(
-            capture_reason(
-                write,
-                &snapshot,
-                &reads,
-                &inputs,
-                (at, period_snapshot, update.as_ref(), reset_at),
-            )
-            .await?,
-        ));
+        active.health = Set(cap.row.health.clone());
+        let ctx = CaptureContext {
+            inputs: &cap.inputs,
+            now: cap.now,
+            period: cap.period,
+            update: cap.update.as_ref(),
+            reset_at: cap.reset_at,
+        };
+        active.health_reason = Set(Some(capture_reason(write, &cap.row, &reads, &ctx).await?));
         GoalPeriodRepository::builder()
             .connection(write.transaction())
             .build()
@@ -424,13 +434,13 @@ pub(super) async fn capture(
     Ok(())
 }
 
-async fn capture_snapshot(
+async fn capture_snapshot<'a>(
     write: &Write<'_>,
     row: &space_goal::Model,
-    period: &space_goal_period::Model,
+    period: &'a space_goal_period::Model,
     reads: &UpdateReads,
     now: DateTime<Utc>,
-) -> Result<SnapshotCapture, GoalError> {
+) -> Result<SnapshotCapture<'a>, GoalError> {
     let mut snapshot = row.clone();
     if row.kind != "standing" {
         let inputs = super::health_inputs::RuleInputs::load(
@@ -438,13 +448,14 @@ async fn capture_snapshot(
             from_ref(row),
         )
         .await?;
-        return Ok((
-            snapshot,
+        return Ok(SnapshotCapture {
+            row: snapshot,
             now,
             inputs,
-            reads.updates.get(&row.id).cloned(),
-            reads.reset_times.get(&row.id).copied(),
-        ));
+            period: None,
+            update: reads.updates.get(&row.id).cloned(),
+            reset_at: reads.reset_times.get(&row.id).copied(),
+        });
     }
     let at = period.due_at.to_utc();
     snapshot.terms_version =
@@ -462,7 +473,14 @@ async fn capture_snapshot(
     snapshot.health_rules = derived.rules_json();
     let reset_at = loaded.reset_at(row.id);
     let update = loaded.update(row.id).cloned();
-    Ok((snapshot, at, loaded.inputs, update, reset_at))
+    Ok(SnapshotCapture {
+        row: snapshot,
+        now: at,
+        inputs: loaded.inputs,
+        period: Some(period),
+        update,
+        reset_at,
+    })
 }
 
 pub(in crate::domain) async fn missed_update_notes(
@@ -543,22 +561,11 @@ async fn capture_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
     reads: &UpdateReads,
-    inputs: &super::health_inputs::RuleInputs,
-    (now, period, update, reset_at): (
-        DateTime<Utc>,
-        Option<&space_goal_period::Model>,
-        Option<&space_goal_update::Model>,
-        Option<DateTime<FixedOffset>>,
-    ),
+    ctx: &CaptureContext<'_>,
 ) -> Result<String, GoalError> {
-    let historical = period.is_some();
     if row.state != "active" {
-        return Ok(message!(
-            messages,
-            "goal-health-ended",
-            state = MessageValue::Text(row.state.clone())
-        )
-        .english());
+        let state = MessageValue::Text(row.state.clone());
+        return Ok(message!(messages, "goal-health-ended", state = state).english());
     }
     let rules: Vec<health::HealthRule> = row
         .health_rules
@@ -570,8 +577,8 @@ async fn capture_reason(
     let contexts = super::health_reads::load(
         (write.transaction(), write.state(), None),
         from_ref(row),
-        inputs,
-        now,
+        ctx.inputs,
+        ctx.now,
     )
     .await?;
     let context = contexts
@@ -579,36 +586,31 @@ async fn capture_reason(
         .ok_or_else(|| anyhow::anyhow!("Missing snapshot health words"))?;
     if let Some(index) = context.reason_index(&rules, row) {
         if matches!(rules[index], health::HealthRule::Blocked) {
-            return capture_block_reason(write, row, now, historical).await;
+            return capture_block_reason(write, row, ctx.now, ctx.period.is_some()).await;
         }
         return Ok(context.reason(&rules[index]));
     }
-    let pursuit = super::pursuit::latest_at(write.transaction(), &[row.id], now)
+    let pursuit = super::pursuit::latest_at(write.transaction(), &[row.id], ctx.now)
         .await?
         .pop()
         .filter(|p| p.ended_at.is_none());
-    if let Some(update) = update.filter(|u| {
+    if let Some(update) = ctx.update.filter(|u| {
         pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)
             && u.stopped_reason.is_none()
-            && health::update_is_current(u, reset_at)
+            && health::update_is_current(u, ctx.reset_at)
     }) {
         return snapshot_statement(write, row, update).await;
     }
-    if let Some(period) = period.filter(|_| pursuit.is_some()) {
-        return Ok(message!(
-            messages,
-            "goal-health-update-due",
-            date = MessageValue::Text(date_in_zone(period.due_at, &period.zone)?)
-        )
-        .english());
-    }
-    if let Some(due) = reads.next_due(row, write.state().read_time(), pursuit.is_some())? {
-        return Ok(message!(
-            messages,
-            "goal-health-update-due",
-            date = MessageValue::Text(reads.due_day(row, due)?)
-        )
-        .english());
+    if pursuit.is_some() {
+        let day = match ctx.period {
+            Some(period) => date_in_zone(period.due_at, &period.zone)?,
+            None => match reads.next_due(row, write.state().read_time(), true)? {
+                Some(due) => reads.due_day(row, due)?,
+                None => return Ok(message!(messages, "goal-health-no-agent").english()),
+            },
+        };
+        let date = MessageValue::Text(day);
+        return Ok(message!(messages, "goal-health-update-due", date = date).english());
     }
     Ok(message!(messages, "goal-health-no-agent").english())
 }
