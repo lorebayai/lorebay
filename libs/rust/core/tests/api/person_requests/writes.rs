@@ -22,7 +22,7 @@ use lorebay_core::{
     revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
     submit_person_requests, withdraw_person_request,
 };
-use lorebay_core::{RemovalConfirmation, SpaceVisibility, preview_person_departure};
+use lorebay_core::{RemovalConfirmation, SpaceVisibility, preview_person_departure, set_goal};
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
@@ -1200,6 +1200,7 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     let closed = create_space_as_owner(state, &bob, NewSpace::new("Kitchen".into(), None)?).await?;
     add_space_member(state, &bob, &closed.id, "carol", SpaceRole::Admin).await?;
     let viewer_id = viewer.person_id();
+    add_space_member(state, &bob, &open.id, viewer_id, SpaceRole::Contributor).await?;
     add_space_member(state, &bob, &closed.id, viewer_id, SpaceRole::Viewer).await?;
     remove_space_member(
         state,
@@ -1223,7 +1224,20 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    assert_departure_owner_preview(fixture, &bob, (&open.id, &carol.person_id)).await?;
+    // Visible goal with no pending requests, plus a hidden goal in a private space.
+    let visible_goal = state
+        .run_write(async |w| set_goal(w, &bob, &open.id, crate::goals::input()).await)
+        .await?;
+    state
+        .run_write(async |w| set_goal(w, &bob, &private.id, crate::goals::input()).await)
+        .await?;
+    assert_departure_owner_preview(
+        fixture,
+        &bob,
+        (&open.id, &carol.person_id),
+        &visible_goal.id.to_string(),
+    )
+    .await?;
     state
         .run_write(async |write| remove_person(write, &bob.tenant_id, &bob.person_id).await)
         .await?;
@@ -1255,6 +1269,7 @@ async fn assert_departure_owner_preview(
     fixture: &Fixture,
     departing: &Caller,
     (space_id, owner_id): (&str, &str),
+    visible_goal_id: &str,
 ) -> anyhow::Result<()> {
     let tx = fixture.database.begin().await?;
     let preview =
@@ -1269,6 +1284,19 @@ async fn assert_departure_owner_preview(
     );
     assert_eq!(named.owners.len(), 1);
     assert_eq!(named.owners[0].id, owner_id);
+    assert!(!named.private);
+    assert!(!named.gains_access);
+    assert!(named.gaining_owner_ids.is_empty());
+    assert_eq!(preview.passing_goals.len(), 1);
+    assert_eq!(preview.passing_goals[0].goal_id, visible_goal_id);
+    assert_eq!(preview.passing_goals[0].recipient.id, owner_id);
+    assert_eq!(
+        preview.private_goals,
+        Some(lorebay_core::PrivateGoalsPreview {
+            goals: 1,
+            spaces: 1,
+        })
+    );
     let hidden = preview.private_space_owners.unwrap();
     assert_eq!((hidden.spaces, hidden.yours), (2, 1));
     Ok(())

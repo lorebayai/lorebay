@@ -154,6 +154,14 @@ notifications-goal-passed-left = { $person } left { $space }: { $goal } passed t
 notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-org-removed = { $person } was removed from { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { $goal } passed to you
+notifications-requests-passed-org-left = { $count ->
+        [one] { $person } left { $org }: { $count } request in { $space } passed to you
+       *[other] { $person } left { $org }: { $count } requests in { $space } passed to you
+    }
+notifications-requests-passed-org-removed = { $count ->
+        [one] { $person } was removed from { $org }: { $count } request in { $space } passed to you
+       *[other] { $person } was removed from { $org }: { $count } requests in { $space } passed to you
+    }
 
 # Goal notices. $goal is "G-1 Launch plan", or "G-1" when the title cannot be read.
 notifications-goal-health-at-risk = At risk

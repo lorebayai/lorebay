@@ -408,6 +408,11 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
+/// Summary of open requests that passed to one recipient in one space during org departure.
+pub const REQUEST_PASSED_IN_DEPARTURE: EventKind = EventKind {
+    name: "request.passed_in_departure",
+    version: 1,
+};
 /// A relayed verdict that resolved no Result request was taken back.
 pub const TASK_VERDICT_VOIDED: EventKind = EventKind {
     name: "task.verdict_voided",
@@ -661,6 +666,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_HELD,
     REQUEST_HOLD_TAKEN_BACK,
     REQUEST_OPENED,
+    REQUEST_PASSED_IN_DEPARTURE,
     REQUEST_PASSED_ON,
     REQUEST_REMINDER_DUE,
     REQUEST_RESOLVED,
@@ -1414,6 +1420,7 @@ async fn complete(
             Ok(())
         }
         REQUEST_PASSED_ON => take_passed_on_request(event),
+        REQUEST_PASSED_IN_DEPARTURE => take_owner(event),
         // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED
             if matches!(

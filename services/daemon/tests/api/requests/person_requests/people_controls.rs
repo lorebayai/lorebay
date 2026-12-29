@@ -41,8 +41,52 @@ async fn approve_request_changes_person_when_agent_asked() {
 #[tokio::test]
 async fn approve_request_removes_person_when_agent_asked() {
     let (server, owner, agent, bob) = setup().await;
+    let bob_browser = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let bob_token = bob_browser["access_token"].as_str().unwrap();
+    let add_member = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces/team/members"),
+        json!({"person": "bob", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add_member.status(), StatusCode::CREATED);
+    let goal = server
+        .internal(
+            Method::POST,
+            &namespace_path("/spaces/team/goals"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bob_token)
+        .json(&json!({"title":"Launch FAQ","outcome":"Published","checks":[{"wording":"Reviewed"}],"due":"2099-12-31"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(goal.status(), StatusCode::CREATED);
     let path = namespace_path(&format!("/people/{bob}"));
     let raised = waiting(request(&server, &agent, Method::DELETE, &path, json!({})).await).await;
+    let shown: Value = server
+        .internal(
+            Method::GET,
+            &namespace_path(&format!(
+                "/requests/{}",
+                raised["request"]["id"].as_str().unwrap()
+            )),
+            "127.0.0.1",
+        )
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let shown_text = shown.to_string();
+    assert!(
+        shown_text.contains("Goal in Team") && shown_text.contains("Launch FAQ"),
+        "{shown_text}"
+    );
     assert!(person(&server, &owner, &bob).await["removed_at"].is_null());
     approve(&server, &raised).await;
     assert!(!person(&server, &owner, &bob).await["removed_at"].is_null());

@@ -454,6 +454,16 @@ pub async fn remove_person(
     remove_person_in_tenant(write, tenant, id, Departure::Removed).await
 }
 
+/// Records the person's own departure from the tenant as leaving rather than being removed.
+pub async fn leave_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+) -> Result<Person, PersonError> {
+    write.begin_task_time(WriteOperation::RemovePerson)?;
+    remove_person_in_tenant(write, tenant, id, Departure::Left).await
+}
+
 /// Authorizes the caller and removes the person in the caller's tenant, marking self-removal as `left`.
 pub async fn remove_person_as(
     write: &mut Write<'_>,

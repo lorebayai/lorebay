@@ -250,6 +250,8 @@ pub(crate) async fn pass_ineligible_requests(
         .await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let mut departure_summary = BTreeMap::<(Uuid, Uuid), u64>::new();
+    let org_departure = matches!(cause, "person_left" | "person_removed");
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
@@ -287,9 +289,13 @@ pub(crate) async fn pass_ineligible_requests(
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(&row, waiter, cause));
+        if org_departure && let Some(recipient) = waiter {
+            *departure_summary.entry((space_id, recipient)).or_default() += 1;
+        }
     }
     withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
+    record_departure_request_summaries(write, tenant, person, cause, departure_summary);
     end_lost_keeping(write, tenant, spaces, person).await
 }
 
@@ -470,6 +476,32 @@ async fn commit_handoffs(
     }
     write.queue_arrivals(require_stored_id(tenant)?, arrivals);
     Ok(())
+}
+
+fn record_departure_request_summaries(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person: Uuid,
+    cause: &str,
+    summary: BTreeMap<(Uuid, Uuid), u64>,
+) {
+    for ((space_id, to), count) in summary {
+        write.record_kind_metadata(
+            WriteOperation::PassPersonRequest,
+            crate::REQUEST_PASSED_IN_DEPARTURE,
+            tenant,
+            (
+                vec![object_refs("space", space_id, Some(space_id))],
+                [
+                    ("from".into(), json!(person)),
+                    ("to".into(), json!(to)),
+                    ("cause".into(), json!(cause)),
+                    ("count".into(), json!(count)),
+                ]
+                .into(),
+            ),
+        );
+    }
 }
 
 fn push_handoff_arrivals(

@@ -1,3 +1,4 @@
+use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_routing::{PlannedRoster, apply_planned_roster};
 use crate::domain::{goal_successor, pass_ineligible_goals};
 use crate::{lock_sponsor_work, open_outside_requests};
@@ -19,7 +20,7 @@ use crate::domain::{
     SponsoredDeparturePreview, live_database_now, load_findable_ids,
     preview_org_sponsored_agent_departures,
 };
-use crate::entity::{member, space, space_person, space_person_request};
+use crate::entity::{member, space, space_goal, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
@@ -371,8 +372,30 @@ pub struct PersonDeparturePreview {
     pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
     pub passing_requests: Vec<SpacePassingRequestsPreview>,
     pub private_requests: Option<PrivateRequestsPreview>,
+    pub passing_goals: Vec<SpacePassingGoalPreview>,
+    pub private_goals: Option<PrivateGoalsPreview>,
     pub space_owners: Vec<SpaceOwnersPreview>,
     pub private_space_owners: Option<PrivateSpaceOwnersPreview>,
+}
+
+/// A goal in a space the reader can see that passes to another owner.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpacePassingGoalPreview {
+    pub space_id: String,
+    pub space_name: String,
+    pub goal_id: String,
+    pub key: String,
+    pub title: String,
+    pub recipient: PreviewPerson,
+}
+
+/// Counts goals passing in spaces the reader cannot see.
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PrivateGoalsPreview {
+    pub goals: u64,
+    pub spaces: u64,
 }
 
 /// Owner promotions in a space the reader can see.
@@ -382,6 +405,12 @@ pub struct SpaceOwnersPreview {
     pub space_id: String,
     pub space_name: String,
     pub owners: Vec<PreviewPerson>,
+    #[builder(default)]
+    pub private: bool,
+    #[builder(default)]
+    pub gains_access: bool,
+    #[builder(default)]
+    pub gaining_owner_ids: Vec<String>,
 }
 
 /// Counts ownership changes in spaces the reader cannot see.
@@ -431,6 +460,7 @@ pub async fn preview_person_departure(
     person: &str,
 ) -> anyhow::Result<PersonDeparturePreview> {
     let tenant = &caller.tenant_id;
+    let person_id = require_stored_id(person)?;
     let now = live_database_now(transaction).await?;
     let mut sponsored = preview_org_sponsored_agent_departures(
         state,
@@ -439,39 +469,39 @@ pub async fn preview_person_departure(
         now,
     )
     .await?;
-    let mut listed = plan_host_join_withdrawals(
-        transaction,
-        tenant,
-        require_stored_id(person)?,
-        (&sponsored.ended_members, &sponsored.withdrawn),
-    )
-    .await?;
-    sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
-    let asker = OutsideAsker::Person(require_stored_id(person)?);
-    let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
-    listed.extend(
-        outside
-            .into_iter()
-            .filter(|row| sponsored.withdrawn.insert(row.id)),
-    );
+    let listed =
+        collect_withdrawn_requests(transaction, tenant, person_id, &mut sponsored, now).await?;
+    let memberships = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .memberships(person)
+        .await?;
+    let all_spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
+    let owned_goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces_read(&all_spaces, &[person_id])
+        .await?;
     let handoffs = preview_handoffs(
         state,
         transaction,
-        (tenant, person),
+        (tenant, person, &memberships, &all_spaces),
         (&sponsored.withdrawn, now),
     )
     .await?;
-    let affected: Vec<_> = listed
-        .iter()
-        .filter_map(|row| row.space_id)
-        .chain(handoffs.keys().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let affected = affected_space_ids(&listed, &handoffs, &owned_goals);
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
     let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    let (passing_goals, private_goals) = preview_departure_goals(
+        state,
+        transaction,
+        (tenant, person_id, now),
+        &owned_goals,
+        &visible,
+    )
+    .await?;
     let (space_owners, private_space_owners) =
         preview_space_owners(state, transaction, caller, person).await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
@@ -481,9 +511,219 @@ pub async fn preview_person_departure(
         withdrawn_requests,
         passing_requests,
         private_requests,
+        passing_goals,
+        private_goals,
         space_owners,
         private_space_owners,
     })
+}
+
+async fn collect_withdrawn_requests(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person_id: Uuid,
+    sponsored: &mut SponsoredDeparturePreview,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let mut listed = plan_host_join_withdrawals(
+        transaction,
+        tenant,
+        person_id,
+        (&sponsored.ended_members, &sponsored.withdrawn),
+    )
+    .await?;
+    sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
+    let outside =
+        pending_outside_requests(transaction, tenant, OutsideAsker::Person(person_id), now).await?;
+    listed.extend(
+        outside
+            .into_iter()
+            .filter(|row| sponsored.withdrawn.insert(row.id)),
+    );
+    Ok(listed)
+}
+
+fn affected_space_ids(
+    listed: &[space_person_request::Model],
+    handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
+    owned_goals: &[space_goal::Model],
+) -> Vec<Uuid> {
+    listed
+        .iter()
+        .filter_map(|row| row.space_id)
+        .chain(handoffs.keys().copied())
+        .chain(owned_goals.iter().map(|row| row.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+struct OwnerOrderEntry {
+    space_id: Uuid,
+    created_at: DateTimeWithTimeZone,
+    account_id: Uuid,
+}
+
+async fn preview_departure_goals(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, person_id, now): (&str, Uuid, DateTime<Utc>),
+    owned_goals: &[space_goal::Model],
+    visible: &BTreeMap<Uuid, String>,
+) -> anyhow::Result<(Vec<SpacePassingGoalPreview>, Option<PrivateGoalsPreview>)> {
+    if owned_goals.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let goal_spaces: Vec<_> = owned_goals
+        .iter()
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let owners =
+        ordered_post_departure_owners(state, transaction, (tenant, person_id, now), &goal_spaces)
+            .await?;
+    let mut planned = Vec::with_capacity(owned_goals.len());
+    let mut private_spaces = BTreeSet::new();
+    let mut private_goals = 0u64;
+    for goal in owned_goals {
+        let Some(&to) = owners.get(&goal.space_id) else {
+            continue;
+        };
+        if let Some(space_name) = visible.get(&goal.space_id) {
+            planned.push((space_name.as_str(), goal, to));
+        } else {
+            private_goals += 1;
+            private_spaces.insert(goal.space_id);
+        }
+    }
+    planned.sort_by(|a, b| (a.0, a.1.space_id, a.1.number).cmp(&(b.0, b.1.space_id, b.1.number)));
+    let recipients =
+        preview_recipients(transaction, tenant, planned.iter().map(|(_, _, to)| *to)).await?;
+    let mut passing = Vec::with_capacity(planned.len());
+    for (space_name, goal, to) in planned {
+        let Some(recipient) = recipients.get(&to).cloned() else {
+            continue;
+        };
+        passing.push(SpacePassingGoalPreview {
+            space_id: goal.space_id.to_string(),
+            space_name: space_name.to_owned(),
+            goal_id: goal.id.to_string(),
+            key: format_key(KeyKind::Goal, goal.number),
+            title: goal.title.clone(),
+            recipient,
+        });
+    }
+    let private = (private_goals > 0).then_some(PrivateGoalsPreview {
+        goals: private_goals,
+        spaces: private_spaces.len() as u64,
+    });
+    Ok((passing, private))
+}
+
+async fn ordered_post_departure_owners(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, person_id, now): (&str, Uuid, DateTime<Utc>),
+    spaces: &[Uuid],
+) -> anyhow::Result<BTreeMap<Uuid, Uuid>> {
+    let mut roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_spaces(tenant, spaces)
+        .await?;
+    let mut excluded = state
+        .pending_account_deletion_people_in(transaction, require_stored_id(tenant)?)
+        .await?;
+    if !excluded.contains(&person_id) {
+        excluded.push(person_id);
+    }
+    let departing_rows: Vec<_> = roster
+        .iter()
+        .filter(|row| excluded.contains(&row.account_id))
+        .cloned()
+        .collect();
+    roster.retain(|row| !excluded.contains(&row.account_id));
+    let (promotions, people) =
+        planned_owner_promotions(transaction, tenant, &departing_rows, &roster, &excluded).await?;
+    let people_map = people.iter().map(|row| (row.id, row)).collect();
+    let owner_promotions: Vec<_> = promotions
+        .into_iter()
+        .filter(|&(_, id)| {
+            owner_roles(&people_map, id).is_ok_and(|roles| roles.authorized() == SpaceRole::Owner)
+        })
+        .collect();
+    let mut owners: Vec<OwnerOrderEntry> = roster
+        .iter()
+        .filter(|row| row.role == "owner")
+        .map(|row| OwnerOrderEntry {
+            space_id: row.space_id,
+            created_at: row.created_at,
+            account_id: row.account_id,
+        })
+        .collect();
+    let active_by_pair: BTreeMap<_, _> = roster
+        .iter()
+        .map(|row| ((row.space_id, row.account_id), row.created_at))
+        .collect();
+    let missing: Vec<_> = owner_promotions
+        .iter()
+        .copied()
+        .filter(|pair| !active_by_pair.contains_key(pair))
+        .collect();
+    let removed = removed_owner_models(transaction, &missing).await?;
+    let now_tz = now.fixed_offset();
+    for (space_id, account_id) in owner_promotions {
+        let created_at = active_by_pair
+            .get(&(space_id, account_id))
+            .copied()
+            .or_else(|| {
+                removed
+                    .get(&(space_id, account_id))
+                    .map(|row| row.created_at)
+            })
+            .unwrap_or(now_tz);
+        owners.push(OwnerOrderEntry {
+            space_id,
+            created_at,
+            account_id,
+        });
+    }
+    owners.sort_by_key(|row| (row.space_id, row.created_at, row.account_id));
+    let mut first = BTreeMap::new();
+    for entry in owners {
+        first.entry(entry.space_id).or_insert(entry.account_id);
+    }
+    Ok(first)
+}
+
+async fn removed_owner_models(
+    transaction: &DatabaseTransaction,
+    promotions: &[(Uuid, Uuid)],
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), member::Model>> {
+    if promotions.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let spaces: Vec<_> = promotions
+        .iter()
+        .map(|(space, _)| *space)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let people: Vec<_> = promotions
+        .iter()
+        .map(|(_, person)| *person)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .removed_people_in_spaces(&spaces, &people)
+        .await?
+        .into_iter()
+        .map(|row| ((row.space_id, row.account_id), row))
+        .collect())
 }
 
 async fn preview_space_owners(
@@ -538,6 +778,10 @@ async fn preview_space_owners(
         })
         .map(|space| space.id)
         .collect();
+    let active_pairs: HashSet<_> = roster
+        .iter()
+        .map(|row| (row.space_id, row.account_id))
+        .collect();
     let visible = load_findable_ids(
         tx,
         tenant,
@@ -546,13 +790,21 @@ async fn preview_space_owners(
         state.sees_open_spaces(tx, caller).await?,
     )
     .await?;
-    Ok(render_space_owners(spaces, &visible, owners, viewer))
+    Ok(render_space_owners(
+        spaces,
+        &visible,
+        (owners, &active_pairs),
+        viewer,
+    ))
 }
 
 fn render_space_owners(
     mut spaces: Vec<space::Model>,
     visible: &HashSet<Uuid>,
-    mut owners: BTreeMap<Uuid, Vec<&space_person::Model>>,
+    (mut owners, active_pairs): (
+        BTreeMap<Uuid, Vec<&space_person::Model>>,
+        &HashSet<(Uuid, Uuid)>,
+    ),
     viewer: Uuid,
 ) -> (Vec<SpaceOwnersPreview>, Option<PrivateSpaceOwnersPreview>) {
     spaces.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -563,6 +815,18 @@ fn render_space_owners(
             continue;
         };
         if visible.contains(&space.id) {
+            let is_private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
+            let mut gaining_owner_ids: Vec<_> = if is_private {
+                successors
+                    .iter()
+                    .filter(|person| !active_pairs.contains(&(space.id, person.id)))
+                    .map(|person| person.id.to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            gaining_owner_ids.sort();
+            gaining_owner_ids.dedup();
             named.push(SpaceOwnersPreview {
                 space_id: space.id.to_string(),
                 space_name: space.name,
@@ -574,6 +838,9 @@ fn render_space_owners(
                         name: person.name.clone(),
                     })
                     .collect(),
+                private: is_private,
+                gains_access: !gaining_owner_ids.is_empty(),
+                gaining_owner_ids,
             });
         } else {
             private.spaces += 1;
@@ -633,15 +900,13 @@ fn render_withdrawals(
 async fn preview_handoffs(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
-    (tenant, person): (&str, &str),
+    (tenant, person, memberships, affected): (&str, &str, &[member::Model], &[Uuid]),
     (withdrawn, now): (&BTreeSet<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
     let person_id = require_stored_id(person)?;
     let members = MemberRepository::builder().connection(transaction).build();
-    let memberships = members.memberships(person).await?;
-    let affected = departure_spaces(transaction, tenant, person, &memberships).await?;
     let departing = (person_id, withdrawn, now);
-    let pending = previewed_requests(state, transaction, &affected, departing).await?;
+    let pending = previewed_requests(state, transaction, affected, departing).await?;
     if pending.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -653,8 +918,9 @@ async fn preview_handoffs(
         .collect();
     let roster = members.active_in_spaces(tenant, &spaces).await?;
     let memberships: Vec<_> = memberships
-        .into_iter()
+        .iter()
         .filter(|row| spaces.binary_search(&row.space_id).is_ok())
+        .cloned()
         .collect();
     let (promotions, people) =
         planned_owner_promotions(transaction, tenant, &memberships, &roster, &[]).await?;

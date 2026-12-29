@@ -455,6 +455,7 @@ fn value(name: impl Into<String>, text: impl Into<String>) -> ApprovalValue {
 fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
     let mut values = vec![value("Access", preview.access_line().english())];
     values.extend(removal_owner_values(&preview.departure));
+    values.extend(removal_goal_values(&preview.departure));
     values.extend(preview.departure.agents.into_iter().map(|agent| value(format!("Agent {}", agent.agent_name), format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.", agent.goals_released, agent.tasks_canceled, agent.planned_tasks_returned, agent.requests_withdrawn))));
     if let Some(work) = preview.departure.private_work {
@@ -541,6 +542,47 @@ fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> 
         values.push(value(
             message!(messages, "person-remove-private-owners-label").english(),
             private_owner_text(private.spaces, private.yours),
+        ));
+    }
+    values
+}
+
+fn removal_goal_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {
+    let mut values = Vec::<ApprovalValue>::new();
+    for goal in &preview.passing_goals {
+        let name = message!(
+            messages,
+            "person-remove-passing-goal-label",
+            space = MessageValue::Text(goal.space_name.clone())
+        )
+        .english();
+        let line_value = message!(
+            messages,
+            "person-remove-passing-goal-value",
+            key = MessageValue::Text(goal.key.clone()),
+            title = MessageValue::Text(goal.title.clone()),
+            name = MessageValue::Text(goal.recipient.name.clone()),
+            username = MessageValue::Text(goal.recipient.username.clone())
+        )
+        .english();
+        if let Some(line) = values.iter_mut().find(|line| line.name == name) {
+            line.value.push_str("; ");
+            line.value.push_str(&line_value);
+        } else {
+            values.push(value(name, line_value));
+        }
+    }
+    if let Some(private) = &preview.private_goals {
+        let count = |value| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        values.push(value(
+            message!(messages, "person-remove-private-goals-label").english(),
+            message!(
+                messages,
+                "person-remove-private-goals-value",
+                goals = count(private.goals),
+                spaces = count(private.spaces)
+            )
+            .english(),
         ));
     }
     values

@@ -387,6 +387,236 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn account_deletion_notifies_new_owner_of_private_space_goal_and_request() -> Result<()> {
+    use crate::helpers::{call, exchange_client_with};
+    let server = two_people().await;
+    let mut server =
+        restart_on_database_accounts(server.stop_gracefully().await, &[TEST_USERNAME, "bob"]).await;
+    for line in server.printed_lines() {
+        let address = Url::parse(line.split_once(": ").context("setup line")?.1)?;
+        let code = address
+            .query_pairs()
+            .find(|(key, _)| key == "code")
+            .context("setup code")?
+            .1
+            .into_owned();
+        server
+            .internal(Method::PATCH, "/v1/me/password", "127.0.0.1")
+            .header("Lorebay-Device", DEVICE_A)
+            .header("Idempotency-Key", Uuid::now_v7().to_string())
+            .json(&json!({"password": crate::helpers::TEST_PASSWORD, "code": code}))
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let alice = server.tokens().await;
+    let alice_browser = create_password_session_ok(&server, DEVICE_A).await;
+    let alice_token = alice_browser["access_token"]
+        .as_str()
+        .context("alice token")?
+        .to_owned();
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let alice_id = server
+        .internal(Method::GET, "/v1/namespaces/team/people", "127.0.0.1")
+        .bearer_auth(&alice_token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|p| p["username"] == TEST_USERNAME))
+        .and_then(|p| p["id"].as_str())
+        .context("alice id")?
+        .to_owned();
+    let (ren, ren_id) = join_ren(&server).await;
+    let ren_token = ren["access_token"]
+        .as_str()
+        .context("ren token")?
+        .to_owned();
+    let space: Value = server
+        .internal(Method::POST, "/v1/namespaces/team/spaces", "127.0.0.1")
+        .bearer_auth(&ren_token)
+        .json(&json!({"name": "Secret plans", "visibility": "private"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    let space_id = space["id"].as_str().context("space id")?;
+    server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/team/spaces/{slug}/members"),
+            "127.0.0.1",
+        )
+        .bearer_auth(&ren_token)
+        .json(&json!({"person": "bob", "role": "contributor"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/team/spaces/{slug}/goals"),
+            "127.0.0.1",
+        )
+        .bearer_auth(&ren_token)
+        .json(&json!({"title":"Private plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let bob_token = bob["access_token"].as_str().context("bob token")?;
+    let client = server.register_client("Scout").await;
+    let scout = exchange_client_with(
+        &server,
+        &client,
+        &bob,
+        crate::helpers::REDIRECT_URI,
+        Some(false),
+    )
+    .await;
+    let prompt: Value = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bob_token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    call(
+        &server,
+        &scout,
+        "join_space",
+        json!({"name": "Scout", "code": prompt["join_code"]}),
+    )
+    .await;
+    call(
+        &server,
+        &scout,
+        "ask_question",
+        json!({"space_id": space_id, "to": ren_id, "question": "Proceed?", "wait": false}),
+    )
+    .await;
+
+    let preview: Value = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(&ren_token)
+        .json(&json!({}))
+        .send()
+        .await?
+        .json()
+        .await?;
+    let org_item = preview["preview"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["kind"] == "org"))
+        .context("org preview item")?;
+    let owners = org_item["space_owners"]
+        .as_array()
+        .context("space_owners")?;
+    ensure!(
+        owners.iter().any(|s| {
+            s["space_id"] == space_id
+                && s["private"] == true
+                && s["gains_access"] == true
+                && s["gaining_owner_ids"] == json!([alice_id])
+        }),
+        "{org_item}"
+    );
+    let goals = org_item["passing_goals"]
+        .as_array()
+        .context("passing_goals")?;
+    ensure!(
+        goals
+            .iter()
+            .any(|g| g["key"] == "G-1" && g["space_id"] == space_id),
+        "{org_item}"
+    );
+
+    let key = Uuid::now_v7().to_string();
+    let challenge_body: Value = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(&ren_token)
+        .header("Idempotency-Key", &key)
+        .json(&json!({"confirm": "ren@example.com"}))
+        .send()
+        .await?
+        .json()
+        .await?;
+    let challenge = challenge_body["challenge"].as_str().context("challenge")?;
+    let fresh: Value = server
+        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+        .header("Lorebay-Device", DEVICE_A)
+        .json(&json!({
+            "method": "password",
+            "login": "ren",
+            "password": "password for the fixture",
+            "fresh_challenge": challenge,
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let fresh_token = fresh["access_token"].as_str().context("fresh token")?;
+    server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(fresh_token)
+        .header("Idempotency-Key", &key)
+        .json(&json!({"confirm": "ren@example.com"}))
+        .send()
+        .await?
+        .error_for_status()?;
+
+    let inbox = "/v1/namespaces/team/inbox?kind=people_and_spaces";
+    let bob_token = bob["access_token"]
+        .as_str()
+        .context("bob token")?
+        .to_owned();
+    wait_for_inbox_update(&server, &alice_token, inbox, |item| {
+        item["text"] == "You were made an Owner of Secret plans"
+    })
+    .await
+    .context("Alice owner succession notice")?;
+    wait_for_inbox_update(&server, &bob_token, inbox, |item| {
+        item["text"] == "Ren left Team: G-1 in Secret plans passed to you"
+    })
+    .await
+    .context("Bob goal passed notice")?;
+    wait_for_inbox_update(&server, &bob_token, inbox, |item| {
+        item["text"] == "Ren left Team: 1 request in Secret plans passed to you"
+    })
+    .await
+    .context("Bob request passed notice")?;
+    let former: Value = server
+        .internal(
+            Method::GET,
+            "/v1/namespaces/team/people?former=true",
+            "127.0.0.1",
+        )
+        .bearer_auth(&alice_token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let _ = alice;
+    ensure!(
+        former["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|p| p["id"] == ren_id && p["left"] == true)),
+        "{former}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
 async fn assert_goal_inbox_record(
     server: &Server,
     bearer: &str,
