@@ -321,10 +321,9 @@ pub(super) async fn pass_goal_owner_requests(
         .await?;
     let (mut changes, mut assignments, mut records, mut arrivals) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for row in rows
-        .into_iter()
-        .filter(|row| matches!(row.kind.as_str(), "achievement" | "goal_change") && row.waits_on != Some(to))
-    {
+    for row in rows.into_iter().filter(|row| {
+        matches!(row.kind.as_str(), "achievement" | "goal_change") && row.waits_on != Some(to)
+    }) {
         let assignment = assignment_model(
             row.tenant_id,
             row.id,

@@ -169,8 +169,16 @@ async fn offer_recipient(
         .map_err(|error| match error {
             GoalError::DeciderNotAllowed(refusal) => GoalError::OfferNotAllowed(match refusal {
                 DeciderRefusal::Agent => message!(messages, "goal-offer-person-only"),
-                DeciderRefusal::NotMember { space } => message!(messages, "goal-offer-member-only", space = MessageValue::Text(space)),
-                DeciderRefusal::Viewer { space } => message!(messages, "goal-offer-non-viewer", space = MessageValue::Text(space)),
+                DeciderRefusal::NotMember { space } => message!(
+                    messages,
+                    "goal-offer-member-only",
+                    space = MessageValue::Text(space)
+                ),
+                DeciderRefusal::Viewer { space } => message!(
+                    messages,
+                    "goal-offer-non-viewer",
+                    space = MessageValue::Text(space)
+                ),
             }),
             other => other,
         })?;
@@ -237,11 +245,19 @@ pub(super) async fn declining_request(
         .await?
         .filter(|r| r.goal_id == Some(goal.id))
     } else {
-        let own = repo.decision_for_goal(goal.id, require_stored_id(caller.person_id())?, &["goal_proposal", "goal_change", "ownership"]).await?;
+        let own = repo
+            .decision_for_goal(
+                goal.id,
+                require_stored_id(caller.person_id())?,
+                &["goal_proposal", "goal_change", "ownership"],
+            )
+            .await?;
         match own {
-            Some(row) => Some(row),
-            None if stored_id(caller.person_id()) != Some(goal.owner_person_id) => open_ownership(write, goal).await?,
-            None => None,
+            Some(row) if row.kind == "ownership" => Some(row),
+            _ if stored_id(caller.person_id()) != Some(goal.owner_person_id) => {
+                open_ownership(write, goal).await?
+            }
+            _ => None,
         }
     };
     let Some(row) = row.filter(|r| r.kind == "ownership") else {
@@ -472,7 +488,11 @@ pub(in crate::domain) async fn withdraw_owned_offers(
                 &row,
                 crate::StoredReason::coded(
                     "request_withdrawn.goal_offer_owner",
-                    message!(messages, "request-withdrawn-goal-offer-owner", goal = MessageValue::Text(super::change::goal_key(goal))),
+                    message!(
+                        messages,
+                        "request-withdrawn-goal-offer-owner",
+                        goal = MessageValue::Text(super::change::goal_key(goal))
+                    ),
                 ),
             )
             .await?;

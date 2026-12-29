@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
+use crate::agent_shell::read_names;
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
     GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
@@ -95,13 +96,22 @@ async fn decline_named(
         )
         .await?;
     let person = match &space.session.sign_in.credential {
-        Credential::Person(person) => person.person_id.clone(),
-        Credential::Agent(agent) => Some(crate::agent_shell::read_names(&space.session.store, agent).await?.sponsor_id),
+        Credential::Person(person) if person.person_id.is_some() => person.person_id.clone(),
+        Credential::Person(_) => {
+            super::status::run(&space.session.store).await?.body["sign_in"]["person"]["id"]
+                .as_str()
+                .map(str::to_owned)
+        }
+        Credential::Agent(agent) => Some(read_names(&space.session.store, agent).await?.sponsor_id),
     };
-    if read["waiting"]
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "ownership" && person.as_deref().is_some_and(|person| r["waits_on"]["id"] == person)))
-    {
+    if read["waiting"].as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r["kind"] == "ownership"
+                && person
+                    .as_deref()
+                    .is_some_and(|person| r["waits_on"]["id"] == person)
+        })
+    }) {
         let mut input = json!({"reason":reason,"quote":quote});
         if let Some(version) = version {
             input["version"] = json!(version);

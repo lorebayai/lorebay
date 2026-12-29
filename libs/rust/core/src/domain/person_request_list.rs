@@ -1497,7 +1497,12 @@ fn projection_people(
     let mut people = Vec::new();
     for row in rows {
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
-        people.push(row.values.as_ref().and_then(|v| v["previous_owner"].as_str()).and_then(stored_id));
+        people.push(
+            row.values
+                .as_ref()
+                .and_then(|v| v["previous_owner"].as_str())
+                .and_then(stored_id),
+        );
     }
     for (child, _) in children {
         people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
@@ -2905,7 +2910,14 @@ impl RequestProjection<'_> {
                 offerer = MessageValue::Text(person_name(self.names, row.requested_by)?),
                 goal = MessageValue::Text(format_key(KeyKind::Goal, goal.number)),
                 title = MessageValue::Text(goal.title.clone()),
-                owner = MessageValue::Text(person_name(self.names, row.values.as_ref().and_then(|v| v["previous_owner"].as_str()).and_then(stored_id).unwrap_or(goal.owner_person_id))?),
+                owner = MessageValue::Text(person_name(
+                    self.names,
+                    row.values
+                        .as_ref()
+                        .and_then(|v| v["previous_owner"].as_str())
+                        .and_then(stored_id)
+                        .unwrap_or(goal.owner_person_id)
+                )?),
                 recipient = MessageValue::Text(person_name(
                     self.names,
                     row.waits_on.or(row.decided_by).unwrap_or(row.requested_by)

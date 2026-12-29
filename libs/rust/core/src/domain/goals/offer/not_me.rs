@@ -62,7 +62,15 @@ pub(in crate::domain) async fn not_me_offer(
     if restore.is_some() {
         parent = reopen_offer(write, row.clone(), relay.person_id).await?;
     } else if withdraw {
-        withdraw_offer(write, &row, crate::StoredReason::coded("request_withdrawn.goal_offer", message!(messages, "request-withdrawn-goal-offer"))).await?;
+        withdraw_offer(
+            write,
+            &row,
+            crate::StoredReason::coded(
+                "request_withdrawn.goal_offer",
+                message!(messages, "request-withdrawn-goal-offer"),
+            ),
+        )
+        .await?;
         parent = PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()
@@ -159,10 +167,11 @@ pub(in crate::domain) async fn reopen_offer(
         .await?
         .iter()
         .any(|relay| relay.operation == "offer_goal");
-    if offer_voided || open_ownership(write, &goal)
-        .await
-        .map_err(anyhow::Error::from)?
-        .is_some_and(|other| other.id != row.id)
+    if offer_voided
+        || open_ownership(write, &goal)
+            .await
+            .map_err(anyhow::Error::from)?
+            .is_some_and(|other| other.id != row.id)
         || goal.owner_person_id == actor
     {
         row.status = "withdrawn".into();

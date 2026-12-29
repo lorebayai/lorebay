@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
 use lorebay_core::{
-    Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState, SpaceRole,
-    accept_goal, decline_goal, offer_goal, read_person_request,
+    Caller, Goal, GoalAccept, GoalDecline, GoalError, GoalOffer, LibraryState, PersonRequestTarget,
+    SpaceRole, accept_goal, decline_goal, offer_goal, read_person_request,
 };
 
 use super::confirming::{confirm_not_me, relay_setup};
@@ -71,10 +71,17 @@ async fn accepting_offer_moves_owner_and_open_achievement() {
         let accepted = accept(&t.state, &t.ana, None).await.unwrap();
         assert_eq!(accepted.owner.id.to_string(), t.ana.person_id());
         assert_eq!(accepted.next_update_due, offered.next_update_due);
-        let resolved = read_person_request(&t.state, &t.ana, SPACE, &ownership.request.key).await.unwrap();
+        let resolved = read_person_request(&t.state, &t.ana, SPACE, &ownership.request.key)
+            .await
+            .unwrap();
         let resolved = serde_json::to_value(resolved).unwrap();
         assert_eq!(resolved["resolution"]["outcome"], "Accepted");
-        assert!(resolved["words"]["ask"].as_str().unwrap().contains(&format!("{} stays the owner", offered.owner.name)));
+        assert!(
+            resolved["words"]["ask"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{} stays the owner", offered.owner.name))
+        );
         assert!(
             accepted
                 .waiting
@@ -140,17 +147,23 @@ async fn declined_offer_keeps_owner_and_invalid_offers_are_refused() {
             reason: "Capacity this week".into(),
             quote: None,
         };
-        let refusal = f.state.run_write(async |w| decline_goal(w, &viewer, at("G-1"), decline.clone()).await).await.unwrap_err();
+        let refusal = f
+            .state
+            .run_write(async |w| decline_goal(w, &viewer, at("G-1"), decline.clone()).await)
+            .await
+            .unwrap_err();
         assert_eq!(refusal.problem().unwrap().code.code, "request.not_decider");
-        let repeat = decline.clone();
         let kept = f
             .state
-            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline).await)
+            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline.clone()).await)
             .await
             .unwrap();
         assert_eq!(kept.owner.id.to_string(), f.person.person_id());
         assert!(kept.waiting.is_empty());
-        f.state.run_write(async |w| decline_goal(w, &sam, at("G-1"), repeat).await).await.unwrap();
+        f.state
+            .run_write(async |w| decline_goal(w, &sam, at("G-1"), decline).await)
+            .await
+            .unwrap();
         assert_decline_recipients(f, &lead).await;
     })
     .await;
@@ -262,8 +275,7 @@ async fn not_me_offer_withdraws_open_offer_and_keeps_accepted_offer() {
                 .goal;
             assert!(read.waiting.is_empty());
             if !accepted {
-                let request = read_person_request(&r.state, &r.sam, SPACE, &offered.waiting[0].expect_full().request.key).await.unwrap();
-                assert_eq!(request.reason.as_deref(), Some("The person who made this offer took it back."));
+                assert_taken_back_reason(&r, &offered.waiting[0].expect_full().request.key).await;
             }
             assert_eq!(
                 read.owner.id.to_string(),
@@ -276,6 +288,16 @@ async fn not_me_offer_withdraws_open_offer_and_keeps_accepted_offer() {
         })
         .await;
     }
+}
+
+async fn assert_taken_back_reason(r: &super::confirming::RelayTeam, request: &str) {
+    let read = read_person_request(&r.state, &r.sam, SPACE, request)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.details.reason.as_deref(),
+        Some("The person who made this offer took it back.")
+    );
 }
 
 #[tokio::test]
@@ -354,15 +376,30 @@ async fn accepting_offer_passes_pending_change_to_new_owner() {
         f.space().await;
         let sam = member(f, "sam", SpaceRole::Contributor).await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let change = serde_json::from_value(json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"})).unwrap();
-        let proposed = f.state.run_write(async |w| lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await).await.unwrap();
+        let change = serde_json::from_value(
+            json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"}),
+        )
+        .unwrap();
+        let proposed = f
+            .state
+            .run_write(async |w| {
+                lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await
+            })
+            .await
+            .unwrap();
         let request = &proposed.waiting[0].expect_full().request.key;
         offer(&f.state, &f.person, &sam, None).await.unwrap();
         accept(&f.state, &sam, None).await.unwrap();
-        let read = read_person_request(&f.state, &sam, SPACE, request).await.unwrap();
-        assert_eq!(read.waits_on.unwrap().id.to_string(), sam.person_id());
-        assert!(!read.decisions.is_empty());
-    }).await;
+        let read = read_person_request(&f.state, &sam, SPACE, request)
+            .await
+            .unwrap();
+        assert_eq!(
+            read.details.waits_on.unwrap().id.to_string(),
+            sam.person_id()
+        );
+        assert!(!read.details.decisions.is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -372,16 +409,31 @@ async fn not_me_acceptance_withdraws_offer_to_restored_owner() {
         offer(&r.state, &r.sam, &f.person, None).await.unwrap();
         accept(&r.state, &f.person, None).await.unwrap();
         offer(&r.state, &f.person, &r.sam, None).await.unwrap();
-        accept(&r.state, &r.quill, Some("I will own this goal")).await.unwrap();
+        accept(&r.state, &r.quill, Some("I will own this goal"))
+            .await
+            .unwrap();
         let decision = super::proposing::relayed_decision(&r, "R-2").await;
         offer(&r.state, &r.sam, &f.person, None).await.unwrap();
         confirm_not_me(&r, "R-2", decision).await;
-        let returned = get_goal(&r.state, &r.sam, SPACE, "G-1", None).await.unwrap().goal;
+        let returned = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
         assert_eq!(returned.owner.id.to_string(), f.person.person_id());
-        assert!(returned.waiting.is_empty());
-        let withdrawn = read_person_request(&r.state, &r.sam, SPACE, "R-3").await.unwrap();
-        assert_eq!(withdrawn.reason.as_deref(), Some("The person offered G-1 already owns it."));
-    }).await;
+        assert_eq!(returned.waiting.len(), 1);
+        assert_eq!(
+            returned.waiting[0].expect_full().waits_on.id.to_string(),
+            r.sam.person_id()
+        );
+        let withdrawn = read_person_request(&r.state, &r.sam, SPACE, "R-3")
+            .await
+            .unwrap();
+        assert_eq!(
+            withdrawn.details.reason.as_deref(),
+            Some("The person offered G-1 already owns it.")
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -411,18 +463,97 @@ async fn decline_repeat_uses_newer_offer_after_former_owners_proposal() {
         f.space().await;
         let sam = member(f, "sam", SpaceRole::Contributor).await;
         set(f, &f.person, SPACE, input()).await.unwrap();
-        let change = serde_json::from_value(json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"})).unwrap();
-        f.state.run_write(async |w| lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await).await.unwrap();
-        let decline = GoalDecline { from_step_up_page: false, request: None, version: Some(1), reason: "Keep the scope".into(), quote: None };
-        f.state.run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline).await).await.unwrap();
-        let goal = get_goal(&f.state, &f.person, SPACE, "G-1", None).await.unwrap().goal.id.to_string();
+        let change = serde_json::from_value(
+            json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"}),
+        )
+        .unwrap();
+        f.state
+            .run_write(async |w| {
+                lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await
+            })
+            .await
+            .unwrap();
+        let mut decline = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: Some(1),
+            reason: "Keep the scope".into(),
+            quote: None,
+        };
+        f.state
+            .run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline.clone()).await)
+            .await
+            .unwrap();
+        let goal = get_goal(&f.state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .id
+            .to_string();
         let target = lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Goal, &goal);
-        lorebay_core::authorize_repeat(&f.state, &f.person, lorebay_core::WriteOperation::DeclineGoal, target).await.unwrap();
+        lorebay_core::authorize_repeat(
+            &f.state,
+            &f.person,
+            lorebay_core::WriteOperation::DeclineGoal,
+            target,
+        )
+        .await
+        .unwrap();
         offer(&f.state, &f.person, &sam, None).await.unwrap();
         accept(&f.state, &sam, None).await.unwrap();
         offer(&f.state, &sam, &f.person, None).await.unwrap();
-        let decline = GoalDecline { from_step_up_page: false, request: None, version: None, reason: "No capacity".into(), quote: None };
-        f.state.run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline).await).await.unwrap();
-        lorebay_core::authorize_repeat(&f.state, &f.person, lorebay_core::WriteOperation::DeclineGoal, target).await.unwrap();
-    }).await;
+        decline.version = None;
+        f.state
+            .run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline).await)
+            .await
+            .unwrap();
+        lorebay_core::authorize_repeat(
+            &f.state,
+            &f.person,
+            lorebay_core::WriteOperation::DeclineGoal,
+            target,
+        )
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_acceptance_keeps_successor_who_already_owns_goal() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("Ready")], (false, false)).await;
+        change_space_member_role(&r.state, &f.person, SPACE, "sam", SpaceRole::Owner)
+            .await
+            .unwrap();
+        offer(&r.state, &r.sam, &f.person, None).await.unwrap();
+        accept(&r.state, &f.person, None).await.unwrap();
+        offer(&r.state, &f.person, &r.sam, None).await.unwrap();
+        let accepted = accept(&r.state, &r.quill, Some("I will own this goal"))
+            .await
+            .unwrap();
+        let decision = super::proposing::relayed_decision(&r, "R-2").await;
+        remove_space_member(
+            &r.state,
+            &f.person,
+            SPACE,
+            f.person.person_id(),
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+        .unwrap();
+        let preview = confirm_not_me(&r, "R-2", decision).await;
+        assert!(
+            !preview
+                .iter()
+                .any(|line| line.starts_with("Return the goal"))
+        );
+        let kept = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(kept.owner.id, accepted.owner.id);
+        assert!(kept.waiting.is_empty());
+    })
+    .await;
 }

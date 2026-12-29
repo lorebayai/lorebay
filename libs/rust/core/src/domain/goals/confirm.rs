@@ -368,7 +368,11 @@ async fn authorize_offer_repeat(
         let request = PersonRequestRepository::builder()
             .connection(handle.transaction())
             .build()
-            .decision_for_goal(row.id, require_stored_id(caller.person_id())?, &["goal_proposal", "goal_change", "ownership"])
+            .decision_for_goal(
+                row.id,
+                require_stored_id(caller.person_id())?,
+                &["goal_proposal", "goal_change", "ownership"],
+            )
             .await?;
         if request.is_none_or(|request| request.kind == "ownership") {
             authorize_request_repeat(state, handle, caller, (row, operation)).await?;
