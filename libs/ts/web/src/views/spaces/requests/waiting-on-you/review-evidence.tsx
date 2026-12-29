@@ -1143,6 +1143,9 @@ export function KnowledgeProposal({
       : undefined;
   const folderDetail =
     proposal.placement || (eligibleRuleSheet ? movedFolder : undefined);
+  const detailAddress = before
+    ? proposal.entry.path
+    : (entry?.path ?? proposal.entry.path);
   const sheetDetailRows: Fact[] = listedRuleSheet
     ? [
         ...(movedSummary
@@ -1163,14 +1166,14 @@ export function KnowledgeProposal({
               },
             ]
           : []),
-        ...(proposal.entry.path
+        ...(detailAddress
           ? [
               {
                 id: "address",
                 label: sheetLabels?.address ?? "",
                 value: (
                   <ReviewLink {...context} url={proposal.entry.short_link}>
-                    <LtrValue>{proposal.entry.path}</LtrValue>
+                    <LtrValue>{detailAddress}</LtrValue>
                   </ReviewLink>
                 ),
               },

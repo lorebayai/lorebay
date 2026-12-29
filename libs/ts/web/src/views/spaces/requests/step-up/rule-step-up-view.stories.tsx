@@ -434,3 +434,48 @@ export const UnchangedSummary: Story = {
     ).toBeVisible();
   },
 };
+
+const newRuleEditedPathModel = {
+  ...sampleRuleStepUp.oneChange,
+  changes: sampleRuleStepUp.oneChange.changes.map((change) =>
+    change.kind === "open"
+      ? {
+          ...change,
+          edited: true,
+          proposal: {
+            ...change.proposal,
+            before: null,
+            entry: {
+              ...change.proposal.entry,
+              path: "policies/team-guidelines",
+            },
+            change: {
+              ...change.proposal.change,
+              entry: change.proposal.change.entry
+                ? {
+                    ...change.proposal.change.entry,
+                    path: "support/team-guidelines",
+                  }
+                : null,
+            },
+          },
+        }
+      : change,
+  ),
+};
+
+export const NewRuleEditedPath: Story = {
+  args: { model: newRuleEditedPathModel },
+  async play({ canvasElement, userEvent }) {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("link", { name: "support/team-guidelines" }),
+      ).toBeVisible(),
+    );
+    await expect(
+      canvas.queryByText("policies/team-guidelines"),
+    ).not.toBeInTheDocument();
+  },
+};
