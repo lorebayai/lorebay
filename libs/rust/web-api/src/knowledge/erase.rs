@@ -141,7 +141,7 @@ async fn perform_erase<S: WebApiState>(
         .await
         .map_err(Into::into);
     }
-    // Entry erasure keeps its request fingerprint across upgrades.
+    // Entry erasure must match the request fingerprint built by prepare_repeat.
     let body = if input.proposal.is_none() {
         serde_json::to_value((
             &arguments["entry"],
