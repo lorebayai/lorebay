@@ -3063,7 +3063,6 @@ pub(super) fn knowledge_decision_outcome(
     }
 }
 
-// Every stored assignment is a passing on: Core has no hand off or reassign operation.
 fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
     RequestReceipts {
         picked_up_at: row
@@ -3074,6 +3073,7 @@ fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
     }
 }
 
+// Every stored assignment is a passing on: Core has no hand off or reassign operation.
 fn hand_offs(history: &[RequestAssignment]) -> Vec<RequestHandOff> {
     history
         .iter()

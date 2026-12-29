@@ -22,7 +22,8 @@ use super::{GoalAgent, GoalError, GoalMode, GoalPursuer, GoalReleased, GoalWrite
 use crate::StoredReason;
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
-    agent_name, agent_names, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+    agent_name, agent_names, agent_names_for_reader, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
@@ -79,9 +80,9 @@ pub(super) struct Pursuit {
     pub(super) agent: GoalAgent,
     bare_name: String,
     pub(super) addressed_name: String,
-    released_name: String,
     sponsor: String,
     sponsor_former: bool,
+    other_sponsor: bool,
 }
 
 impl GoalAgent {
@@ -150,6 +151,14 @@ impl Pursuit {
         let reason = StoredReason::pursuit(&self.row)?
             .message(catalogs)
             .english();
+        let name = if self.sponsor_former && self.other_sponsor {
+            qualified_agent_name(
+                &self.bare_name,
+                Some(&former_person_name(&self.sponsor, true)),
+            )
+        } else {
+            self.addressed_name.clone()
+        };
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -157,11 +166,7 @@ impl Pursuit {
                 former: false,
             },
             sponsor: self.sponsor_ref(),
-            words: format!(
-                "{} stopped working on {}: '{reason}'",
-                self.released_name,
-                goal_key(goal)
-            ),
+            words: format!("{name} stopped working on {}: '{reason}'", goal_key(goal)),
             reason: reason.clone(),
             reason_code: self.row.end_reason_code.clone(),
             reason_values: self.row.end_reason_values.clone(),
@@ -202,52 +207,27 @@ async fn latest_pursuits(
         .collect())
 }
 
-struct PursuitNames {
-    agents: HashMap<Uuid, GoalAgent>,
-    bare_names: Option<HashMap<Uuid, String>>,
-    sponsors: HashMap<String, (String, bool)>,
-    qualified: bool,
-    reader_person: Option<Uuid>,
-}
-
-impl PursuitNames {
-    fn build(&self, row: space_goal_pursuit::Model) -> Result<Pursuit, GoalError> {
-        let agent = self
-            .agents
-            .get(&row.agent_id)
-            .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
-        let bare_name = match &self.bare_names {
-            Some(names) => agent_name(names, row.agent_id)?,
-            None => agent.name.clone(),
-        };
-        let (sponsor, sponsor_former) = self
-            .sponsors
-            .get(&row.sponsor_person_id.to_string())
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
-        let other = Some(row.sponsor_person_id) != self.reader_person;
-        let addressed_name = if self.qualified {
-            agent.name.clone()
-        } else {
-            qualified_agent_name(&agent.name, other.then_some(sponsor.as_str()))
-        };
-        let released_sponsor = other.then(|| {
-            if sponsor_former {
-                format!("{sponsor} · former member")
-            } else {
-                sponsor.clone()
-            }
-        });
-        let released_name = qualified_agent_name(&bare_name, released_sponsor.as_deref());
-        Ok(Pursuit {
-            agent: agent.clone(),
-            bare_name,
-            addressed_name,
-            released_name,
-            sponsor,
-            sponsor_former,
-            row,
-        })
+fn build_pursuit(
+    row: space_goal_pursuit::Model,
+    agent: &GoalAgent,
+    bare_name: String,
+    (sponsor, sponsor_former): (String, bool),
+    (qualified, reader_person): (bool, Option<Uuid>),
+) -> Pursuit {
+    let other_sponsor = Some(row.sponsor_person_id) != reader_person;
+    let addressed_name = if qualified {
+        agent.name.clone()
+    } else {
+        qualified_agent_name(&agent.name, other_sponsor.then_some(sponsor.as_str()))
+    };
+    Pursuit {
+        agent: agent.clone(),
+        bare_name,
+        addressed_name,
+        sponsor,
+        sponsor_former,
+        other_sponsor,
+        row,
     }
 }
 
@@ -261,8 +241,7 @@ async fn with_names(
         return Ok(Vec::new());
     }
     let tenant = &caller.tenant_id;
-    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let unique_spaces = unique_uuids(&spaces);
+    let unique_spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let qualified = qualifies_for_caller(caller);
     let reader = qualified.then_some(caller);
@@ -272,19 +251,39 @@ async fn with_names(
     } else {
         None
     };
-    let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
-    let sponsors: Vec<_> = unique_uuids(&sponsors)
-        .iter()
-        .map(Uuid::to_string)
-        .collect();
-    let names = PursuitNames {
-        agents,
-        bare_names,
-        sponsors: people_with_former(tx, tenant, &sponsors).await?,
-        qualified,
-        reader_person: stored_id(caller.person_id()),
-    };
-    rows.into_iter().map(|row| names.build(row)).collect()
+    let sponsors: Vec<_> = unique_uuids(
+        &rows
+            .iter()
+            .map(|row| row.sponsor_person_id)
+            .collect::<Vec<_>>(),
+    )
+    .iter()
+    .map(Uuid::to_string)
+    .collect();
+    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
+    let reader_person = stored_id(caller.person_id());
+    rows.into_iter()
+        .map(|row| {
+            let agent = agents
+                .get(&row.agent_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+            let bare_name = match &bare_names {
+                Some(names) => agent_name(names, row.agent_id)?,
+                None => agent.name.clone(),
+            };
+            let sponsor = sponsors
+                .get(&row.sponsor_person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
+            Ok(build_pursuit(
+                row,
+                agent,
+                bare_name,
+                sponsor,
+                (qualified, reader_person),
+            ))
+        })
+        .collect()
 }
 
 /// Each agent's name and vendor, for the words of pursuits, verifiers and findings.

@@ -19,6 +19,7 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
+use crate::domain::agent_names::former_person_name;
 use crate::domain::goals::{
     GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
     summaries_with_updates,
@@ -2375,19 +2376,6 @@ fn removed_member_sentence(subkind: &str) -> &'static str {
         "A removed member joined"
     } else {
         "A removed member left"
-    }
-}
-
-fn former_person_name(name: &str, former: bool) -> String {
-    if former {
-        message!(
-            messages,
-            "core-feed-former-member",
-            name = MessageValue::Text(name.to_owned())
-        )
-        .english()
-    } else {
-        name.to_owned()
     }
 }
 
