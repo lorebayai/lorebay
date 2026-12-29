@@ -59,6 +59,7 @@ pub async fn make_goal_standing(
     let switch = periods::close_time(write, &row, health::now(write)?).await?;
     write.hold_time_after(switch.timestamp_millis() - 1);
     close_finite_periods(write, &row, switch).await?;
+    super::update_reads::capture_conversion(write, &row, switch).await?;
     draft.terms.period = Some(input.period);
     draft.terms.deadline = None;
     draft.terms.cadence = cadence.into();
