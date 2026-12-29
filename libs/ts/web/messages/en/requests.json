@@ -96,6 +96,7 @@
   },
   "knowledgeReview": {
     "declineRemaining": "{count, plural, one {Decline # change} other {Decline # changes}}",
+    "declinedBeforeRefusal": "{count, plural, one {# change was declined.} other {# changes were declined.}}",
     "viewed": "Viewed",
     "notViewed": "Not viewed",
     "settledOutcome": "{verb, select, Approved {Approved} Declined {Declined} other {{verb}}}{hasReason, select, yes { · <v>{reason}</v>} other {}}",
@@ -190,6 +191,7 @@
     "unavailable": "{brand} couldn’t load this request. Try again."
   },
   "notMe": {
+    "earlierDecision": "{outcome} · {takenBack}",
     "notMe": "Not me",
     "takenBack": "Taken back",
     "takenBackBy": "Taken back by {name} (Not me)",

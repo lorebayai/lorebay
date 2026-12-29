@@ -131,6 +131,7 @@ export function TaskClient({
   first,
   waitingRequest,
   waitingRequests,
+  reviewRequest: readReviewRequest,
   focusedRequest,
   verdictNotMe,
   filingGoals = [],
@@ -149,6 +150,7 @@ export function TaskClient({
   first: TaskDetail;
   waitingRequest?: TaskRequestDetail;
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
+  reviewRequest?: TaskRequestDetail;
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
@@ -491,6 +493,7 @@ export function TaskClient({
     historyRows,
     files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
+    reviewRequest: readReviewRequest,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
     requestHref,
