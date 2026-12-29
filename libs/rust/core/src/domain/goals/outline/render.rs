@@ -376,7 +376,7 @@ fn chapter(
     if query.newest {
         rows.sort_by_key(|(k, _)| Reverse((k.2, k.3)));
     }
-    let oldest_full = data
+    let mut rounds = data
         .records
         .rounds
         .iter()
@@ -386,8 +386,12 @@ fn chapter(
                 .any(|c| c.number == ch.heading.number && c.contains(r.created_at))
         })
         .map(|r| r.number)
+        .collect::<Vec<_>>();
+    rounds.sort_unstable();
+    let oldest_full = rounds
+        .into_iter()
         .rev()
-        .take(3)
+        .take(3_usize.saturating_sub(cuts.rounds))
         .min();
     for (label, kind) in [
         ("Asked and decided:", 0),
@@ -748,9 +752,7 @@ fn chapter_group(
     for (_, content) in rows.iter().filter(|(_, o)| section(o) == kind) {
         let excerpt = match content {
             Content::Round(r) if query.chapter.is_none() => Some(
-                if ch.heading.state == "live"
-                    && oldest_full.is_some_and(|n| r.number >= n + cuts.rounds as i64)
-                {
+                if ch.heading.state == "live" && oldest_full.is_some_and(|n| r.number >= n) {
                     2_000
                 } else {
                     0
