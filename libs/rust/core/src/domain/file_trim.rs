@@ -75,6 +75,7 @@ pub(super) struct TrimCandidates {
 pub struct TrimClaim {
     pub id: Uuid,
     pub claim: Uuid,
+    batch: u64,
 }
 
 /// Counts a lead's superseded, unheld versions without deleting their contents.
@@ -173,7 +174,11 @@ pub async fn claim_file_trim(state: &LibraryState) -> Result<Option<TrimClaim>, 
             {
                 let claim = Uuid::now_v7();
                 if repo.claim(run.id, claim, (now, until)).await? {
-                    result = Some(TrimClaim { id: run.id, claim });
+                    result = Some(TrimClaim {
+                        id: run.id,
+                        claim,
+                        batch: write.state().settings().core.files.trim.batch,
+                    });
                 }
             }
             write.finish_without_record();
@@ -185,15 +190,15 @@ pub async fn claim_file_trim(state: &LibraryState) -> Result<Option<TrimClaim>, 
 /// Advances a claimed run with the lead's current authority; refusals stop it before any deletion.
 pub async fn step_file_trim(
     state: &LibraryState,
-    claim: &TrimClaim,
+    claim: &mut TrimClaim,
 ) -> Result<bool, AgentFileError> {
-    let mut batch = state.settings().core.files.trim.batch;
     loop {
+        let batch = claim.batch;
         match state
             .run_write(async |write| step_claim(write, claim, batch).await)
             .await
         {
-            Err(error) if batch > 1 && is_database_timeout(&error) => batch /= 2,
+            Err(error) if batch > 1 && is_database_timeout(&error) => claim.batch /= 2,
             result => return result,
         }
     }

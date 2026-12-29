@@ -36,10 +36,10 @@ async fn trim_tick(context: &JobContext) -> Result<()> {
         .get::<LibraryState>()
         .context("trim job needs Core state")?;
     while !context.is_stopping() {
-        let Some(claim) = context.step(claim_file_trim(&state)).await? else {
+        let Some(mut claim) = context.step(claim_file_trim(&state)).await? else {
             break;
         };
-        while !context.is_stopping() && context.step(step_file_trim(&state, &claim)).await? {}
+        while !context.is_stopping() && context.step(step_file_trim(&state, &mut claim)).await? {}
     }
     Ok(())
 }

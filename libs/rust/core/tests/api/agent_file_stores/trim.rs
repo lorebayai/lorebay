@@ -241,8 +241,8 @@ async fn trim_stops_on_refused_step() {
         change_space_member_role(&f.state, &f.person, SPACE, "lead", SpaceRole::Contributor)
             .await
             .unwrap();
-        let claim = claim_file_trim(&state).await.unwrap().unwrap();
-        assert!(!step_file_trim(&state, &claim).await.unwrap());
+        let mut claim = claim_file_trim(&state).await.unwrap().unwrap();
+        assert!(!step_file_trim(&state, &mut claim).await.unwrap());
         change_space_member_role(&f.state, &f.person, SPACE, "lead", SpaceRole::Admin)
             .await
             .unwrap();
@@ -280,8 +280,8 @@ async fn agent_trim_approval_keeps_lead_plan() {
         let request = &asked.request.details.id;
         let later = versions(store, "later.bin", 2).await;
         state.run_write(async |write| approve_request_in_namespace(write, &browser(&caller), request, Default::default()).await).await.unwrap();
-        let claim = claim_file_trim(&state).await.unwrap().unwrap();
-        while step_file_trim(&state, &claim).await.unwrap() {}
+        let mut claim = claim_file_trim(&state).await.unwrap().unwrap();
+        while step_file_trim(&state, &mut claim).await.unwrap() {}
         let deletions: Vec<_> = records.lock().unwrap().iter().flatten().filter(|record| record.operation == WriteOperation::DeleteFile).cloned().collect();
         assert_eq!(deletions.len(), 1);
         assert_eq!(deletions[0].metadata["request"], json!(request));
@@ -314,27 +314,28 @@ async fn trim_resumes_after_crash() {
         versions(store, "draft.bin", 4).await;
         let plan = plan(&state, &caller).await;
         start(&state, &caller, &plan).await.unwrap();
-        let claim = claim_file_trim(&state).await.unwrap().unwrap();
+        let mut claim = claim_file_trim(&state).await.unwrap().unwrap();
         let pause = Pause::default();
         let mut held_gates = gates();
         held_gates.before_commit = Some(pause.gate());
         let held = self::state(f, held_gates);
-        let abandoned = claim.clone();
-        let handle = tokio::spawn(async move { step_file_trim(&held, &abandoned).await });
+        let mut abandoned = claim.clone();
+        let handle = tokio::spawn(async move { step_file_trim(&held, &mut abandoned).await });
         pause.reached().await;
         handle.abort();
         assert!(handle.await.unwrap_err().is_cancelled());
         clock.advance(22);
-        let recovered = claim_file_trim(&state).await.unwrap().unwrap();
-        assert!(!step_file_trim(&state, &claim).await.unwrap());
+        let mut recovered = claim_file_trim(&state).await.unwrap().unwrap();
+        assert!(!step_file_trim(&state, &mut claim).await.unwrap());
         let second = self::state(f, gates());
+        let mut competing = recovered.clone();
         let (left, right) = tokio::join!(
-            step_file_trim(&state, &recovered),
-            step_file_trim(&second, &recovered)
+            step_file_trim(&state, &mut recovered),
+            step_file_trim(&second, &mut competing)
         );
         left.unwrap();
         right.unwrap();
-        while step_file_trim(&state, &recovered).await.unwrap() {}
+        while step_file_trim(&state, &mut recovered).await.unwrap() {}
         let done = start(&state, &caller, &plan).await.unwrap();
         assert_eq!(
             (
