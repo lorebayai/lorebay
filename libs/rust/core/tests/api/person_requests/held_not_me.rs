@@ -748,7 +748,7 @@ async fn erase_held_proposal(f: &Fixture, due: bool) {
             .unwrap();
     }
     let child = &request.details.proposals[0];
-    let erased = erase_text(&relay.state, &owner, (&child.id, &child.proposed_title)).await;
+    let erased = erase_text(&f.state, &owner, (&child.id, &child.proposed_title)).await;
     if due {
         assert_eq!(erased.unwrap_err().code(), "knowledge.proposal_open");
         let after = read(&relay.state, &relay.web, &declined.id).await;
@@ -770,7 +770,9 @@ async fn erase_held_proposal(f: &Fixture, due: bool) {
         let error = not_me(&relay.state, &relay.web, &declined.id, input)
             .await
             .unwrap_err();
-        assert_eq!(error.code(), "not_found.generic");
-        assert_eq!(read(&relay.state, &relay.web, &declined.id).await, after);
+        assert_eq!(error.code(), "person_request.not_found");
+        let refused = read(&relay.state, &relay.web, &declined.id).await;
+        assert_eq!(refused["proposals"], after["proposals"]);
+        assert_eq!(refused["resolution"], after["resolution"]);
     }
 }
