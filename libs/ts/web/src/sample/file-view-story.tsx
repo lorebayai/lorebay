@@ -882,6 +882,7 @@ function FileRecordStory({
         setNotice(`Version ${String(action.version)} deleted`);
         break;
       case "restore": {
+        if (state === "restore-unanswered") return { kind: "unknown" };
         if (state === "restore-refused")
           return {
             kind: "refused",

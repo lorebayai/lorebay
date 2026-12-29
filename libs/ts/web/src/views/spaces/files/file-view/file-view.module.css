@@ -75,6 +75,8 @@
   font: var(--type-headline-sm);
 }
 .versions {
+  --row-status-width: 0px;
+
   margin-block-start: var(--space-sm);
 }
 .versionFacts,

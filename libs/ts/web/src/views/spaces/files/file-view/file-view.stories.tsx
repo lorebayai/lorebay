@@ -157,10 +157,17 @@ export const RefusedRestore: Story = {
       within(dialog).getByRole("button", { name: "Restore version" }),
     );
     await expect(
-      await within(dialog).findByText(/Nothing was restored/),
+      await within(dialog).findByText(
+        "Free up space or request a higher limit.",
+      ),
     ).toBeVisible();
+    await expect(dialog).toHaveTextContent(/isn’t enough storage/u);
     await expect(dialog).toHaveTextContent("2 GB");
   },
+};
+export const UnansweredRestore: Story = {
+  ...story("restore-unanswered"),
+  name: "Restore with no reply",
 };
 export const ComparePhone: Story = {
   ...story("compare", true),

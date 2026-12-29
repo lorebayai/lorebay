@@ -534,7 +534,9 @@ function Confirmation({
               title: `\u2068${file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck")}\u2069`,
             })
           : restoring
-            ? t("web.files.fileView.restoreDescription")
+            ? outcome?.kind === "refused" || outcome?.kind === "unknown"
+              ? undefined
+              : t("web.files.fileView.restoreDescription")
             : t.rich("web.files.fileView.deleteFallbackDescription", {
                 filename: file.filename,
                 version,
@@ -570,6 +572,13 @@ function Confirmation({
         else onClose();
       }}
     >
+      {restoring ? (
+        <OutcomeRefresh.Provider value={null}>
+          <OutcomeLine outcome={outcome} />
+        </OutcomeRefresh.Provider>
+      ) : (
+        <OutcomeLine outcome={outcome} />
+      )}
       {outcome?.limit && (
         <LimitLine
           figure={outcome.limit.figure}
@@ -580,13 +589,6 @@ function Confirmation({
           consequence={t("web.files.fileView.restoreStorageConsequence")}
           end={outcome.limit.end}
         />
-      )}
-      {restoring ? (
-        <OutcomeRefresh.Provider value={null}>
-          <OutcomeLine outcome={outcome} />
-        </OutcomeRefresh.Provider>
-      ) : (
-        <OutcomeLine outcome={outcome} />
       )}
     </ConfirmDialog>
   );
@@ -1433,6 +1435,7 @@ function FileRecordView({
                     </Button>
                   )
                 }
+                stackControls
                 selected={!comparing && copy.number === version.number}
                 onOpen={() => {
                   change({ record: file.id, version: version.number });

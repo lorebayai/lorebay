@@ -78,7 +78,7 @@
     "restoreRow": "Restore",
     "restoreUnanswered": "No answer came back. Retry to check whether the version was restored.",
     "restoreStorageLimit": "Storage limit set by <v>{setter}</v>.",
-    "restoreStorageConsequence": "Nothing was restored. Free up space or ask whoever set the limit to raise it, then try again.",
+    "restoreStorageConsequence": "Free up space or request a higher limit.",
     "removeCancel": "Keep attachment",
     "backToSpaces": "Back to Spaces",
     "errorTitle": "Couldn’t load the file",
