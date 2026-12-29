@@ -349,20 +349,22 @@ pub async fn rotate_signing_key(
         .context("could not open the current token-signing key with this key provider")?;
     let wrapped = generate_wrapped_key(keys, settings.provider_timeout).await?;
     let lifetime = PUBLISH_BEFORE_SIGNING + settings.access_token_lifetime + KEY_CACHE;
-    let expires_at = now
-        .checked_add(i64::try_from(lifetime.as_millis())?)
-        .context("signing key expiry overflow")?;
-    let model = ActiveModel {
-        id: Set(primary_key()),
-        singleton: Set(true),
-        master_key_id: Set(wrapped.master_key_id),
-        wrapped_key: Set(wrapped.bytes),
-        created_at: Set(stored_time(now)?),
-        expires_at: Set(None),
-    };
+    let new_id = primary_key();
     let mut attempt = 1;
     // A running server can hold SQLite's write lock past the bound; a timed-out write never commits.
     loop {
+        let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
+        let expires_at = now
+            .checked_add(i64::try_from(lifetime.as_millis())?)
+            .context("signing key expiry overflow")?;
+        let model = ActiveModel {
+            id: Set(new_id),
+            singleton: Set(true),
+            master_key_id: Set(wrapped.master_key_id.clone()),
+            wrapped_key: Set(wrapped.bytes.clone()),
+            created_at: Set(stored_time(now)?),
+            expires_at: Set(None),
+        };
         match database
             .write(async |transaction| {
                 let repo = TokenSigningKeyRepository::builder()

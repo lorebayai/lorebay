@@ -283,19 +283,16 @@ impl ConsumerRun<'_> {
         if self.context.is_stopping() {
             return false;
         }
-        let database = self.context.database();
-        if let Err(error) = self
-            .context
-            .step(self.handler.resync(database, events))
-            .await
-        {
-            if is_database_timeout(error.as_ref()) {
-                self.timed_out.store(true, Ordering::Relaxed);
+        match self.handler.resync_in_job(self.context, events).await {
+            Ok(done) => done,
+            Err(error) => {
+                if is_database_timeout(error.as_ref()) {
+                    self.timed_out.store(true, Ordering::Relaxed);
+                }
+                error!(consumer, %error, "event publication recovery failed");
+                false
             }
-            error!(consumer, %error, "event publication recovery failed");
-            return false;
         }
-        true
     }
 
     async fn acknowledge(&self, taken: &mut Taken) -> Result<()> {
@@ -546,22 +543,20 @@ impl ConsumerRun<'_> {
     }
 
     async fn publish(&self, taken: &mut Taken, events: &[Event]) -> Result<()> {
-        let database = self.context.database();
-        if let Err(error) = self
-            .context
-            .step(self.handler.committed(database, events))
-            .await
-        {
-            self.needs_resync.store(true, Ordering::Relaxed);
-            if is_database_timeout(error.as_ref()) {
-                self.timed_out.store(true, Ordering::Relaxed);
+        let done = match self.handler.committed_in_job(self.context, events).await {
+            Ok(done) => done,
+            Err(error) => {
+                self.needs_resync.store(true, Ordering::Relaxed);
+                if is_database_timeout(error.as_ref()) {
+                    self.timed_out.store(true, Ordering::Relaxed);
+                }
+                error!(consumer = taken.consumer, %error, "event publication failed");
+                return Ok(());
             }
-            error!(consumer = taken.consumer, %error, "event publication failed");
-            return Ok(());
-        }
+        };
 
         // A later drain cannot prove that hints from an earlier failed publication reached listeners.
-        if !self.needs_resync.load(Ordering::Relaxed) {
+        if done && !self.needs_resync.load(Ordering::Relaxed) {
             self.acknowledge(taken).await?;
         }
         Ok(())

@@ -2,7 +2,9 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use chrono::TimeDelta;
-use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group, SizeText, format_duration};
+use lorebay_config::{
+    Checked, CountText, DURATION_RANGE, DurationText, Group, SizeText, format_duration,
+};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
@@ -93,8 +95,8 @@ pub struct CapacityConfig {
     pub emails_batch: Option<i64>,
     pub fan_out: Option<i64>,
     pub inbox_scan: Option<i64>,
-    pub digest_page: Option<i64>,
-    pub notification_clean_up_batch: Option<i64>,
+    pub digest_page: Option<CountText>,
+    pub notification_clean_up_batch: Option<CountText>,
 
     pub email_claim: Option<DurationText>,
     pub digest_plan: Option<DurationText>,
@@ -111,7 +113,7 @@ pub struct EmailSettings {
     pub fan_out: usize,
     #[builder(default = 100)]
     pub inbox_scan: u64,
-    #[builder(default = 500)]
+    #[builder(default = crate::DIGEST_PAGE)]
     pub digest_page: u64,
     #[builder(default = 250)]
     pub notification_clean_up_batch: u64,
@@ -393,25 +395,23 @@ impl CapacityConfig {
                 10..=1000,
             ),
         ]);
-        advanced.group("batches").counts([(
-            "fan_out",
-            self.fan_out,
-            &mut settings.fan_out,
-            10..=1000,
-        )]);
-        advanced.group("batches").counts([
-            (
+        let mut batches = advanced.group("batches");
+        batches.counts([("fan_out", self.fan_out, &mut settings.fan_out, 10..=1000)]);
+        settings.digest_page = batches
+            .count_text(
                 "digest_page",
-                self.digest_page,
-                &mut settings.digest_page,
+                self.digest_page.as_ref(),
+                settings.digest_page,
                 10..=1000,
-            ),
-            (
+            )
+            .value;
+        settings.notification_clean_up_batch = batches
+            .count_text(
                 "notification_clean_up",
-                self.notification_clean_up_batch,
-                &mut settings.notification_clean_up_batch,
+                self.notification_clean_up_batch.as_ref(),
+                settings.notification_clean_up_batch,
                 10..=1000,
-            ),
-        ]);
+            )
+            .value;
     }
 }

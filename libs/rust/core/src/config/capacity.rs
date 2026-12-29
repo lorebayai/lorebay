@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use lorebay_config::{Checked, DurationText, Group};
+use lorebay_config::{Checked, CountText, DurationText, Group};
 use typed_builder::TypedBuilder;
 
 use crate::Settings;
@@ -12,10 +12,10 @@ use crate::Settings;
 pub struct CapacityConfig {
     pub lapse_batch: Option<i64>,
     pub export_batch: Option<i64>,
-    pub export_index_batch: Option<i64>,
+    pub export_index_batch: Option<CountText>,
     pub events_batch: Option<i64>,
     pub feed_batch: Option<i64>,
-    pub preview_backfill_batch: Option<i64>,
+    pub preview_backfill_batch: Option<CountText>,
     pub preview_tries: Option<i64>,
     pub write_tries: Option<i64>,
     pub new_name_tries: Option<i64>,
@@ -45,7 +45,7 @@ pub struct CapacityConfig {
     /// Previews one process renders side by side, 1 to 64; 4 by default.
     pub previews_at_once: Option<i64>,
     /// Searches one process runs side by side, 1 to 64; 2 by default.
-    pub searches_at_once: Option<i64>,
+    pub searches_at_once: Option<CountText>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
     /// IDs in a people filter, Feed read or preview batch, 100 to 500; 100 by default.
@@ -120,9 +120,9 @@ impl CapacityConfig {
             settings.exports_at_once.get(),
             1..=EXPORTS_AT_ONCE_MAX,
         );
-        let searches = advanced.count(
+        let searches = advanced.count_text(
             "searches_at_once",
-            self.searches_at_once,
+            self.searches_at_once.as_ref(),
             settings.searches_at_once.get(),
             1..=SEARCHES_AT_ONCE_MAX,
         );
@@ -326,12 +326,6 @@ impl CapacityConfig {
                 1..=1000,
             ),
             (
-                "preview_backfill",
-                self.preview_backfill_batch,
-                &mut settings.preview_backfill_batch,
-                1..=1000,
-            ),
-            (
                 "events",
                 self.events_batch,
                 &mut settings.events_batch,
@@ -339,11 +333,19 @@ impl CapacityConfig {
             ),
             ("feed", self.feed_batch, &mut settings.feed_batch, 25..=1000),
         ]);
-        settings.export_index_batch = advanced
-            .group("batches")
-            .count(
+        let mut batches = advanced.group("batches");
+        settings.preview_backfill_batch = batches
+            .count_text(
+                "preview_backfill",
+                self.preview_backfill_batch.as_ref(),
+                settings.preview_backfill_batch,
+                1..=1000,
+            )
+            .value;
+        settings.export_index_batch = batches
+            .count_text(
                 "export_index",
-                self.export_index_batch,
+                self.export_index_batch.as_ref(),
                 settings.export_index_batch,
                 1..=1000,
             )

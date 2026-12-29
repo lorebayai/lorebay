@@ -4,12 +4,16 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// Up while `paused_until` is empty, down while it is ahead, and due for one try once it has passed.
+use crate::{FileSettings, Paces};
+
+/// Up while `paused_until` is empty, down while it is ahead, and due for one exclusive try once it has passed.
 #[derive(Debug)]
 pub(super) struct Outage {
     pause: Duration,
     warning_gap: Duration,
+    probe_limit: Duration,
     paused_until: Option<Instant>,
+    probing_until: Option<Instant>,
     warned_at: Option<Instant>,
     /// Goes up with every "down", so an earlier try can't end the pause a later one set.
     epoch: u64,
@@ -17,16 +21,23 @@ pub(super) struct Outage {
 
 impl Default for Outage {
     fn default() -> Self {
-        Self::new(DEFAULT_PAUSE, DEFAULT_WARNING_GAP)
+        let paces = Paces::default();
+        Self::new(
+            paces.preview_outage_pause,
+            paces.preview_warning_gap,
+            FileSettings::default().preview_time,
+        )
     }
 }
 
 impl Outage {
-    pub(super) fn new(pause: Duration, warning_gap: Duration) -> Self {
+    pub(super) fn new(pause: Duration, warning_gap: Duration, probe_limit: Duration) -> Self {
         Self {
             pause,
             warning_gap,
+            probe_limit,
             paused_until: None,
+            probing_until: None,
             warned_at: None,
             epoch: 0,
         }
@@ -34,20 +45,25 @@ impl Outage {
 
     pub(super) fn paused(&self, now: Instant) -> bool {
         self.paused_until.is_some_and(|until| now < until)
+            || self.probing_until.is_some_and(|until| now < until)
     }
 
     /// The epoch, when the renderer job claimed is the one try a passed pause lets through.
     pub(super) fn claimed(&mut self, now: Instant) -> Option<u64> {
-        if self.paused_until.is_none_or(|until| now < until) {
+        if self.paused_until.is_none_or(|until| now < until)
+            || self.probing_until.is_some_and(|until| now < until)
+        {
             return None;
         }
         self.paused_until = Some(now + self.pause);
+        self.probing_until = Some(now + self.probe_limit);
         Some(self.epoch)
     }
 
     /// Starts the pause again; true when a warning is due.
     pub(super) fn down(&mut self, now: Instant) -> bool {
         self.paused_until = Some(now + self.pause);
+        self.probing_until = None;
         self.epoch += 1;
         let warn = self.warned_at.is_none_or(|at| now - at >= self.warning_gap);
         if warn {
@@ -60,13 +76,17 @@ impl Outage {
     pub(super) fn answered(&mut self, epoch: u64) {
         if self.epoch == epoch {
             self.paused_until = None;
+            self.probing_until = None;
+        }
+    }
+
+    /// Releases the exclusive probe slot when a probe ends without calling the renderer.
+    pub(super) fn probe_ended(&mut self, epoch: u64) {
+        if self.epoch == epoch {
+            self.probing_until = None;
         }
     }
 }
-
-// Defaults outlast an attempt, so two first tries don't overlap, and end before the job just tried is due again.
-const DEFAULT_PAUSE: Duration = Duration::from_secs(55);
-const DEFAULT_WARNING_GAP: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {
@@ -75,6 +95,7 @@ mod tests {
     use tokio::time::Instant;
 
     use super::Outage;
+    use crate::{FileSettings, Paces};
 
     #[derive(Clone, Copy)]
     enum Call {
@@ -91,7 +112,12 @@ mod tests {
     fn outage_pauses_and_lets_one_job_try() {
         use Call::{Answered, Claimed, Down, Paused};
         let start = Instant::now();
-        let mut outage = Outage::default();
+        let paces = Paces::default();
+        let mut outage = Outage::new(
+            paces.preview_outage_pause,
+            paces.preview_warning_gap,
+            FileSettings::default().preview_time,
+        );
         let mut first_try = 0;
         for (second, call) in [
             (0, Claimed(false)),
@@ -126,5 +152,23 @@ mod tests {
                 Paused(paused) => assert_eq!(outage.paused(now), paused, "paused at {second}"),
             }
         }
+    }
+
+    #[test]
+    fn short_pause_keeps_probe_exclusive_until_ended_or_expired() {
+        let start = Instant::now();
+        let mut outage = Outage::new(
+            Duration::from_secs(1),
+            Duration::from_secs(60),
+            Duration::from_secs(50),
+        );
+        assert!(outage.down(start));
+        let epoch = outage.claimed(start + Duration::from_secs(1)).unwrap();
+        assert!(outage.claimed(start + Duration::from_secs(2)).is_none());
+        assert!(outage.paused(start + Duration::from_secs(50)));
+        outage.probe_ended(epoch);
+        let _ = outage.claimed(start + Duration::from_secs(3)).unwrap();
+        assert!(outage.claimed(start + Duration::from_secs(52)).is_none());
+        assert!(outage.claimed(start + Duration::from_secs(53)).is_some());
     }
 }

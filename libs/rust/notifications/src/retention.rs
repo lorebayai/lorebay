@@ -6,7 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_auth::remove_applied_previous_account_addresses;
+use lorebay_auth::{
+    DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH, remove_applied_previous_account_addresses,
+};
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{RetentionRule, WriteError};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
@@ -17,7 +19,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::INBOX_KIND;
-use crate::NotificationHistory;
 use crate::code_allocation::lock_counted_accounts;
 use crate::generation::{GenerationState, remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
@@ -27,6 +28,7 @@ use crate::repository::notification_code_length::NotificationCodeLengthRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_generation::NotificationGenerationRows;
 use crate::repository::notification_read::NotificationReadRows;
+use crate::{EmailSettings, NotificationHistory};
 
 /// The library lease for notification retention.
 pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
@@ -114,9 +116,10 @@ pub fn retention_rules() -> Vec<RetentionRule> {
     ]
 }
 
-// Legacy SQLite's 999-parameter limit needed 250 for three-column update keys (3*250+1=751).
-// Bundled SQLite allows 32,766 (and Postgres 65,535), so up to 1,000 (3,001 params) fits without it.
-#[derive(Clone, Copy)]
+// 250 was a conservative choice: even legacy SQLite's 999-parameter limit fit 332 three-column keys
+// (3*332+1=997). Bundled SQLite allows 32,766 (and Postgres 65,535), so up to 1,000 (3,001 params) fits.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct Batches {
     notifications: u64,
     previous_emails: u64,
@@ -124,14 +127,12 @@ struct Batches {
 
 impl Default for Batches {
     fn default() -> Self {
-        Self {
-            notifications: DEFAULT_BATCH,
-            previous_emails: DEFAULT_BATCH,
-        }
+        Self::builder()
+            .notifications(EmailSettings::default().notification_clean_up_batch)
+            .previous_emails(DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH)
+            .build()
     }
 }
-
-const DEFAULT_BATCH: u64 = 250;
 
 #[derive(Debug, Error)]
 enum BatchError {

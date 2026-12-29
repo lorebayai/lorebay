@@ -50,6 +50,31 @@ impl InProcessLiveBus {
             outbox_batch: settings.outbox_batch,
         }
     }
+
+    async fn drain_step_at(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<bool> {
+        let draining = self.draining.clone().lock_owned().await;
+        if !has_rows(database.connection(), cutoff).await? {
+            return Ok(false);
+        }
+        let database = database.clone();
+        let sender = self.sender.clone();
+        let batch = self.outbox_batch;
+        // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
+        let progress = tokio::spawn(async move {
+            let _draining = draining;
+            handoff_batch(&database, &sender, cutoff, batch).await
+        })
+        .await??;
+
+        match progress {
+            DrainProgress::Complete => Ok(false),
+            DrainProgress::Locked => {
+                sleep(self.drain_retry).await;
+                Ok(true)
+            }
+            DrainProgress::More => Ok(true),
+        }
+    }
 }
 
 impl LiveBus for InProcessLiveBus {
@@ -73,28 +98,17 @@ impl LiveBus for InProcessLiveBus {
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let cutoff = drain_cutoff(age)?;
-            loop {
-                let draining = self.draining.clone().lock_owned().await;
-                if !has_rows(database.connection(), cutoff).await? {
-                    return Ok(());
-                }
-                let database = database.clone();
-                let sender = self.sender.clone();
-                let batch = self.outbox_batch;
-                // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
-                let progress = tokio::spawn(async move {
-                    let _draining = draining;
-                    handoff_batch(&database, &sender, cutoff, batch).await
-                })
-                .await??;
-
-                match progress {
-                    DrainProgress::Complete => return Ok(()),
-                    DrainProgress::Locked => sleep(self.drain_retry).await,
-                    DrainProgress::More => {}
-                }
-            }
+            while self.drain_step_at(database, cutoff).await? {}
+            Ok(())
         })
+    }
+
+    fn drain_step<'a>(
+        &'a self,
+        database: &'a Database,
+        cutoff: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { self.drain_step_at(database, cutoff).await })
     }
 
     fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>> {

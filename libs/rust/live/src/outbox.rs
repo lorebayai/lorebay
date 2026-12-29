@@ -87,22 +87,14 @@ impl Job for LiveOutboxJob {
 }
 
 async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext, age: Duration) -> Result<()> {
-    let timed_out = context
-        .step(async {
-            let cutoff = drain_cutoff(age)?;
-            if !has_rows(context.database().connection(), cutoff).await? {
-                return Ok(false);
-            }
-            match bus.drain(context.database(), age).await {
-                Ok(()) => Ok(false),
-                Err(error) if is_database_timeout(error.as_ref()) => {
-                    warn!(%error, "live outbox drain timed out");
-                    Ok(true)
-                }
-                Err(error) => Err(error),
-            }
-        })
-        .await?;
+    let cutoff = drain_cutoff(age)?;
+    if !context
+        .step(has_rows(context.database().connection(), cutoff))
+        .await?
+    {
+        return Ok(());
+    }
+    let timed_out = drain_outbox_steps(&**bus, context, cutoff).await?;
     if timed_out {
         tokio::select! {
             biased;
@@ -111,6 +103,28 @@ async fn drain_tick(bus: &Arc<dyn LiveBus>, context: &JobContext, age: Duration)
         }
     }
     Ok(())
+}
+
+async fn drain_outbox_steps(
+    bus: &dyn LiveBus,
+    context: &JobContext,
+    cutoff: DateTime<Utc>,
+) -> Result<bool> {
+    while !context.is_stopping() {
+        match context
+            .step(bus.drain_step(context.database(), cutoff))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(error) if is_database_timeout(error.as_ref()) => {
+                warn!(%error, "live outbox drain timed out");
+                return Ok(true);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn drain_cutoff(age: Duration) -> Result<DateTime<Utc>> {

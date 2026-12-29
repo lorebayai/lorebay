@@ -6,7 +6,7 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-/// A `Refused` with this code means the renderer is down: the server hands the attempt back uncounted and retries a minute later.
+/// A `Refused` with this code means the renderer is down: the server hands the attempt back uncounted and retries a minute later by default.
 pub const RENDER_UNAVAILABLE_CODE: &str = "render.unavailable";
 /// The `reason` of `render.unrenderable` for a source over the renderer's limit, which a retry can't change.
 pub const REASON_SOURCE_TOO_LARGE: &str = "source_too_large";

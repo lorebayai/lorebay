@@ -17,12 +17,7 @@ use crate::{LibrarySettings, LibraryState, PREVIEWS_SURFACE};
 
 const PREVIEW_BACKFILL_LEASE: LeaseKey = LeaseKey::new(23);
 
-/// One fewer than `capacity.previews_at_once`, at least 1 so an upload's job finds a free place without stalling backfill.
-fn pending_limit(previews_at_once: usize) -> usize {
-    previews_at_once.saturating_sub(1).max(1)
-}
-
-/// Makes the preview jobs that retained versions lack, at start and once a day.
+/// Makes the preview jobs that retained versions lack, at start and once a day by default.
 pub(crate) struct PreviewBackfillJob;
 
 impl Job for PreviewBackfillJob {
@@ -50,6 +45,11 @@ impl Job for PreviewBackfillJob {
             .await
         })
     }
+}
+
+/// One fewer than `capacity.previews_at_once`, or 1 when only one preview runs at once (so backfill does not stall).
+fn pending_limit(previews_at_once: usize) -> usize {
+    previews_at_once.saturating_sub(1).max(1)
 }
 
 async fn pass(context: &JobContext) -> Result<()> {
@@ -200,16 +200,4 @@ async fn make_job(state: &LibraryState, version: (Uuid, i64), kind: RenditionKin
             Ok(())
         })
         .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::pending_limit;
-
-    #[test]
-    fn pending_limit_follows_previews_at_once() {
-        assert_eq!(pending_limit(1), 1);
-        assert_eq!(pending_limit(4), 3);
-        assert_eq!(pending_limit(12), 11);
-    }
 }

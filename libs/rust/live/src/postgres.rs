@@ -83,6 +83,14 @@ impl LiveBus for PostgresLiveBus {
         Box::pin(async move { self.drains.drain(database, drain_cutoff(age)?).await })
     }
 
+    fn drain_step<'a>(
+        &'a self,
+        database: &'a Database,
+        cutoff: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { self.drains.drain_step(database, cutoff).await })
+    }
+
     fn publish<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -137,23 +145,25 @@ impl Default for DrainPace {
 
 impl DrainPace {
     async fn drain(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<()> {
-        loop {
-            let mut receipt = self.request(cutoff);
-            let outcome = tokio::select! {
-                biased;
-                outcome = &mut receipt => outcome,
-                guard = self.wait_to_claim() => {
-                    self.start_claim(database.clone(), guard);
-                    receipt.await
-                }
-            };
-            match outcome
-                .context("PostgreSQL live outbox claim stopped before reporting its outcome")??
-            {
-                ClaimProgress::Complete => return Ok(()),
-                ClaimProgress::More => {}
+        while self.drain_step(database, cutoff).await? {}
+        Ok(())
+    }
+
+    async fn drain_step(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<bool> {
+        let mut receipt = self.request(cutoff);
+        let outcome = tokio::select! {
+            biased;
+            outcome = &mut receipt => outcome,
+            guard = self.wait_to_claim() => {
+                self.start_claim(database.clone(), guard);
+                receipt.await
             }
-        }
+        };
+        Ok(matches!(
+            outcome
+                .context("PostgreSQL live outbox claim stopped before reporting its outcome")??,
+            ClaimProgress::More
+        ))
     }
 
     fn request(&self, cutoff: DateTime<Utc>) -> oneshot::Receiver<ClaimOutcome> {

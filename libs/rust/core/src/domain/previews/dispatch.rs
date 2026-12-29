@@ -48,7 +48,7 @@ pub(super) enum AttemptFailure {
     Refused,
     /// The source passes the renderer's limit, so no later attempt can render it.
     SourceTooLarge,
-    /// The renderer is down, so the attempt doesn't count and the job waits a minute.
+    /// The renderer is down, so the attempt doesn't count and the job waits a minute by default.
     Unreached(anyhow::Error),
 }
 
@@ -75,9 +75,11 @@ impl Job for PreviewDispatchJob {
                 .get::<LibraryState>()
                 .context("Core state is missing")?;
             let paces = library.settings().core.paces;
+            let probe_limit = library.settings().core.files.preview_time;
             let outage = Arc::new(Mutex::new(Outage::new(
                 paces.preview_outage_pause,
                 paces.preview_warning_gap,
+                probe_limit,
             )));
             let result = every(context, paces.preview_claim, async move || {
                 tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
@@ -267,10 +269,13 @@ impl Attempt {
                     "the preview renderer is down; its files wait"
                 );
             }
-        } else if let Some(epoch) = self.probe
-            && self.called.load(Ordering::Relaxed)
-        {
-            self.outage.lock().await.answered(epoch);
+        } else if let Some(epoch) = self.probe {
+            let mut outage = self.outage.lock().await;
+            if self.called.load(Ordering::Relaxed) {
+                outage.answered(epoch);
+            } else {
+                outage.probe_ended(epoch);
+            }
         }
     }
 }

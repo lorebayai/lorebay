@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{DurationText, Group, SizeText};
+use lorebay_config::{CountText, DurationText, Group, SizeText};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
@@ -54,7 +54,7 @@ pub struct AdvancedCapacity {
     /// Account changes one pass finishes side by side, 1 to 64; 8 by default.
     pub account_changes_at_once: Option<i64>,
     /// Searches one process runs side by side, 1 to 64; 2 by default.
-    pub searches_at_once: Option<i64>,
+    pub searches_at_once: Option<CountText>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
     /// The unknown arguments an MCP refusal names, 1 to 100; 16 by default.
@@ -239,7 +239,7 @@ pub struct PacesCapacity {
     pub restart_longest: Option<DurationText>,
     /// `100ms` to `2s`; `1s` by default.
     pub outbox_check: Option<DurationText>,
-    /// `100ms` to `1m`; `1s` by default, age at which an unsent live hint is picked up.
+    /// `100ms` to `2s`; `1s` by default, age at which an unsent live hint is picked up (`outbox_age + outbox_check <= 2500ms`).
     pub outbox_age: Option<DurationText>,
     /// `10ms` to `1s`; `100ms` by default.
     pub outbox_drain: Option<DurationText>,
@@ -275,9 +275,9 @@ pub struct BatchesCapacity {
     /// 1 to 1,000; 100 by default.
     pub export: Option<i64>,
     /// 1 to 1,000; 200 by default, rows of an export's index written at a time.
-    pub export_index: Option<i64>,
+    pub export_index: Option<CountText>,
     /// 1 to 1,000; 100 by default, versions read per preview backfill page.
-    pub preview_backfill: Option<i64>,
+    pub preview_backfill: Option<CountText>,
     /// 1 to 1,000; 100 by default.
     pub events: Option<i64>,
     /// 25 to 1,000; 128 by default.
@@ -285,13 +285,13 @@ pub struct BatchesCapacity {
     /// 1 to 1,000; 100 by default.
     pub accounts: Option<i64>,
     /// 10 to 1,000; 250 by default, previous email addresses read per clean-up step.
-    pub previous_email_clean_up: Option<i64>,
+    pub previous_email_clean_up: Option<CountText>,
     /// Rows per deletion step, 10 to 1,000; 250 by default. Space rows take four times this, at most 1,000.
     pub purge_step: Option<i64>,
     /// 1 to 1,000; 100 by default.
     pub deletion_journal: Option<i64>,
     /// 1 to 1,000; 32 by default, entries listed per S3 deletion journal page.
-    pub deletion_journal_page: Option<i64>,
+    pub deletion_journal_page: Option<CountText>,
     /// 100 to 10,000; 10,000 by default.
     pub deletion_split: Option<i64>,
     /// 10 to 10,000; 1,000 by default.
@@ -303,11 +303,11 @@ pub struct BatchesCapacity {
     /// 10 to 1,000; 100 by default.
     pub inbox_scan: Option<i64>,
     /// 10 to 1,000; 500 by default, people read per digest planning page.
-    pub digest_page: Option<i64>,
+    pub digest_page: Option<CountText>,
     /// 10 to 1,000; 250 by default, notifications read per clean-up step.
-    pub notification_clean_up: Option<i64>,
+    pub notification_clean_up: Option<CountText>,
     /// 10 to 1,000; 500 by default, live hints sent per outbox batch.
-    pub live_outbox: Option<i64>,
+    pub live_outbox: Option<CountText>,
     /// 10 to 1,000; 100 by default.
     pub audit_export: Option<i64>,
 
@@ -347,8 +347,8 @@ impl Capacity {
             emails_batch: self.advanced.batches.emails,
             fan_out: self.advanced.batches.fan_out,
             inbox_scan: self.advanced.batches.inbox_scan,
-            digest_page: self.advanced.batches.digest_page,
-            notification_clean_up_batch: self.advanced.batches.notification_clean_up,
+            digest_page: self.advanced.batches.digest_page.clone(),
+            notification_clean_up_batch: self.advanced.batches.notification_clean_up.clone(),
             email_claim: paces.email_claim.clone(),
             digest_plan: paces.digest_plan.clone(),
             relay_copy: paces.relay_copy.clone(),
@@ -364,7 +364,7 @@ impl Capacity {
             outbox_drain: paces.outbox_drain.clone(),
             bus_reconnect: paces.bus_reconnect.clone(),
             local_drain: paces.local_drain.clone(),
-            outbox_batch: self.advanced.batches.live_outbox,
+            outbox_batch: self.advanced.batches.live_outbox.clone(),
         }
     }
 
@@ -406,7 +406,7 @@ impl Capacity {
     pub(crate) fn auth(&self) -> lorebay_auth::CapacityConfig {
         lorebay_auth::CapacityConfig::builder()
             .accounts_batch(self.advanced.batches.accounts)
-            .previous_email_clean_up_batch(self.advanced.batches.previous_email_clean_up)
+            .previous_email_clean_up_batch(self.advanced.batches.previous_email_clean_up.clone())
             .device_code_tries(self.advanced.tries.device_code)
             .key_rotation_tries(self.advanced.tries.key_rotation)
             .key_rotation_retry(self.advanced.paces.key_rotation_retry.clone())
@@ -422,7 +422,7 @@ impl Capacity {
         lorebay_storage::CapacityConfig::builder()
             .purge_step(self.advanced.batches.purge_step)
             .deletion_journal(self.advanced.batches.deletion_journal)
-            .deletion_journal_page(self.advanced.batches.deletion_journal_page)
+            .deletion_journal_page(self.advanced.batches.deletion_journal_page.clone())
             .deletion_split(self.advanced.batches.deletion_split)
             .deletion_chunks(self.advanced.batches.deletion_chunks)
             .journal_tries(self.advanced.tries.journal)
@@ -460,10 +460,10 @@ impl Capacity {
         lorebay_core::CapacityConfig::builder()
             .lapse_batch(self.advanced.batches.lapse)
             .export_batch(self.advanced.batches.export)
-            .export_index_batch(self.advanced.batches.export_index)
+            .export_index_batch(self.advanced.batches.export_index.clone())
             .events_batch(self.advanced.batches.events)
             .feed_batch(self.advanced.batches.feed)
-            .preview_backfill_batch(self.advanced.batches.preview_backfill)
+            .preview_backfill_batch(self.advanced.batches.preview_backfill.clone())
             .preview_tries(self.advanced.tries.preview)
             .write_tries(self.advanced.tries.write)
             .new_name_tries(self.advanced.tries.new_name)
@@ -490,7 +490,7 @@ impl Capacity {
             .event_wake_window(self.advanced.paces.event_wake_window.clone())
             .event_retry(self.advanced.paces.event_retry.clone())
             .previews_at_once(self.previews_at_once)
-            .searches_at_once(self.advanced.searches_at_once)
+            .searches_at_once(self.advanced.searches_at_once.clone())
             .exports_at_once(self.advanced.exports_at_once)
             .filter_ids(self.advanced.filter_ids)
             .build()

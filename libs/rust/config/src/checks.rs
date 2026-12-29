@@ -1,8 +1,9 @@
 use std::fmt::{self, Display, Formatter};
 use std::ops::{Bound, RangeBounds, RangeInclusive};
+use std::str::FromStr;
 use std::time::Duration;
 
-use crate::DurationText;
+use crate::{CountText, DurationText};
 
 use crate::SectionsError;
 
@@ -167,6 +168,27 @@ impl Group<'_> {
             value: T::try_from(value).ok(),
             text: value.to_string(),
             quoted: false,
+        });
+        self.number(key, written, default, allowed)
+    }
+
+    /// Checks a written count text against `allowed`, preserving overflowing integers for the report.
+    pub fn count_text<T: Count + FromStr>(
+        &mut self,
+        key: &str,
+        written: Option<&CountText>,
+        default: T,
+        allowed: impl RangeBounds<T>,
+    ) -> Checked<T> {
+        let written = written.map(|text| {
+            let raw = text.as_str();
+            let digits = raw.strip_prefix('-').unwrap_or(raw);
+            let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+            Written {
+                value: numeric.then(|| raw.parse::<T>().ok()).flatten(),
+                text: raw.to_owned(),
+                quoted: !numeric,
+            }
         });
         self.number(key, written, default, allowed)
     }
