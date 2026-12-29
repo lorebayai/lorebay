@@ -38,6 +38,7 @@ import {
 } from "react";
 import { useKeptDraft } from "../../../../shell/kept-draft";
 import {
+  hasUnavailableHiddenRuns,
   hiddenTextFilesCount,
   revealUnreadPart,
   unreadResultPart,
@@ -77,6 +78,7 @@ export interface ReviewSheetBodyProps {
   mayRequestChanges?: boolean;
   authority?: string;
   hiddenText?: number;
+  unavailableHidden?: boolean;
   currentTaskKey?: string;
   readKey?: string;
   acceptBlocked?: boolean;
@@ -142,6 +144,7 @@ export function ReviewSheetBody({
   mayRequestChanges = true,
   authority,
   hiddenText = 0,
+  unavailableHidden = false,
   currentTaskKey,
   readKey,
   acceptBlocked: acceptBlockedProp,
@@ -456,13 +459,20 @@ export function ReviewSheetBody({
             onDismiss={onDiscardCheckDraft}
           />
         )}
-        {!focusedChanges && summary}
-        {!focusedChanges && checksLine}
-        {!focusedChanges && !mayAccept && !isAccepted && (
+        {!(focusedChanges && picked === "changes") && summary}
+        {!(focusedChanges && picked === "changes") && checksLine}
+        {unavailableHidden && (
           <p className={css.authority}>
-            {authority || t("web.tasks.taskReview.spaceAcceptanceAuthority")}
+            {t("web.tasks.taskPage.notScannedForSecrets")}
           </p>
         )}
+        {!(focusedChanges && picked === "changes") &&
+          !mayAccept &&
+          !isAccepted && (
+            <p className={css.authority}>
+              {authority || t("web.tasks.taskReview.spaceAcceptanceAuthority")}
+            </p>
+          )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
         <form
           ref={formRef}
@@ -875,6 +885,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       mayRequestChanges={view.canRequestChanges}
       authority={view.acceptanceAuthority}
       hiddenText={hiddenTextFilesCount(view)}
+      unavailableHidden={hasUnavailableHiddenRuns(view)}
       currentTaskKey={view.scene.key}
       readKey={partUnread?.key}
       acceptBlocked={acceptBlocked}

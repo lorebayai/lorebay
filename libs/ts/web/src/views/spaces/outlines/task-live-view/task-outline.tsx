@@ -96,6 +96,11 @@ export function TaskOutline({
             variant="ghost"
             size={phone ? "touch" : "page-action"}
             onClick={() => {
+              if (next.id === latest?.id) {
+                setExpanded(true);
+                onOpenChapter(undefined);
+                return;
+              }
               onOpenChapter(next.id);
             }}
           >

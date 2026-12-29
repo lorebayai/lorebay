@@ -146,8 +146,8 @@ export function projectTaskFile(
 export function fileWarning(t: Translate, file: FileRecord) {
   if (file.hiddenRun) return file.hiddenRun.label;
   if (file.hiddenRuns !== undefined && file.hiddenRuns > 0)
-    return t("web.tasks.taskReview.hiddenTextCount", {
-      count: file.hiddenRuns,
+    return t("web.tasks.taskReview.hiddenTextSentence", {
+      count: 1,
     });
   if (
     file.extracted === false ||

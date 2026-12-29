@@ -306,9 +306,11 @@ function FileThread({ view }: { view: TaskView }) {
 
 function ResultDecisionBar({
   view,
+  showActions = true,
   onExpandPhone,
 }: {
   view: TaskView;
+  showActions?: boolean;
   onExpandPhone: () => void;
 }) {
   const t = useTranslations();
@@ -379,7 +381,7 @@ function ResultDecisionBar({
           </span>
         </p>
       )}
-      {unavailableHidden && hiddenCount === 0 && (
+      {unavailableHidden && (
         <p className={css.checksPlain}>
           {t("web.tasks.taskPage.notScannedForSecrets")}
         </p>
@@ -387,8 +389,10 @@ function ResultDecisionBar({
       {view.tested.length > 0 ? (
         <Disclosure open={checksOpen} onOpenChange={setChecksOpen}>
           <DisclosureTrigger variant="row" className={css.checksTrigger}>
-            <Pips items={view.tested} />
-            <span>{checksSummary}</span>
+            <span className={css.checksInline}>
+              <Pips items={view.tested} />
+              <span>{checksSummary}</span>
+            </span>
           </DisclosureTrigger>
           <DisclosurePanel>
             <TestedContent
@@ -402,66 +406,71 @@ function ResultDecisionBar({
       ) : (
         <p className={css.checksPlain}>{checksSummary}</p>
       )}
-      {!view.canAccept && view.acceptanceAuthority && (
+      {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
       )}
-      <div className={css.decisionRow} data-phone={view.phone || undefined}>
-        {view.canRequestChanges && (
-          <Button
-            type="button"
-            variant="secondary"
-            size={view.phone ? "touch" : "lg"}
-            disabled={view.pendingVerdict}
-            onClick={() => {
-              view.openReview("changes");
-            }}
-          >
-            {t("web.tasks.taskReview.requestChanges")}
-          </Button>
-        )}
-        {canShowMain && (
-          <Button
-            type="button"
-            variant="primary"
-            size={view.phone ? "touch" : "lg"}
-            data-main-action=""
-            focusableWhenDisabled
-            loading={view.pendingVerdict}
-            disabled={view.pendingVerdict || (!isUnread && !canAcceptNow)}
-            leadingIcon={isUnread ? ChevronsDown : undefined}
-            onKeyDown={(event) => {
-              if (event.repeat && (event.key === "Enter" || event.key === " "))
-                event.preventDefault();
-            }}
-            onClick={(event) => {
-              if (unread) {
-                revealUnreadPart(view, unread, view.version, onExpandPhone);
-                return;
-              }
-              if (
-                event.detail > 0 &&
-                hadUnread.current &&
-                performance.now() - shownAt.current < PRESS_GUARD_MS
-              ) {
-                return;
-              }
-              if (canAcceptNow) {
-                view.decide(
-                  "accepted",
-                  undefined,
-                  event.detail > 0,
-                  undefined,
-                  true,
-                );
-              }
-            }}
-          >
-            {isUnread
-              ? t("web.tasks.taskReview.readTheRest")
-              : t("web.tasks.looksGood")}
-          </Button>
-        )}
-      </div>
+      {showActions && (view.canRequestChanges || canShowMain) && (
+        <div className={css.decisionRow} data-phone={view.phone || undefined}>
+          {view.canRequestChanges && (
+            <Button
+              type="button"
+              variant="secondary"
+              size={view.phone ? "touch" : "lg"}
+              disabled={view.pendingVerdict}
+              onClick={() => {
+                view.openReview("changes");
+              }}
+            >
+              {t("web.tasks.taskReview.requestChanges")}
+            </Button>
+          )}
+          {canShowMain && (
+            <Button
+              type="button"
+              variant="primary"
+              size={view.phone ? "touch" : "lg"}
+              data-main-action=""
+              focusableWhenDisabled
+              loading={view.pendingVerdict}
+              disabled={view.pendingVerdict || (!isUnread && !canAcceptNow)}
+              leadingIcon={isUnread ? ChevronsDown : undefined}
+              onKeyDown={(event) => {
+                if (
+                  event.repeat &&
+                  (event.key === "Enter" || event.key === " ")
+                )
+                  event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (unread) {
+                  revealUnreadPart(view, unread, view.version, onExpandPhone);
+                  return;
+                }
+                if (
+                  event.detail > 0 &&
+                  hadUnread.current &&
+                  performance.now() - shownAt.current < PRESS_GUARD_MS
+                ) {
+                  return;
+                }
+                if (canAcceptNow) {
+                  view.decide(
+                    "accepted",
+                    undefined,
+                    event.detail > 0,
+                    undefined,
+                    true,
+                  );
+                }
+              }}
+            >
+              {isUnread
+                ? t("web.tasks.taskReview.readTheRest")
+                : t("web.tasks.looksGood")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -715,6 +724,14 @@ export function ResultPage({ view }: { view: TaskView }) {
         />
       )}
       {bodyContent}
+      {!clipPhone && textEnd}
+      <ResultDecisionBar
+        view={view}
+        showActions={waitingReview}
+        onExpandPhone={() => {
+          setPhoneExpanded(true);
+        }}
+      />
       {!view.compareOpen &&
         (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (
           <TaskFilesTab
@@ -740,15 +757,6 @@ export function ResultPage({ view }: { view: TaskView }) {
           navigation={view.navigation}
           spaceId={view.spaceId}
           renderCheckpoint={renderTaskCheckpoint(view)}
-        />
-      )}
-      {!clipPhone && textEnd}
-      {waitingReview && (
-        <ResultDecisionBar
-          view={view}
-          onExpandPhone={() => {
-            setPhoneExpanded(true);
-          }}
         />
       )}
       {!view.compareOpen && view.resultComments && (

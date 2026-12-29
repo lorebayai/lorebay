@@ -18,6 +18,8 @@ export function TaskFolds({ view }: { view: TaskView }) {
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [activityChapter, setActivityChapter] = useState<number>();
+  const activityRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
   const choices = resultChoices(view, t);
   const history = view.content.history;
@@ -30,6 +32,10 @@ export function TaskFolds({ view }: { view: TaskView }) {
   const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
+  const previewOutsideReader = Boolean(
+    view.previewFile && !view.hasResultDocument(view.previewFile),
+  );
+  const effectiveFilesOpen = filesOpen || previewOutsideReader;
 
   useEffect(() => {
     if (view.detailsOpen && !view.phone) {
@@ -66,10 +72,17 @@ export function TaskFolds({ view }: { view: TaskView }) {
         <TaskFold
           label={t("web.tasks.taskPage.filesTab")}
           count={view.files.length + (view.adding?.rows.length ?? 0)}
-          open={filesOpen}
-          onOpenChange={setFilesOpen}
+          open={effectiveFilesOpen}
+          onOpenChange={(next) => {
+            setFilesOpen(next);
+            if (!next && previewOutsideReader) view.closeFilePreview();
+          }}
         >
-          <TaskFilesTab view={view} active={filesOpen} adding={view.adding} />
+          <TaskFilesTab
+            view={view}
+            active={effectiveFilesOpen}
+            adding={view.adding}
+          />
         </TaskFold>
       )}
       {hasEarlierVersions && (
@@ -111,25 +124,41 @@ export function TaskFolds({ view }: { view: TaskView }) {
         </TaskFold>
       )}
       {historyCount > 0 && history && latestChapterNumber !== undefined && (
-        <TaskFold
-          label={t("web.tasks.taskPage.activityLabel")}
-          count={historyCount}
-          open={historyOpen}
-          onOpenChange={setHistoryOpen}
-        >
-          <div className={css.foldBody}>
-            {view.scene.headline && (
-              <p className={css.headline}>
-                <q dir="auto">{view.scene.headline}</q>
-              </p>
-            )}
-            <History
-              view={view}
-              chapters={history}
-              request={{ chapter: latestChapterNumber, token: 0 }}
-            />
-          </div>
-        </TaskFold>
+        <div ref={activityRef}>
+          <TaskFold
+            label={t("web.tasks.taskPage.activityLabel")}
+            count={historyCount}
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+          >
+            <div className={css.foldBody}>
+              {view.scene.headline && (
+                <p className={css.headline}>
+                  <q dir="auto">{view.scene.headline}</q>
+                </p>
+              )}
+              <History
+                view={view}
+                chapters={history}
+                request={{
+                  chapter: activityChapter ?? latestChapterNumber,
+                  token: 0,
+                }}
+                onSelectChapter={(chapter) => {
+                  setActivityChapter(chapter);
+                }}
+                onClose={() => {
+                  setHistoryOpen(false);
+                  requestAnimationFrame(() => {
+                    activityRef.current
+                      ?.querySelector<HTMLButtonElement>("button")
+                      ?.focus();
+                  });
+                }}
+              />
+            </div>
+          </TaskFold>
+        </div>
       )}
       {!view.phone && (
         <div ref={detailsRef}>

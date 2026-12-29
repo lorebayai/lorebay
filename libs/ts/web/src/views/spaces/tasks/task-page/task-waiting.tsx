@@ -24,18 +24,8 @@ import {
   SponsorQuestionAction,
 } from "./decision-dialogs";
 import { Mark, Name, useTaskActor } from "./frame";
-import {
-  acceptWords,
-  isAskForReader,
-  isUnrequestedDelivery,
-  offerWords,
-} from "./model";
+import { isAskForReader, isUnrequestedDelivery, offerWords } from "./model";
 import { QuestionDetails } from "./request-details";
-import {
-  canAcceptResultNow,
-  revealUnreadPart,
-  unreadResultPart,
-} from "./result-read";
 import { Facts } from "./task-facts";
 import { AsksCount } from "./result-page";
 import { showsReviewBar, showsReviewDock } from "./review-bar";
@@ -156,51 +146,25 @@ export function AskSponsor({
 }
 
 export function DeliveredActs({ view }: { view: TaskView }) {
-  const t = useTranslations();
   const canRequestReview = view.canRequestReview && view.reviewers.length > 0;
   if (
     view.stale ||
     view.version !== view.latestVersion ||
     !isUnrequestedDelivery(view.scene) ||
-    (!view.canAccept && !canRequestReview) ||
+    !canRequestReview ||
     view.verdict ||
     view.reviewer
   )
     return null;
   return (
     <div className={css.noReview}>
-      {!view.canAccept && view.canDecideResult && view.acceptanceAuthority && (
-        <p>{view.acceptanceAuthority}</p>
-      )}
       <div className={css.acts} data-phone={view.phone || undefined}>
-        {view.canAccept && !isUnrequestedDelivery(view.scene) && (
-          <Button
-            size={view.buttonSize}
-            data-delivered-accept=""
-            onClick={() => {
-              const unread = unreadResultPart(view);
-              if (unread) {
-                revealUnreadPart(view, unread, view.version);
-                return;
-              }
-              if (canAcceptResultNow(view)) {
-                view.decide("accepted", undefined, undefined, undefined, true);
-                return;
-              }
-              view.showVerdictDialog("accepted");
-            }}
-          >
-            {acceptWords(t, view.version, !!view.nameVerdictVersion)}
-          </Button>
-        )}
-        {canRequestReview && (
-          <AskForReview
-            phone={view.phone}
-            reviewers={view.reviewers}
-            onSelect={view.askForReview}
-            initialOpen={view.mode === "reviewers"}
-          />
-        )}
+        <AskForReview
+          phone={view.phone}
+          reviewers={view.reviewers}
+          onSelect={view.askForReview}
+          initialOpen={view.mode === "reviewers"}
+        />
       </div>
     </div>
   );

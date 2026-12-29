@@ -232,6 +232,13 @@
   text-align: start;
 }
 
+.checksInline {
+  display: inline-flex;
+  gap: var(--space-xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
 .checksTrigger:hover {
   color: var(--color-on-surface);
 }

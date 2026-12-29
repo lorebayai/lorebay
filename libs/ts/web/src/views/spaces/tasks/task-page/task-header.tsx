@@ -12,14 +12,8 @@ import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
-import {
-  isResultPage,
-  showsReviewBar,
-  showsReviewDock,
-  showsTested,
-} from "./review-bar";
+import { isResultPage, showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
-import { ChecksSummary } from "./tested-popover";
 import { TitleTools } from "./title-tools";
 import { VersionSwitcher } from "./version-switcher";
 import type { TaskView } from "./use-task";
@@ -229,15 +223,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           </span>
         </p>
       )}
-      {!phone &&
-        isResultPage(view) &&
-        !view.historyRequest &&
-        !showsReviewBar(view) &&
-        showsTested(view) && (
-          <div className={css.checksLine}>
-            <ChecksSummary view={view} />
-          </div>
-        )}
       {(view.verdictConflict?.kind === "already_decided" ||
         (view.verdictConflict?.kind === "version_changed" &&
           !view.verdictDialog &&
