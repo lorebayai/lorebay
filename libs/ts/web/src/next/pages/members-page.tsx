@@ -72,9 +72,7 @@ export async function MembersPageView({
     if (!listMembers && !isCoreRole(query.role)) query.role = undefined;
     const canManageAgents = namespace.permissions.has("manage_agents");
     const canReadRegistry =
-      canManageAgents &&
-      isReleased("agent_registry", released) &&
-      (!restrictedTo || restrictedTo.includes("agent_registry"));
+      canManageAgents && isReleased("agent_registry", released);
 
     const membersPageSize = getConfig().lists.rows;
     const [roster, agentsBySponsor] = await Promise.all([
