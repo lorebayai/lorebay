@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
@@ -30,7 +29,7 @@ use super::spaces::space_identity;
 use super::task_marks::{add_agent_marks, agent_mark, file_slot, vendor_marks};
 use super::task_state::TaskState;
 use super::turned_down::TurnedDown;
-use crate::domain::stored::{require_stored_id, valid_wire_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_micros, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_task, space_task_result as result,
     space_task_result_deliverable as line,
@@ -1001,7 +1000,7 @@ fn ranked_file_after(
     let completed_at = completed_at
         .parse::<i64>()
         .ok()
-        .filter(|value| valid_wire_time(*value))
+        .filter(|value| stored_micros(*value).is_some())
         .ok_or(AgentFileError::InvalidCursor)?;
     Ok(Some((priority, completed_at, position.id)))
 }
@@ -1052,12 +1051,56 @@ fn waiting_deliverable_kind() -> Condition {
         .add(requested_live)
 }
 
+fn waiting_deliverable_exists(tenant: Uuid, pending_tasks: &SelectStatement) -> Condition {
+    let exists = Query::select()
+        .expr(Expr::val(1))
+        .from(line::Entity)
+        .inner_join(
+            result::Entity,
+            Expr::col((result::Entity, result::Column::Id))
+                .equals((line::Entity, line::Column::TaskResultId)),
+        )
+        .inner_join(
+            space_task::Entity,
+            Expr::col((space_task::Entity, space_task::Column::Id))
+                .equals((result::Entity, result::Column::TaskId)),
+        )
+        .join(
+            JoinType::LeftJoin,
+            space_agent_file_version::Entity,
+            version_of_line_condition(),
+        )
+        .and_where(
+            Expr::col((line::Entity, line::Column::FileId))
+                .equals((space_agent_file::Entity, space_agent_file::Column::Id)),
+        )
+        .and_where(Expr::col((result::Entity, result::Column::TenantId)).eq(tenant))
+        .and_where(
+            Expr::col((result::Entity, result::Column::TaskId)).in_subquery(pending_tasks.clone()),
+        )
+        .and_where(
+            Expr::col((result::Entity, result::Column::ReviewState))
+                .eq(TaskReviewState::Unreviewed.as_str()),
+        )
+        .and_where(
+            Expr::col((space_task::Entity, space_task::Column::State))
+                .ne(TaskState::Canceled.as_str()),
+        )
+        .and_where(
+            Expr::col((result::Entity, result::Column::Version))
+                .equals((space_task::Entity, space_task::Column::ResultVersion)),
+        )
+        .cond_where(waiting_deliverable_kind())
+        .to_owned();
+    Condition::all().add(Expr::exists(exists))
+}
+
 fn waiting_deliverables_query(
     tenant: Uuid,
-    task_chunk: &[Uuid],
-    file_filter: Option<&[Uuid]>,
+    pending_tasks: &SelectStatement,
+    file_ids: &[Uuid],
 ) -> SelectStatement {
-    let mut query = Query::select()
+    Query::select()
         .columns([
             (line::Entity, line::Column::FileId),
             (line::Entity, line::Column::FileVersionNumber),
@@ -1085,8 +1128,9 @@ fn waiting_deliverables_query(
         )
         .and_where(Expr::col((result::Entity, result::Column::TenantId)).eq(tenant))
         .and_where(
-            Expr::col((result::Entity, result::Column::TaskId)).is_in(task_chunk.iter().copied()),
+            Expr::col((result::Entity, result::Column::TaskId)).in_subquery(pending_tasks.clone()),
         )
+        .and_where(Expr::col((line::Entity, line::Column::FileId)).is_in(file_ids.iter().copied()))
         .and_where(
             Expr::col((result::Entity, result::Column::ReviewState))
                 .eq(TaskReviewState::Unreviewed.as_str()),
@@ -1101,25 +1145,25 @@ fn waiting_deliverables_query(
         )
         .cond_where(listed_file_condition())
         .cond_where(waiting_deliverable_kind())
-        .to_owned();
-    if let Some(file_ids) = file_filter {
-        query.and_where(
-            Expr::col((line::Entity, line::Column::FileId)).is_in(file_ids.iter().copied()),
-        );
-    }
-    query
+        .to_owned()
 }
 
-async fn waiting_deliverable_file_ids(
+async fn waiting_versions_for_page(
     tx: &DatabaseTransaction,
     tenant: Uuid,
-    tasks: &[Uuid],
-    file_filter: Option<&[Uuid]>,
-) -> Result<HashMap<Uuid, Option<i64>>, AgentFileError> {
+    pending_tasks: Option<&SelectStatement>,
+    file_ids: &[Uuid],
+) -> Result<WaitingVersions, AgentFileError> {
+    let Some(pending_tasks) = pending_tasks else {
+        return Ok(HashMap::new());
+    };
+    if file_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let backend = tx.get_database_backend();
     let mut out = HashMap::new();
-    for task_chunk in tasks.chunks(RESULT_BATCH) {
-        let query = waiting_deliverables_query(tenant, task_chunk, file_filter);
+    for chunk in file_ids.chunks(RESULT_BATCH) {
+        let query = waiting_deliverables_query(tenant, pending_tasks, chunk);
         let rows = WaitingFileIdRow::find_by_statement(backend.build(&query))
             .all(tx)
             .await?;
@@ -1132,25 +1176,23 @@ async fn waiting_deliverable_file_ids(
     Ok(out)
 }
 
-async fn waiting_review_file_ids(
+async fn pending_review_tasks_subquery(
     tx: &DatabaseTransaction,
     caller: &Caller,
     (tenant, space): (Uuid, Uuid),
-    filters: (Option<Uuid>, Option<&[Uuid]>),
-) -> Result<HashMap<Uuid, Option<i64>>, AgentFileError> {
+    task_filter: Option<Uuid>,
+) -> Result<Option<SelectStatement>, AgentFileError> {
     if caller.person().is_err() {
-        return Ok(HashMap::new());
+        return Ok(None);
     }
     let person = require_stored_id(caller.person_id())?;
     let now = live_database_now(tx).await?;
     let requests = PersonRequestRepository::builder().connection(tx).build();
-    let tasks = requests
-        .pending_result_tasks_for_person((tenant, space), person, filters.0, now)
-        .await?;
-    if tasks.is_empty() {
-        return Ok(HashMap::new());
-    }
-    waiting_deliverable_file_ids(tx, tenant, &tasks, filters.1).await
+    Ok(Some(
+        requests
+            .pending_result_tasks_query((tenant, space), person, task_filter, now)
+            .await?,
+    ))
 }
 
 async fn filter_readable_files(
@@ -1186,49 +1228,29 @@ async fn filter_readable_files(
 
 fn file_sort_key(file: &space_agent_file::Model) -> (i64, Uuid) {
     (
-        wire_time(file.completed_at.unwrap_or(file.created_at)),
+        file.completed_at
+            .unwrap_or(file.created_at)
+            .timestamp_micros(),
         file.id,
     )
 }
 
 type WaitingVersions = HashMap<Uuid, Option<i64>>;
 type BucketFilters<'a> = ((Uuid, Uuid), Option<Uuid>, Option<&'a [Uuid]>);
-type BucketCursor<'a> = (&'a WaitingVersions, Option<(i32, i64, Uuid)>, usize);
+type BucketCursor<'a> = (Option<&'a SelectStatement>, Option<(i64, Uuid)>, usize);
+type WaitingCursor<'a> = (Option<&'a SelectStatement>, Option<(i32, i64, Uuid)>, usize);
 type BucketContext<'a> = (&'a LibraryState, &'a DatabaseTransaction, &'a Caller);
 
-async fn collect_waiting_bucket(
-    (state, tx, caller): BucketContext<'_>,
-    (scope, task_filter, waiting): ((Uuid, Uuid), Option<Uuid>, &WaitingVersions),
-    after: Option<(i32, i64, Uuid)>,
-    need: usize,
-) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
-    if waiting.is_empty() || after.is_some_and(|(priority, _, _)| priority == 0) {
-        return Ok(Vec::new());
-    }
-    let ids: Vec<_> = waiting.keys().copied().collect();
-    let mut rows = AgentFileRepository::builder()
-        .connection(tx)
-        .build()
-        .space_files_by_ids(scope, task_filter, &ids)
-        .await?;
-    rows.sort_by_key(|file| Reverse(file_sort_key(file)));
-    if let Some((_, at, id)) = after {
-        rows.retain(|file| file_sort_key(file) < (at, id));
-    }
-    filter_readable_files(state, tx, caller, scope, &mut rows).await?;
-    rows.truncate(need);
-    Ok(rows)
-}
-
-async fn collect_recent_bucket(
+async fn collect_ranked_bucket(
     (state, tx, caller): BucketContext<'_>,
     (scope, task_filter, file_filter): BucketFilters<'_>,
-    (waiting, after, need): BucketCursor<'_>,
+    (waiting_predicate, after, need): (Option<Condition>, Option<(i64, Uuid)>, usize),
 ) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
+    if need == 0 {
+        return Ok(Vec::new());
+    }
     let repo = AgentFileRepository::builder().connection(tx).build();
-    let mut cursor = after
-        .filter(|(priority, _, _)| *priority == 0)
-        .map(|(_, at, id)| (at, id));
+    let mut cursor = after;
     let mut out = Vec::with_capacity(need);
     let batch_size = need as u64;
     while out.len() < need {
@@ -1238,6 +1260,7 @@ async fn collect_recent_bucket(
                 space: scope.1,
                 task: task_filter,
                 files: file_filter,
+                extra: waiting_predicate.clone(),
                 after: cursor,
                 limit: batch_size,
             })
@@ -1247,7 +1270,6 @@ async fn collect_recent_bucket(
         }
         let exhausted = batch.len() < batch_size as usize;
         cursor = batch.last().map(file_sort_key);
-        batch.retain(|file| !waiting.contains_key(&file.id));
         filter_readable_files(state, tx, caller, scope, &mut batch).await?;
         for file in batch {
             out.push(file);
@@ -1260,6 +1282,33 @@ async fn collect_recent_bucket(
         }
     }
     Ok(out)
+}
+
+async fn collect_waiting_bucket(
+    context: BucketContext<'_>,
+    filters: BucketFilters<'_>,
+    (pending_tasks, after, need): WaitingCursor<'_>,
+) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
+    let Some(pending_tasks) = pending_tasks else {
+        return Ok(Vec::new());
+    };
+    if after.is_some_and(|(priority, _, _)| priority == 0) {
+        return Ok(Vec::new());
+    }
+    let cursor = after
+        .filter(|(priority, _, _)| *priority == 1)
+        .map(|(_, at, id)| (at, id));
+    let predicate = waiting_deliverable_exists(filters.0.0, pending_tasks);
+    collect_ranked_bucket(context, filters, (Some(predicate), cursor, need)).await
+}
+
+async fn collect_recent_bucket(
+    context: BucketContext<'_>,
+    filters: BucketFilters<'_>,
+    (pending_tasks, after, need): BucketCursor<'_>,
+) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
+    let predicate = pending_tasks.map(|tasks| waiting_deliverable_exists(filters.0.0, tasks).not());
+    collect_ranked_bucket(context, filters, (predicate, after, need)).await
 }
 
 async fn load_submitted_versions(
@@ -1300,7 +1349,13 @@ async fn build_ranked_items(
     let names = agent_names_for_caller(tx, &[space], caller).await?;
     let versions = FileVisibility::load(tx, &files).await?;
     let submitted = load_submitted_versions(tx, &files, waiting).await?;
-    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let people = file_person_names(
+        tx,
+        &caller.tenant_id,
+        &files,
+        versions.rows().chain(submitted.values()),
+    )
+    .await?;
     let turned_down = TurnedDown::load(tx, &files).await?;
     files
         .into_iter()
@@ -1335,6 +1390,42 @@ async fn build_ranked_items(
         .collect()
 }
 
+async fn collect_ranked_page(
+    (state, tx, caller): BucketContext<'_>,
+    (scope, task_filter, file_filter): BucketFilters<'_>,
+    (pending_tasks, after, page_size): WaitingCursor<'_>,
+) -> Result<(Vec<space_agent_file::Model>, WaitingVersions, bool), AgentFileError> {
+    let need = page_size + 1;
+    let mut files = collect_waiting_bucket(
+        (state, tx, caller),
+        (scope, task_filter, file_filter),
+        (pending_tasks, after, need),
+    )
+    .await?;
+    let waiting_ids: HashSet<Uuid> = files.iter().map(|file| file.id).collect();
+    if files.len() < need {
+        let recent_after = after
+            .filter(|(priority, _, _)| *priority == 0)
+            .map(|(_, at, id)| (at, id));
+        let recent = collect_recent_bucket(
+            (state, tx, caller),
+            (scope, task_filter, file_filter),
+            (pending_tasks, recent_after, need - files.len()),
+        )
+        .await?;
+        files.extend(recent);
+    }
+    let more = files.len() > page_size;
+    files.truncate(page_size);
+    let page_waiting_ids: Vec<Uuid> = files
+        .iter()
+        .filter(|file| waiting_ids.contains(&file.id))
+        .map(|file| file.id)
+        .collect();
+    let waiting = waiting_versions_for_page(tx, scope.0, pending_tasks, &page_waiting_ids).await?;
+    Ok((files, waiting, more))
+}
+
 async fn list_ranked_file_page(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -1360,27 +1451,13 @@ async fn list_ranked_file_page(
             next_cursor: None,
         });
     };
-    let waiting =
-        waiting_review_file_ids(tx, caller, scope, (task_filter, file_filter.as_deref())).await?;
-    let need = options.page_size as usize + 1;
-    let mut files = collect_waiting_bucket(
+    let pending_tasks = pending_review_tasks_subquery(tx, caller, scope, task_filter).await?;
+    let (files, waiting, more) = collect_ranked_page(
         (state, tx, caller),
-        (scope, task_filter, &waiting),
-        after,
-        need,
+        (scope, task_filter, file_filter.as_deref()),
+        (pending_tasks.as_ref(), after, options.page_size as usize),
     )
     .await?;
-    if files.len() < need {
-        let recent = collect_recent_bucket(
-            (state, tx, caller),
-            (scope, task_filter, file_filter.as_deref()),
-            (&waiting, after, need - files.len()),
-        )
-        .await?;
-        files.extend(recent);
-    }
-    let more = files.len() > options.page_size as usize;
-    files.truncate(options.page_size as usize);
     let next_cursor = files.last().filter(|_| more).map(|file| {
         let (at, id) = file_sort_key(file);
         let key = format!("{}:{at}", i32::from(waiting.contains_key(&file.id)));

@@ -845,7 +845,7 @@ fn matched_older_state(
         .state
         .as_deref()
         .and_then(|raw| FileVersionState::from_db(raw).ok());
-    if info.person_id.is_some() {
+    if info.agent_id.is_none() {
         return stored;
     }
     let version = info

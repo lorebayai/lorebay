@@ -430,14 +430,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(rows)
     }
 
-    /// Distinct task IDs whose pending result request currently waits on `person_id`.
-    pub(crate) async fn pending_result_tasks_for_person(
+    /// Subquery of distinct task IDs whose pending result request currently waits on `person_id`.
+    pub(crate) async fn pending_result_tasks_query(
         &self,
         (tenant_id, space_id): (Uuid, Uuid),
         person_id: Uuid,
         task_filter: Option<Uuid>,
         now: DateTime<Utc>,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<SelectStatement, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::SpaceId.eq(space_id))
@@ -448,15 +448,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.filter(Column::FromTaskId.eq(task_id));
         }
         let picks = self.picks(&query, now).await?;
-        query
+        let mut select = query
             .filter(effective_request_status(now, &picks).eq("pending"))
             .filter(effective_waits_on(now, &picks).eq(person_id))
             .select_only()
             .column(Column::FromTaskId)
-            .distinct()
-            .into_tuple()
-            .all(self.connection)
-            .await
+            .distinct();
+        Ok(QuerySelect::query(&mut select).to_owned())
     }
 
     pub async fn result_ids_for_task(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {

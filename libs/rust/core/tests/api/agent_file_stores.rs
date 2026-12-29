@@ -2166,6 +2166,181 @@ async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
     .await;
 }
 
+async fn restore_as(store: &StoreFixture, person: &Caller, file_id: &str, version: i64) {
+    use lorebay_core::{prepare_file_restore, resolve_file_restore, restore_file};
+    let at = FileAt {
+        space: SPACE,
+        file: file_id,
+    };
+    let target = resolve_file_restore(&store.fixture.state, person, at)
+        .await
+        .unwrap();
+    let copy = prepare_file_restore(
+        &store.fixture.state,
+        &store.streams,
+        person,
+        target,
+        version,
+    )
+    .await
+    .unwrap();
+    store
+        .fixture
+        .state
+        .run_write(async |write| restore_file(write, person, copy).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn search_files_marks_older_agent_version_declined_after_restore() {
+    with_local_blob_stores(async |store| {
+        use lorebay_core::{DeclineTaskInput, FileVersionState, TaskDeclineReason, decline_task};
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Restored then declined").await;
+        let v1 = uploaded_named(store, &task, "report.txt", b"Alpha baseline").await;
+        uploaded_named(store, &task, "report.txt", b"Betatarget version").await;
+        finish_for_review(fixture, &task).await;
+        let person = signed_in_person(fixture);
+        restore_as(store, &person, &v1.file_id, 1).await;
+        let decline = DeclineTaskInput::builder()
+            .version(1)
+            .reason(TaskDeclineReason::NotNeeded)
+            .build();
+        fixture
+            .state
+            .run_write(async |write| decline_task(write, &person, target(&task), decline).await)
+            .await
+            .unwrap();
+        let state = indexed_search_state(store, 3).await;
+        let page = search(&state, &person, "Betatarget").await;
+        assert_eq!(page.items.len(), 1);
+        let hit = &page.items[0].files[0];
+        assert_eq!(hit.found.version, Some(2));
+        assert_eq!(hit.found.state, Some(FileVersionState::Declined));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_space_files_loads_author_of_restored_submitted_version() {
+    with_local_blob_stores(async |store| {
+        use lorebay_core::{ReturnTaskInput, TaskReason, claim_task, return_task};
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Two lead restores").await;
+        let v1 = uploaded_named(store, &task, "plan.txt", b"First draft").await;
+        uploaded_named(store, &task, "plan.txt", b"Second draft").await;
+        finish_for_review(fixture, &task).await;
+        let lead_a = signed_in_person(fixture);
+        restore_as(store, &lead_a, &v1.file_id, 1).await;
+        let ret = ReturnTaskInput::builder()
+            .version(1)
+            .reason(TaskReason::try_from("Re-submit restored copy".to_owned()).unwrap())
+            .build();
+        fixture
+            .state
+            .run_write(async |write| return_task(write, &lead_a, target(&task), ret).await)
+            .await
+            .unwrap();
+        fixture
+            .state
+            .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+            .await
+            .unwrap();
+        finish_for_review(fixture, &task).await;
+        let (mut lead_b, _) = member(fixture, "Lead B", &[SPACE]).await;
+        super::helpers::change_space_member_role(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            "Lead B",
+            lorebay_core::SpaceRole::Admin,
+        )
+        .await
+        .unwrap();
+        lead_b.person_sign_in_id = Some(Uuid::now_v7().to_string());
+        restore_as(store, &lead_b, &v1.file_id, 2).await;
+        let page = list_space_files_ranked(
+            &fixture.state,
+            &lead_a,
+            SPACE,
+            PageOptions::new(Some(10), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert!(page.items[0].to_review);
+        assert_eq!(page.items[0].file.file.version, Some(3));
+        assert!(page.items[0].file.file.added_by.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_space_files_cursor_preserves_microsecond_precision() {
+    with_local_blob_stores(async |store| {
+        use chrono::DateTime;
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Same millisecond files").await;
+        let older = uploaded_named(store, &task, "older.txt", b"Older").await;
+        let newer = uploaded_named(store, &task, "newer.txt", b"Newer").await;
+        let older_id = uuid::Uuid::parse_str(&older.file_id).unwrap();
+        let newer_id = uuid::Uuid::parse_str(&newer.file_id).unwrap();
+        let t_older = DateTime::parse_from_rfc3339("2026-12-01T12:00:00.123456+00:00").unwrap();
+        let t_newer = DateTime::parse_from_rfc3339("2026-12-01T12:00:00.123789+00:00").unwrap();
+        fixture
+            .database
+            .execute(
+                &Query::update()
+                    .table(Alias::new("space_agent_file"))
+                    .value(Alias::new("completed_at"), t_older)
+                    .and_where(Expr::col(Alias::new("id")).eq(older_id))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        fixture
+            .database
+            .execute(
+                &Query::update()
+                    .table(Alias::new("space_agent_file"))
+                    .value(Alias::new("completed_at"), t_newer)
+                    .and_where(Expr::col(Alias::new("id")).eq(newer_id))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+
+        let page1 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(1), None, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page1.items.len(), 1);
+        assert_eq!(page1.items[0].file.file.id, newer.file_id);
+        let page2 = list_space_files_ranked(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            PageOptions::new(Some(1), page1.next_cursor, PageSizes::default()).unwrap(),
+            SpaceFileFilters::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page2.items.len(), 1);
+        assert_eq!(page2.items[0].file.file.id, older.file_id);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn put_agent_file_part_refuses_other_store() {
     with_blob_stores(async |store| {

@@ -67,7 +67,7 @@ pub(crate) struct SearchVersionInfo {
     pub version_number: Option<i64>,
     pub scanned: Option<bool>,
     pub state: Option<String>,
-    pub person_id: Option<Uuid>,
+    pub agent_id: Option<Uuid>,
 }
 
 impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
@@ -100,7 +100,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                     Column::VersionNumber,
                     Column::Scanned,
                     Column::State,
-                    Column::PersonId,
+                    Column::AgentId,
                 ])
                 .filter(Column::Id.is_in(chunk.iter().copied()))
                 .into_model::<SearchVersionInfo>()

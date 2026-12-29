@@ -14,10 +14,9 @@ use uuid::Uuid;
 
 use super::{NameKind, SearchNameRepository};
 use crate::domain::key::ItemRef;
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::{stored_id, stored_micros, stored_time};
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_agent_file_version as version, space_task};
-use crate::repository::RESULT_BATCH;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -140,8 +139,13 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let mut query =
             self.resolved_space_files((request.tenant, request.space), request.task, request.files);
+        if let Some(extra) = request.extra {
+            query = query.filter(extra);
+        }
         if let Some((completed_at, file)) = request.after {
-            let time = stored_time(completed_at)?;
+            let time = stored_micros(completed_at).ok_or_else(|| {
+                DbErr::Type(format!("Invalid stored Unix microseconds: {completed_at}"))
+            })?;
             query = query.filter(
                 Condition::any().add(Column::CompletedAt.lt(time)).add(
                     Condition::all()
@@ -156,26 +160,6 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .limit(request.limit)
             .all(self.connection)
             .await
-    }
-
-    pub async fn space_files_by_ids(
-        &self,
-        (tenant, space): (Uuid, Uuid),
-        task: Option<Uuid>,
-        ids: &[Uuid],
-    ) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut rows = Vec::new();
-        for chunk in ids.chunks(RESULT_BATCH) {
-            rows.extend(
-                self.resolved_space_files((tenant, space), task, Some(chunk))
-                    .all(self.connection)
-                    .await?,
-            );
-        }
-        Ok(rows)
     }
 
     pub async fn ranged_files(
@@ -543,6 +527,7 @@ pub(crate) struct RankedFileListRequest<'a> {
     pub space: Uuid,
     pub task: Option<Uuid>,
     pub files: Option<&'a [Uuid]>,
+    pub extra: Option<Condition>,
     pub after: Option<(i64, Uuid)>,
     pub limit: u64,
 }
