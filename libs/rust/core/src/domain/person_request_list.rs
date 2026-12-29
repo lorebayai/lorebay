@@ -1148,7 +1148,7 @@ async fn compare_proposals(
             .iter()
             .filter_map(|(child, entry)| {
                 let compared = (versions.as_slice(), limits);
-                let (difference, _) = proposal_difference(child, entry.as_ref()?, compared);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })
             .collect();
