@@ -1354,7 +1354,7 @@ export function KnowledgeProposal({
           ))}
         {showsRemovalBody && removalText && (
           <>
-            <p className={css.muted}>{t("ui.diffView.diffView.now")}</p>
+            <p className={css.muted}>{t("web.requestReview.evidence.now")}</p>
             <MarkdownView
               markdown={removalText}
               entries={entries}
