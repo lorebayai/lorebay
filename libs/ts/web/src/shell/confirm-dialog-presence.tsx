@@ -14,7 +14,7 @@ export function fadesConfirmation(
   if (typeof window === "undefined" || presentation === "dialog") return false;
   const sheet =
     presentation === "sheet" ||
-    window.matchMedia("(max-width: 640px) and (pointer: coarse)").matches;
+    window.matchMedia("(max-width: 599px) and (pointer: coarse)").matches;
   return (
     sheet &&
     (document.documentElement.dataset.motion === "reduce" ||

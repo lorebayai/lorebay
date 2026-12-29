@@ -840,7 +840,7 @@ export function MembersClient({
     setResumed({
       id: `loading:${entry.key}:${attempt}`,
       personId: target.personId,
-      operation: { kind: "loading", intent },
+      operation: { kind: "loading", intent, resumed: true },
     });
     const expireRemovalResume = (
       key: string,

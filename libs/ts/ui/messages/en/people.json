@@ -96,6 +96,7 @@
     "keepReadingPhone": "{self, select, yes {You can still read, but not change anything.} other {{name} can still read, but not change anything.}}",
     "moreAgents": "{count, plural, one {and # more agent, the same} other {and # more agents, the same}}",
     "canOnlyReadToo": "Can only read too",
+    "agentReadsOnlyToo": "{count, plural, one {{name} can only read too.} other {# agents can only read too.}}",
     "agentsCount": "{count, plural, one {# agent} other {# agents}}",
     "agentsHeading": "Agents",
     "chooseNewRole": "Choose a new role",

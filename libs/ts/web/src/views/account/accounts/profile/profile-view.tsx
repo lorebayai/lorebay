@@ -19,6 +19,7 @@ import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { ProfileRowAction } from "../../profile-row-action";
 import { Notice } from "@lorebay/ui/notice";
+import { usePhonePreference } from "@lorebay/ui/popover";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { SettingsTray } from "@lorebay/ui/tray";
@@ -197,6 +198,7 @@ function ProfileContent({
   onPhotoLayout: (layout: PhotoLayout) => void;
 }) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const {
     account,
     emailChange,
@@ -627,7 +629,7 @@ function ProfileContent({
       </div>
       <ConfirmDialogPresence
         selection={sheetField}
-        presentation={compact ? "sheet" : "dialog"}
+        presentation={questionPhone ? "sheet" : "dialog"}
       >
         {(field, presence) => (
           <ProfileEditor
@@ -638,7 +640,7 @@ function ProfileContent({
             initialValue={props.initialDraft}
             timeZones={props.timeZones}
             deviceZone={props.deviceZone}
-            compact={compact}
+            compact={questionPhone}
             save={save?.field === field ? save : undefined}
             webBase={props.webBase}
             hasTokens={hasTokens}
@@ -759,6 +761,7 @@ function ProfileDeleteSignIn(
 
 export function ProfileView(props: ProfileViewProps) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const { frame, state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();

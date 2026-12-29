@@ -187,26 +187,17 @@ function recipientLabel(
   total: number,
   recipients: Map<string, string>,
   hasPrivateOwner: boolean,
-  privateSpaces: number,
 ) {
+  if (hasPrivateOwner) {
+    return t("web.people.memberEffects.goToDeciders", { total });
+  }
   const entries = [...recipients.values()].map((name) => isolate(t, name));
   const firstEntry = entries[0];
   if (!firstEntry) {
-    return t("web.people.memberEffects.goToPrivateOwners", {
-      spaces: Math.max(1, privateSpaces),
-    });
+    return t("web.people.memberEffects.goToDeciders", { total });
   }
-  if (entries.length === 1 && !hasPrivateOwner) {
+  if (entries.length === 1) {
     return t("web.people.memberEffects.goToOne", { total, name: firstEntry });
-  }
-  if (entries.length === 1 && hasPrivateOwner) {
-    return t("web.people.memberEffects.goToOthersNamed", {
-      total,
-      name: firstEntry,
-    });
-  }
-  if (hasPrivateOwner) {
-    return t("web.people.memberEffects.goToOthers", { total });
   }
   return t("web.people.memberEffects.goToPeople", {
     total,
@@ -221,32 +212,25 @@ function handoffSentence(
   recipients: Map<string, string>,
   hasPrivateOwner: boolean,
 ) {
-  const entries = [...recipients.values()].map((name) => isolate(t, name));
-  const firstEntry = entries[0];
-  if (!firstEntry) {
-    return t("web.people.memberEffects.summaryHandoffToPrivateOwners", {
+  if (hasPrivateOwner) {
+    return t("web.people.memberEffects.summaryHandoffToDeciders", {
       goals,
       requests,
     });
   }
-  if (entries.length === 1 && !hasPrivateOwner) {
+  const entries = [...recipients.values()].map((name) => isolate(t, name));
+  const firstEntry = entries[0];
+  if (!firstEntry) {
+    return t("web.people.memberEffects.summaryHandoffToDeciders", {
+      goals,
+      requests,
+    });
+  }
+  if (entries.length === 1) {
     return t("web.people.memberEffects.summaryHandoffToOne", {
       goals,
       requests,
       name: firstEntry,
-    });
-  }
-  if (entries.length === 1 && hasPrivateOwner) {
-    return t("web.people.memberEffects.summaryHandoffToOthersNamed", {
-      goals,
-      requests,
-      name: firstEntry,
-    });
-  }
-  if (hasPrivateOwner) {
-    return t("web.people.memberEffects.summaryHandoffToOthers", {
-      goals,
-      requests,
     });
   }
   return t("web.people.memberEffects.summaryHandoffToPeople", {
@@ -532,11 +516,11 @@ export function MemberEffects({
   const lossRow: ConfirmDialogRow | undefined =
     totals.tasksCanceled > 0 && totals.withdrawnTotal > 0
       ? [
-          t("web.people.memberEffects.canceledAndWithdrawnRow", {
+          t("web.people.memberEffects.canceledAndWithdrawnCounts", {
             tasks: totals.tasksCanceled,
             requests: totals.withdrawnTotal,
           }),
-          t("web.people.memberEffects.lostWorkLabel"),
+          t("web.people.memberEffects.canceledAndWithdrawnOutcome"),
           "lost-work",
         ]
       : totals.tasksCanceled > 0
@@ -611,16 +595,7 @@ export function MemberEffects({
             goals: totals.assignedGoals,
             requests: totals.assignedRequests,
           }),
-          recipientLabel(
-            t,
-            handoffTotal,
-            recipients,
-            totals.hasPrivateOwner,
-            Math.max(
-              impact.privateGoals?.spaces ?? 0,
-              impact.privateRequests?.spaces ?? 0,
-            ),
-          ),
+          recipientLabel(t, handoffTotal, recipients, totals.hasPrivateOwner),
           "handoffs",
         ]
       : undefined;

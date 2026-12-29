@@ -55,10 +55,7 @@ import { Field, FieldLabel } from "../../primitives/field";
 import { IconButton } from "../../primitives/icon-button";
 import { Input } from "../../primitives/input";
 import { Notice } from "../../primitives/notice";
-import {
-  usePhonePreference,
-  useSheetPreference,
-} from "../../primitives/popover/use-opens-as-sheet";
+import { usePhonePreference } from "../../primitives/popover/use-opens-as-sheet";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { InlineOverflow } from "../../styles/inline-overflow";
@@ -160,11 +157,9 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     container,
     debug,
   } = props;
-  const smallTouchScreen = useSheetPreference();
   const phone = usePhonePreference();
   const automatic = !presentation || presentation === "auto";
-  const wantsSheet =
-    presentation === "sheet" || (automatic && smallTouchScreen === true);
+  const wantsSheet = presentation === "sheet" || (automatic && phone === true);
   const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
   const visible = open ?? localOpen;
   const [openAsSheet, setOpenAsSheet] = useState<boolean>();
@@ -181,7 +176,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     visible &&
     automatic &&
     openAsSheet === undefined &&
-    smallTouchScreen !== undefined
+    phone !== undefined
   ) {
     setOpenAsSheet(wantsSheet);
   }

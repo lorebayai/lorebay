@@ -128,7 +128,7 @@ type RemovalReview = {
 export type MemberOperation = (
   | RoleReview
   | RemovalReview
-  | { kind: "loading"; intent: Intent }
+  | { kind: "loading"; intent: Intent; resumed?: true }
   | { kind: "saving"; intent: RoleIntent }
   | { kind: "done"; intent: Intent }
   | {
@@ -770,7 +770,8 @@ function Record({
                     <span className={styles.saved}>
                       <Icon icon={Check} />{" "}
                       {t("web.people.personRecordView.saved")}
-                      {roleReceipt?.canUndo &&
+                      {canPick &&
+                        roleReceipt?.canUndo &&
                         roleReceipt.from !== currentRole &&
                         roleOptions.some(({ id }) => id === roleReceipt.from) &&
                         !roleRunning &&
@@ -897,6 +898,14 @@ function Record({
             "role-handoffs",
           ],
         ] as const)
+      : undefined;
+  const rolePassPhoneSummary =
+    rolePassGoals > 0 || rolePassRequests > 0
+      ? t("web.people.roleChange.passPhoneSummary", {
+          goals: rolePassGoals,
+          requests: rolePassRequests,
+          spaces: Math.max(1, rolePassSpaces),
+        })
       : undefined;
   const roleNowContent =
     roleReview && roleDirections
@@ -1074,6 +1083,7 @@ function Record({
           }}
           nowContent={roleNowContent}
           passFacts={rolePassFacts}
+          passSummary={rolePassPhoneSummary}
           consequences={roleHostLines}
           notice={
             roleReview.previewChanged || roleReview.outcome ? (
@@ -1135,7 +1145,7 @@ function Record({
               role="status"
               aria-label={t("web.people.memberEffects.checkingLabel")}
               aria-busy="true"
-              className={styles.loadingFact}
+              className={styles.loadingPreview}
             >
               <Skeleton />
               <Skeleton />
@@ -1145,9 +1155,11 @@ function Record({
           cancelLabel={t("web.people.memberEffects.keepName")}
           confirmLabel={t("web.people.memberEffects.removeName")}
           confirmDisabled
+          confirmLoading={active.resumed || undefined}
+          dismissible={!active.resumed}
           finalFocus={() => remove.current ?? title.current}
           onOpenChange={(open, details) => {
-            if (!open && details.reason !== "action") {
+            if (!open && details.reason !== "action" && !active.resumed) {
               replace(active, undefined);
             }
           }}
@@ -1168,7 +1180,8 @@ function Record({
             confirmLabel={t("web.people.memberEffects.tryAgain")}
             finalFocus={() => remove.current ?? title.current}
             onConfirm={() => {
-              void previewRemoval();
+              if (active.retry) active.retry();
+              else void previewRemoval();
               return false;
             }}
             onOpenChange={(open, details) => {

@@ -471,8 +471,10 @@ export type RoleImpactDialogProps = Pick<
   impact: RoleChangeImpact;
   /** Replaces the Now row's line that the person keeps reading. */
   nowContent?: ReactNode;
-  /** Optional summary rows added to the visible facts before the disclosure. */
+  /** Optional summary rows added to the visible facts before the disclosure on desktop. */
   passFacts?: readonly ConfirmDialogRow[];
+  /** Concise handoff sentence folded into the phone summary instead of desktop rows. */
+  passSummary?: string;
   /** Whether to show the Stops row. Defaults to true. */
   showStops?: boolean;
   /** Whether to show the Passes row. Defaults to true. */
@@ -491,6 +493,7 @@ export function RoleImpactDialog({
   impact,
   nowContent,
   passFacts,
+  passSummary,
   showStops = true,
   showPasses = true,
   passesContent,
@@ -589,8 +592,31 @@ export function RoleImpactDialog({
   }
 
   const isSheet = presentation === "sheet";
-  const description =
+  const baseDescription =
     nowContent ?? (isSheet && showStops ? labels.nowPhone : labels.now);
+  const phoneSummaryParts: ReactNode[] = [baseDescription];
+  if (isSheet) {
+    if (showStops && totalAgents > 0) {
+      phoneSummaryParts.push(
+        t("ui.people.rolePicker.agentReadsOnlyToo", {
+          count: totalAgents,
+          name: singleAgent ? `\u2068${singleAgent.name}\u2069` : "",
+        }),
+      );
+    }
+    if (passSummary) {
+      phoneSummaryParts.push(passSummary);
+    }
+  }
+  const description =
+    isSheet && phoneSummaryParts.length > 1
+      ? phoneSummaryParts.map((part, index) => (
+          <span key={String(index)}>
+            {index > 0 ? " " : null}
+            {part}
+          </span>
+        ))
+      : baseDescription;
 
   return (
     <ConfirmDialog
@@ -598,7 +624,7 @@ export function RoleImpactDialog({
       presentation={presentation}
       title={labels.title}
       description={description}
-      facts={facts}
+      facts={isSheet ? [] : facts}
       details={details}
       cancelLabel={labels.keep}
       confirmLabel={labels.confirm}

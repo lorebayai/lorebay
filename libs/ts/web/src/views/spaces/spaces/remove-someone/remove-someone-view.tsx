@@ -341,11 +341,11 @@ export function RemoveSomeoneView({
   const lossRow: ConfirmDialogRow | undefined =
     tasksCanceled > 0 && requestsWithdrawn > 0
       ? [
-          t("web.spaceManage.removeSomeone.canceledAndWithdrawnRow", {
+          t("web.spaceManage.removeSomeone.canceledAndWithdrawnCounts", {
             tasks: tasksCanceled,
             requests: requestsWithdrawn,
           }),
-          t("web.spaceManage.removeSomeone.lostWorkLabel"),
+          t("web.spaceManage.removeSomeone.canceledAndWithdrawnOutcome"),
           "lost-work",
         ]
       : tasksCanceled > 0
