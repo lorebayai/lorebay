@@ -320,6 +320,77 @@ async fn removed_relay_target(fixture: &Fixture) {
     assert!(target.short_link.is_none());
 }
 
+#[tokio::test]
+async fn list_relayed_decisions_omits_agent_link_to_unpublished_knowledge() {
+    with_sqlite(async |fixture, _| unpublished_relay_target(fixture).await).await;
+    with_postgres(unpublished_relay_target).await;
+}
+
+async fn unpublished_relay_target(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let pending = super::submit(&state, &fixture.person, "Guide")
+        .await
+        .unwrap()
+        .person_request;
+    decline(&state, &agent, SPACE, &pending.details.id).await;
+    for (reader, link_available) in [(&agent, false), (&fixture.person, true)] {
+        let page = lorebay_core::list_relayed_decisions(
+            &state,
+            reader,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            WaitingRequestFilters::default(),
+        )
+        .await
+        .unwrap();
+        let target = page.items[0].expect_full().target.as_ref().unwrap();
+        assert_eq!(target.id, pending.details.proposals[0].target.id);
+        assert_eq!(target.short_link.is_some(), link_available);
+    }
+}
+
+#[tokio::test]
+async fn list_relayed_decisions_keeps_taken_back_option_label() {
+    with_sqlite(async |fixture, _| taken_back_option_label(fixture).await).await;
+    with_postgres(taken_back_option_label).await;
+}
+
+async fn taken_back_option_label(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let asked = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question": "Which route?", "options": [{"label": "East"}, {"label": "West"}]}),
+    )
+    .await
+    .unwrap();
+    let details = asked.request.details;
+    let words = serde_json::to_value(details.words).unwrap();
+    let answer = RequestAnswer {
+        option: Some(words["options"][0]["id"].as_str().unwrap().into()),
+        quote: Some("Go east.".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &agent, SPACE, &details.id, answer).await)
+        .await
+        .unwrap();
+    let relay = decision(fixture, &details.id).await;
+    void(&state, &fixture.person, &details.id, relay).await;
+
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    let item = page.items[0].expect_full();
+    assert_eq!(item.id, relay);
+    assert_eq!(item.outcome, "East");
+}
+
 pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     fixture.space().await;
     relay_state(fixture, Gates::default())

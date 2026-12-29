@@ -22,7 +22,9 @@ use super::super::super::{
     waiting_requests::{WaitingRequestFilters, resolve_request_space},
 };
 use crate::entity::space_goal_pursuit;
-use crate::repository::{GoalPursuitRepository, MemberRepository, RequestRelayRepository};
+use crate::repository::{
+    GoalPursuitRepository, MemberRepository, RESULT_BATCH, RequestRelayRepository,
+};
 use crate::{
     LibraryState, LinkKind, NotMeRequest, OperationHandle, PageOptions, PersonRequestError,
     PersonRequestPerson, PersonRequestStatus, RelayOption, RequestAsker, RequestAudience,
@@ -211,10 +213,12 @@ async fn read_page(
     let repo = RequestRelayRepository::builder().connection(tx).build();
     let (mut items, mut total, mut more) = (Vec::new(), 0, false);
     let (mut scan, mut last_visible) = (None, None);
-    while !places.is_empty() && !agents.as_ref().is_some_and(Vec::is_empty) {
+    let mut more_candidates = !places.is_empty() && !agents.as_ref().is_some_and(Vec::is_empty);
+    while more_candidates {
         let mut rows = repo
             .person_page(owner, (space, agents.as_deref()), scan)
             .await?;
+        more_candidates = rows.len() == RESULT_BATCH;
         let Some(last) = rows.last() else { break };
         scan = Some((last.created_at, last.id));
         if audience == RequestAudience::SharedChannel {
@@ -342,7 +346,7 @@ fn relayed_item(
         .cloned()
         .unwrap_or_default();
     let channel = DecisionChannel::relayed(row, &agent);
-    let target = targets.target(row, settings);
+    let target = targets.target(row, settings, person_read);
     let mapped = request.and_then(|request| {
         let id = row.mapped_option_id?.to_string();
         option_label(request, &id).map(|label| RelayOption { id, label })
@@ -354,6 +358,7 @@ fn relayed_item(
         (target.as_ref(), pursuits),
         &agent,
     );
+    let outcome = relay_decision_outcome(row, request, mapped.as_ref());
     let relay = build_request_relay(
         row,
         agent,
@@ -361,7 +366,6 @@ fn relayed_item(
         mapped,
         attribution,
     );
-    let outcome = relay_decision_outcome(row, request);
     let not_me_command = not_me
         .as_ref()
         .filter(|_| person_read)
@@ -468,6 +472,7 @@ impl RelayTargets {
         &self,
         row: &relay::Model,
         settings: &LibrarySettings,
+        person_read: bool,
     ) -> Option<RelayedDecisionTarget> {
         let request = row.request_id.and_then(|id| self.requests.get(&id));
         let (key, title) = relay_target(row, self, request);
@@ -478,7 +483,8 @@ impl RelayTargets {
                 "entry",
                 LinkKind::Knowledge,
                 entry.id.to_string(),
-                entry.deleted_at.is_none().then_some(&entry.link_token),
+                (entry.deleted_at.is_none() && (person_read || entry.latest_version.is_some()))
+                    .then_some(&entry.link_token),
                 version,
             )
         } else if let Some(goal) = request
@@ -513,11 +519,17 @@ impl RelayTargets {
     }
 }
 
-fn relay_decision_outcome(row: &relay::Model, request: Option<&request::Model>) -> String {
+fn relay_decision_outcome(
+    row: &relay::Model,
+    request: Option<&request::Model>,
+    mapped: Option<&RelayOption>,
+) -> String {
     if row.operation == "answer_request" {
         return request
             .filter(|request| request.decision_id == Some(row.id))
-            .map_or_else(|| "Answered".into(), decision_outcome);
+            .map(decision_outcome)
+            .or_else(|| mapped.map(|option| option.label.clone()))
+            .unwrap_or_else(|| "Answered".into());
     }
     if let Some(request) = request {
         return relay_outcome(request, row);

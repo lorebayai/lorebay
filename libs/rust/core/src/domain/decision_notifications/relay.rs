@@ -207,7 +207,7 @@ async fn read_relay_targets(
     rows.retain(|row| {
         row.tenant_id == tenant && row.person_id == person && places.contains_key(&row.space_id)
     });
-    let request_ids: Vec<_> = rows.iter().filter_map(|row| row.request_id).collect();
+    let request_ids: BTreeSet<_> = rows.iter().filter_map(|row| row.request_id).collect();
     let mut requests = request::Entity::find()
         .filter(request::Column::TenantId.eq(tenant))
         .filter(request::Column::Id.is_in(request_ids))
@@ -542,7 +542,6 @@ async fn relay_knowledge(
         .filter(proposal::Column::Id.is_in(proposal_ids))
         .all(tx)
         .await?;
-    let entry_ids: Vec<_> = proposals.iter().map(|row| row.knowledge_id).collect();
     let mark_ids: Vec<_> = rows
         .iter()
         .filter(|row| row.operation == "up_to_date_knowledge")
@@ -557,8 +556,9 @@ async fn relay_knowledge(
             .all(tx)
             .await?
     };
-    let all_entry_ids: Vec<_> = entry_ids
-        .into_iter()
+    let all_entry_ids: BTreeSet<_> = proposals
+        .iter()
+        .map(|row| row.knowledge_id)
         .chain(marks.iter().map(|mark| mark.knowledge_id))
         .collect();
     let entries = entry::Entity::find()
