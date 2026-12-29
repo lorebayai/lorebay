@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
-use lorebay_storage::{ReleaseError, Scope, ScopeKind, require_open_hold, restore_released_at};
+use lorebay_storage::{ReleaseError, Scope, ScopeKind, require_open_hold};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -134,13 +134,6 @@ async fn try_emit_reminder(
         write.finish_without_record();
         return Ok(());
     }
-    if due_at_release(write, &repo, &row).await? {
-        let mut active = row.into_active_model();
-        active.reminded_at = Set(Some(now.fixed_offset()));
-        repo.update(active).await?;
-        write.finish_without_record();
-        return Ok(());
-    }
     emit_reminder(write, row, now).await
 }
 
@@ -193,6 +186,33 @@ pub async fn mark_due_request_reminders(
     Ok(marked)
 }
 
+/// Marks every request reminder already due at `now` inside an existing write transaction.
+pub async fn mark_due_request_reminders_in_tx(
+    tx: &DatabaseTransaction,
+    settings: &RequestSettings,
+    now: SystemTime,
+) -> anyhow::Result<u64> {
+    let now_dt = DateTime::<Utc>::from(now);
+    let now_ms = now_dt.timestamp_millis();
+    let now = stored_time(now_ms)?.with_timezone(&Utc);
+    let cutoff = now - chrono::Duration::from_std(settings.remind_after)?;
+    let mut after = None;
+    let mut marked = 0_u64;
+    loop {
+        let Some((next, did_mark)) =
+            mark_next_due_reminder(tx, settings, after, (now_ms, now, cutoff)).await?
+        else {
+            break;
+        };
+        marked = marked.saturating_add(u64::from(did_mark));
+        after = next;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(marked)
+}
+
 async fn mark_next_due_reminder(
     tx: &DatabaseTransaction,
     settings: &RequestSettings,
@@ -213,7 +233,7 @@ async fn mark_next_due_reminder(
     let pending = repo.pending_ids_at(&[id], now).await?;
     let due = eligible
         && !pending.is_empty()
-        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now, None)).await?;
+        && reminder_due_for(tx, &repo, &candidate, settings, (now_ms, now)).await?;
     if due {
         let mut active = candidate.into_active_model();
         active.reminded_at = Set(Some(now.fixed_offset()));
@@ -233,30 +253,7 @@ async fn is_reminder_due(
         repo,
         row,
         write.request_settings(),
-        (now_ms, now, None),
-    )
-    .await
-}
-
-async fn due_at_release(
-    write: &Write<'_>,
-    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
-    row: &space_person_request::Model,
-) -> Result<bool, DbErr> {
-    let Some(released_at) = restore_released_at(write.transaction()).await? else {
-        return Ok(false);
-    };
-    if row.created_at > released_at {
-        return Ok(false);
-    }
-    let released_utc = released_at.to_utc();
-    let released_ms = released_utc.timestamp_millis();
-    reminder_due_for(
-        write.transaction(),
-        repo,
-        row,
-        write.request_settings(),
-        (released_ms, released_utc, Some(released_utc)),
+        (now_ms, now),
     )
     .await
 }
@@ -266,15 +263,11 @@ async fn reminder_due_for(
     repo: &PersonRequestRepository<'_, DatabaseTransaction>,
     row: &space_person_request::Model,
     settings: &RequestSettings,
-    (now_ms, now, through): (i64, DateTime<Utc>, Option<DateTime<Utc>>),
+    (now_ms, now): (i64, DateTime<Utc>),
 ) -> Result<bool, DbErr> {
     let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo
-        .typical_wait_ms(
-            row,
-            (since, through),
-            i64::from(settings.typical_wait_samples),
-        )
+        .typical_wait_ms(row, since, i64::from(settings.typical_wait_samples))
         .await?
         .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
     let floor_ms = settings.remind_after.as_millis() as f64;

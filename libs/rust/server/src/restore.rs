@@ -5,17 +5,19 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use lorebay_auth::{count_live_sign_ins, release_credentials};
-use lorebay_core::mark_due_request_reminders;
+use lorebay_core::{mark_due_request_reminders, mark_due_request_reminders_in_tx};
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_messages::{Value, message};
 use lorebay_notifications::{EmailSettings, close_waiting_deliveries, count_waiting_sends};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_storage::{
-    BlobStore, BlobStoreKind, Config, ReleasePlan, RestoreMarks, Root, Settings, begin_release,
-    check_restore, current_restore, default_blob_store, delay_queued_bytes, finish_release,
+    BlobStore, BlobStoreKind, Config, ReleaseError, ReleasePlan, RestoreMarks, Root, Settings,
+    begin_release, check_restore, commit_release_in_tx, current_restore, default_blob_store,
+    delay_queued_bytes, require_open_hold,
 };
 use lorebay_types::{Clock, Parts};
+use sea_orm::DbErr;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use tokio::time::sleep;
 use uuid::Uuid;
@@ -199,13 +201,20 @@ async fn drain_and_finish(
         marks.publish_keep_until(pre_keep.into()).await?;
     }
     delay_queued_bytes(database, hold_id, pre_keep, storage.purge_step).await?;
-    let (next_seq, committed_keep) = finish_release(
-        database,
-        hold_id,
-        (clock.as_ref(), keep.0),
-        (observed_seq, store_keep),
-    )
-    .await?;
+    let durable = database.durable().await?;
+    let (next_seq, committed_keep) = durable
+        .write(
+            async |tx| -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
+                // Lock and mark remaining due reminders atomically with released_at.
+                require_open_hold(tx, hold_id).await?;
+                let now = clock.now();
+                mark_due_request_reminders_in_tx(tx, &core.requests, now)
+                    .await
+                    .map_err(|error| ReleaseError::Database(DbErr::Custom(error.to_string())))?;
+                commit_release_in_tx(tx, hold_id, (now, keep.0), (observed_seq, store_keep)).await
+            },
+        )
+        .await?;
     let extra_keep = (committed_keep > pre_keep).then_some(committed_keep);
     publish_release(marks, extra_keep, next_seq).await
 }

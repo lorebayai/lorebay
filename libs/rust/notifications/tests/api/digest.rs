@@ -302,7 +302,7 @@ async fn restore_release_blocks_queued_replayed_and_digest_mail() -> Result<()> 
     with_database(async |db| {
         let released: DateTime<Utc> = "2026-12-04T09:00:00Z".parse()?;
         let slot: DateTime<Utc> = "2026-12-04T08:00:00Z".parse()?;
-        let clock = Arc::new(TestClock::new(slot));
+        let clock = Arc::new(TestClock::new(slot - TimeDelta::hours(1)));
         let account = Uuid::from_u128(11);
         let directory = seed_pre_release_state(db, &clock, account, slot).await?;
         let hold_id = check_restore(&db.database, None, Some(Uuid::now_v7()))

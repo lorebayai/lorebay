@@ -366,46 +366,54 @@ pub async fn finish_release(
         .map_err(|error| ReleaseError::Database(DbErr::Custom(error.to_string())))?;
     map_release_err(
         durable
-            .write(
-                async |tx| -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
-                    let row = locked(tx).await?;
-                    if row.hold_id != Some(hold_id) {
-                        return Err(ReleaseError::HoldMismatch);
-                    }
-                    let now = clock.now();
-                    let now_at = to_tz(now);
-                    let candidate = to_tz(now + keep_after);
-                    let keep_until =
-                        max_time(max_time(row.keep_until, store_keep), Some(candidate))
-                            .unwrap_or(candidate);
-                    if row.released_at.is_some() {
-                        return Ok((
-                            row.seq,
-                            max_time(row.keep_until, store_keep).unwrap_or(candidate),
-                        ));
-                    }
-                    let next_seq = row
-                        .seq
-                        .max(row.seen_seq)
-                        .max(observed_seq)
-                        .checked_add(1)
-                        .ok_or_else(|| DbErr::Custom("restore mark sequence exhausted".into()))?;
-                    ActiveModel {
-                        id: Set(true),
-                        seq: Set(next_seq),
-                        marked_at: Set(Some(now_at)),
-                        released_at: Set(Some(now_at)),
-                        keep_until: Set(Some(keep_until)),
-                        updated_at: Set(now_at),
-                        ..Default::default()
-                    }
-                    .update(tx)
-                    .await?;
-                    Ok((next_seq, keep_until))
-                },
-            )
+            .write(async |tx| {
+                let now = clock.now();
+                commit_release_in_tx(tx, hold_id, (now, keep_after), (observed_seq, store_keep))
+                    .await
+            })
             .await,
     )
+}
+
+/// Commits the release of `hold_id` inside an existing durable write transaction.
+pub async fn commit_release_in_tx(
+    tx: &DatabaseTransaction,
+    hold_id: Uuid,
+    (now, keep_after): (SystemTime, Duration),
+    (observed_seq, store_keep): (i64, Option<DateTimeWithTimeZone>),
+) -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
+    let row = locked(tx).await?;
+    if row.hold_id != Some(hold_id) {
+        return Err(ReleaseError::HoldMismatch);
+    }
+    let now_at = to_tz(now);
+    let candidate = to_tz(now + keep_after);
+    let keep_until =
+        max_time(max_time(row.keep_until, store_keep), Some(candidate)).unwrap_or(candidate);
+    if row.released_at.is_some() {
+        return Ok((
+            row.seq,
+            max_time(row.keep_until, store_keep).unwrap_or(candidate),
+        ));
+    }
+    let next_seq = row
+        .seq
+        .max(row.seen_seq)
+        .max(observed_seq)
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Custom("restore mark sequence exhausted".into()))?;
+    ActiveModel {
+        id: Set(true),
+        seq: Set(next_seq),
+        marked_at: Set(Some(now_at)),
+        released_at: Set(Some(now_at)),
+        keep_until: Set(Some(keep_until)),
+        updated_at: Set(now_at),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?;
+    Ok((next_seq, keep_until))
 }
 
 fn map_release_err<T>(result: Result<T, WriteError<ReleaseError>>) -> Result<T, ReleaseError> {
@@ -535,13 +543,10 @@ fn ceil_millis(time: SystemTime) -> u64 {
     let elapsed = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    let nanos = elapsed.subsec_nanos();
-    let extra = u64::from(nanos % 1_000_000 != 0);
     elapsed
         .as_secs()
         .saturating_mul(1_000)
-        .saturating_add(u64::from(nanos / 1_000_000))
-        .saturating_add(extra)
+        .saturating_add(u64::from(elapsed.subsec_nanos().div_ceil(1_000_000)))
 }
 
 async fn create_if_absent(
