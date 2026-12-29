@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { paymentValues } from "./receipt-text";
 import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import {
   NowChapterCard,
   TaskRow,
@@ -197,6 +198,30 @@ export function NowCard({
         {view.standing && (
           <p>{chapter.spend ?? t("web.goalOutlines.history.spendMissing")}</p>
         )}
+        <div className={local.bareActions}>
+          {things.length > max && (
+            <Button
+              variant="ghost"
+              size={view.phone ? "touch" : "page-action"}
+              onClick={() => {
+                open({ kind: "work" });
+              }}
+            >
+              {t("web.goalOutlines.chapter.more", {
+                count: things.length - max,
+              })}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size={view.phone ? "touch" : "page-action"}
+            onClick={() => {
+              open({ kind: "chapter", id: chapter.id });
+            }}
+          >
+            {t("web.goalOutlines.live.allRecords")}
+          </Button>
+        </div>
       </div>
     );
   }

@@ -335,7 +335,7 @@ export function TaskLiveClient({
   const task = liveTask(detail, index);
   const sponsorQuestion = useTaskSponsorQuestion(
     phone,
-    { namespace: scene.namespace, space: scene.spaceSlug },
+    { namespace: namespaceId, space: scene.spaceId },
     canAct ? reader : undefined,
     (id) => (id === task.task_id ? task : undefined),
   );

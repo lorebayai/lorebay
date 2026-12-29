@@ -8,6 +8,7 @@ import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import { MenuItem } from "@lorebay/ui/menu";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
@@ -19,6 +20,7 @@ import {
   LoadingLiveStage,
   UnassignedNotice,
 } from "@lorebay/ui/goal-live-road";
+import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -1265,12 +1267,25 @@ function LiveSurface({
             backLabel: scene.goal,
             byline: {
               actor: actors[scene.agent] ?? { name: scene.agent },
-              text: scene.round
-                ? t("web.goalOutlines.live.agentWrote", {
+              text: scene.round ? (
+                <>
+                  {scene.tone === "off" && scene.status && (
+                    <>
+                      <strong className={local.statusAlert}>
+                        {scene.status}
+                      </strong>
+                      {" · "}
+                    </>
+                  )}
+                  {t.rich("web.goalOutlines.live.agentWrote", {
                     agent: scene.agent,
                     age: scene.round.age,
-                  })
-                : `${scene.status} · ${scene.why}`,
+                    strong: (chunks) => <strong>{chunks}</strong>,
+                  })}
+                </>
+              ) : (
+                `${scene.status} · ${scene.why}`
+              ),
             },
             onOpenCanvas: () => {
               setMode("canvas");
@@ -1473,13 +1488,30 @@ function LiveSurface({
                             {scene.checks.map((check) => (
                               <li key={check.id}>
                                 <Button
+                                  className={local.checkRow}
                                   variant="ghost"
                                   size={phone ? "touch" : "md"}
                                   onClick={() => {
                                     open({ kind: "check", id: check.id });
                                   }}
                                 >
-                                  {check.name}
+                                  <Icon
+                                    icon={
+                                      check.state === "passed"
+                                        ? CircleCheck
+                                        : check.state === "failed"
+                                          ? CircleX
+                                          : CircleDashed
+                                    }
+                                    className={
+                                      check.state === "passed"
+                                        ? local.checkIconPassed
+                                        : check.state === "failed"
+                                          ? local.checkIconFailed
+                                          : local.checkIconOther
+                                    }
+                                  />
+                                  <span>{check.name}</span>
                                 </Button>
                               </li>
                             ))}
@@ -1506,6 +1538,16 @@ function LiveSurface({
                               </li>
                             ))}
                           </ul>
+                          <Button
+                            variant="ghost"
+                            size={phone ? "touch" : "md"}
+                            data-testid="live-open-plan"
+                            onClick={() => {
+                              open({ kind: "plan" });
+                            }}
+                          >
+                            {t("web.goalOutlines.plan.title")}
+                          </Button>
                         </TaskFold>
                       )}
                       {earlierPeriods.length > 0 && (

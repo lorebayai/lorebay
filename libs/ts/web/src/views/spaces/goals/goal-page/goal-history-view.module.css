@@ -9,6 +9,17 @@
   padding-block-start: var(--space-lg);
 }
 
+@container app-shell (inline-size >= 1000px) {
+  .page {
+    max-inline-size: 960px;
+  }
+}
+
+.failedLabel {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
 .page:has(.back) {
   gap: var(--space-xs);
   padding-block-start: var(--space-3xs);

@@ -114,7 +114,8 @@
     "keyEvents": "Key events",
     "copyLink": "Copy link",
     "regionLabel": "History",
-    "countHeading": "History · {count}"
+    "countHeading": "History · {count}",
+    "failed": "Failed"
   },
   "words": {
     "healthOffTrack": "Off track",

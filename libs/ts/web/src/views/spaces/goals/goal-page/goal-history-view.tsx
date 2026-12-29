@@ -166,6 +166,11 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         <q>{chapter.title}</q>
       </Button>
       <p>
+        {chapter.hasFailure && (
+          <strong className={css.failedLabel}>
+            {t("web.goalPages.history.failed")} ·{" "}
+          </strong>
+        )}
         {chapter.dates} · {chapter.summary}
       </p>
       {chapter.id === props.selection && (
@@ -225,7 +230,11 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     params: { key: goalKey },
   });
   return (
-    <div className={css.page} data-page-column="narrow">
+    <div
+      className={css.page}
+      data-page-column="narrow"
+      data-phone-header={props.phone ? "" : undefined}
+    >
       {goalHref && (
         <Button
           className={css.back}

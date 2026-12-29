@@ -108,7 +108,7 @@ export interface LiveOutlineHeader {
   backHref?: string;
   backLabel?: string;
   onBack?: () => void;
-  byline?: { actor: RoadActor; text: string };
+  byline?: { actor: RoadActor; text: ReactNode };
   extraMenu?: ReactNode;
   extraSheet?: ReactNode;
   onOpenCanvas?: () => void;
@@ -421,16 +421,20 @@ function CompactOutlineHeader({
   phone,
   outline,
   presence,
+  readerPresence,
   tools,
   notice,
+  rhythm,
   task,
 }: {
   title: string;
   phone: boolean;
   outline: LiveOutlineHeader;
   presence?: readonly AvatarStackPerson[];
+  readerPresence?: string;
   tools: ReactNode;
   notice?: ReactNode;
+  rhythm?: ReactNode;
   task?: boolean;
 }) {
   const t = useTranslations();
@@ -439,6 +443,7 @@ function CompactOutlineHeader({
       <header
         className={local.compactHeader}
         data-phone=""
+        data-phone-header=""
         data-outlined=""
         data-task-header={task ? "" : undefined}
       >
@@ -462,6 +467,7 @@ function CompactOutlineHeader({
           {tools}
         </div>
         {notice}
+        {rhythm}
       </header>
     );
   }
@@ -486,12 +492,18 @@ function CompactOutlineHeader({
           <h1 tabIndex={task ? -1 : undefined}>{title}</h1>
           {tools}
         </div>
-        {(outline.byline || Boolean(presence?.length)) && (
+        {(outline.byline || Boolean(presence?.length) || readerPresence) && (
           <div className={local.compactByline}>
             {outline.byline && (
-              <span className={local.compactBylineActor}>
+              <span
+                className={local.compactBylineActor}
+                data-live-goal-status={!task ? "" : undefined}
+              >
                 <RecordMark actor={outline.byline.actor} size="sm" badge />
-                <span>{outline.byline.text}</span>
+                <span>
+                  {outline.byline.text}
+                  {readerPresence && ` · ${readerPresence}`}
+                </span>
               </span>
             )}
             {Boolean(presence?.length) && (
@@ -505,6 +517,7 @@ function CompactOutlineHeader({
           </div>
         )}
         {notice}
+        {rhythm}
       </div>
     </header>
   );
@@ -544,13 +557,54 @@ function GoalHeading({
       setOutlined={setOutlined}
     />
   );
+  const rhythmLine = !loading && standingRhythm && (
+    <p className={local.rhythm}>
+      <strong>{t("ui.goalLive.liveHeader.rhythm")}</strong>{" "}
+      {[
+        t("ui.goalLive.liveHeader.rhythmHeld", {
+          held: standingRhythm.held,
+          periods: standingRhythm.periods,
+        }),
+        ...standingRhythm.exceptions.map(({ period, state, detail }) =>
+          state === "failed"
+            ? detail
+              ? t("ui.goalLive.liveHeader.rhythmFailedDetail", {
+                  period,
+                  detail,
+                })
+              : t("ui.goalLive.liveHeader.rhythmFailed", { period })
+            : detail
+              ? t("ui.goalLive.liveHeader.rhythmMissingDetail", {
+                  period,
+                  detail,
+                })
+              : t("ui.goalLive.liveHeader.rhythmMissing", { period }),
+        ),
+        standingRhythm.pace,
+      ].join(" · ")}
+    </p>
+  );
   if (outlined && !grid?.shown && outline && !loading) {
     return (
       <CompactOutlineHeader
         title={scene.goal}
         phone={phone}
         outline={outline}
-        notice={notice}
+        readerPresence={scene.readerPresence}
+        rhythm={rhythmLine}
+        notice={
+          notice || (
+            <LiveViewNotice
+              scene={scene}
+              phone={phone}
+              paused={paused}
+              resume={() => {
+                setPaused(false);
+              }}
+              history={onHistory}
+            />
+          )
+        }
         tools={
           (showControls || scene.reopened) && (
             <LiveHeaderTools
@@ -567,6 +621,15 @@ function GoalHeading({
               extraSheet={
                 <>
                   {outline.extraSheet}
+                  {phone && grid && (
+                    <PhoneSheetAction
+                      onClick={() => {
+                        grid.onShow(true);
+                      }}
+                    >
+                      {t("ui.goalLive.liveHeader.grid")}
+                    </PhoneSheetAction>
+                  )}
                   {outline.onOpenCanvas && outline.mapLabel && (
                     <PhoneSheetAction onClick={outline.onOpenCanvas}>
                       {outline.mapLabel}
@@ -861,33 +924,7 @@ function GoalHeading({
             history={onHistory}
           />
         ))}
-      {!loading && standingRhythm && (
-        <p className={local.rhythm}>
-          <strong>{t("ui.goalLive.liveHeader.rhythm")}</strong>{" "}
-          {[
-            t("ui.goalLive.liveHeader.rhythmHeld", {
-              held: standingRhythm.held,
-              periods: standingRhythm.periods,
-            }),
-            ...standingRhythm.exceptions.map(({ period, state, detail }) =>
-              state === "failed"
-                ? detail
-                  ? t("ui.goalLive.liveHeader.rhythmFailedDetail", {
-                      period,
-                      detail,
-                    })
-                  : t("ui.goalLive.liveHeader.rhythmFailed", { period })
-                : detail
-                  ? t("ui.goalLive.liveHeader.rhythmMissingDetail", {
-                      period,
-                      detail,
-                    })
-                  : t("ui.goalLive.liveHeader.rhythmMissing", { period }),
-            ),
-            standingRhythm.pace,
-          ].join(" · ")}
-        </p>
-      )}
+      {rhythmLine}
     </LiveHeaderFrame>
   );
 }

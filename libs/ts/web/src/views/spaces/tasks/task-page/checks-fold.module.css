@@ -5,7 +5,7 @@
   min-inline-size: 0;
 }
 
-.checksTrigger {
+.checksSlot button[data-variant="row"].checksTrigger {
   inline-size: 100%;
   min-block-size: var(--space-target-touch);
   padding-inline: 0;

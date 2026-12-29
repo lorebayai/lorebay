@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import {
   GoalOutline,
   type Chapter,
@@ -11,8 +12,8 @@ import {
   type LiveStep,
   type RoadActor,
 } from "@lorebay/ui/goal-live-road";
-import { ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight, CircleCheck, CircleDashed, CircleX } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { PromptCopyAction } from "../../prompt-copy-action";
 import { ChecksFold } from "../../tasks/task-page/checks-fold";
@@ -40,8 +41,9 @@ export function TaskOutline({
   onChapter,
   onOpenChapter,
   order,
-  onOrderChange,
   more,
+  lead,
+  questions = 0,
   quietPrompt,
   askSponsor,
 }: {
@@ -55,6 +57,8 @@ export function TaskOutline({
   atEarlier: boolean;
   onChapter: (id?: string) => void;
   onOpenChapter: (id?: string) => void;
+  lead?: ReactNode;
+  questions?: number;
   quietPrompt?: string;
   askSponsor?: {
     label: string;
@@ -66,9 +70,7 @@ export function TaskOutline({
   navigation?: SceneNavigation["navigation"];
   onNavigate?: (href: string) => void;
   onCopyLink?: (href: string) => void;
-} & Pick<GoalOutlineProps, "order" | "more"> & {
-    onOrderChange?: (order: "newest" | "oldest") => void;
-  }) {
+} & Pick<GoalOutlineProps, "order" | "more">) {
   const t = useTranslations();
   const [nowOpen, setNowOpen] = useState(false);
   const latest = scene.chapters.at(-1);
@@ -149,19 +151,20 @@ export function TaskOutline({
           age: scene.liveAge
             ? t("web.outlines.live.ageAgo", { age: scene.liveAge })
             : undefined,
-          file: latestFile
-            ? {
-                name: latestFile.title,
-                actionLabel: t("web.outlines.live.openAction"),
-                onOpen: () => {
-                  open({
-                    kind: "file",
-                    id: latestFile.id,
-                    version: latestFile.version,
-                  });
-                },
-              }
-            : undefined,
+          file:
+            !phone && latestFile
+              ? {
+                  name: latestFile.title,
+                  actionLabel: t("web.outlines.live.openAction"),
+                  onOpen: () => {
+                    open({
+                      kind: "file",
+                      id: latestFile.id,
+                      version: latestFile.version,
+                    });
+                  },
+                }
+              : undefined,
           open: nowOpen || active === latest.id,
           onOpenChange: (next) => {
             setNowOpen(next);
@@ -202,7 +205,9 @@ export function TaskOutline({
       id: chapter.id,
       title: chapter.name,
       age: chapter.dates,
-      failed: Boolean(record?.failed || chapter.hasFailure),
+      failed:
+        Boolean(record?.failed || chapter.hasFailure) ||
+        (scene.terminal === "failed" && chapter.id === latest?.id),
       open: active === chapter.id,
       onOpenChange: (next) => {
         onChapter(next ? chapter.id : undefined);
@@ -221,10 +226,12 @@ export function TaskOutline({
   const checksStates = scene.tested.map((item) =>
     item.state === "claimed" ? ("says" as const) : item.state,
   );
+  const showFilesFold = !phone && scene.files.length > 0;
   const hasFolds =
     scene.tested.length > 0 ||
-    scene.files.length > 0 ||
-    Boolean(scene.proposal);
+    showFilesFold ||
+    Boolean(scene.proposal) ||
+    questions > 0;
   const folds = hasFolds ? (
     <>
       {scene.tested.length > 0 && (
@@ -235,16 +242,60 @@ export function TaskOutline({
           <ul className={css.checkList}>
             {scene.tested.map((item) => (
               <li key={item.id} className={css.checkItem}>
-                <strong>{item.title}</strong>
-                {item.stateLine && (
-                  <span className={css.muted}>{item.stateLine}</span>
-                )}
+                <Button
+                  className={css.checkRow}
+                  variant="ghost"
+                  size={phone ? "touch" : "md"}
+                  onClick={() => {
+                    open({ kind: "result" });
+                  }}
+                >
+                  <Icon
+                    icon={
+                      item.state === "passed"
+                        ? CircleCheck
+                        : item.state === "failed"
+                          ? CircleX
+                          : CircleDashed
+                    }
+                    className={
+                      item.state === "passed"
+                        ? css.checkIconPassed
+                        : item.state === "failed"
+                          ? css.checkIconFailed
+                          : css.checkIconOther
+                    }
+                  />
+                  <span className={css.checkText}>
+                    <strong>{item.title}</strong>
+                    {item.stateLine && (
+                      <span className={css.muted}>{item.stateLine}</span>
+                    )}
+                  </span>
+                </Button>
               </li>
             ))}
           </ul>
         </ChecksFold>
       )}
-      {scene.files.length > 0 && (
+      {questions > 0 && (
+        <Button
+          className={css.waitingLink}
+          variant="ghost"
+          size={phone ? "touch" : "md"}
+          onClick={() => {
+            open({ kind: "outstanding" });
+          }}
+        >
+          {t(
+            scene.requests.every(({ options }) => options.length > 0)
+              ? "web.outlines.live.questionsWaiting"
+              : "web.outlines.live.requestsWaiting",
+            { count: questions },
+          )}
+        </Button>
+      )}
+      {showFilesFold && (
         <TaskFold
           label={t("web.outlines.live.filesLabel")}
           count={scene.files.length}
@@ -324,16 +375,10 @@ export function TaskOutline({
           ? t("web.outlines.live.nextStep", { step: scene.next })
           : undefined
       }
+      lead={lead}
       now={nowStep}
       done={doneSteps}
-      order={
-        onOrderChange
-          ? {
-              value: order?.value ?? "newest",
-              onChange: onOrderChange,
-            }
-          : undefined
-      }
+      order={order}
       more={more}
       folds={folds}
       quiet={quiet}

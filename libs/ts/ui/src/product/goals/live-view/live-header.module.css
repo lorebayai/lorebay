@@ -512,6 +512,11 @@
   min-inline-size: 0;
 }
 
+.compactBylineActor strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
 .compactPhoneBar {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

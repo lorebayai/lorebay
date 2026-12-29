@@ -200,7 +200,7 @@
     "startedAt": "Started {when}",
     "newWhilePaused": "{count, plural, one {# new while paused} other {# new while paused}}",
     "exitFullScreen": "Exit full screen",
-    "agentWrote": "{agent} wrote {age}",
+    "agentWrote": "<strong>{agent}</strong> wrote {age}",
     "nextStep": "Next: {step}",
     "openAction": "Open",
     "filesLabel": "Files",

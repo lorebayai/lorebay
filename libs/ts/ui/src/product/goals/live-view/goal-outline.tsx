@@ -116,7 +116,7 @@ export function GoalOutline({
         <div className={local.quietPhone}>
           <div className={local.quietCenter}>
             <RecordMark actor={quiet.actor} size="lg" badge />
-            <h1 className={local.quietTitle}>{quiet.title}</h1>
+            <h2 className={local.quietTitle}>{quiet.title}</h2>
             <p className={local.quietQuote}>{quiet.quote}</p>
           </div>
           <div className={local.quietActions}>
@@ -151,7 +151,7 @@ export function GoalOutline({
       <div className={cx(local.layout, hasSide && local.layoutWithSide)}>
         <div className={local.main}>
           {lead}
-          {!phone && quiet && (
+          {quiet && (!phone || showingSteps) && (
             <div className={local.quietCard} data-quiet-card="">
               <div className={local.quietCardCopy}>
                 <strong className={local.quietCardTitle}>{quiet.title}</strong>
@@ -248,19 +248,23 @@ function NowSheet({ now, phone }: { now: LiveNowStep; phone: boolean }) {
     >
       <div className={local.nowHead}>
         {now.body ? (
-          <CollapsibleTrigger className={local.nowTrigger} data-story-now="">
-            <NowHeaderContent
-              title={now.title}
-              progressText={phone ? undefined : progressText}
-            />
-          </CollapsibleTrigger>
+          <h2 className={local.nowHeading}>
+            <CollapsibleTrigger className={local.nowTrigger} data-story-now="">
+              <NowHeaderContent
+                title={now.title}
+                progressText={phone ? undefined : progressText}
+              />
+            </CollapsibleTrigger>
+          </h2>
         ) : (
-          <div className={local.nowStatic} data-story-now="">
-            <NowHeaderContent
-              title={now.title}
-              progressText={phone ? undefined : progressText}
-            />
-          </div>
+          <h2 className={local.nowHeading}>
+            <div className={local.nowStatic} data-story-now="">
+              <NowHeaderContent
+                title={now.title}
+                progressText={phone ? undefined : progressText}
+              />
+            </div>
+          </h2>
         )}
         {hasProgress && (
           <div
@@ -318,7 +322,7 @@ function NowHeaderContent({
   return (
     <>
       <span className={local.liveArc} aria-hidden="true" />
-      <h2 className={local.nowTitle}>{title}</h2>
+      <span className={local.nowTitle}>{title}</span>
       {progressText && (
         <span className={local.nowProgress}>{progressText}</span>
       )}

@@ -145,6 +145,40 @@
   font: var(--type-label-sm);
 }
 
+.bareActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.bareActions button {
+  padding-inline: 0;
+}
+
+.statusAlert {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.checkRow {
+  justify-content: flex-start;
+  inline-size: 100%;
+  text-align: start;
+}
+
+.checkIconPassed {
+  color: var(--color-success);
+}
+
+.checkIconFailed {
+  color: var(--color-danger);
+}
+
+.checkIconOther {
+  color: var(--color-on-surface-muted);
+}
+
 .confirmationBrand {
   display: flex;
   align-items: center;

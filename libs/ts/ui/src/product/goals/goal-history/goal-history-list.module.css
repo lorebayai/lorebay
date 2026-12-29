@@ -64,18 +64,17 @@
 
 .chapterRow {
   position: relative;
-  display: grid;
-  gap: var(--space-xs);
+  display: flex;
   align-items: center;
+  gap: var(--space-xs);
   inline-size: 100%;
+  min-block-size: 52px;
   padding: var(--space-xs) var(--space-md);
   background: none;
   border: 0;
   color: inherit;
   font: inherit;
   text-align: start;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-  min-block-size: 52px;
 }
 
 .doneIcon {
@@ -163,6 +162,10 @@
   min-inline-size: 0;
 }
 
+.chapterRow .headline {
+  flex: 1 1 auto;
+}
+
 .headline q {
   display: block;
   overflow: hidden;
@@ -179,12 +182,14 @@
 }
 
 .cover {
-  inline-size: 100%;
+  flex: none;
+  inline-size: 5.5rem;
   min-inline-size: 0;
   aspect-ratio: 4 / 3;
 }
 
 .chevron {
+  flex: none;
   grid-column: -2;
 }
 
@@ -225,17 +230,11 @@
 
 @container (inline-size < 39rem) {
   .chapterRow {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: var(--space-xs);
     min-block-size: 56px;
   }
 
   .chapterRow > .date {
     display: none;
-  }
-
-  .chevron {
-    grid-column: -2;
   }
 
   .event {
@@ -254,14 +253,12 @@
 }
 
 @container (inline-size < 20rem) {
-  .chapterRow,
   .event,
   .month > summary {
     grid-template-columns: minmax(0, 1fr) 1rem;
   }
 
   .cover {
-    grid-row: 3;
     inline-size: 3.5rem;
   }
 

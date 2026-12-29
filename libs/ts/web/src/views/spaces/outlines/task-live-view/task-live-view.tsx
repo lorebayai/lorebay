@@ -1414,19 +1414,22 @@ function ScopedTaskLive(
             text:
               displayed.status === "Quiet"
                 ? (displayed.quietWords ?? t("web.outlines.live.quietFallback"))
-                : t("web.outlines.live.agentWrote", {
+                : t.rich("web.outlines.live.agentWrote", {
                     agent: displayed.agent,
                     age: displayed.liveAge
                       ? t("web.outlines.live.ageAgo", {
                           age: displayed.liveAge,
                         })
                       : displayed.updated,
+                    strong: (chunks) => <strong>{chunks}</strong>,
                   }),
           },
-          onOpenCanvas: () => {
-            changeMode(false);
-          },
-          mapLabel: t("web.outlines.live.mapLabel"),
+          onOpenCanvas: phone
+            ? undefined
+            : () => {
+                changeMode(false);
+              },
+          mapLabel: phone ? undefined : t("web.outlines.live.mapLabel"),
           extraSheet:
             displayed.files.length > 0 ? (
               <PhoneSheetAction
@@ -1502,41 +1505,6 @@ function ScopedTaskLive(
         >
           {outlined && (
             <div className={css.reading}>
-              {rail}
-              {catchUpCount > 0 && catchUpScene.chapters.length > 0 && (
-                <CatchUp
-                  chapters={catchUpScene.chapters}
-                  count={catchUpCount}
-                  markSeen={markSeen}
-                  visit={changeChapter}
-                  acceptedChapterId={
-                    address.chapterId &&
-                    (heldTourChapter || byId.has(address.chapterId))
-                      ? address.chapterId
-                      : undefined
-                  }
-                  chapterElement={outlineChapter}
-                  finish={finishTour}
-                  heldChapter={
-                    heldTourChapter && {
-                      id: heldTourChapter.id,
-                      body: (
-                        <ChapterBody
-                          key={heldTourChapter.id}
-                          chapter={heldTourChapter}
-                          childrenAtChapter={scene.children.filter(
-                            ({ chapter }) => chapter === heldTourChapter.id,
-                          )}
-                          actor={actor}
-                          open={(selection) => {
-                            open(selection, true);
-                          }}
-                        />
-                      ),
-                    }
-                  }
-                />
-              )}
               <TaskOutline
                 scene={content}
                 chapters={chapters}
@@ -1546,6 +1514,50 @@ function ScopedTaskLive(
                 phone={phone}
                 active={address.chapterId}
                 atEarlier={earlier}
+                questions={questions}
+                lead={
+                  rail ||
+                  (catchUpCount > 0 && catchUpScene.chapters.length > 0) ? (
+                    <>
+                      {rail}
+                      {catchUpCount > 0 && catchUpScene.chapters.length > 0 && (
+                        <CatchUp
+                          chapters={catchUpScene.chapters}
+                          count={catchUpCount}
+                          markSeen={markSeen}
+                          visit={changeChapter}
+                          acceptedChapterId={
+                            address.chapterId &&
+                            (heldTourChapter || byId.has(address.chapterId))
+                              ? address.chapterId
+                              : undefined
+                          }
+                          chapterElement={outlineChapter}
+                          finish={finishTour}
+                          heldChapter={
+                            heldTourChapter && {
+                              id: heldTourChapter.id,
+                              body: (
+                                <ChapterBody
+                                  key={heldTourChapter.id}
+                                  chapter={heldTourChapter}
+                                  childrenAtChapter={scene.children.filter(
+                                    ({ chapter }) =>
+                                      chapter === heldTourChapter.id,
+                                  )}
+                                  actor={actor}
+                                  open={(selection) => {
+                                    open(selection, true);
+                                  }}
+                                />
+                              ),
+                            }
+                          }
+                        />
+                      )}
+                    </>
+                  ) : undefined
+                }
                 order={{
                   value: props.outlineOrder ?? outlineOrder,
                   onChange: (order: "newest" | "oldest") => {
