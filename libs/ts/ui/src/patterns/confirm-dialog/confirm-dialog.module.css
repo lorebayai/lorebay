@@ -216,7 +216,7 @@
   min-inline-size: 0;
 }
 
-.detailSection h4 {
+.detailSection h3 {
   margin: 0;
   font: var(--confirm-dialog-detail-heading-typography);
   color: var(--color-on-surface);

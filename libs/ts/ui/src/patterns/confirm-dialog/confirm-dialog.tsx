@@ -449,7 +449,7 @@ function renderDetailSections(sections: readonly ConfirmDialogSection[]) {
         className={styles.detailSection}
         data-content-style={contentStyle}
       >
-        {heading && <h4>{heading}</h4>}
+        {heading && <h3>{heading}</h3>}
         {content}
         {rows && rows.length > 0 && (
           <dl className={styles.detailRows}>
