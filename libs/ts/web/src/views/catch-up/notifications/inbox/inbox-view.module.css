@@ -46,6 +46,16 @@
   margin-inline: auto;
 }
 
+.page:not([data-phone], [data-empty]) .split[data-no-pane] {
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: min(640px, 100%);
+  margin-inline: auto;
+}
+
+.page:not([data-phone], [data-empty]) .tabPanel:has(> .split[data-no-pane]) {
+  padding-block-start: var(--space-xl);
+}
+
 .titleWrap,
 .titleLine {
   min-width: 0;

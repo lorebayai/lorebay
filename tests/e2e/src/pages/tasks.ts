@@ -294,7 +294,7 @@ export class TaskPage {
     ).toBeVisible();
     await expect(
       this.page.getByRole("menuitem", {
-        name: /^(Review(?:\s+(?:version|latest)|$)|Accept result|Request changes|Decline)/u,
+        name: /^(Review(?:\s+(?:version|latest)|$)|Accept result|Ask for changes|Request changes|Decline)/u,
       }),
     ).toHaveCount(0);
   }

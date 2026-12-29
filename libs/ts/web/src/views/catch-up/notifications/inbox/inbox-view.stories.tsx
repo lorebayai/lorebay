@@ -51,9 +51,9 @@ export const All: Story = {
   play: async ({ canvas }) => {
     for (const name of [
       "Space · Priya Nair added you to Customer research · Unread · 1 h",
-      "Result · Harbor delivered Crew FAQ and emails · Crew launch · Unread · 12 min",
+      "Result · Harbor delivered Crew FAQ and emails · Unread · 12 min",
       "Goal · Crew launch is off track · 6 h",
-      "Space · Dana Brooks left: Q4 customer stories and 2 requests passed to you · Customer research · 1 d",
+      "Space · Dana Brooks left: Q4 customer stories and 2 requests passed to you · 1 d",
     ])
       await expect(canvas.getByRole("button", { name })).toBeInTheDocument();
   },

@@ -1955,6 +1955,11 @@ function InboxContent(projection: InboxViewProps) {
                           ref={answerScope}
                           className={css.split}
                           data-only-resolved={onlyResolved || undefined}
+                          data-no-pane={
+                            !phone && !pane && !onlyResolved && !emptyPage
+                              ? ""
+                              : undefined
+                          }
                         >
                           <WaitingList
                             top={

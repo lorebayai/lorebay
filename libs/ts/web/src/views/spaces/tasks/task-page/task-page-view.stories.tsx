@@ -3239,7 +3239,7 @@ export const ReviewAsViewer: Story = {
     ).not.toBeInTheDocument();
     await expect(
       view.queryByRole("button", {
-        name: /^(Accept|Request changes|Decline)/u,
+        name: /^(Accept|Looks good|Request changes|Ask for changes|Decline)/u,
       }),
     ).not.toBeInTheDocument();
   },
@@ -3666,7 +3666,7 @@ export const OwnAgentContributor: Story = {
       ).toBeVisible();
     });
     await expect(
-      page.queryByRole("radio", { name: /^Accept version/u }),
+      page.queryByRole("radio", { name: "Looks good" }),
     ).not.toBeInTheDocument();
     await expect(
       page.getByRole("radio", { name: "Request changes" }),

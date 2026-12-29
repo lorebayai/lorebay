@@ -414,32 +414,36 @@ export function RequestDetail({
       action={currentReceipt.action}
     />
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
-    <div
-      className={css.phoneAnsweredFoot}
-      data-request-held=""
-      data-phone-answered-foot=""
-    >
-      {showNextButton && (
-        <Button
-          variant="primary"
-          size="touch"
-          className={css.nextButtonPhone}
-          onClick={advance}
-        >
-          {nextLabel}
-        </Button>
-      )}
-      {held && onUndo && (
-        <Button
-          variant="ghost"
-          size="touch"
-          className={css.phoneUndo}
-          onClick={onUndo}
-        >
-          {t("web.requests.inlineDecision.undo")}
-        </Button>
-      )}
-    </div>
+    showNextButton || (held && onUndo) ? (
+      <div
+        className={css.phoneAnsweredFoot}
+        data-request-held={held ? "" : undefined}
+        data-phone-answered-foot=""
+      >
+        {showNextButton && (
+          <Button
+            variant="primary"
+            size="touch"
+            className={css.nextButtonPhone}
+            onClick={advance}
+          >
+            {nextLabel}
+          </Button>
+        )}
+        {held && onUndo && (
+          <Button
+            variant="ghost"
+            size="touch"
+            className={css.phoneUndo}
+            onClick={onUndo}
+          >
+            {t("web.requests.inlineDecision.undo")}
+          </Button>
+        )}
+      </div>
+    ) : (
+      false
+    )
   ) : outcome && held && onUndo && isTrueAnswer ? (
     <div className={css.answeredStack}>
       <div className={css.answeredBand} data-request-held="">
@@ -776,21 +780,23 @@ export function RequestDetail({
       actions
     );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
-  const phoneDetailsTrigger = phone && isQuestionCard && !outcome && (
-    <div className={css.phoneDetailsRow}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className={css.detailsPhoneButton}
-        onClick={() => {
-          setPhoneDetailsOpen(true);
-        }}
-      >
-        {t("web.requests.requestDetail.seeDetails")}
-      </Button>
-    </div>
-  );
+  const phoneDetailsTrigger = phone &&
+    isQuestionCard &&
+    !(isTrueAnswer && outcome) && (
+      <div className={css.phoneDetailsRow}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={css.detailsPhoneButton}
+          onClick={() => {
+            setPhoneDetailsOpen(true);
+          }}
+        >
+          {t("web.requests.requestDetail.seeDetails")}
+        </Button>
+      </div>
+    );
   const footer =
     !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
