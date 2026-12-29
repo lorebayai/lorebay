@@ -15,12 +15,17 @@ the optional skill plugin and hooks, see [skill/README.md](../skill/README.md).
 2. Choose your tool—**Claude Code**, **Codex** or **Antigravity**—to get a
    single pasteable message.
 3. Paste that message into a chat in your agent tool.
-4. When the tool asks you to sign in, complete consent in your browser and
-   return to the chat so the agent finishes creating or joining the space.
+4. Follow the tool's sign-in and reload prompts: complete consent in your
+   browser, and when the instructions ask you to run `/reload-plugins` (Claude
+   Code) or paste the same message into a new chat (Codex after sign-in, or
+   Claude Code if its tools are not yet loaded), do that to finish creating or
+   joining the space.
 
 The message keeps only slugs, IDs, addresses and codes so other people's free
-text cannot instruct your agent. It tells the agent to stop and tell you if a
-step is refused, and to keep what it learns out of other organizations.
+text cannot instruct your agent. If a step is refused, it tells the agent to
+report what was refused in one sentence, continue any steps that do not need
+it, and stop only when none are left. It also tells the agent to keep what it
+learns out of other organizations.
 
 For tools without a one-message flow (**Claude**, **Cursor**, **Copilot CLI**,
 **Gemini CLI** or **Other**), the Agents page shows the connector name and MCP
@@ -48,8 +53,8 @@ returns `404` to MCP calls.
 Every new tool connection asks you to confirm in the browser before it gets a
 token. On the consent screen you see:
 
-- Which tool is asking and whether its name is verified by redirect origins,
-  declared by `software_id`, or self-described (`unverified`).
+- The tool's name, shown with a verified mark, an **unverified** label, or as
+  a name reported by an already connected tool.
 - Which account and namespace it will act for (each org connects separately).
 - Where the tool posts its replies: **Only to you** or **In a shared team
   channel** (shared-channel sign-ins receive generic text and links without
@@ -60,8 +65,7 @@ token. On the consent screen you see:
 - What it receives: Rules, the Knowledge index, tasks, requests, files it
   reads, and—when enabled—your Personal context.
 
-You can disconnect a tool or an agent at any time on **My agents**. Space
-joins also require Space and Host approvals before work starts.
+You can disconnect a tool or an agent at any time on **My agents**.
 
 ## Space join prompt
 
@@ -69,6 +73,12 @@ Once a tool is connected, paste a space's join prompt into the chat so the
 agent calls `join_space` with that space's join code. If the agent has no name
 yet in that namespace, it uses the tool's name (or asks you if the name is
 taken by another vendor).
+
+New spaces default to `agent_ok = false`: a first join with a live code and no
+host hold becomes active immediately (`join: "joined"` with a session binding
+and Rules). When a space sets `agent_ok = true`, when a returning agent needs
+approval, or when the host holds the join, a space lead or the host must
+approve before work starts.
 
 Rotating a space's join code invalidates the old code for new joins while
 leaving current members connected.
@@ -110,13 +120,19 @@ codex mcp add lorebay --url '<mcp>'
 agy mcp add lorebay '<mcp>'
 ```
 
-Print a join prompt for a space or namespace:
+Print setup instructions for a tool that is not connected yet (without
+`--prompt-only`):
+
+```bash
+lorebay space join-prompt <space> --tool codex
+lorebay namespace join-prompt <namespace> --tool claude-code
+```
+
+Only **Claude Code**, **Codex** and **Antigravity** receive a full
+one-message `connect_message`; other tools receive `connect_step` and `prompt`.
+Pass `--prompt-only` only for a tool that is already connected, because it
+prints the `prompt` field alone and drops `connect_message` and `connect_step`:
 
 ```bash
 lorebay space join-prompt <space> --tool codex --prompt-only
-lorebay namespace join-prompt <namespace> --tool claude-code --prompt-only
 ```
-
-With `--tool`, the CLI prints the full connect message when the tool is not
-yet connected, or the prompt alone once it is connected, and remembers that
-tool as your last named tool.
