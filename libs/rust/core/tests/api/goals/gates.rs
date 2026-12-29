@@ -213,3 +213,32 @@ async fn gate_approval_moves_to_goal_owner_when_gate_person_becomes_viewer() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn change_goal_gates_keeps_approval_when_only_wording_attribution_changes() {
+    databases(async |f| {
+        f.space().await;
+        let terms = serde_json::from_value(json!({
+            "title": "Launch plan",
+            "outcome": {"parts": [{"inferred": "The team can use the release"}]},
+            "checks": [{"wording": {"parts": [{"inferred": "The release is usable"}]}}],
+            "due": "2099-12-31",
+            "gates": [{"wording": {"parts": [{"inferred": "Send the print order"}]}, "person": f.person.person_id}]
+        })).unwrap();
+        let proposed = f.state.run_write(async |write| lorebay_core::propose_goal(write, &f.agent, SPACE, terms).await).await.unwrap();
+        let approval = lorebay_core::GoalApproval {
+            from_step_up_page: false,
+            request: Some(proposed.proposed.as_ref().unwrap().expect_full().request.id.to_string()),
+            version: 1,
+            quote: None,
+        };
+        f.state.run_write(async |write| lorebay_core::approve_goal(write, &browser(&f.person), super::pursuit::at("G-1"), approval).await).await.unwrap();
+        let asked = ask(f, json!({"goal": "G-1", "gate": "1", "action": "Send October print order"})).await.unwrap();
+        let changes = GoalGateChanges {
+            edit: Some(GoalGateEdit { gate: "1".into(), wording: Some("Send the print order".into()), person: None }),
+            ..Default::default()
+        };
+        f.state.run_write(async |write| change_goal_gates(write, &f.person, SPACE, "G-1", changes).await).await.unwrap();
+        assert_eq!(read(f, asked.request.details.key.as_deref().unwrap()).await.details.status, PersonRequestStatus::Pending);
+    }).await;
+}

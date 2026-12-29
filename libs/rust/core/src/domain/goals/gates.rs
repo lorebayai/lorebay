@@ -158,7 +158,7 @@ pub(super) async fn stale_gate_approvals(
         .await?
         .ok_or(GoalError::NotFound)?;
     for mut row in rows.into_iter().filter(|row| row.status == "pending") {
-        if let Some(reason) = changed_gate_reason(&terms.gates, &row) {
+        if let Some(reason) = changed_gate_reason(&terms.gates, &row)? {
             row.waits_on = None;
             row.status = "stale".into();
             row.decided_at = Some(health::now(write)?.fixed_offset());
@@ -190,7 +190,7 @@ pub(in crate::domain) async fn stale_reopened_gate(
         .at_version(goal.id, goal.terms_version)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if let Some(reason) = changed_gate_reason(&terms.gates, row) {
+    if let Some(reason) = changed_gate_reason(&terms.gates, row).map_err(anyhow::Error::from)? {
         row.status = "stale".into();
         row.waits_on = None;
         row.decided_at = Some(
@@ -293,8 +293,10 @@ fn request_identity(row: &space_person_request::Model) -> GoalRequest {
 fn changed_gate_reason(
     gates: &Value,
     row: &space_person_request::Model,
-) -> Option<StoredReason> {
-    let snapshot = row.gate.as_ref()?;
+) -> Result<Option<StoredReason>, GoalError> {
+    let Some(snapshot) = row.gate.as_ref() else {
+        return Ok(None);
+    };
     let current = gates
         .as_array()
         .and_then(|gates| gates.iter().find(|gate| gate["id"] == snapshot["id"]));
@@ -303,11 +305,14 @@ fn changed_gate_reason(
             "request_stale.goal_gate_removed",
             message!(messages, "request-stale-goal-gate-removed"),
         ),
-        Some(gate) if gate != snapshot => (
+        Some(gate)
+            if text_words(&gate["wording"])? != text_words(&snapshot["wording"])?
+                || gate["person_id"] != snapshot["person_id"] =>
+        (
             "request_stale.goal_gate_changed",
             message!(messages, "request-stale-goal-gate-changed"),
         ),
-        Some(_) => return None,
+        Some(_) => return Ok(None),
     };
-    Some(StoredReason::coded(code, message))
+    Ok(Some(StoredReason::coded(code, message)))
 }
