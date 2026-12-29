@@ -364,30 +364,6 @@ function ProfileContent({
     );
   }
 
-  function editor(field: ProfileField) {
-    if (field !== "zone" || field !== active) return null;
-    return (
-      <ProfileEditor
-        key={field}
-        field={field}
-        value={account[field]}
-        initialValue={props.initialDraft}
-        timeZones={props.timeZones}
-        deviceZone={props.deviceZone}
-        compact={compact}
-        save={save?.field === field ? save : undefined}
-        webBase={props.webBase}
-        hasTokens={hasTokens}
-        hasWebhooks={hasWebhooks}
-        confirmBoth={props.confirmBoth}
-        onSave={(value) => {
-          if (!busy) props.onSaveField(field, value);
-        }}
-        onCancel={close}
-      />
-    );
-  }
-
   const sheetField =
     active === "name" || active === "username" || active === "email"
       ? active
@@ -489,7 +465,6 @@ function ProfileContent({
                 )}
               </div>
             </div>
-            {editor("name")}
           </div>
           <SettingsRows
             className={styles.rows}
@@ -533,7 +508,26 @@ function ProfileContent({
                     styles.rowAction,
                   )}
                 />
-                {editor(field)}
+                {field === "zone" && active === "zone" && (
+                  <ProfileEditor
+                    key="zone"
+                    field="zone"
+                    value={account.zone}
+                    initialValue={props.initialDraft}
+                    timeZones={props.timeZones}
+                    deviceZone={props.deviceZone}
+                    compact={compact}
+                    save={save?.field === "zone" ? save : undefined}
+                    webBase={props.webBase}
+                    hasTokens={hasTokens}
+                    hasWebhooks={hasWebhooks}
+                    confirmBoth={props.confirmBoth}
+                    onSave={(value) => {
+                      if (!busy) props.onSaveField("zone", value);
+                    }}
+                    onCancel={close}
+                  />
+                )}
                 {field === "zone" && offer && (
                   <div className={styles.zoneOffer}>
                     <Notice

@@ -2095,11 +2095,15 @@ here.
   "See what changes" sits under the buttons and swaps the sheet to a "What
   changes" view with a full-width Back button. Initial focus goes to a
   caller's field when present, the type-to-confirm input, or otherwise Cancel.
-  Escape and a click outside cancel unless the sheet holds typed text or is
-  working. Role changes and removals use the bottom sheet on a phone.
-  Leaving an organization keeps its sheet header close control until its own
-  copy update. When confirmation requires typed text or a reason, the disabled
-  confirm label says what's missing in `on-surface-muted`.
+  A click outside cancels unless the sheet is working or holds typed text (in
+  a caller field, a reason field, or type-to-confirm). Escape from the phone
+  "What changes" view returns to the question and restores focus to "See what
+  changes"; normal Escape cancels unless the sheet is working or
+  non-dismissible. While working, Cancel, Back, Escape, outside click and
+  swipe do nothing. Role changes and removals use the bottom sheet on a phone.
+  Leaving an organization uses a sheet header with Close. When confirmation
+  requires typed text or a reason, the disabled confirm label says what's
+  missing in `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -3696,6 +3700,18 @@ components:
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
+  confirm-dialog-summary-sheet: {size: 1rem}
+  confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
+  confirm-dialog-detail: {typography: "400 0.875rem/1.45 var(--font-instrument-sans)"}
+  confirm-dialog-detail-heading: {typography: "600 0.875rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-disclosure: {typography: "500 0.9375rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-action-gap: {size: 10px}
+  confirm-dialog-section-gap: {size: 14px}
+  confirm-dialog-sheet-top: {size: 10px}
+  confirm-dialog-actions-gap: {size: 20px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"

@@ -180,6 +180,7 @@ export function CancelTaskDialog({
         </div>
       }
       reasonFilled={Boolean(trimmedReason)}
+      keepOnOutsidePress={reason.length > 0}
       blockedLabel={t("web.tasks.cancelTask.addReason")}
       cancelLabel={t("web.tasks.cancelTask.keep")}
       confirmLabel={confirmLabel}

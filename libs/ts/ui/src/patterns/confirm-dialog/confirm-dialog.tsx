@@ -110,10 +110,10 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   description?: ReactNode;
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
-  detailsLabel?: string;
-  detailsTitle?: string;
   consequences?: ReactNode;
   secondaryAction?: ReactNode;
+  /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
+  notice?: ReactNode;
   children?: ReactNode;
   confirmLabel: ReactNode;
   confirmDisabled?: boolean;
@@ -385,7 +385,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         )}
         <PointerSheetSurface
           {...contentProps}
-          data-details-view={viewingDetails ? "" : undefined}
           render={<div role={role} />}
         >
           <ConfirmDialogBody
@@ -484,8 +483,7 @@ function ConfirmDialogBody(
     description,
     facts,
     details,
-    detailsLabel,
-    detailsTitle,
+    notice,
     children,
     consequences,
     secondaryAction,
@@ -504,10 +502,8 @@ function ConfirmDialogBody(
     (section) => section.content != null || (section.rows?.length ?? 0) > 0,
   );
   const hasDetails = visibleDetails.length > 0;
-  const resolvedDetailsLabel =
-    detailsLabel ?? t("ui.patterns.confirmDialog.seeChanges");
-  const resolvedDetailsTitle =
-    detailsTitle ?? t("ui.patterns.confirmDialog.whatChanges");
+  const resolvedDetailsLabel = t("ui.patterns.confirmDialog.seeChanges");
+  const resolvedDetailsTitle = t("ui.patterns.confirmDialog.whatChanges");
   const id = useId();
   const overflow = useOverflowProps();
   const confirmButton = useRef<HTMLButtonElement>(null);
@@ -792,6 +788,11 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
+      {notice != null && !showDetailsView && (
+        <div className={styles.notice} data-drawer-no-drag="">
+          {notice}
+        </div>
+      )}
       {showDetailsView && (
         <DialogFooter
           className={styles.actions}
@@ -802,7 +803,6 @@ function ConfirmDialogBody(
             ref={backButton}
             size="page-action"
             variant="secondary"
-            data-confirm-details-back=""
             onClick={() => {
               onViewingDetailsChange?.(false);
             }}
@@ -825,10 +825,11 @@ function ConfirmDialogBody(
           ref={detailsTrigger}
           type="button"
           className={styles.sheetDetailsTrigger}
-          data-confirm-details-trigger=""
+          disabled={confirmLoading === true}
           data-drawer-no-drag=""
           {...nativeFocusOriginProps}
           onClick={() => {
+            if (confirmLoading === true) return;
             onViewingDetailsChange?.(true);
           }}
         >

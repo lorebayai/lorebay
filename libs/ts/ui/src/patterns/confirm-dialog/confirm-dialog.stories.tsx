@@ -585,7 +585,7 @@ const questionSheetArgs = {
   title: "Remove Priya Nair?",
   description: "Priya and Tide lose access to Rowanfield now.",
   facts: [
-    ["Tide’s open task, 2 invitations", "Canceled", "canceled"],
+    ["Tide’s open task, 1 request", "Canceled / Withdrawn", "canceled"],
     ["4 goals, 3 requests", "Go to Miles Carter and others", "handoffs"],
     ["1 request", "Waiting on nobody yet", "unassigned"],
   ],
@@ -637,7 +637,7 @@ export const FactsAndDetailsOnPhone: Story = {
     ...questionSheetArgs,
     presentation: "sheet",
     description:
-      "Priya and Tide lose access to Rowanfield now. Tide’s open task and 2 invitations are canceled. Priya’s 4 goals and 3 requests go to Miles Carter and others.",
+      "Priya and Tide lose access to Rowanfield now. Tide’s open task is canceled and 1 request is withdrawn. Priya’s 4 goals and 3 requests go to Miles Carter and others.",
     facts: [["1 request", "Waiting on nobody yet", "unassigned"]],
   },
   globals: { viewport: { value: "phone", isRotated: false } },
