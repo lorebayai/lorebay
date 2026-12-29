@@ -625,7 +625,9 @@ function reviewBarAction(
           variant="primary"
           size={view.buttonSize}
           data-review-open=""
-          onClick={view.openReview}
+          onClick={() => {
+            view.openReview();
+          }}
         >
           {t("web.tasks.taskReview.reviewAct")}
         </Button>
@@ -803,7 +805,9 @@ export function ReviewDockBody({ view }: { view: TaskView }) {
           variant="primary"
           size={view.phone ? "touch" : "md"}
           data-review-open=""
-          onClick={view.openReview}
+          onClick={() => {
+            view.openReview();
+          }}
         >
           {t("web.tasks.taskReview.reviewAct")}
         </Button>
