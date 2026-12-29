@@ -2,14 +2,16 @@ use std::fs::{self, File, FileTimes};
 use std::net::SocketAddr;
 use std::time::UNIX_EPOCH;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use lorebay_database::{Database, DatabaseOptions};
+use lorebay_database::{Backend, Database, DatabaseOptions};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{Server, ServerCommand};
-use lorebay_storage::current_restore;
+use lorebay_storage::{BlobStoreKind, S3Config, current_restore};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use tokio::net::TcpListener;
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use tower::ServiceExt;
@@ -25,6 +27,7 @@ async fn restore_detects_only_a_store_ahead_of_the_database() {
     configure(&mut active.config);
     restored.config.storage.path = Some(active.directory.path().join("blobs"));
     let marks = active.directory.path().join("blobs/lorebay/marks");
+    observe_sqlite_mark_commits(&active).await;
     let (running, _) = serve(Server::builder(active.config.clone())).await;
     timeout(STARTUP_TIMEOUT, async {
         while !fs::read_dir(&marks).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -33,6 +36,7 @@ async fn restore_detects_only_a_store_ahead_of_the_database() {
     })
     .await
     .unwrap();
+    assert_durable_sqlite_mark(&active).await;
     assert_accepting_requests(&active).await;
     running.abort();
     let _ = running.await;
@@ -52,6 +56,48 @@ async fn restore_detects_only_a_store_ahead_of_the_database() {
     database.connection().clone().close().await.unwrap();
     restored.close().await;
     active.close().await;
+}
+
+#[tokio::test]
+async fn restore_unlistable_marks_exits_so_the_service_manager_can_retry() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.capacity.advanced.retry_after.outage = Some("1s".into());
+    fixture.config.capacity.advanced.shutdown.drain = Some("100ms".into());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    fixture.config.storage.blob_store = BlobStoreKind::S3;
+    fixture.config.storage.s3 = S3Config::builder()
+        .bucket("restore-marks".to_owned())
+        .endpoint(format!("http://{}", listener.local_addr().unwrap()))
+        .region("us-east-1".to_owned())
+        .access_key_id("example".to_owned())
+        .secret_access_key("example".to_owned())
+        .build();
+    let endpoint = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().fallback(async || StatusCode::FORBIDDEN),
+        )
+        .await
+        .unwrap();
+    });
+    let (running, _) = serve(
+        Server::builder(fixture.config.clone())
+            .initialize(|_| panic!("startup initialized while marks could not be listed")),
+    )
+    .await;
+    let error = timeout(STARTUP_TIMEOUT, running)
+        .await
+        .expect("startup did not exit to retry restore mark listing")
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("could not list restore marks"),
+        "{error:#}"
+    );
+    endpoint.abort();
+    let _ = endpoint.await;
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -155,6 +201,49 @@ async fn advance_sequence(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    database.connection().clone().close().await.unwrap();
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery cannot create a SQLite trigger"
+)]
+async fn observe_sqlite_mark_commits(fixture: &Fixture) {
+    let database = connect(fixture).await;
+    if database.backend() == Backend::Sqlite {
+        database
+            .connection()
+            .execute_unprepared(
+                "CREATE TABLE restore_sync (mode INTEGER);\
+                 CREATE TRIGGER record_restore_sync AFTER UPDATE OF marked_at ON restore_state \
+                 BEGIN INSERT INTO restore_sync SELECT synchronous FROM pragma_synchronous; END;",
+            )
+            .await
+            .unwrap();
+    }
+    database.connection().clone().close().await.unwrap();
+}
+
+async fn assert_durable_sqlite_mark(fixture: &Fixture) {
+    let database = connect(fixture).await;
+    if database.backend() == Backend::Sqlite {
+        for (table, column, expected) in [
+            ("restore_sync", "mode", 2),
+            ("pragma_synchronous", "synchronous", 1),
+        ] {
+            let row = database
+                .connection()
+                .query_one(
+                    Query::select()
+                        .column(Alias::new(column))
+                        .from(Alias::new(table)),
+                )
+                .await
+                .unwrap()
+                .expect("missing SQLite synchronous measurement");
+            assert_eq!(row.try_get::<i32>("", column).unwrap(), expected, "{table}");
+        }
+    }
     database.connection().clone().close().await.unwrap();
 }
 

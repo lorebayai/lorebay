@@ -27,7 +27,7 @@ edits them). `readiness` probes `/readyz` on `internal_listen_address` (0/1).
 See [the deployment guide](../../deploy/README.md#usage) for hashing/users-file.
 After restoring a database, run `restore hold` before starting and use
 `restore status` to inspect the hold. Held servers pass health probes and answer
-other requests with `503 server.restored`. Restart once an unlistable store is reachable.
+other requests with `503 server.restored`. If marks cannot be listed, startup answers health probes and exits so its service manager can retry.
 
 Regenerate `lorebayd_users_file_account` from disposable Postgres 18:
 

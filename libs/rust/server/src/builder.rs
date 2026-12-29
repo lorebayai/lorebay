@@ -50,8 +50,8 @@ use lorebay_notifications::{
 use lorebay_problem::{ErrorCode, ExitCodes};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, PurgeFunction, RestoreMarks, Root,
-    ScopeKeys, Settings as StorageSettings, StorageError, check_restore, default_blob_store,
+    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys,
+    Settings as StorageSettings, StorageError, check_restore, default_blob_store,
     default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
@@ -235,8 +235,12 @@ impl ServerBuilder {
     pub async fn build(mut self) -> Result<Router> {
         self.build_settings()?;
         let bases = self.validate_static()?;
-        let (routers, ready, _, _, blocked) = Box::pin(self.assemble(bases)).await?;
-        ready.store(blocked != Some(RestoreBlock::Waiting), Ordering::Release);
+        let (routers, ready, database, _, blocked) = Box::pin(self.assemble(bases)).await?;
+        if matches!(blocked, Some(RestoreBlock::Waiting(_))) {
+            database.close().await.context("could not close database")?;
+            return Err(restore::retry_error());
+        }
+        ready.store(true, Ordering::Release);
         Ok(routers.public)
     }
 
@@ -554,13 +558,21 @@ impl ServerBuilder {
                 stop_jobs(jobs, server.shutdown_time).await;
                 return Ok(());
             }
-            ready.store(blocked != Some(RestoreBlock::Waiting), Ordering::Release);
+            ready.store(
+                !matches!(blocked, Some(RestoreBlock::Waiting(_))),
+                Ordering::Release,
+            );
             serve_until_shutdown(
                 (listeners, addresses),
                 routers,
                 ready,
                 jobs,
-                (shutdown, hub_stop.clone(), server, http),
+                (
+                    restore::shutdown(shutdown, blocked),
+                    hub_stop.clone(),
+                    server,
+                    http,
+                ),
             )
             .await
         }
@@ -1160,14 +1172,13 @@ impl ServerBuilder {
             .parts
             .get::<StorageSettings>()
             .context("missing storage Settings")?;
-        let marks = restore::configured(&self.config.storage)
-            .then(|| RestoreMarks::new(blobs.clone(), root.clone(), storage.storage_timeout));
+        let marks = restore::marks(&self.config.storage, blobs.clone(), root.clone(), &storage);
         let latest = match &marks {
             Some(marks) => match marks.latest().await {
                 Ok(latest) => latest,
                 Err(error) => {
                     tracing::error!(%error, "startup paused because restore marks could not be listed");
-                    return Ok(Some(RestoreBlock::Waiting));
+                    return Ok(Some(RestoreBlock::Waiting(storage.retry_outage)));
                 }
             },
             None => None,
@@ -1496,7 +1507,7 @@ async fn serve_until_shutdown(
     ready: Arc<AtomicBool>,
     jobs: Option<RunningJobs>,
     shutdown: (
-        impl Future<Output = ()> + Send,
+        impl Future<Output = Result<()>> + Send,
         CancellationToken,
         ServerLimits,
         HttpSettings,
@@ -1510,16 +1521,16 @@ async fn serve_until_shutdown(
     if ready.load(Ordering::Acquire) {
         tracing::info!("ready");
     }
-    tokio::select! {
+    let shutdown_outcome = tokio::select! {
         biased;
-        () = shutdown => {},
+        outcome = shutdown => outcome,
         result = &mut server => {
             ready.store(false, Ordering::Release);
             hub_stop.cancel();
             stop_jobs(jobs, limits.shutdown_time).await;
             return result;
         },
-    }
+    };
     ready.store(false, Ordering::Release);
     tracing::info!("shutdown begun; readiness disabled");
     let deadline = Instant::now() + limits.shutdown_time;
@@ -1545,7 +1556,7 @@ async fn serve_until_shutdown(
     }
     drained.unwrap_or(Ok(()))?;
     tracing::info!("stopped");
-    Ok(())
+    shutdown_outcome
 }
 
 async fn shutdown_ready(shutdown: Pin<&mut (impl Future<Output = ()> + Send)>) -> bool {

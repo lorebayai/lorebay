@@ -1,32 +1,62 @@
-use std::future::ready;
+use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_messages::{Value, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_storage::{
-    BlobStoreKind, Config, RestoreMarks, Root, Settings, check_restore, current_restore,
+    BlobStore, BlobStoreKind, Config, RestoreMarks, Root, Settings, check_restore, current_restore,
     default_blob_store,
 };
 use lorebay_types::{Clock, Parts};
 use sea_orm::prelude::DateTimeWithTimeZone;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::router::Routers;
 use crate::{RestoreAction, ServerConfig, fallback, health, messages};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum RestoreBlock {
     Held,
-    Waiting,
+    Waiting(Duration),
 }
 
-pub(crate) fn configured(config: &Config) -> bool {
+fn configured(config: &Config) -> bool {
     matches!(config.blob_store, BlobStoreKind::Local) || config.s3.bucket.is_some()
+}
+
+pub(crate) fn marks(
+    config: &Config,
+    store: Arc<dyn BlobStore>,
+    root: Root,
+    settings: &Settings,
+) -> Option<RestoreMarks> {
+    configured(config).then(|| RestoreMarks::new(store, root, settings.storage_timeout))
+}
+
+pub(crate) fn retry_error() -> anyhow::Error {
+    anyhow!("startup could not list restore marks; restart to retry")
+}
+
+pub(crate) async fn shutdown(
+    shutdown: impl Future<Output = ()>,
+    blocked: Option<RestoreBlock>,
+) -> Result<()> {
+    if let Some(RestoreBlock::Waiting(delay)) = blocked {
+        tokio::select! {
+            biased;
+            () = shutdown => Ok(()),
+            () = sleep(delay) => Err(retry_error()),
+        }
+    } else {
+        shutdown.await;
+        Ok(())
+    }
 }
 
 pub(crate) async fn command(
@@ -49,7 +79,7 @@ pub(crate) async fn command(
             Err(error) => Err(error),
         };
         let latest = latest.unwrap_or_else(|error| {
-            tracing::warn!(%error, "opening restore hold without a store mark");
+            tracing::warn!(%error, "opening restore hold without a store mark; the hold ID may change when startup can list the marks");
             None
         });
         let id = check_restore(database, latest, Some(Uuid::now_v7()))
@@ -92,11 +122,7 @@ async fn open_marks(config: &Config, parts: &Parts) -> Result<Option<RestoreMark
         .get::<Settings>()
         .context("missing storage Settings")?;
     let store = default_blob_store(config, &settings).await?;
-    Ok(Some(RestoreMarks::new(
-        store,
-        Root::new(&config.root)?,
-        settings.storage_timeout,
-    )))
+    Ok(marks(config, store, Root::new(&config.root)?, &settings))
 }
 
 pub(crate) fn routers(
@@ -106,7 +132,7 @@ pub(crate) fn routers(
     problems: ProblemSettings,
 ) -> Routers {
     let problem = match blocked {
-        RestoreBlock::Waiting => fallback::unavailable().into_problem(),
+        RestoreBlock::Waiting(_) => fallback::unavailable().into_problem(),
         RestoreBlock::Held => {
             let host = Value::Text(problems.host.clone());
             Problem::builder()

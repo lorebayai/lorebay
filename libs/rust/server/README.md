@@ -8,9 +8,9 @@ future and pre-bound `ServerListeners`: Public for `Serve`, Internal for either 
 Render for `Work`. Omit Public and Render when their role is absent. Both entry points
 drain connections and jobs within `shutdown.time` before closing the database.
 `build().await?` opens stores, migrates and returns the Public router without binding listeners.
-Assembly registers notification and personal-context purges before journal replay. A restore hold
-returns the held router before identity and account setup. Regular startup inserts absent
-`server_setting` defaults and backfills missing digest defaults before directory bootstrap.
+Assembly registers notification and personal-context purges before journal replay. A hold returns the held router before identity and account setup.
+When marks cannot be listed, `build()` returns an error and the serving entry points answer health probes until they exit for a supervised retry.
+Regular startup inserts absent `server_setting` defaults and backfills missing digest defaults before directory bootstrap.
 The server registers health, readiness, discovery, OpenAPI and problem fallback routes, plus
 notification consumers and jobs backed by `default_notifier` and `ServerNotificationDirectory`.
 The defaults give unlimited quotas, allow everyone to create, and allow admins to take ownerless records.
