@@ -56,6 +56,30 @@ pub fn folded_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Maps curly quotation marks and Hebrew geresh/gershayim to straight `'` and `"`.
+pub(crate) fn fold_knowledge_quotes(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\u{2018}'..='\u{201B}' | '\u{05F3}' => '\'',
+            '\u{201C}'..='\u{201F}' | '\u{05F4}' => '"',
+            other => other,
+        })
+        .collect()
+}
+
+/// `fold_letters`, with Knowledge quotation marks normalized to `'` and `"`.
+pub(crate) fn fold_knowledge_letters(text: &str) -> String {
+    fold_knowledge_quotes(&fold_letters(text))
+}
+
+/// The words of a Knowledge search, folded with quotation marks normalized to `'` and `"`.
+pub(crate) fn folded_knowledge_words(text: &str) -> Vec<String> {
+    fold_knowledge_letters(text)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// An address made from a name, or `None` when it holds no Latin letter or digit.
 pub fn slug_from_name(name: &str) -> Option<String> {
     let mut slug = String::new();

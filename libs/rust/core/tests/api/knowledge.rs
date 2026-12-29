@@ -663,6 +663,8 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
         ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
         ("Other", "BUILD AxxB/ \u{00E4}", "Body"),
         ("Third", "Notes", "BUILD content"),
+        ("Curly", "Doctor\u{2019}s", "See the \u{201C}note\u{201D}."),
+        ("Next", "Notes", "Doctor's \"note\" here."),
     ] {
         create(&fixture.state, &fixture.person, name, summary, content)
             .await
@@ -677,9 +679,43 @@ async fn assert_case_and_accent_keywords(fixture: &Fixture) {
         ("\u{00C4}", vec!["K-1", "K-2"]),
         ("\u{00E4}", vec!["K-1", "K-2"]),
         ("\u{200B}", vec![]),
+        ("doctor's", vec!["K-4", "K-5"]),
+        ("doctor\u{2019}s", vec!["K-4", "K-5"]),
+        ("\"note\"", vec!["K-4", "K-5"]),
+        ("\u{201C}note\u{201D}", vec!["K-4", "K-5"]),
     ] {
         assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
     }
+    let ranked = list_knowledge(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        KnowledgeFilters::new(None, Some("doctor's".to_owned())).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ranked.items[0].key.as_deref(), Some("K-4"));
+    assert_eq!(ranked.items[0].snippet, None);
+    assert_eq!(
+        ranked.items[1].snippet.as_deref(),
+        Some("Doctor's \"note\" here.")
+    );
+    let quoted = list_knowledge(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        KnowledgeFilters::new(None, Some("\"note\"".to_owned())).unwrap(),
+    )
+    .await
+    .unwrap();
+    let curly_snippet = quoted
+        .items
+        .iter()
+        .find(|item| item.key.as_deref() == Some("K-4"))
+        .and_then(|item| item.snippet.as_deref());
+    assert_eq!(curly_snippet, Some("See the \u{201C}note\u{201D}."));
 }
 
 async fn keyword_keys(fixture: &Fixture, keyword: &str) -> Vec<String> {

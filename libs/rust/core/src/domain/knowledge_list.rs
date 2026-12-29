@@ -7,10 +7,8 @@ use crate::operation::{OperationAccess, OperationHandle};
 use crate::repository::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, folded_entry_name,
 };
-use crate::{
-    CallTarget, Caller, KNOWLEDGE_SEARCH_SURFACE, LibraryState, TargetKind, fold_letters,
-    folded_words,
-};
+use crate::search_text::{fold_knowledge_letters, fold_knowledge_quotes, folded_knowledge_words};
+use crate::{CallTarget, Caller, KNOWLEDGE_SEARCH_SURFACE, LibraryState, TargetKind};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_path;
@@ -229,7 +227,7 @@ impl<'a> Listed<'a> {
             words: filters
                 .keyword
                 .as_ref()
-                .map(|keyword| folded_words(keyword.as_str())),
+                .map(|keyword| folded_knowledge_words(keyword.as_str())),
             space,
             settings,
         }
@@ -273,8 +271,9 @@ impl<'a> Listed<'a> {
 
     fn snippet(&self, row: &KnowledgeListRow) -> Option<String> {
         let words = self.words.as_ref()?;
-        let name = folded_entry_name(&row.path, row.display_name.as_deref());
-        let summary = fold_letters(&row.summary);
+        let name =
+            fold_knowledge_quotes(&folded_entry_name(&row.path, row.display_name.as_deref()));
+        let summary = fold_knowledge_letters(&row.summary);
         let word = words
             .iter()
             .find(|word| !name.contains(word.as_str()) && !summary.contains(word.as_str()))?;
