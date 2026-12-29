@@ -23,6 +23,14 @@ pub struct KnowledgeProposalBefore {
     pub rule: bool,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct ProposalDifference {
+    pub rows: Vec<String>,
+    pub text_changed: bool,
+    pub removes_rule: bool,
+}
+
 enum DiffOp<'a> {
     Delete(&'a [&'a str]),
     Equal(&'a [&'a str]),
@@ -37,17 +45,37 @@ impl<'a> DiffOp<'a> {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DifferenceDraft<'a> {
+    rows: Vec<String>,
+    body_diff: Option<(&'a str, &'a str, bool)>,
+    removes_rule: bool,
+}
+
 pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
     (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
-) -> (Vec<String>, bool) {
-    let (mut rows, body_diff) = build_difference(child, entry, versions);
+) -> ProposalDifference {
+    let DifferenceDraft {
+        mut rows,
+        body_diff,
+        removes_rule,
+    } = match child.action.as_str() {
+        "create" => create_difference(child, entry),
+        "delete" => delete_difference(child, entry, versions),
+        _ => change_difference(child, entry, versions),
+    };
     rows.extend(file_rows(child, files));
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body(old, new, rule_change, limits));
     }
-    (rows, body_diff.is_some())
+    ProposalDifference {
+        rows,
+        text_changed: body_diff.is_some(),
+        removes_rule,
+    }
 }
 
 fn file_rows(child: &proposal::Model, files: &ReviewFiles) -> Vec<String> {
@@ -104,22 +132,10 @@ pub(super) fn proposal_before(
     })
 }
 
-fn build_difference<'a>(
-    child: &'a proposal::Model,
-    entry: &'a entry::Model,
-    versions: &'a [version::Model],
-) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
-    match child.action.as_str() {
-        "create" => create_difference(child, entry),
-        "delete" => delete_difference(child, entry, versions),
-        _ => change_difference(child, entry, versions),
-    }
-}
-
 fn create_difference<'a>(
     child: &'a proposal::Model,
     entry: &'a entry::Model,
-) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
+) -> DifferenceDraft<'a> {
     let new_path = child.new_path.as_deref().unwrap_or(&entry.path);
     let new_rule = child
         .new_rule
@@ -138,21 +154,29 @@ fn create_difference<'a>(
         rows.push(format!("Summary: {}", escape_marks(summary)));
     }
     let body_diff = (!body.is_empty()).then_some(("", body, new_rule));
-    (rows, body_diff)
+    DifferenceDraft {
+        rows,
+        body_diff,
+        removes_rule: false,
+    }
 }
 
 fn delete_difference<'a>(
     child: &'a proposal::Model,
     entry: &'a entry::Model,
     versions: &'a [version::Model],
-) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
+) -> DifferenceDraft<'a> {
     let old = change_baseline(child, entry, versions);
     let mut rows = vec![format!("Removes {}", escape_marks(old.path))];
     if old.rule {
         rows.push("Takes off Rule".to_owned());
     }
     let body_diff = (!old.body.is_empty()).then_some((old.body, "", old.rule));
-    (rows, body_diff)
+    DifferenceDraft {
+        rows,
+        body_diff,
+        removes_rule: old.rule,
+    }
 }
 
 struct ChangeBaseline<'a> {
@@ -235,7 +259,7 @@ fn change_rows(
     old: &ChangeBaseline<'_>,
     (new_path, new_name, new_summary, new_rule): (&str, &str, &str, bool),
     restoring: bool,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let mut rows = Vec::new();
     if restoring {
         rows.push(format!("Restores {}", escape_marks(old.path)));
@@ -255,9 +279,10 @@ fn change_rows(
             escape_marks(new_name)
         ));
     }
+    let removes_rule = old.rule && !new_rule;
     if !old.rule && new_rule {
         rows.push("Becomes a Rule".to_owned());
-    } else if old.rule && !new_rule {
+    } else if removes_rule {
         rows.push("Takes off Rule".to_owned());
     }
     if new_summary != old.summary || (restoring && !new_summary.is_empty()) {
@@ -267,14 +292,14 @@ fn change_rows(
             rows.push(format!("Summary: {}", escape_marks(new_summary)));
         }
     }
-    rows
+    (rows, removes_rule)
 }
 
 fn change_difference<'a>(
     child: &'a proposal::Model,
     entry: &'a entry::Model,
     versions: &'a [version::Model],
-) -> (Vec<String>, Option<(&'a str, &'a str, bool)>) {
+) -> DifferenceDraft<'a> {
     let old = change_baseline(child, entry, versions);
     let restoring = is_restoring_deleted(child, entry, versions);
     let new_path = child.new_path.as_deref().unwrap_or(old.path);
@@ -294,7 +319,7 @@ fn change_difference<'a>(
     });
     let new_rule = child.new_rule.unwrap_or(old.rule);
     let rule_change = old.rule || new_rule;
-    let rows = change_rows(
+    let (rows, removes_rule) = change_rows(
         &old,
         (new_path, &new_name, new_summary, new_rule),
         restoring,
@@ -304,7 +329,11 @@ fn change_difference<'a>(
     } else {
         (new_body != old.body).then_some((old.body, new_body, rule_change))
     };
-    (rows, body_diff)
+    DifferenceDraft {
+        rows,
+        body_diff,
+        removes_rule,
+    }
 }
 
 pub(super) fn find_content_version(

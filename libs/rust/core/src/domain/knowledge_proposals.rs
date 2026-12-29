@@ -1600,13 +1600,13 @@ fn build_change(
             files: files_after(child, entry, versions, files),
         })
     };
-    let (difference, text_changed) = proposal_difference(child, entry, (versions, limits, files));
+    let diff = proposal_difference(child, entry, (versions, limits, files));
     KnowledgeProposalChange {
         hash,
         entry: entry_after,
-        difference,
+        difference: diff.rows,
         folder,
-        text_changed,
+        text_changed: diff.text_changed,
     }
 }
 
