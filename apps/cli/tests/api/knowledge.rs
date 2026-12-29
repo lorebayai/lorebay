@@ -1,9 +1,8 @@
 use std::io::Write;
 
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
-
-use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, active_knowledge_space, assert_cancelled,
@@ -580,6 +579,12 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
     let human = String::from_utf8(folder.stdout).unwrap();
     assert!(human.contains("Guides (guides)") && human.contains("\\u{1b}[31m"));
     assert!(!human.contains('\u{1b}'));
+}
+
+#[tokio::test]
+async fn knowledge_approve_applies_edits_to_a_reviewed_proposal() {
+    let (server, space) = knowledge_context().await;
+    seed_cli_proposals(&server, &space, 1).await;
     let batch = server
         .run(&[
             "knowledge",
@@ -592,7 +597,9 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
         ])
         .await;
     assert_success(&batch);
-    let proposal = &list_items(&batch)[0]["proposals"][0];
+    let groups = list_items(&batch);
+    assert_eq!(groups[0]["request"]["key"], request_key(1));
+    let proposal = &groups[0]["proposals"][0];
     let id = proposal["id"].as_str().unwrap();
     let hash = proposal["change"]["hash"].as_str().unwrap();
     assert_success(
@@ -605,9 +612,14 @@ async fn knowledge_proposals_prints_batch_and_folder_groups_and_json() {
                 &space,
                 "--hash",
                 hash,
+                "--content",
+                "Deployment checklist",
             ])
             .await,
     );
+    let entry = show_entry(&server, &space, "guides/deploy.md").await;
+    assert_eq!(entry["content"], "Deployment checklist");
+    assert_eq!(entry["provenance"]["edited_by"]["name"], server.username);
 }
 
 #[tokio::test]
