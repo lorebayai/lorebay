@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
+import { SheetDetails } from "../../../shell/sheet-details";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import {
@@ -462,22 +463,22 @@ function PluginSuggestion({
           {notNow}
         </div>
       </div>
-      <Disclosure>
-        <DisclosureTrigger variant="line">
-          {t("web.connectAi.join.pluginWhatItDoes")}
-        </DisclosureTrigger>
-        <DisclosurePanel>
-          <div className={styles.pluginDetails}>
-            <FactList variant="sheet" facts={facts} />
-            <p className={styles.hint}>
-              {codex
-                ? t("web.connectAi.join.pluginAlreadyAddedCodex", { brand })
-                : t("web.connectAi.join.pluginAlreadyAddedClaudeCode")}
-            </p>
-            {children}
-          </div>
-        </DisclosurePanel>
-      </Disclosure>
+      <SheetDetails
+        phone={phone}
+        label={t("web.connectAi.join.pluginWhatItDoes")}
+        phoneLabel={t("web.connectAi.join.pluginWhatItDoes")}
+        backLabel={t("web.connectAi.join.back")}
+      >
+        <div className={styles.pluginDetails}>
+          <FactList variant="sheet" facts={facts} />
+          <p className={styles.hint}>
+            {codex
+              ? t("web.connectAi.join.pluginAlreadyAddedCodex", { brand })
+              : t("web.connectAi.join.pluginAlreadyAddedClaudeCode")}
+          </p>
+          {children}
+        </div>
+      </SheetDetails>
     </div>
   );
 }

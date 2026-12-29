@@ -34,16 +34,19 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   const address = new URL("/agents", org.web ?? discovery.bases.web);
   address.searchParams.set("namespace", org.slug);
   await session.page.goto(address.href);
-  const spaces = cliItems<{ readonly role?: string }>(
-    await session.cli.run("space", "list"),
-  );
-  if (spaces.some(({ role }) => role !== undefined)) return;
   if (!test.needs("org_join_prompt")) {
     await expect(offer(session.page)).toHaveCount(0);
     const agent = await connect(org, person, "Codex");
     await expectOrgJoinUnavailable(discovery.bases.api, org.slug, agent.token);
     return;
   }
+  const spaces = cliItems<{ readonly role?: string }>(
+    await session.cli.run("space", "list"),
+  );
+  expect(
+    spaces.some(({ role }) => role !== undefined),
+    "org_join_prompt journey requires a fresh org with no member spaces",
+  ).toBe(false);
   await checkOfflineAndConnectOffer(session.page);
   const agent = await connect(org, person, "Codex");
   await session.page.goto(address.href);
