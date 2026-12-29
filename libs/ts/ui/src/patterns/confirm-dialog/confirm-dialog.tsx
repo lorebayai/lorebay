@@ -179,12 +179,13 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   if (
     !controller &&
     visible &&
+    automatic &&
     openAsSheet === undefined &&
-    (!automatic || smallTouchScreen !== undefined)
+    smallTouchScreen !== undefined
   ) {
     setOpenAsSheet(wantsSheet);
   }
-  const sheet = openAsSheet ?? wantsSheet;
+  const sheet = automatic ? (openAsSheet ?? wantsSheet) : wantsSheet;
   const focusReplacement = useRef(false);
   const bindTrigger = useCallback((button: HTMLButtonElement | null) => {
     if (button && focusReplacement.current) {
