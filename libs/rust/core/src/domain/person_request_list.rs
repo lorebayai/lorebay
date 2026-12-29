@@ -3865,10 +3865,9 @@ async fn decider_rosters(
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode<'_>,
 ) -> Result<HashMap<Uuid, Vec<member::Model>>, PersonRequestError> {
-    let Some(_caller) = reader.filter(|c| !c.is_agent() && c.tenant_kind != TenantKind::Personal)
-    else {
+    if reader.is_none_or(|c| c.is_agent() || c.tenant_kind == TenantKind::Personal) {
         return Ok(HashMap::new());
-    };
+    }
     if !matches!(
         mode,
         RequestProjectionMode::Full | RequestProjectionMode::FullWithHeldEdits
