@@ -1,6 +1,7 @@
 import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   Reading,
   type ReadingFlagSummary,
@@ -31,7 +32,7 @@ export interface ChangeLink {
 }
 
 function readingFlagText(
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   flag: KnowledgeFlag,
 ): {
   word: string;
