@@ -1735,13 +1735,21 @@ here.
   recent visits before typing. On phones, search fills the screen with Cancel
   beside the field.
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
-  one sentence (≤20 words), at most three rows (access loss, lost work and
-  costs always visible, never only behind the disclosure), and one closed line
-  "See what changes" (above buttons on computer, under buttons on phone).
+  one sentence (≤20 words), at most three rows (access loss, lost work,
+  costs, and server lines for removals or role changes always visible, never
+  only behind the disclosure), and one closed line "See what changes" (above
+  buttons on computer, under buttons on phone). Notices about a changed
+  preview or refusal stay pinned above the buttons while details scroll.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
-  opening details on a second bottom sheet with `Back`. When confirmation
-  requires typed text or a reason, the disabled label names what is missing.
+  opening details on a second bottom sheet with `Back`. Outside press cancels
+  unless the sheet is working or holds typed text (in a caller field, a reason
+  field, or type-to-confirm). Escape from the phone "What changes" view
+  returns to the question and restores focus to "See what changes"; normal
+  Escape cancels unless the sheet is working or non-dismissible. While
+  working, Cancel, Back, Escape, outside click and swipe do nothing. Leaving
+  an organization uses a sheet header with Close. When confirmation requires
+  typed text or a reason, the disabled label names what is missing.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -3074,7 +3082,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 560px}
+  sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3147,7 +3155,7 @@ components:
   focused-page-bare: {width: 412px}
   focused-page-bare-seal: {height: 184px}
   focused-page-bare-title: {size: 30px}
-  focused-page-sheet: {width: 560px, padding: "{spacing.xl}"}
+  focused-page-sheet: {padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
@@ -3305,8 +3313,19 @@ components:
   provider-mark-sign-in: {width: 440px}
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
-  confirm-dialog: {width: 460px, padding: 20px}
-  confirm-dialog-counted-effects: {width: 600px}
+  confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
+  confirm-dialog-summary-sheet: {size: 1rem}
+  confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
+  confirm-dialog-detail: {typography: "400 0.875rem/1.45 var(--font-instrument-sans)"}
+  confirm-dialog-detail-heading: {typography: "600 0.875rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-disclosure: {typography: "500 0.9375rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-action-gap: {size: 10px}
+  confirm-dialog-section-gap: {size: 14px}
+  confirm-dialog-sheet-top: {size: 10px}
+  confirm-dialog-actions-gap: {size: 20px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
@@ -3317,7 +3336,7 @@ components:
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 22px}
+  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
   confirm-dialog-sheet-action: {height: 48px}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}

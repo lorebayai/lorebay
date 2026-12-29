@@ -19,6 +19,7 @@ import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { ProfileRowAction } from "../../profile-row-action";
 import { Notice } from "@lorebay/ui/notice";
+import { usePhonePreference } from "@lorebay/ui/popover";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { SettingsTray } from "@lorebay/ui/tray";
@@ -197,6 +198,7 @@ function ProfileContent({
   onPhotoLayout: (layout: PhotoLayout) => void;
 }) {
   const t = useTranslations();
+  const questionPhone = usePhonePreference() === true;
   const {
     account,
     emailChange,
@@ -332,7 +334,7 @@ function ProfileContent({
         name !== "delete" &&
         editable &&
         !editable.has(name)) ||
-      (active === name && name !== "photo" && name !== "delete")
+      (active === "zone" && name === "zone")
     )
       return null;
     return compact ? (
@@ -364,29 +366,10 @@ function ProfileContent({
     );
   }
 
-  function editor(field: ProfileField) {
-    if (field !== active) return null;
-    return (
-      <ProfileEditor
-        key={field}
-        field={field}
-        value={account[field]}
-        initialValue={props.initialDraft}
-        timeZones={props.timeZones}
-        deviceZone={props.deviceZone}
-        compact={compact}
-        save={save?.field === field ? save : undefined}
-        webBase={props.webBase}
-        hasTokens={hasTokens}
-        hasWebhooks={hasWebhooks}
-        confirmBoth={props.confirmBoth}
-        onSave={(value) => {
-          if (!busy) props.onSaveField(field, value);
-        }}
-        onCancel={close}
-      />
-    );
-  }
+  const sheetField =
+    active === "name" || active === "username" || active === "email"
+      ? active
+      : undefined;
 
   const offer =
     !offline &&
@@ -484,7 +467,6 @@ function ProfileContent({
                 )}
               </div>
             </div>
-            {editor("name")}
           </div>
           <SettingsRows
             className={styles.rows}
@@ -528,7 +510,26 @@ function ProfileContent({
                     styles.rowAction,
                   )}
                 />
-                {editor(field)}
+                {field === "zone" && active === "zone" && (
+                  <ProfileEditor
+                    key="zone"
+                    field="zone"
+                    value={account.zone}
+                    initialValue={props.initialDraft}
+                    timeZones={props.timeZones}
+                    deviceZone={props.deviceZone}
+                    compact={compact}
+                    save={save?.field === "zone" ? save : undefined}
+                    webBase={props.webBase}
+                    hasTokens={hasTokens}
+                    hasWebhooks={hasWebhooks}
+                    confirmBoth={props.confirmBoth}
+                    onSave={(value) => {
+                      if (!busy) props.onSaveField("zone", value);
+                    }}
+                    onCancel={close}
+                  />
+                )}
                 {field === "zone" && offer && (
                   <div className={styles.zoneOffer}>
                     <Notice
@@ -626,6 +627,37 @@ function ProfileContent({
           )}
         </SettingsTray>
       </div>
+      <ConfirmDialogPresence
+        selection={sheetField}
+        presentation={questionPhone ? "sheet" : "dialog"}
+      >
+        {(field, presence) => (
+          <ProfileEditor
+            key={field}
+            field={field}
+            presence={presence}
+            value={account[field]}
+            initialValue={props.initialDraft}
+            timeZones={props.timeZones}
+            deviceZone={props.deviceZone}
+            compact={questionPhone}
+            save={save?.field === field ? save : undefined}
+            webBase={props.webBase}
+            hasTokens={hasTokens}
+            hasWebhooks={hasWebhooks}
+            confirmBoth={props.confirmBoth}
+            finalFocus={() =>
+              profile.current?.querySelector<HTMLElement>(
+                `[data-profile-edit="${field}"]`,
+              ) ?? null
+            }
+            onSave={(value) => {
+              if (!busy) props.onSaveField(field, value);
+            }}
+            onCancel={close}
+          />
+        )}
+      </ConfirmDialogPresence>
       <ConfirmDialogPresence
         selection={
           active === "delete" && canOpenDeletion ? deletion : undefined

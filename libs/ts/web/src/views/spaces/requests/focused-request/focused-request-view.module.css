@@ -49,7 +49,7 @@
 .page {
   display: grid;
   gap: var(--space-sm);
-  inline-size: min(640px + 2 * var(--space-md), 100%);
+  inline-size: min(var(--sheet-read-width) + 2 * var(--space-md), 100%);
   margin-inline: auto;
   padding-block: var(--space-lg) var(--space-xl);
   padding-inline: var(--space-md);
