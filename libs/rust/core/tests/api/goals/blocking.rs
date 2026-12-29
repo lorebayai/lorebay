@@ -2,15 +2,14 @@ use std::sync::Arc;
 
 use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, LibraryState,
-    PersonRequestTarget, Position, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
+    PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
     add_request_reminders, answer_goal, block_goal, goal_updates_due, list_relayed_decisions,
-    not_me_request, read_events, read_person_request, record_request_opening_if_needed,
-    withdraw_person_request,
+    not_me_request, read_person_request, record_request_opening_if_needed, withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
 use crate::catch_up::shared_channel_state;
-use crate::helpers::{Gates, RefuseRead, change_space_member_role};
+use crate::helpers::{Gates, RefuseRead, change_space_member_role, wait_for_events};
 use crate::request_reads::RequestReadExt;
 
 use super::confirming::{RelayTeam, confirm_not_me, relay_setup};
@@ -508,14 +507,14 @@ async fn acknowledging_resumes_updates_and_reminds_at_promised_time() {
             .await
             .unwrap();
         clock.advance(4 * 3600 + 1);
-        assert_eq!(reminder_count(f, &state).await, 0);
+        assert_reminder_count(f, &state, 0).await;
         clock.advance(2 * 3600);
-        assert_eq!(reminder_count(f, &state).await, 1);
+        assert_reminder_count(f, &state, 1).await;
         acknowledge(&state, &sam, "2026-12-05T12:00:00Z", None)
             .await
             .unwrap();
         clock.advance(24 * 3600);
-        assert_eq!(reminder_count(f, &state).await, 1);
+        assert_reminder_count(f, &state, 1).await;
         assert_promise_passes(f, &state, &key).await;
     })
     .await;
@@ -681,7 +680,7 @@ async fn acknowledge(
         .await
 }
 
-async fn reminder_count(f: &Fixture, state: &LibraryState) -> usize {
+async fn assert_reminder_count(f: &Fixture, state: &LibraryState, expected: usize) {
     let mut after = None;
     loop {
         after = state
@@ -692,10 +691,9 @@ async fn reminder_count(f: &Fixture, state: &LibraryState) -> usize {
             break;
         }
     }
-    read_events(&f.database, Position::START, 1_000)
+    let matches = |e: &lorebay_core::Event| e.kind == REQUEST_REMINDER_DUE.name;
+    let events = wait_for_events(&f.database, expected, matches)
         .await
-        .unwrap()
-        .iter()
-        .filter(|e| e.kind == REQUEST_REMINDER_DUE.name)
-        .count()
+        .unwrap();
+    assert_eq!(events.iter().filter(|e| matches(e)).count(), expected);
 }
