@@ -233,8 +233,8 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
-    let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+    let (handoffs, arrivals) = (Vec::new(), Vec::new());
+    let (changes, assignments, returned_offers) = (Vec::new(), Vec::new(), Vec::new());
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write, tenant, spaces, person).await?;
@@ -250,19 +250,26 @@ pub(crate) async fn pass_ineligible_requests(
         .await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    let mut departure_summary = BTreeMap::<(Uuid, Uuid), u64>::new();
-    let org_departure = matches!(cause, "person_left" | "person_removed");
+    let mut state = DeparturePass {
+        changes,
+        assignments,
+        returned_offers,
+        handoffs,
+        arrivals,
+        departure_summary: BTreeMap::new(),
+        org_departure: matches!(cause, "person_left" | "person_removed"),
+    };
     for mut row in pending {
         let Some(space_id) = row.space_id else {
             continue;
         };
+        if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
+            continue;
+        }
         let roster = rosters
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let rule_change = rule_requests.contains(&row.id);
-        if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
-            continue;
-        }
         let goal_owner = row.goal_id.and_then(|id| goal_owners.get(&id)).copied();
         let Some((from, to, waiter)) = next_waiter(
             write,
@@ -277,26 +284,58 @@ pub(crate) async fn pass_ineligible_requests(
         };
         let hold = holds.remove(&row.id);
         settle_passing_request(write, &mut row, (hold, &accounts), (now, cause, person)).await?;
-        if row.status != "pending" {
-            continue;
-        }
-        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
-            returned_offers.push(row);
-            continue;
-        }
-        let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
-        push_handoff_arrivals(&mut arrivals, &row, &assignment);
-        assignments.push(assignment.into_active_model());
-        changes.push((row.id, waiter));
-        handoffs.push(handoff_record(&row, waiter, cause));
-        if org_departure && let Some(recipient) = waiter {
-            *departure_summary.entry((space_id, recipient)).or_default() += 1;
-        }
+        record_passing_row(&mut state, row, (space_id, from, to, waiter), cause)?;
     }
-    withdraw_returned_offers(write, tenant, returned_offers, now).await?;
-    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
-    record_departure_request_summaries(write, tenant, person, cause, departure_summary);
+    withdraw_returned_offers(write, tenant, state.returned_offers, now).await?;
+    commit_handoffs(
+        write,
+        tenant,
+        &state.changes,
+        state.assignments,
+        (state.handoffs, state.arrivals),
+    )
+    .await?;
+    record_departure_request_summaries(write, tenant, person, cause, state.departure_summary);
     end_lost_keeping(write, tenant, spaces, person).await
+}
+
+struct DeparturePass {
+    changes: Vec<(Uuid, Option<Uuid>)>,
+    assignments: Vec<space_request_assignment::ActiveModel>,
+    returned_offers: Vec<space_person_request::Model>,
+    handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+    arrivals: Vec<NewArrival>,
+    departure_summary: BTreeMap<(Uuid, Uuid), u64>,
+    org_departure: bool,
+}
+
+fn record_passing_row(
+    state: &mut DeparturePass,
+    row: space_person_request::Model,
+    (space_id, from, to, waiter): (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>),
+    cause: &str,
+) -> anyhow::Result<()> {
+    if row.status != "pending" {
+        return Ok(());
+    }
+    if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
+        state.returned_offers.push(row);
+        return Ok(());
+    }
+    let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
+    push_handoff_arrivals(&mut state.arrivals, &row, &assignment);
+    state.assignments.push(assignment.into_active_model());
+    state.changes.push((row.id, waiter));
+    state.handoffs.push(handoff_record(&row, waiter, cause));
+    if state.org_departure
+        && let Some(recipient) = waiter
+    {
+        *state
+            .departure_summary
+            .entry((space_id, recipient))
+            .or_default() += 1;
+    }
+    Ok(())
 }
 
 async fn clear_lost_held_edits(

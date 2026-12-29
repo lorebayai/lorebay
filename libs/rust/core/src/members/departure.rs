@@ -494,16 +494,15 @@ pub async fn preview_person_departure(
     let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
-    let (passing_goals, private_goals) = preview_departure_goals(
-        state,
-        transaction,
-        (tenant, person_id, now),
-        &owned_goals,
-        &visible,
-    )
-    .await?;
-    let (space_owners, private_space_owners) =
-        preview_space_owners(state, transaction, caller, person).await?;
+    let (passing_goals, private_goals, space_owners, private_space_owners) =
+        preview_goals_and_owners(
+            state,
+            transaction,
+            (caller, person_id, now),
+            &owned_goals,
+            &visible,
+        )
+        .await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
     Ok(PersonDeparturePreview {
         agents: sponsored.agents,
@@ -516,6 +515,36 @@ pub async fn preview_person_departure(
         space_owners,
         private_space_owners,
     })
+}
+
+async fn preview_goals_and_owners(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (caller, person_id, now): (&Caller, Uuid, DateTime<Utc>),
+    owned_goals: &[space_goal::Model],
+    visible: &BTreeMap<Uuid, String>,
+) -> anyhow::Result<(
+    Vec<SpacePassingGoalPreview>,
+    Option<PrivateGoalsPreview>,
+    Vec<SpaceOwnersPreview>,
+    Option<PrivateSpaceOwnersPreview>,
+)> {
+    let (passing_goals, private_goals) = preview_departure_goals(
+        state,
+        transaction,
+        (&caller.tenant_id, person_id, now),
+        owned_goals,
+        visible,
+    )
+    .await?;
+    let (space_owners, private_space_owners) =
+        preview_space_owners(state, transaction, caller, &person_id.to_string()).await?;
+    Ok((
+        passing_goals,
+        private_goals,
+        space_owners,
+        private_space_owners,
+    ))
 }
 
 async fn collect_withdrawn_requests(
@@ -653,6 +682,15 @@ async fn ordered_post_departure_owners(
             owner_roles(&people_map, id).is_ok_and(|roles| roles.authorized() == SpaceRole::Owner)
         })
         .collect();
+    pick_first_owners(transaction, &roster, owner_promotions, now).await
+}
+
+async fn pick_first_owners(
+    transaction: &DatabaseTransaction,
+    roster: &[member::Model],
+    owner_promotions: Vec<(Uuid, Uuid)>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<BTreeMap<Uuid, Uuid>> {
     let mut owners: Vec<OwnerOrderEntry> = roster
         .iter()
         .filter(|row| row.role == "owner")

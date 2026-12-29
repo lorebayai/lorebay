@@ -59,44 +59,48 @@ pub(super) fn types() -> [NotificationType; 6] {
             SpaceNotice::RequestsReceived,
         ),
     ]
-    .map(|(key, moments, notice)| {
-        let (class, email) = match notice {
-            SpaceNotice::Archived => (
-                NotificationClass::Transactional,
-                EmailRule::Always {
-                    footer: message!(messages, "notifications-always-access"),
-                    listed: Some(message!(messages, "notifications-listed-access")),
-                    pace: EmailPace::AtOnce,
-                },
-            ),
-            _ => (
-                NotificationClass::Activity { category: None },
-                EmailRule::Never,
-            ),
-        };
-        let extra_policies = match notice {
-            SpaceNotice::GoalsReceived => vec![activity_policy(UpdateKind::Org)],
-            _ => Vec::new(),
-        };
-        let update_kind = match notice {
-            SpaceNotice::RequestsReceived => Some(UpdateKind::Org),
-            _ => Some(UpdateKind::Space),
-        };
-        NotificationType::builder()
-            .key(key)
-            .class(class)
-            .update_kind(update_kind)
-            .email(email)
-            .extra_policies(extra_policies)
-            .moments(
-                moments
-                    .iter()
-                    .map(|&moment| (moment.into(), vec![1]))
-                    .collect::<BTreeMap<_, _>>(),
-            )
-            .handler(Arc::new(notice))
-            .build()
-    })
+    .map(build_space_type)
+}
+
+fn build_space_type(
+    (key, moments, notice): (&'static str, &'static [&'static str], SpaceNotice),
+) -> NotificationType {
+    let (class, email) = match notice {
+        SpaceNotice::Archived => (
+            NotificationClass::Transactional,
+            EmailRule::Always {
+                footer: message!(messages, "notifications-always-access"),
+                listed: Some(message!(messages, "notifications-listed-access")),
+                pace: EmailPace::AtOnce,
+            },
+        ),
+        _ => (
+            NotificationClass::Activity { category: None },
+            EmailRule::Never,
+        ),
+    };
+    let extra_policies = match notice {
+        SpaceNotice::GoalsReceived => vec![activity_policy(UpdateKind::Org)],
+        _ => Vec::new(),
+    };
+    let update_kind = match notice {
+        SpaceNotice::RequestsReceived => Some(UpdateKind::Org),
+        _ => Some(UpdateKind::Space),
+    };
+    NotificationType::builder()
+        .key(key)
+        .class(class)
+        .update_kind(update_kind)
+        .email(email)
+        .extra_policies(extra_policies)
+        .moments(
+            moments
+                .iter()
+                .map(|&moment| (moment.into(), vec![1]))
+                .collect::<BTreeMap<_, _>>(),
+        )
+        .handler(Arc::new(notice))
+        .build()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

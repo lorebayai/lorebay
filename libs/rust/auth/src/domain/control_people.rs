@@ -467,30 +467,15 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
             .departure
             .withdrawn_requests
             .into_iter()
-            .map(|group| {
-                value(
-                    group.space_name.map_or_else(
-                        || "Organization requests".into(),
-                        |name| format!("Requests in {name}"),
-                    ),
-                    format!("{} withdrawn.", group.count),
-                )
-            }),
+            .map(withdrawn_request_value),
     );
-    values.extend(preview.departure.passing_requests.into_iter().map(|group| {
-        value(
-            format!("Requests in {}", group.space_name),
-            group.recipient.map_or_else(
-                || format!("{} left unassigned.", group.count),
-                |person| {
-                    format!(
-                        "{} pass to {} (@{}).",
-                        group.count, person.name, person.username
-                    )
-                },
-            ),
-        )
-    }));
+    values.extend(
+        preview
+            .departure
+            .passing_requests
+            .into_iter()
+            .map(passing_request_value),
+    );
     if let Some(group) = preview.departure.private_requests {
         values.push(value(
             "Private requests",
@@ -514,6 +499,31 @@ fn removal_values(preview: PersonRemovalPreview) -> Vec<ApprovalValue> {
             .map(|line| value("Server", line.english())),
     );
     values
+}
+
+fn withdrawn_request_value(group: lorebay_core::SpaceWithdrawnRequestsPreview) -> ApprovalValue {
+    value(
+        group.space_name.map_or_else(
+            || "Organization requests".into(),
+            |name| format!("Requests in {name}"),
+        ),
+        format!("{} withdrawn.", group.count),
+    )
+}
+
+fn passing_request_value(group: lorebay_core::SpacePassingRequestsPreview) -> ApprovalValue {
+    value(
+        format!("Requests in {}", group.space_name),
+        group.recipient.map_or_else(
+            || format!("{} left unassigned.", group.count),
+            |person| {
+                format!(
+                    "{} pass to {} (@{}).",
+                    group.count, person.name, person.username
+                )
+            },
+        ),
+    )
 }
 
 fn removal_owner_values(preview: &PersonDeparturePreview) -> Vec<ApprovalValue> {

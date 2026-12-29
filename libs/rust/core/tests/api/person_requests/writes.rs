@@ -1,3 +1,4 @@
+use crate::goals;
 use crate::request_reads::RequestReadExt;
 use chrono::{TimeDelta, Timelike, Utc};
 use lorebay_core::{
@@ -1226,10 +1227,10 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     // Visible goal with no pending requests, plus a hidden goal in a private space.
     let visible_goal = state
-        .run_write(async |w| set_goal(w, &bob, &open.id, crate::goals::input()).await)
+        .run_write(async |w| set_goal(w, &bob, &open.id, goals::input()).await)
         .await?;
     state
-        .run_write(async |w| set_goal(w, &bob, &private.id, crate::goals::input()).await)
+        .run_write(async |w| set_goal(w, &bob, &private.id, goals::input()).await)
         .await?;
     assert_departure_owner_preview(
         fixture,
