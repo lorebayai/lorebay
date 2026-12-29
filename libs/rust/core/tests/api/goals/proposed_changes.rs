@@ -332,6 +332,13 @@ async fn agent_may_add_a_gate_but_not_edit_one() {
         let agent = f.agent_named(&outsider, "Reader").await;
         let refused = f.state.run_write(async |w| propose_goal_change(w, &agent, at("G-1"), change(2, json!({"title":"Other scope"}))).await).await.unwrap_err();
         assert_eq!(refused.problem().unwrap().code.code, "access.role_not_allowed");
+        let proposed = propose(&f.state, &f.agent, change(2, json!({"title":"Reviewed launch"}))).await;
+        let edits = serde_json::from_value(json!({"request":request(&proposed),"version":1,"title":"Launch plan","gates":{"edit":{"gate":"1","wording":"Before public release","person":outsider.person_id()}}})).unwrap();
+        let review = edit_review(&f.state, &f.person, edits).await.unwrap();
+        assert!(review.edit_hash.is_some());
+        for value in ["Before publishing", "Before public release", f.person.person_id(), outsider.person_id()] {
+            assert!(review.difference.iter().any(|line| line.contains(value)), "missing {value}: {:?}", review.difference);
+        }
     }).await;
 }
 
