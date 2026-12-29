@@ -10,8 +10,9 @@ use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
+use crate::domain::people::people_names;
 use crate::domain::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests_at,
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
@@ -676,6 +677,53 @@ async fn project_goal_requests(
                 name.clone_from(canonical);
             }
         }
+        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
     }
     Ok(details)
+}
+
+async fn replace_proposal_person_ids(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: &str,
+    details: &mut [PersonRequestListItem],
+) -> Result<(), GoalError> {
+    let mut ids = details
+        .iter()
+        .filter_map(|item| match &item.words {
+            Some(RequestWords::Proposal(words)) => Some(&words.proposals),
+            _ => None,
+        })
+        .flatten()
+        .filter(|p| p.target.kind == "goal")
+        .flat_map(|p| &p.difference)
+        .flat_map(|line| line.split(|c: char| !c.is_ascii_hexdigit() && c != '-'))
+        .filter(|token| token.len() == 36 && Uuid::parse_str(token).is_ok())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let names = people_names(tx, tenant_id, &ids).await?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    for line in details
+        .iter_mut()
+        .filter_map(|item| match &mut item.words {
+            Some(RequestWords::Proposal(words)) => Some(&mut words.proposals),
+            _ => None,
+        })
+        .flatten()
+        .filter(|p| p.target.kind == "goal")
+        .flat_map(|p| &mut p.difference)
+    {
+        for (id, name) in &names {
+            if line.contains(id) {
+                *line = line.replace(id, name);
+            }
+        }
+    }
+    Ok(())
 }

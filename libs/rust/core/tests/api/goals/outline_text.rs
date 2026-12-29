@@ -346,7 +346,7 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
         let change: ProposedGoalChange = serde_json::from_value(json!({
             "version": 1,
             "title": "Partner launch",
-            "checks": [{"check": "C-1", "wording": {"parts": [{"quoted": reworded}]}}],
+            "checks": [{"check": "C-1", "kind": "judgment", "decider": t.ana.person_id(), "wording": {"parts": [{"quoted": reworded}]}}],
             "rationale": "Match partner rollout scope"
         }))
         .unwrap();
@@ -362,12 +362,10 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
             .unwrap();
         assert_eq!(owner.revision, agent.revision);
         assert_eq!(agent.text.replace(" (you)", ""), owner.text);
-        assert!(
-            owner.text.contains("Match partner rollout scope"),
-            "{}",
-            owner.text
-        );
+        assert!(owner.text.contains("Match partner rollout scope"), "{}", owner.text);
         assert!(owner.text.contains("Partner launch"), "{}", owner.text);
+        assert!(owner.text.contains("→ ana"), "{}", owner.text);
+        assert!(!owner.text.contains(t.ana.person_id()), "{}", owner.text);
         assert!(owner.text.contains(&reworded), "{}", owner.text);
         assert!(owner.text.contains("Launch round"), "{}", owner.text);
         let ch = outline(
