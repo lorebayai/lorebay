@@ -517,19 +517,7 @@ pub(super) async fn put_down(
     }
     let before = current_flags(write, row, now).await?;
     record_state_change(row, caller, now)?;
-    row.state = "planned".to_owned();
-    row.holder = None;
-    row.holding_sign_in_id = None;
-    row.holding_session_key = None;
-    row.claim_lapses_at = None;
-    row.claim_lease_started_at = None;
-    row.claim_lapsed_at = None;
-    row.lapsed_holder = None;
-    StoredReason::set_task(None, row);
-    row.quiet = false;
-    if let Some(planner) = row.planner_person_id {
-        row.person_id = planner;
-    }
+    clear_claim(row);
     flag_event(write, &caller.tenant_id, row, &before, now).await?;
     *row = row
         .clone()
@@ -550,6 +538,22 @@ pub(super) async fn put_down(
         now,
     )?;
     Ok(())
+}
+
+fn clear_claim(row: &mut task::Model) {
+    row.state = "planned".to_owned();
+    row.holder = None;
+    row.holding_sign_in_id = None;
+    row.holding_session_key = None;
+    row.claim_lapses_at = None;
+    row.claim_lease_started_at = None;
+    row.claim_lapsed_at = None;
+    row.lapsed_holder = None;
+    StoredReason::set_task(None, row);
+    row.quiet = false;
+    if let Some(planner) = row.planner_person_id {
+        row.person_id = planner;
+    }
 }
 
 pub(super) async fn check_live_claim(

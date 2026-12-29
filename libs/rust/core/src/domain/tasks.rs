@@ -1113,19 +1113,7 @@ pub async fn plan_task(
     )
     .await?;
     super::task_leases::renew(write, caller, &mut parent).await?;
-    if parent.state != "working" {
-        let waiting = TaskAccessError::Waiting {
-            requests: String::new(),
-        };
-        return Err(display_error(
-            (write.state(), write.transaction()),
-            caller,
-            &parent,
-            waiting,
-        )
-        .await?
-        .into());
-    }
+    require_working_parent(write, caller, &parent).await?;
     if let Some(goal) = goal.as_ref() {
         let at = (write.transaction(), write.state().settings());
         check_active_goal(at, &caller.tenant_id, goal, GoalUse::Plan).await?;
@@ -1144,6 +1132,27 @@ pub async fn plan_task(
         TaskCreation::Planned(&parent, goal.as_ref()),
     )
     .await
+}
+
+async fn require_working_parent(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &task::Model,
+) -> Result<(), TaskError> {
+    if parent.state == "working" {
+        return Ok(());
+    }
+    let waiting = TaskAccessError::Waiting {
+        requests: String::new(),
+    };
+    Err(display_error(
+        (write.state(), write.transaction()),
+        caller,
+        parent,
+        waiting,
+    )
+    .await?
+    .into())
 }
 
 pub async fn add_checkpoint(
