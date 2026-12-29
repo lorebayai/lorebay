@@ -25,8 +25,8 @@ use lorebay_storage::{
 use lorebay_types::shown_characters;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set,
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Select, Set,
     sea_query::{Expr, SelectStatement},
 };
 use serde::Serialize;
@@ -539,7 +539,7 @@ async fn count_entries(tx: &DatabaseTransaction, spaces: SelectStatement) -> Res
     .await?;
     let files = grouped_space_counts(
         tx,
-        live_versions().filter(version::Column::SpaceId.in_subquery(spaces)),
+        export_file_versions().filter(version::Column::SpaceId.in_subquery(spaces)),
         version::Column::SpaceId,
         version::Column::Id,
     )
@@ -1489,7 +1489,7 @@ async fn read_files(
     after: Option<Uuid>,
     limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = live_versions().filter(version::Column::SpaceId.eq(space));
+    let query = export_file_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after, limit)
         .all(tx)
         .await?;
@@ -1523,6 +1523,14 @@ async fn read_files(
         })
         .collect();
     Ok((entries, next))
+}
+
+fn export_file_versions() -> Select<version::Entity> {
+    live_versions().filter(
+        Condition::any()
+            .add(version::Column::TaskId.is_not_null())
+            .add(version::Column::GoalId.is_not_null()),
+    )
 }
 
 /// Each confirmed or waiting goal's key and title, which head its request's title.
