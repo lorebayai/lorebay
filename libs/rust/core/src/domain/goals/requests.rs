@@ -154,7 +154,7 @@ pub(super) async fn close_for_ended_goal(
             "request_withdrawn.goal_ended",
             message!(
                 messages,
-                "goal-block-ended",
+                "request-withdrawn-goal-ended",
                 goal = MessageValue::Text(super::change::goal_key(goal)),
                 state = MessageValue::Text(goal.state.clone())
             ),

@@ -4,7 +4,7 @@ use lorebay_core::{
 };
 
 use super::health::tick;
-use super::pursuit::{arrivals, at, clocked, pursue, read};
+use super::pursuit::{arrivals, at, clocked, drop_key, pursue, read};
 use super::*;
 
 #[tokio::test]
@@ -65,6 +65,38 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
         assert!(events[0].words.contains(&request.waits_on.name));
         assert!(events[0].words.contains("Vendor login"));
         assert!(events[1].words.contains("Use the team vault"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ending_goal_words_block_withdrawal_reason() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        pursue(&f.state, &f.agent, "G-1").await.unwrap();
+        let blocked = f
+            .state
+            .run_write(async |w| {
+                block_goal(
+                    w,
+                    &f.agent,
+                    at("G-1"),
+                    GoalBlock {
+                        on: f.person.person_id().into(),
+                        needs: "Vendor login".into(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let key = &blocked.waiting[0].request.key;
+        drop_key(&f.state, &f.person, "G-1").await;
+        let request = read_person_request(&f.state, &f.person, SPACE, key)
+            .await
+            .unwrap();
+        assert_eq!(request.details.reason.as_deref(), Some("G-1 is dropped."));
     })
     .await;
 }
