@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
 use super::super::{
-    GoalError, GoalPlanCheckRef, GoalPlanItem, NewRoundFound, bearings, spend_words,
+    GoalChapterEvent, GoalError, GoalFinding, GoalPlanCheckRef, GoalPlanItem, NewRoundFound,
+    bearings, spend_words,
 };
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
@@ -281,30 +282,8 @@ pub(super) fn object(
 ) -> Marked {
     match content {
         Content::Round(r) => round_excerpt(r, round_cap),
-        Content::Event(e) => {
-            let date = format_month_day(e.at.0.fixed_offset());
-            if matches!(e.kind.as_str(), "request" | "outcome") && !e.by.is_empty() {
-                format!("{} · {} · {date}", e.words, cap(&e.by, 100))
-            } else {
-                format!("{} · {date}", e.words)
-            }
-            .into()
-        }
-        Content::Finding(f) => {
-            let key = data
-                .records
-                .checks
-                .get(&f.check)
-                .map(|n| format!("{} ", format_key(KeyKind::Check, *n)))
-                .unwrap_or_default();
-            format!(
-                "{key}{} · {} · {}",
-                f.verdict,
-                cap(&f.source.by.name, 100),
-                format_month_day(f.recorded_at.0.fixed_offset())
-            )
-            .into()
-        }
+        Content::Event(e) => event_line(e),
+        Content::Finding(f) => finding_line(data, f),
         Content::Request(r) => format_asked_request_line(r, forms),
         Content::Outcome(r) => format_outcome_line(r, forms),
         Content::RequestLink(line) => line.as_str().into(),
@@ -346,6 +325,32 @@ pub(super) fn object(
         )
         .into(),
     }
+}
+
+fn event_line(e: &GoalChapterEvent) -> Marked {
+    let date = format_month_day(e.at.0.fixed_offset());
+    if matches!(e.kind.as_str(), "request" | "outcome") && !e.by.is_empty() {
+        format!("{} · {} · {date}", e.words, cap(&e.by, 100))
+    } else {
+        format!("{} · {date}", e.words)
+    }
+    .into()
+}
+
+fn finding_line(data: &Loaded, f: &GoalFinding) -> Marked {
+    let key = data
+        .records
+        .checks
+        .get(&f.check)
+        .map(|n| format!("{} ", format_key(KeyKind::Check, *n)))
+        .unwrap_or_default();
+    format!(
+        "{key}{} · {} · {}",
+        f.verdict,
+        cap(&f.source.by.name, 100),
+        format_month_day(f.recorded_at.0.fixed_offset())
+    )
+    .into()
 }
 
 fn round_lines(r: &GoalOutlineRound) -> Vec<String> {

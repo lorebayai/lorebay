@@ -6,7 +6,7 @@ use lorebay_messages::{TimeStyle, agent_time};
 use uuid::Uuid;
 
 use super::marked::Marked;
-use crate::domain::person_request_list::RequestWords;
+use crate::domain::person_request_list::{ProposalWords, RequestWords};
 use crate::domain::stored::stored_id;
 use crate::{PersonRequest, PersonRequestStatus};
 
@@ -99,12 +99,7 @@ pub(in crate::domain) fn format_waiting_request_whole(
             lines.push(format!("  Result review v{}: {}", r.version, r.headline))
         }
         Some(RequestWords::Proposal(p)) => {
-            for item in p.proposals.iter().filter(|item| item.target.kind == "goal") {
-                let label = goal_proposal_label(&req.details.kind);
-                lines.push(format!("  {label} ({}):", item.target.key));
-                lines.extend(item.rationale.as_ref().map(|r| format!("  Rationale: {r}")));
-                lines.extend(item.difference.iter().map(|d| format!("  - {d}")));
-            }
+            push_goal_proposal_lines(&req.details.kind, p, &mut lines)
         }
         _ => {}
     }
@@ -231,6 +226,19 @@ pub(in crate::domain) fn truncate_chars(text: &str, max: usize) -> String {
         "{}…",
         text.chars().take(max.saturating_sub(1)).collect::<String>()
     )
+}
+
+fn push_goal_proposal_lines(kind: &str, words: &ProposalWords, lines: &mut Vec<String>) {
+    let label = goal_proposal_label(kind);
+    for item in words
+        .proposals
+        .iter()
+        .filter(|item| item.target.kind == "goal")
+    {
+        lines.push(format!("  {label} ({}):", item.target.key));
+        lines.extend(item.rationale.as_ref().map(|r| format!("  Rationale: {r}")));
+        lines.extend(item.difference.iter().map(|d| format!("  - {d}")));
+    }
 }
 
 fn goal_proposal_label(kind: &str) -> &'static str {
