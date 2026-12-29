@@ -8,7 +8,7 @@ use lorebay_core::{
 };
 
 use super::{change, create, target};
-use crate::helpers::{Fixture, SPACE, page, with_postgres, with_sqlite};
+use crate::helpers::{Fixture, SPACE, add_test_comment, page, with_postgres, with_sqlite};
 
 #[tokio::test]
 async fn erase_version_keeps_history_and_opens_current_text() {
@@ -134,6 +134,18 @@ async fn keeps_removal_history(f: &Fixture) {
             .await
             .unwrap()
     );
+    let comments = lorebay_core::CommentTarget {
+        space: SPACE,
+        record: lorebay_core::CommentRecordRef::Entry(&current.key),
+    };
+    let added = add_test_comment(f, comments).await;
+    let version = added.version.unwrap();
+    assert_eq!((version.number, version.is_latest), (1, true));
+    let read = lorebay_core::list_comments(&f.state, &f.person, comments, page())
+        .await
+        .unwrap();
+    let version = read.items[0].version.unwrap();
+    assert_eq!((version.number, version.is_latest), (1, true));
 }
 
 #[tokio::test]
