@@ -1455,7 +1455,8 @@ function TaskState({
       }
       earlierVerdicts={[
         ...earlierVerdicts.filter(
-          ({ id }) => id !== currentScene.standingVerdictId,
+          ({ id }) =>
+            !tookBackStanding || !acceptanceRemains || id !== acceptance.id,
         ),
         ...(tookBackStanding
           ? [state === "relayed-acceptance" ? acceptance : relayedReturn]
