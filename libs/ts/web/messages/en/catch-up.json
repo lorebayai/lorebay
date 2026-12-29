@@ -117,8 +117,7 @@
   "notificationSettings": {
     "loading": "Loading notification preferences",
     "defaultAlwaysSent": "Security notices, answers to your requests and changes to your access, your exports and copies of decisions recorded in your name.",
-    "heading": "Email preferences",
-    "description": "These choices apply everywhere.",
+    "description": "Applies to every organization and personal space.",
     "previewEmail": "Preview email",
     "noEmail": "This {brand} server doesn't support email.",
     "requestEmailsLabel": "Request emails",

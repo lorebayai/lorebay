@@ -19,7 +19,7 @@ import { SidebarLayoutContext } from "../sidebar/sidebar";
 import styles from "./sidebar-item.module.css";
 
 export type SidebarItemProps = Omit<PartProps<"a">, "children"> & {
-  icon: LucideIcon;
+  icon?: LucideIcon;
   current?: boolean;
   trailing?: ReactNode;
   children: string;
@@ -41,7 +41,7 @@ export function SidebarItem({
     "aria-current": current ? "page" : undefined,
     children: (
       <>
-        <Icon icon={icon} size="md" className={styles.icon} />
+        {icon && <Icon icon={icon} size="md" className={styles.icon} />}
         <span className={styles.label}>{children}</span>
         {trailing}
       </>

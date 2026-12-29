@@ -18,6 +18,7 @@ export function LanguageForm({
   offline,
   refusal,
   header = false,
+  autoSubmit = false,
   children,
 }: {
   options: readonly LanguageOption[];
@@ -27,6 +28,7 @@ export function LanguageForm({
   offline?: boolean;
   refusal?: string;
   header?: boolean;
+  autoSubmit?: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -34,6 +36,17 @@ export function LanguageForm({
   if (header && options.length < 2) return null;
 
   const label = t("web.account.appearance.language");
+  const saveButton = (
+    <Button
+      type="submit"
+      size="page-action"
+      loading={pending}
+      disabled={offline}
+      focusableWhenDisabled
+    >
+      {t("web.account.appearance.saveLanguage")}
+    </Button>
+  );
   return (
     <form action={action} noValidate className={styles.language}>
       {!header && (
@@ -48,9 +61,17 @@ export function LanguageForm({
           aria-label={header ? label : undefined}
           key={selected}
           name="language"
-          disabled={offline}
+          disabled={offline || (autoSubmit && pending)}
           defaultValue={
             options.some(({ tag }) => tag === selected) ? selected : ""
+          }
+          onChange={
+            autoSubmit
+              ? (event) => {
+                  if (offline || pending) return;
+                  event.currentTarget.form?.requestSubmit();
+                }
+              : undefined
           }
         >
           <option value="">
@@ -62,15 +83,11 @@ export function LanguageForm({
             </option>
           ))}
         </NativeSelect>
-        <Button
-          type="submit"
-          size="page-action"
-          loading={pending}
-          disabled={offline}
-          focusableWhenDisabled
-        >
-          {t("web.account.appearance.saveLanguage")}
-        </Button>
+        {autoSubmit && !refusal ? (
+          <noscript>{saveButton}</noscript>
+        ) : (
+          saveButton
+        )}
       </div>
       {refusal && (
         <Notice tone="warning" role="status">
