@@ -17,7 +17,7 @@ use super::{
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_outline::cursor::{CursorRead, Query, Subject, Walk, invalid};
 use crate::entity::{space_goal, space_goal_period};
-use crate::repository::{GoalPeriodRepository, TaskRepository};
+use crate::repository::{GoalPeriodRepository, TaskGoalHistoryRepository, TaskRepository};
 use crate::{
     Caller, DecisionItem, LibraryState, PersonRequest, TaskError, TaskOutlineInput, TaskResult,
     TaskSummary, TaskVerdict,
@@ -327,21 +327,40 @@ pub(super) async fn work_counts(
     tx: &DatabaseTransaction,
     goal: Uuid,
 ) -> Result<GoalOutlineTasks, GoalError> {
-    let mut counts = GoalOutlineTasks::default();
-    for (state, total) in TaskRepository::builder()
+    let rows = TaskRepository::builder()
         .connection(tx)
         .build()
         .goal_work_counts(goal)
-        .await?
-    {
+        .await?;
+    Ok(map_work_counts(rows))
+}
+
+pub(super) async fn work_counts_at(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal: Uuid,
+    at: DateTime<Utc>,
+) -> Result<GoalOutlineTasks, GoalError> {
+    let rows = TaskGoalHistoryRepository::builder()
+        .connection(tx)
+        .tenant_id(tenant_id)
+        .build()
+        .goal_work_counts_at(goal, at.fixed_offset())
+        .await?;
+    Ok(map_work_counts(rows))
+}
+
+fn map_work_counts(rows: Vec<(String, i64)>) -> GoalOutlineTasks {
+    let mut counts = GoalOutlineTasks::default();
+    for (state, total) in rows {
         match state.as_str() {
             "done" => counts.done = total,
             "failed" => counts.failed = total,
-            "planned" | "working" | "waiting" => counts.open += total,
+            "open" | "planned" | "working" | "waiting" => counts.open += total,
             _ => {}
         }
     }
-    Ok(counts)
+    counts
 }
 
 pub(super) async fn capture_finished_counts(

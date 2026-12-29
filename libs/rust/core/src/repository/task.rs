@@ -26,7 +26,7 @@ use super::space::addressable_space;
 use super::task_snapshot::SnapshotTimes;
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
-    TaskKnowledgeRepository,
+    TaskGoalHistoryRepository, TaskKnowledgeRepository,
 };
 use crate::StoredReason;
 use crate::domain::id::decode_task_id;
@@ -1149,6 +1149,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 .await?;
         }
         TaskBlockerRepository::builder()
+            .connection(self.connection)
+            .tenant_id(tenant_id)
+            .build()
+            .delete_for_task(id)
+            .await?;
+        TaskGoalHistoryRepository::builder()
             .connection(self.connection)
             .tenant_id(tenant_id)
             .build()

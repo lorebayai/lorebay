@@ -40,10 +40,11 @@ use crate::entity::{
     space_request_opener as request_opener, space_request_relay as relay,
     space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
     space_step_up as step_up, space_task as task, space_task_blocker as blocker,
-    space_task_knowledge as task_knowledge, space_task_result as result,
-    space_task_result_decision as decision, space_task_result_deliverable as deliverable,
-    space_task_result_open_note as note, space_task_verdict as verdict,
-    space_task_verified_item as item, space_task_verified_outcome as outcome,
+    space_task_goal_history as task_goal_history, space_task_knowledge as task_knowledge,
+    space_task_result as result, space_task_result_decision as decision,
+    space_task_result_deliverable as deliverable, space_task_result_open_note as note,
+    space_task_verdict as verdict, space_task_verified_item as item,
+    space_task_verified_outcome as outcome,
 };
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceRepository,
@@ -619,6 +620,15 @@ async fn clear_knowledge_versions(
 async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
     let blockers = delete_batch(blocker::Entity, blocker::Column::SpaceId.eq(id), limit);
     let removed = tx.execute(&blockers).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let goal_history = delete_batch(
+        task_goal_history::Entity,
+        task_goal_history::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&goal_history).await?.rows_affected();
     if removed != 0 {
         return Ok(removed);
     }

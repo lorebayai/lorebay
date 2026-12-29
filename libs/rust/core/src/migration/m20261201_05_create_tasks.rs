@@ -17,6 +17,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(task()).await?;
         manager.create_table(task_blocker()).await?;
+        manager.create_table(task_goal_history()).await?;
         manager.create_table(checkpoint()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(task_verdict()).await?;
@@ -33,6 +34,7 @@ impl MigrationTrait for Migration {
         task_indexes(manager).await?;
         task_verdict_indexes(manager).await?;
         manager.create_index(task_blocker_index()).await?;
+        manager.create_index(task_goal_history_index()).await?;
         result_section_indexes(manager).await?;
         goal_plan_indexes(manager).await?;
         Ok(())
@@ -275,6 +277,57 @@ fn task_blocker_index() -> IndexCreateStatement {
         "space_task_blocker_tenant_id_blocked_by_id_idx",
         B::Table,
         [B::TenantId, B::BlockedById],
+    )
+}
+
+fn task_goal_history() -> TableCreateStatement {
+    use SpaceTaskGoalHistory as H;
+    Table::create()
+        .table(H::Table)
+        .col(uuid(H::Id).primary_key())
+        .col(uuid(H::TenantId))
+        .col(uuid(H::SpaceId))
+        .col(uuid(H::TaskId))
+        .col(uuid_null(H::GoalId))
+        .col(text(H::State))
+        .col(timestamp_with_time_zone(H::ChangedAt))
+        .col(timestamp_with_time_zone(H::CreatedAt))
+        .col(timestamp_with_time_zone(H::UpdatedAt))
+        .check((
+            "space_task_goal_history_state_check",
+            Expr::col(H::State).is_in(["open", "done", "failed", "canceled"]),
+        ))
+        .index(
+            Index::create()
+                .name("space_task_goal_history_tenant_id_task_id_changed_at_key")
+                .unique()
+                .col(H::TenantId)
+                .col(H::TaskId)
+                .col(H::ChangedAt),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_task_goal_history_tenant_id_space_id_task_id_fkey",
+            H::Table,
+            (H::TenantId, H::SpaceId, H::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_goal_history_tenant_id_space_id_goal_id_fkey",
+            H::Table,
+            (H::TenantId, H::SpaceId, H::GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .to_owned()
+}
+
+fn task_goal_history_index() -> IndexCreateStatement {
+    use SpaceTaskGoalHistory as H;
+    index(
+        "space_task_goal_history_tenant_id_goal_id_changed_at_idx",
+        H::Table,
+        [H::TenantId, H::GoalId, H::ChangedAt],
     )
 }
 

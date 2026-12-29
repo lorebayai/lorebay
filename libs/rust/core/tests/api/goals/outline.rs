@@ -6,7 +6,7 @@ use lorebay_core::{
     GoalHealthValue, GoalOutlineContent as Content, GoalOutlineInput as Input, NewPlanItem,
     NewPlanRevision, NewRoundFinding, NewRoundUsed, PersonRequestTarget, RequestAnswer,
     TaskCancelCode, TaskCancelReason, TaskChanges, TaskGoalChange, TaskReason, TaskState,
-    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_task,
+    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_task, claim_task,
     get_goal_outline as outline, not_me_request, read_person_request,
 };
 use serde_json::json;
@@ -16,7 +16,9 @@ use super::findings::{pass, pass_fail, record, start, team};
 use super::health::tick;
 use super::plans::revise;
 use super::pursuit::{at, drop_key};
-use super::rounds::{finish_planned_task, goal_parent, round_input, send_round};
+use super::rounds::{
+    claim_and_finish_task, finish_planned_task, goal_parent, round_input, send_round,
+};
 use super::updates::{report, send};
 use crate::helpers::{Gates, RefuseRead, SPACE, target};
 use crate::person_requests::backdate;
@@ -492,6 +494,55 @@ async fn outline_changes_return_a_task_that_was_canceled() {
         assert!(!full.objects.iter().any(
             |o| matches!(&o.content, Content::Task(summary) if summary.task_id.expose() == task.task_id.expose())
         ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
+        let first = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            parent.task_id.expose(),
+            "First child",
+            None,
+        )
+        .await
+        .unwrap();
+        let second = super::tasks::try_plan(
+            &t.state,
+            (&t.quill, SPACE),
+            parent.task_id.expose(),
+            "Second child",
+            None,
+        )
+        .await
+        .unwrap();
+        t.clock.advance(9 * 24 * 3600);
+        claim_and_finish_task(&t.state, &t.quill, &first, "First child").await;
+        t.state
+            .run_write(async |w| claim_task(w, &t.quill, target(&second)).await)
+            .await
+            .unwrap();
+        let refile = TaskChanges::builder().goal(TaskGoalChange::Unfiled).build();
+        t.state
+            .run_write(async |w| change_task(w, &t.quill, target(&second), refile).await)
+            .await
+            .unwrap();
+        goal_parent(&t.state, &t.quill, "Late task").await;
+        tick(&t.state).await;
+        let input = Input::builder().chapter(Some(Json(json!(1)))).build();
+        let chapter = outline(&t.state, &f.person, at("G-1"), input)
+            .await
+            .unwrap();
+        assert_eq!(chapter.chapters[0].tasks.done, 1);
+        assert_eq!(chapter.chapters[0].tasks.failed, 0);
+        assert_eq!(chapter.chapters[0].tasks.open, 3);
     })
     .await;
 }
