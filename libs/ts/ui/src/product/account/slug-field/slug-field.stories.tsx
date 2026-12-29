@@ -241,10 +241,22 @@ export const AddressStatus: Story = {
   play: async ({ canvas, userEvent }) => {
     await expect(await canvas.findByText(/is available/u)).toBeVisible();
     const input = canvas.getByLabelText(/Address/u, { selector: "input" });
+    const address = canvas.getByText("Address", { selector: "summary" });
     await expect(input).not.toBeVisible();
-    await userEvent.click(canvas.getByText("Address", { selector: "summary" }));
+    await userEvent.click(address);
     await expect(input).toBeVisible();
     await expect(input).toHaveValue(world.org.slug);
+    const taken = "rowanfield-co";
+    await userEvent.clear(input);
+    await userEvent.type(input, taken);
+    const suggestion = await canvas.findByRole("button", {
+      name: `Use ${taken}-hq`,
+    });
+    await userEvent.click(address);
+    await expect(input).not.toBeVisible();
+    await userEvent.click(suggestion);
+    await expect(input).toHaveValue(`${taken}-hq`);
+    await expect(await canvas.findByText(/is available/u)).toBeVisible();
   },
 };
 export const Reserved: Story = {

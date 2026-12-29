@@ -319,7 +319,8 @@ page's question, never a row of numbers.
   880px lists of people, agents, spaces or records, up to 1120px on wide pages;
   1080px Home and Overview; full width Tasks,
   Goals, Files and Knowledge (reading prose ≤680px); 400px side panel always over the page. List
-  rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
+  rows: 44px on desktop, 50px for People, and 56px for goals, spaces, rows with a button and
+  phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
   pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
@@ -1070,9 +1071,10 @@ here.
   username on a phone, put the prefix above the field and make Save full width.
   Keep the field's `outline-strong` border at rest and identify availability and
   errors with a message and icon below it. Start checking 300ms after editing
-  stops. Show up to three free suggestions for an address that's taken and keep
-  the old-links guidance under the result. Show Save when the value changes and
-  enable it when the address is free.
+  stops. The availability line and its suggestions can sit outside a closed
+  address editor. Show up to three suggestions for a taken address, each with
+  a Use action. Keep old-link guidance with the editor. Show Save when the
+  value changes and enable it when the address is available.
 - **Checkboxes.** `primary` when on, with the label on the right. Unchecked
   checkboxes have an `outline-strong` border. A disabled checkbox, whether
   unchecked, checked or mixed, has a
@@ -1186,7 +1188,8 @@ here.
   or Idle) and Former members sit in Display. What waits on you stands above
   the list. Clicking an agent opens the 400px panel, whose name links to the
   agent's page when the reader may open it.
-- **People rows.** Face, name and role on one line, sorted by name or role.
+- **People rows.** Face, name and role on one line, 50px on a computer and
+  56px on a phone, sorted by name or role.
   "You" labels the reader in place and the arrow ends the row. Email, Work,
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
@@ -1631,8 +1634,8 @@ here.
   Select all at the top, and labeled actions at the bottom.
 - **GroupedList.** Omit empty groups. Closed groups show their count (such as
   "Planned 3"). One list holds one kind of thing; what waits stands above as
-  its own group. Rows are one line, same height (44px; 56px for goals, spaces,
-  rows with a button and phone rows), ending in `…`, with wait time at the end
+  its own group. Rows are one line, same height (44px, 50px for People, or 56px for goals,
+  spaces, rows with a button and phone rows), ending in `…`, with wait time at the end
   once over a day.
 - **SortableList.** Reorder with pointer, touch or keyboard (Space to pick up
   or drop, Up/Down to move, Escape to cancel). Home and Overview "Edit
@@ -1683,7 +1686,9 @@ here.
   column beside it (Knowledge keeps its full-width workspace with prose ≤680px).
   Put title, state and what waits first, then closed sections with counts
   ("Activity 24") and "Details" for keys, exact times and provenance.
-- **Settings layout.** One centered 640px column. On phones, grouped rows open
+- **Settings layout.** One centered 640px column. A list in Settings can use
+  the 880px column, widening to 1120px when the page has 1240px of room.
+  On phones, grouped rows open
   pages above the bottom tabs.
 - **Settings tray.** A card without a head bar holding settings rows.
 - **Reading preferences.** Motion and text size segments keep the widths
@@ -2440,7 +2445,7 @@ components:
   sort-control-phone: {height: 36px}
   sort-control-reorder: {size: 200ms}
   display-menu: {width: 280px}
-  space-member-row: {height: 44px}
+  space-member-row: {height: 50px}
   space-member-row-phone: {height: 56px}
   sortable-list-heading: {size: 22px}
   sortable-list-row: {height: 56px}
@@ -3319,6 +3324,7 @@ components:
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
   consequence-list-label: {width: 112px}
   reason-field-textarea: {height: 72px}
+  side-panel-member: {width: 400px}
   side-panel: {width: 440px, typography: "600 1.375rem/1.25 var(--font-fraunces)"}
   side-panel-pinned: {width: 540px}
   side-panel-slide: {size: 260ms}

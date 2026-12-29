@@ -18,6 +18,7 @@
 }
 
 .panel {
+  container: settings-page / inline-size;
   min-inline-size: 0;
   margin: var(--space-xs) var(--space-xs) var(--space-xs) 0;
   border: var(--space-border) solid var(--color-outline-subtle);
@@ -460,6 +461,26 @@
   align-content: start;
   gap: var(--space-lg);
   min-inline-size: 0;
+}
+
+.shell[data-width="list"] {
+  inline-size: 100%;
+  max-inline-size: none;
+  margin-inline: auto;
+}
+
+.layout[data-width="list"] .page,
+.shell[data-width="list"] .shellBody {
+  inline-size: 100%;
+  max-inline-size: var(--settings-layout-list-width);
+  margin-inline: auto;
+}
+
+@container settings-page (width >= 1240px) {
+  .layout[data-width="list"] .page,
+  .shell[data-width="list"] .shellBody {
+    max-inline-size: var(--settings-layout-list-wide-width);
+  }
 }
 
 .shellHeading {

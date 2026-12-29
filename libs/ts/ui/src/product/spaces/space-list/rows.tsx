@@ -81,14 +81,17 @@ export function Face({
   name,
   size = "md",
   initial,
+  pale,
 }: {
   name: string;
   size?: "sm" | "md";
   initial?: string;
+  pale?: boolean;
 }) {
   return (
     <Avatar
       size={size}
+      variant={pale ? "pale" : undefined}
       className={css.face}
       role="img"
       aria-label={name}
