@@ -387,7 +387,9 @@ pub(super) async fn capture(
         };
         let loaded = health::load_facts_at(write, from_ref(row), at).await?;
         if row.kind == "standing" {
-            let latest = super::pursuit::latest_row(write, row.id).await?;
+            let latest = super::pursuit::latest_at(write.transaction(), &[row.id], at)
+                .await?
+                .pop();
             let derived = loaded.derive(
                 row,
                 latest.as_ref(),
@@ -519,8 +521,9 @@ async fn capture_reason(
     if let Some(index) = context.reason_index(&rules, row) {
         return Ok(context.reason(&rules[index]));
     }
-    let pursuit = super::pursuit::latest_row(write, row.id)
+    let pursuit = super::pursuit::latest_at(write.transaction(), &[row.id], now)
         .await?
+        .pop()
         .filter(|p| p.ended_at.is_none());
     if let Some(update) = reads.updates.get(&row.id).filter(|u| {
         pursuit.as_ref().is_some_and(|p| p.id == u.pursuit_id)

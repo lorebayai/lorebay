@@ -468,3 +468,22 @@ async fn dropping_after_due_settles_a_closed_standing_period() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn standing_health_history_keeps_the_pursuit_at_the_due_time() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        clock.advance(FIRST_DUE);
+        release(&state, &f.agent, "G-1", "Hand back during grace")
+            .await
+            .unwrap();
+        clock.advance(DAY);
+        tick(&state).await;
+        let goal = read(&state, &f.person, "G-1").await;
+        let period = &goal.health.history[0];
+        assert_eq!(period.health, Some(GoalHealthValue::OnTrack));
+        assert!(period.reason.starts_with("Update due"), "{}", period.reason);
+    })
+    .await;
+}

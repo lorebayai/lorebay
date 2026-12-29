@@ -11,7 +11,7 @@ use super::{GoalError, words};
 use crate::domain::people::people_with_former;
 use crate::domain::request_reads::conceals_request_details;
 use crate::entity::{space_goal, space_goal_period, space_goal_pursuit, space_goal_terms};
-use crate::repository::{GoalPursuitRepository, GoalTermsRepository, unique_uuids};
+use crate::repository::{GoalTermsRepository, unique_uuids};
 use crate::{Caller, LibraryState};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -79,11 +79,7 @@ pub(super) async fn load_with_terms(
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
     let periods = super::periods::health_rows(tx, &ids, now).await?;
-    let pursuits = GoalPursuitRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for(&ids)
-        .await?;
+    let pursuits = super::pursuit::latest_at(tx, &ids, now).await?;
     let (agents, people) = reason_names((tx, state, caller), goals, (&pursuits, inputs)).await?;
     let redacted = match caller {
         Some(caller) => conceals_request_details(state, tx, caller).await?,
