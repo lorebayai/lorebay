@@ -1160,6 +1160,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     let entry = &request.details.proposals[0].target.id;
     edit_approved_entry(&state, &fixture.person, entry).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
+    assert_take_back_readback(fixture, entry, &request.details.id).await;
 
     assert_waiting_batch_take_back(&state, &relayer, &request, entry).await;
 
@@ -1373,7 +1374,6 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         fixture.person.person_id
     );
     assert_eq!(request.details.proposals[0].status.as_str(), "pending");
-    assert_take_back_readback(fixture, entry, &request.details.id).await;
     let current = lorebay_core::read_knowledge_entry(
         &state,
         &fixture.person,
