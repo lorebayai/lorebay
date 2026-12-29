@@ -262,6 +262,8 @@ impl MarkJob {
 
 async fn advance(database: &Database, now: SystemTime) -> Result<Option<i64>> {
     Ok(database
+        .durable()
+        .await?
         .write(async |tx| -> Result<_, DbErr> {
             let row = locked(tx).await?;
             if row.hold_id.is_some() && row.released_at.is_none() {
