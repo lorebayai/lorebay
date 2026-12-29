@@ -640,77 +640,53 @@ async fn create_token_refuses_unknown_space_with_not_found() {
 }
 
 #[tokio::test]
-async fn uuid_shaped_token_name_conflicts_on_duplicate_and_revokes_by_name() {
-    let (server, browser) = fresh().await;
-    let name = "11111111-1111-4111-8111-111111111111";
-    let created = token(&server, &browser, json!({"name":name})).await;
-    let dup = make(
-        &server,
-        &browser,
-        json!({"name":name}),
-        &Uuid::now_v7().to_string(),
-    )
-    .await;
-    assert_problem(dup, StatusCode::CONFLICT, "token.name_taken").await;
-    let revoked = server
-        .internal(
-            Method::POST,
-            &namespace_path(&format!("/tokens/{name}/revoke")),
-            "127.0.0.1",
-        )
-        .bearer_auth(browser["access_token"].as_str().unwrap())
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(revoked.status(), StatusCode::OK);
-    let refused = server
-        .json(
-            Method::GET,
-            "/v1/me/profile",
-            json!({}),
-            created["secret"].as_str(),
-        )
-        .await;
-    assert_problem(refused, StatusCode::UNAUTHORIZED, "token.revoked").await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn revoke_by_uuid_prefers_token_id_over_matching_token_name() {
+async fn revoke_token_refuses_ambiguous_and_unmatched_ids_without_ending_tokens() {
     let (server, browser) = fresh().await;
     let first = token(&server, &browser, json!({"name":"first"})).await;
-    let second = token(&server, &browser, json!({"name": first["id"]})).await;
-    let revoked = server
-        .internal(
+    let collision = token(&server, &browser, json!({"name":first["id"]})).await;
+    let unmatched_id = Uuid::now_v7().to_string();
+    let named = token(&server, &browser, json!({"name":unmatched_id})).await;
+    let cli = server.tokens().await;
+    for reference in [first["id"].as_str().unwrap(), &unmatched_id] {
+        let response = request(
+            &server,
+            &cli,
             Method::POST,
-            &namespace_path(&format!("/tokens/{}/revoke", first["id"].as_str().unwrap())),
-            "127.0.0.1",
+            &namespace_path(&format!("/tokens/{reference}/revoke")),
+            json!({}),
         )
-        .bearer_auth(browser["access_token"].as_str().unwrap())
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
+        .await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    for created in [&first, &collision, &named] {
+        let live = request(
+            &server,
+            &credentials(created),
+            Method::GET,
+            "/v1/me/profile",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(live.status(), StatusCode::OK);
+    }
+    let revoked = request(
+        &server,
+        &cli,
+        Method::POST,
+        &namespace_path(&format!("/tokens/{}/revoke", named["id"].as_str().unwrap())),
+        json!({}),
+    )
+    .await;
     assert_eq!(revoked.status(), StatusCode::OK);
-    let refused = server
-        .json(
-            Method::GET,
-            "/v1/me/profile",
-            json!({}),
-            first["secret"].as_str(),
-        )
-        .await;
+    let refused = request(
+        &server,
+        &credentials(&named),
+        Method::GET,
+        "/v1/me/profile",
+        Value::Null,
+    )
+    .await;
     assert_problem(refused, StatusCode::UNAUTHORIZED, "token.revoked").await;
-    let live = server
-        .json(
-            Method::GET,
-            "/v1/me/profile",
-            json!({}),
-            second["secret"].as_str(),
-        )
-        .await;
-    assert_eq!(live.status(), StatusCode::OK);
     server.stop().await;
 }
 

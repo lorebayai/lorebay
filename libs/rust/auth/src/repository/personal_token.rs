@@ -1,9 +1,9 @@
-use crate::domain::stored::stored_time;
+use crate::domain::stored::{stored_id, stored_time};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -42,19 +42,26 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
     }
 
     pub async fn owned(&self, owner: (Uuid, Uuid), target: &str) -> Result<Option<Model>, DbErr> {
-        if let Some(id) = super::super::domain::stored::stored_id(target) {
+        if let Some(id) = stored_id(target) {
             let query = Entity::find()
                 .filter(Column::AccountId.eq(owner.0))
                 .filter(Column::TenantId.eq(owner.1))
-                .filter(Column::Id.eq(id));
+                .filter(
+                    Condition::any()
+                        .add(Column::Id.eq(id))
+                        .add(Column::Name.eq(target)),
+                )
+                .order_by_asc(Column::Id);
             let query = if self.connection.get_database_backend() == DbBackend::Postgres {
                 query.lock(LockType::NoKeyUpdate)
             } else {
                 query
             };
-            if let Some(row) = query.one(self.connection).await? {
-                return Ok(Some(row));
-            }
+            let rows = query.all(self.connection).await?;
+            return Ok(match rows.as_slice() {
+                [row] if row.id == id => Some(row.clone()),
+                _ => None,
+            });
         }
         self.by_name(owner, target).await
     }
