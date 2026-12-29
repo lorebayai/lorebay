@@ -248,6 +248,10 @@ impl ChangedSpace {
         self.roles.authorized().rank() < self.from.rank()
     }
 
+    fn raised(&self) -> bool {
+        self.roles.authorized().rank() > self.from.rank()
+    }
+
     fn capped_role(self) -> Option<CappedSpaceRole> {
         let role = self.roles.own();
         let capped = self.roles.authorized();
@@ -386,58 +390,129 @@ async fn preview_change(
     let now = write.pick_now().await?;
     let mut spaces = Vec::new();
     let person_id = person.id.to_string();
-    for space in change.spaces.iter().filter(|space| space.lowered()) {
-        let space_id = space.member.space_id;
+    for space in &change.spaces {
         let to = space.roles.authorized();
-        let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
-            preview_sponsored_agent_departures(
+        if to == space.from {
+            continue;
+        }
+        let space_id = space.member.space_id;
+        let preview = if space.lowered() {
+            let space_goals = goals.remove(&space_id).unwrap_or_default();
+            preview_lowered_space(
                 write,
-                tenant,
-                &person_id,
-                (space_id, AgentMembershipEffect::Keep),
+                (tenant, &person_id, person.id),
+                space,
+                (&change.people, space_goals),
                 now,
             )
-            .await
-            .map_err(anyhow::Error::from)?
-        } else {
-            Default::default()
-        };
-        let (promotions, new_owners) = preview_owners(&space.successors, &change.people)?;
-        let requests = if space.archived {
-            Vec::new()
-        } else {
-            preview_passing_requests(
-                (write, now),
-                tenant,
-                space_id,
-                (person.id, None),
-                (
-                    &withdrawn,
-                    PlannedRoster::Lowered {
-                        to,
-                        new_owners: &promotions,
-                    },
-                    &[],
-                ),
-            )
             .await?
+        } else {
+            debug_assert!(space.raised());
+            preview_raised_space(write, person.id, space).await?
         };
-        spaces.push(CappedSpacePreview {
-            space_id: space_id.to_string(),
-            space_name: space.name.clone(),
-            from: space.from,
-            to,
-            new_owners,
-            goals: goals.remove(&space_id).unwrap_or_default(),
-            agents,
-            requests,
-        });
+        spaces.push(preview);
     }
     Ok(SpaceRoleCapPreview {
         person_name: person.name.clone(),
         spaces,
         lines: host.lines,
         refusal: host.refusal,
+    })
+}
+
+async fn preview_lowered_space(
+    write: &Write<'_>,
+    (tenant, person_id, person): (&str, &str, Uuid),
+    space: &ChangedSpace,
+    (people, goals): (&[space_person::Model], Vec<PassingGoalPreview>),
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<CappedSpacePreview, SpaceRoleCapError> {
+    let space_id = space.member.space_id;
+    let to = space.roles.authorized();
+    let (agents, withdrawn) = if !space.archived && to == SpaceRole::Viewer {
+        preview_sponsored_agent_departures(
+            write,
+            tenant,
+            person_id,
+            (space_id, AgentMembershipEffect::Keep),
+            now,
+        )
+        .await
+        .map_err(anyhow::Error::from)?
+    } else {
+        Default::default()
+    };
+    let (promotions, new_owners) = preview_owners(&space.successors, people)?;
+    let requests = if space.archived {
+        Vec::new()
+    } else {
+        preview_passing_requests(
+            (write, now),
+            tenant,
+            space_id,
+            (person, None),
+            (
+                &withdrawn,
+                PlannedRoster::Lowered {
+                    to,
+                    new_owners: &promotions,
+                },
+                &[],
+            ),
+        )
+        .await?
+    };
+    Ok(CappedSpacePreview {
+        space_id: space_id.to_string(),
+        space_name: space.name.clone(),
+        from: space.from,
+        to,
+        new_owners,
+        goals,
+        agents,
+        requests,
+    })
+}
+
+async fn preview_raised_space(
+    write: &Write<'_>,
+    person: Uuid,
+    space: &ChangedSpace,
+) -> Result<CappedSpacePreview, SpaceRoleCapError> {
+    let space_id = space.member.space_id;
+    let agents = if !space.archived && space.from == SpaceRole::Viewer {
+        let rows = MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .active_agents_for_sponsor(space_id, person)
+            .await?;
+        let mut agents: Vec<_> = rows
+            .into_iter()
+            .filter_map(|row| {
+                Some(AgentRemovalPreview {
+                    agent_id: row.agent_id?.to_string(),
+                    agent_name: row.agent_name?,
+                    tasks_canceled: 0,
+                    planned_tasks_returned: 0,
+                    requests_withdrawn: 0,
+                    goals_released: 0,
+                })
+            })
+            .collect();
+        agents.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
+        agents
+    } else {
+        Vec::new()
+    };
+    Ok(CappedSpacePreview {
+        space_id: space_id.to_string(),
+        space_name: space.name.clone(),
+        from: space.from,
+        to: space.roles.authorized(),
+        new_owners: Vec::new(),
+        goals: Vec::new(),
+        agents,
+        requests: Vec::new(),
     })
 }
 
