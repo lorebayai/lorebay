@@ -3,14 +3,17 @@ use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use super::change_reading::{ChangeReading, ReadingLine};
 use super::control_operations::{
     ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_request_and_space,
     parse, row_space,
 };
 use super::knowledge::readable_entry;
 use super::knowledge_erase::{
-    confirm_name, erase_knowledge_locked, erase_preview, erased_reason, require_erase_owner,
+    EraseKnowledgePreview, confirm_name, erase_knowledge_locked, erase_preview, erased_reason,
+    require_erase_owner,
 };
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
@@ -102,7 +105,7 @@ impl ControlOperation for EraseKnowledge {
                 .collect();
             Ok(ResolvedAsk::builder()
                 .arguments(json!({"entry":entry.id,"name":args.name}))
-                .prompt(format!("Erase {} for good", args.name))
+                .prompt(erase_prompt(&args.name))
                 .values(values)
                 .subject(None)
                 .removed(TextSanitizer::new())
@@ -181,6 +184,52 @@ impl ControlOperation for EraseKnowledge {
         }
         .boxed()
     }
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        _approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let args = stored_arguments(row)?;
+            let target =
+                KnowledgeTarget::from_reference(args.entry).map_err(KnowledgeError::from)?;
+            let tx = write.transaction();
+            let space = row_space(row)?.to_string();
+            let Some(entry) = find_entry(tx, &space, &target).await? else {
+                return Ok(None);
+            };
+            let preview = erase_preview(tx, &entry).await?;
+            let reading = ChangeReading::builder()
+                .action(erase_prompt(&args.name))
+                .lines(erase_lines(entry.id, &preview));
+            Ok(Some(reading.build()))
+        }
+        .boxed()
+    }
+}
+
+fn erase_prompt(name: &str) -> String {
+    format!("Erase {name} for good")
+}
+
+// What an erasure takes may be less than read, never more.
+fn erase_lines(entry: Uuid, preview: &EraseKnowledgePreview) -> Vec<ReadingLine> {
+    let counts = [
+        ("versions", preview.versions),
+        ("proposals", preview.proposals),
+        ("comments", preview.comments),
+        ("pins", preview.pins),
+    ];
+    let mut words = preview.words().into_iter().map(|words| words.english());
+    let counted = counts.into_iter().zip(words.by_ref());
+    let mut lines: Vec<_> = counted
+        .map(|((kind, amount), words)| {
+            ReadingLine::counted("Erases", words, [(format!("{entry} {kind}"), amount)])
+        })
+        .collect();
+    lines.extend(words.map(|words| ReadingLine::stated("Erases", words)));
+    lines
 }
 
 fn stored_arguments(row: &ControlRequest) -> Result<EraseArguments, PersonRequestError> {

@@ -285,9 +285,10 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
             knowledge::read(&server, &owner, &path).await["content"],
             entry["content"]
         );
+        let mark = approval(&server, &browser, &by_key(id)).await;
         assert_eq!(
             browser_request(&server, &browser, Method::POST, &approve_path(id))
-                .json(&json!({}))
+                .json(&mark)
                 .send()
                 .await
                 .unwrap()

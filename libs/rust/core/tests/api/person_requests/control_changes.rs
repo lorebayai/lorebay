@@ -6,14 +6,15 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
     ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CancelTaskInput,
-    DecisionBound, Entitlements, EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit,
-    LimitSubject, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
-    SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode,
-    TaskCancelReason, TaskState, TenantKind, WaitingRequestFilters, WriteAsk, WriteOperation,
-    WriteSubject, agent_join_code, approve_request_in_namespace, ask_approval,
-    ask_control_operation, cancel_task, change_space, claim_task, create_space, decline_request,
+    DecisionBound, DisplayNameChange, Entitlements, EntitlementsCapabilities, Event, FreedBytes,
+    KnowledgeChanges, KnowledgeTarget, LibraryState, Limit, LimitSubject, NewSpace, NewTask,
+    PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    Preview, Refusal, RefusalKind, RequestApproval, RequestDecline, SpaceAccessError, SpaceChanges,
+    SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
+    StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskState, TenantKind,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject,
+    agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
+    cancel_task, change_knowledge_entry, change_space, claim_task, create_space, decline_request,
     end_agent_work, list_arrivals, list_person_requests, list_waiting_requests, plan_task,
     read_person_request_by_id, read_space,
 };
@@ -570,6 +571,37 @@ async fn refuses_new_setting(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(error.to_string().contains("Name: Squad → Crew"), "{error}");
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     assert_eq!(space.name, "Squad");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_erasure_takes_more_than_read() {
+    with_postgres(async |fixture| refuses_new_version(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_version(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_version(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let arguments = json!({"entry":entry.id,"name":"Guide"});
+    let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
+    let id = asked.request.details.id;
+    let person = browser(owner);
+    let mark = read_mark(state, &person, &id).await;
+    let text = Some("More text".into());
+    let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, text, None)?;
+    let found = KnowledgeTarget::from_reference(entry.id.to_string())?;
+    let target = VersionedKnowledgeTarget::new(found, 1)?;
+    state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
+        .await?;
+
+    let error = approve_as_read(state, &person, (&id, mark))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Versions: 2"), "{error}");
     Ok(())
 }
 
