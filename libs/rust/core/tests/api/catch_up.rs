@@ -2869,10 +2869,13 @@ async fn check_moved_knowledge(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
     let id = create_moved_guide(fixture).await;
-    let events = wait_for_events(&fixture.database, 1, |event| {
+    let moved = wait_for_events(&fixture.database, 1, |event| {
         event.kind == "knowledge.moved"
     })
     .await
+    .unwrap()
+    .into_iter()
+    .find(|event| event.kind == "knowledge.moved")
     .unwrap();
     index_feed(fixture, 2, |record| record.kind == "knowledge").await;
     let line = moved_knowledge_line(&fixture.state, &fixture.person).await;
@@ -2897,9 +2900,9 @@ async fn check_moved_knowledge(fixture: &Fixture) {
     assert_moved_entry_hidden(&shared, &fixture.agent).await;
     let scope = ErasureScope {
         kind: ScopeKind::Version,
-        id: version(&events[0]),
+        id: version(&moved),
     };
-    mark(fixture, &events[0], scope, ErasureCause::Erasure).await;
+    mark(fixture, &moved, scope, ErasureCause::Erasure).await;
     assert_moved_entry_hidden(&fixture.state, &fixture.person).await;
 }
 
