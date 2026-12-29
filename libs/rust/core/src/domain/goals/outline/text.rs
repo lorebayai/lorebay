@@ -5,6 +5,7 @@ use std::slice::from_ref;
 use jiff::tz::TimeZone;
 use lorebay_messages::TimeStyle;
 use lorebay_types::Sha256;
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -23,7 +24,6 @@ use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
 use crate::entity::{space_goal, space_task};
 use crate::{Caller, LibraryState, OperationHandle, PageArgument};
-use sea_orm::DatabaseTransaction;
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = None, setter(into)))]
