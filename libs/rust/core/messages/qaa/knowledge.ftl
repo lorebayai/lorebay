@@ -13,3 +13,9 @@ knowledge-erase-comments = [qaa] Comments and replies: { $count }
 knowledge-erase-pins = [qaa] Pins: { $count }
 knowledge-erase-copies = [qaa] The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 knowledge-name-taken-proposal = [qaa] A proposal for this name is waiting for review ({ $request }).
+
+knowledge-move-effect =
+    { $count ->
+        [one] [qaa] 1 entry links here; its links redirect to the new path.
+       *[other] [qaa] { $count } entries link here; their links redirect to the new path.
+    }

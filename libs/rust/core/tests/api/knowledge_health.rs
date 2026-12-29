@@ -14,7 +14,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
 use super::declined_duplicates::RefuseReadTarget;
-use super::helpers::{Fixture, Gates, SPACE, page, with_postgres, with_sqlite};
+use super::helpers::{Fixture, Gates, SPACE, mk_space, page, with_postgres, with_sqlite};
 use super::person_requests::writes::{member, person};
 
 async fn seed_entry(
@@ -295,6 +295,87 @@ async fn assert_denied_source_and_target(fixture: &Fixture, source_id: &str, chi
     .await;
     assert_eq!(after_target_hidden.entries, 1);
     assert_eq!(after_target_hidden.counts.broken_link, 1);
+}
+
+#[tokio::test]
+async fn move_omits_redirect_notice_for_withheld_source() {
+    with_sqlite(async |fixture, _| assert_move_visibility(fixture).await).await;
+    with_postgres(assert_move_visibility).await;
+}
+
+async fn seed_excluded_move_sources(fixture: &Fixture, target: &str) {
+    let contributor = person(fixture, "writer").await.unwrap();
+    member(fixture, "writer", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let content = format!("[Guide](entry:{target})");
+    let input = NewKnowledgeEntry::new(
+        "proposed".to_owned(),
+        None,
+        "Draft".to_owned(),
+        content.clone(),
+    )
+    .unwrap();
+    let proposal = fixture
+        .state
+        .run_write(async |write| create_knowledge_entry(write, &contributor, SPACE, input).await)
+        .await
+        .unwrap();
+    assert!(matches!(proposal, KnowledgeWriteOutcome::Proposed(_)));
+    let other = mk_space(&fixture.state, &fixture.person, "Other").await;
+    let input = NewKnowledgeEntry::new("index".to_owned(), None, "Other index".to_owned(), content)
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, &other, input).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_move_visibility(fixture: &Fixture) {
+    fixture.space().await;
+    let target = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "guide",
+        "[Self](entry:guide)",
+    )
+    .await;
+    seed_excluded_move_sources(fixture, &target.id).await;
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "index",
+        "[Guide](entry:guide)",
+    )
+    .await;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: source.id,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let moved = state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(target.id)?, 1)?,
+                "docs/guide".to_owned(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let KnowledgeWriteOutcome::Direct(entry) = moved else {
+        panic!("expected direct move")
+    };
+    assert!(entry.effect.is_none());
 }
 
 #[tokio::test]

@@ -1517,7 +1517,11 @@ impl Records {
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
+        if tombstoned
+            || (removed
+                && (self.reader_kind == ReaderKind::SharedAgent
+                    || row.subkind == "knowledge_moved"))
+        {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
         let Some(title) = self.effective_title(version) else {
@@ -1527,6 +1531,7 @@ impl Records {
             "knowledge_removed" => format!("Removed {title}"),
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
+            "knowledge_moved" => format!("Moved {title}"),
             "knowledge_restored" => format!("Restored {title}"),
             "knowledge_rule_changed" => {
                 knowledge_rule_sentence(self.reader_kind, &row.values, &title)
@@ -2384,6 +2389,7 @@ fn removed_knowledge_sentence(subkind: &str) -> &'static str {
     match subkind {
         "knowledge_written" => "Wrote a removed Knowledge entry",
         "knowledge_edited" => "Edited a removed Knowledge entry",
+        "knowledge_moved" => "Moved a removed Knowledge entry",
         "knowledge_removed" => "Removed a Knowledge entry",
         "knowledge_restored" => "Restored a removed Knowledge entry",
         "knowledge_rule_changed" => "Changed a removed rule",

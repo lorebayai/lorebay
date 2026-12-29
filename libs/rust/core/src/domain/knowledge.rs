@@ -86,6 +86,10 @@ pub struct KnowledgeEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_notice")]
     pub moved_notice: Option<Message>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_notice")]
+    pub effect: Option<Message>,
     pub id: String,
     pub key: String,
     pub short_link: Option<String>,
@@ -523,15 +527,38 @@ pub async fn move_knowledge_entry(
         Some(&entry.id.to_string()),
     )
     .await?;
+    apply_direct_move(write, caller, entry, to)
+        .await
+        .map(KnowledgeWriteOutcome::Direct)
+}
+
+async fn apply_direct_move(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    to: String,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let context = LinkContext {
+        tenant_id: entry.tenant_id,
+        space_id: entry.space_id,
+        web_base: Url::parse(&write.state().settings().web_base).ok(),
+    };
+    let count = read_entry_backlinks(
+        (write.state(), write.transaction(), caller),
+        &context,
+        entry.id,
+    )
+    .await?
+    .len();
     let current = latest(write.transaction(), &entry).await?;
     let changes = KnowledgeChanges::new(
         Some(to),
-        super::DisplayNameChange::Keep,
+        DisplayNameChange::Keep,
         current.summary,
         current.content,
         None,
     )?;
-    apply_direct_change(
+    let mut result = apply_direct_change(
         write,
         caller,
         DirectChange::builder()
@@ -541,8 +568,15 @@ pub async fn move_knowledge_entry(
             .copy(None)
             .build(),
     )
-    .await
-    .map(KnowledgeWriteOutcome::Direct)
+    .await?;
+    if count > 0 {
+        result.effect = Some(message!(
+            messages,
+            "knowledge-move-effect",
+            count = Value::Count(i64::try_from(count).map_err(anyhow::Error::from)?)
+        ));
+    }
+    Ok(result)
 }
 
 pub async fn resolve_knowledge_target_id(
@@ -693,6 +727,7 @@ fn assemble_named_entry(
         rule_notice,
         not_kept_notice: None,
         moved_notice: None,
+        effect: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         short_link: entry
@@ -758,6 +793,7 @@ pub(super) async fn named_entry(
         rule_notice,
         not_kept_notice: None,
         moved_notice: None,
+        effect: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         short_link: entry
@@ -1271,13 +1307,19 @@ async fn apply_direct_change(
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let version_id = version.id;
+    let moved = operation == WriteOperation::ChangeKnowledgeEntry && before.path != entry.path;
     let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
-    write.record_metadata(
-        operation,
-        &caller.tenant_id,
-        vec![refs],
-        [("version_id".into(), serde_json::json!(version_id))].into(),
-    );
+    let metadata = [("version_id".into(), serde_json::json!(version_id))].into();
+    if moved {
+        write.record_kind_metadata(
+            operation,
+            crate::KNOWLEDGE_MOVED,
+            &caller.tenant_id,
+            (vec![refs], metadata),
+        );
+    } else {
+        write.record_metadata(operation, &caller.tenant_id, vec![refs], metadata);
+    }
     Ok(result)
 }
 
@@ -1630,6 +1672,7 @@ async fn proposed_entry(
         rule_notice: None,
         not_kept_notice: None,
         moved_notice: None,
+        effect: None,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         short_link: super::short_links::short_link(
