@@ -458,7 +458,10 @@
   margin: 0;
 }
 
-.compareTools[data-phone] .compareSelect {
+.compareSelectors {
+  align-items: flex-end;
+}
+.compareSelectors[data-phone] .compareSelect {
   flex-basis: 100%;
 }
 .compareSelect {

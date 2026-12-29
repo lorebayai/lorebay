@@ -442,7 +442,7 @@ function FileRecordStory({
   const [address, setAddress] = useState<FileAddress>(() => {
     const first = requiredFixture(sourceFiles[0], "file view");
     const suffix =
-      state === "older-version" || state === "restore-refused"
+      state === "older-version"
         ? "?v=1"
         : state.startsWith("compare")
           ? "?compare=1..2"

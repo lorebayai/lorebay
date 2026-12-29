@@ -350,6 +350,9 @@ export function FileClient({
       <DeletedFileComparison
         headingLevel={props.layout === "panel" ? 2 : 1}
         href={spaceFileHref(webBase, scene, comparison.id)}
+        sides={[comparison.from, comparison.to].map(
+          ({ number, hidden_runs }) => ({ number, hiddenRuns: hidden_runs }),
+        )}
         tombstones={[comparison.from, comparison.to].flatMap((side) =>
           "tombstone" in side
             ? [

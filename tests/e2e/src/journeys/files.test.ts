@@ -363,7 +363,12 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
 
   const reader = (await signIn(org, member)).page;
-  await reader.goto(`${address.href}?compare=1..2`);
+  await reader.goto(address.href);
+  await reader.getByRole("button", { name: "Compare v2 and v3" }).click();
+  await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
+  await reader.goBack();
+  await expect(reader).toHaveURL(address.href);
+  await reader.goto(`${address.href}?compare=1..2&v=bad`);
   const source = reader.getByRole("button", { name: "Source" });
   await source.click();
   const preview = reader.getByRole("region", { name: "File preview" });
@@ -373,8 +378,16 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
     0,
   );
   await reader.reload();
-  await expect(reader).toHaveURL(/\?compare=1\.\.2$/u);
+  await expect(reader).toHaveURL(
+    (url) => url.searchParams.get("compare") === "1..2",
+  );
   await expect(source).toBeVisible();
+  const secondTab = await reader.context().newPage();
+  await secondTab.goto(reader.url());
+  await expect(
+    secondTab.getByRole("combobox", { name: "To version" }),
+  ).toContainText("File v2");
+  await secondTab.close();
 
   await new TaskPage(owner.page, web).open(org.slug, space.slug, file.key);
   await owner.page.getByRole("tab", { name, exact: true }).click();

@@ -140,6 +140,7 @@ export const RefusedRestore: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Restore v1…" }));
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(
       "alertdialog",
+      { name: "Restore file v1?" },
     );
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Restore version" }),
@@ -578,7 +579,6 @@ export const RefusedStaleRestore: Story = {
   play: async (context) => {
     const { canvasElement, userEvent } = context;
     await userEvent.click(await offerRestore(context));
-    await offerRestore(context);
     const page = within(canvasElement.ownerDocument.body);
     await waitFor(async () => {
       const dialog = within(

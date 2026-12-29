@@ -17,16 +17,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import type { FileCopy, FileViewRecord } from "./file-record";
+import type {
+  FileCopy,
+  FileTextComparison,
+  FileViewRecord,
+} from "./file-record";
 import css from "./file-view.module.css";
 
 export function DeletedFileComparison({
   tombstones,
+  sides,
   href,
   onBack,
   headingLevel,
 }: {
   tombstones: string[];
+  sides: FileTextComparison["sides"];
   href?: string;
   onBack?: () => void;
   headingLevel?: 1 | 2;
@@ -37,7 +43,19 @@ export function DeletedFileComparison({
       variant="generic"
       headingLevel={headingLevel}
       title={t("web.files.fileView.deletedComparison")}
-      detail={tombstones}
+      detail={[
+        ...tombstones,
+        ...sides.flatMap(({ number, hiddenRuns }) =>
+          hiddenRuns
+            ? [
+                t("web.files.fileView.compareHiddenRuns", {
+                  version: number,
+                  count: hiddenRuns,
+                }),
+              ]
+            : [],
+        ),
+      ]}
       back={
         <Button render={href ? <a href={href} /> : undefined} onClick={onBack}>
           {t("web.files.fileClient.backToCurrent")}
@@ -55,7 +73,6 @@ export function FileComparisonControls({
   phone,
   onPair,
   onSource,
-  onBack,
 }: {
   versions: readonly FileCopy[];
   pair: readonly [number, number];
@@ -64,7 +81,6 @@ export function FileComparisonControls({
   phone: boolean;
   onPair: (pair: readonly [number, number]) => void;
   onSource: () => void;
-  onBack: () => void;
 }) {
   const t = useTranslations();
   const items = versions.map(({ number }) => ({
@@ -73,7 +89,12 @@ export function FileComparisonControls({
   }));
   const size = phone ? "touch" : "lg";
   return (
-    <div className={css.compareTools} data-phone={phone || undefined}>
+    <div
+      className={[css.compareTools, css.compareSelectors]
+        .filter(Boolean)
+        .join(" ")}
+      data-phone={phone || undefined}
+    >
       {([0, 1] as const).map((side) => (
         <div className={css.compareSelect} key={side}>
           <Select
@@ -118,9 +139,6 @@ export function FileComparisonControls({
           {t("web.files.fileView.source")}
         </Button>
       )}
-      <Button size={size} variant="ghost" onClick={onBack}>
-        {t("web.files.fileClient.backToCurrent")}
-      </Button>
     </div>
   );
 }

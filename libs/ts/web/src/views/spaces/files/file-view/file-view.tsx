@@ -30,7 +30,7 @@ import { Link } from "@lorebay/ui/link";
 import { LimitLine } from "@lorebay/ui/limit-line";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
   PinIconButton,
@@ -590,11 +590,15 @@ function Confirmation({
             : t("web.files.fileView.deleteCancel")
       }
       confirmDisabled={pending || (!removing && !restoring && !words.trim())}
+      confirmLoading={restoring ? outcome?.kind === "pending" : undefined}
+      dismissible={!restoring || outcome?.kind !== "pending"}
       onConfirm={() => {
         onSubmit(words.trim());
       }}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (restoring && details.returnValue === "confirm") details.cancel();
+        else onClose();
       }}
     >
       {outcome?.limit && (
@@ -608,7 +612,13 @@ function Confirmation({
           end={outcome.limit.end}
         />
       )}
-      <OutcomeLine outcome={outcome} />
+      {restoring ? (
+        <OutcomeRefresh.Provider value={null}>
+          <OutcomeLine outcome={outcome} />
+        </OutcomeRefresh.Provider>
+      ) : (
+        <OutcomeLine outcome={outcome} />
+      )}
     </ConfirmDialog>
   );
 }
@@ -1055,6 +1065,7 @@ function FileRecordView({
     return (
       <DeletedFileComparison
         headingLevel={headingLevel}
+        sides={comparison.sides}
         tombstones={file.versions.flatMap((version) => {
           if (!address.compare?.includes(version.number)) return [];
           const detail =
@@ -1108,10 +1119,6 @@ function FileRecordView({
       selectedVersion: subject.version,
       subject: { ...subject, version },
     });
-  }
-  function offerMenuRestore() {
-    restoreOrigin.current = fileMenu.current;
-    offer({ kind: "restore", version: subject.version });
   }
   const asLink = (href: string | undefined, title: string) =>
     href ? (
@@ -1804,7 +1811,7 @@ function FileRecordView({
     !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
   const back = comparing
     ? () => {
-        change({ record: file.id, version: newest?.number });
+        change({ record: file.id });
       }
     : (origin?.onBack ?? onBack);
   const moreTrigger = (
@@ -1893,7 +1900,9 @@ function FileRecordView({
   if (opening && canRestore(copy.number))
     fileActions.push({
       label: t("web.files.fileView.restoreMenu", { version: copy.number }),
-      run: offerMenuRestore,
+      run: () => {
+        offer({ kind: "restore", version: copy.number });
+      },
     });
   if (canDelete)
     fileActions.push({
@@ -2174,9 +2183,6 @@ function FileRecordView({
           onSource={() => {
             setSource((shown) => !shown);
           }}
-          onBack={() => {
-            change({ record: file.id });
-          }}
         />
       )}
       {comparing && comparingImages && (
@@ -2405,7 +2411,11 @@ function FileRecordView({
                 }}
                 pending={submission.pending}
                 outcome={submission.outcome}
-                restoreFocus={() => restoreOrigin.current}
+                restoreFocus={() => {
+                  const origin = restoreOrigin.current;
+                  restoreOrigin.current = null;
+                  return origin?.isConnected ? origin : fileMenu.current;
+                }}
                 taskHref={taskHref}
                 onNavigate={onNavigate}
               />
