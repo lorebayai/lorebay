@@ -2572,10 +2572,6 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 get(read::<S>),
             )
             .route(
-                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
-                post(approve::<S>).fallback(static_method_refusal),
-            )
-            .route(
                 "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
                 post(decline::<S>).fallback(static_method_refusal),
             )
@@ -2593,10 +2589,15 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
         sizes.knowledge,
     ))
     .merge(apply_body_limit(
-        Router::new().route(
-            "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
-            get(revisions::<S>).post(revise::<S>),
-        ),
+        Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+                get(revisions::<S>).post(revise::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
+                post(approve::<S>).fallback(static_method_refusal),
+            ),
         sizes.knowledge.max(sizes.request),
     ))
 }

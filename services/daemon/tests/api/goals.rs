@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
-    call_error, create_space, list_page, login, mcp_call, request,
+    call_error, create_space, escaped_notes, list_page, login, mcp_call, request,
 };
 use crate::idempotency::send;
 
@@ -21,6 +21,47 @@ async fn without_achievement_requests() -> Server {
 
 fn input() -> Value {
     json!({"title":"Launch plan", "outcome":"The team can use the release", "checks":[{"wording":"The release is usable"}], "due":"2099-12-31"})
+}
+
+#[tokio::test]
+async fn goal_update_accepts_full_escaped_note_at_configured_length() {
+    let server = Server::executable_configured(None, |config| {
+        config["texts"]["note"] = json!(100_000);
+    })
+    .await;
+    let (server, person, agent) = setup_on(server).await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let plan = "😀".repeat(99_999);
+    let body = escaped_notes(&json!({"headline":"P", "health":"on_track", "plan":plan}));
+    let response = server
+        .client
+        .post(format!("{}{GOALS}/G-1/updates", server.api_base()))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "{}",
+        response.text().await.unwrap()
+    );
+    let stored = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(stored["latest_update"]["plan"], plan, "{stored}");
+    server.stop().await;
 }
 
 #[tokio::test]

@@ -33,14 +33,14 @@ impl RequestSizes {
             finish: size(8 * t.note + t.title + t.reason),
             task: size(5 * t.note + 2 * t.title + t.brief),
             verdict: size(t.note + t.reason),
-            goal: size(2 * t.reason + t.title + 10 * (2 * t.reason + t.title)),
+            goal: size(t.note + 2 * t.reason + t.title + 10 * (2 * t.reason + t.title)),
             round: size(2 * t.note + t.title),
             plan: (12 * (items * (t.brief + t.title) + milestones * t.title + t.reason)
                 + 64 * 1024
                 + 1024 * (items + milestones))
                 .max(body_limit),
-            knowledge: size(t.knowledge_entry + 2 * t.knowledge_path + t.about + t.title),
-            request: size(t.note + 10 * (t.title + t.reason)),
+            knowledge: size(t.knowledge_entry + 2 * t.knowledge_path + t.about + t.title + t.note),
+            request: size(2 * t.note + 10 * (t.title + t.reason)),
             comment: size(3 * t.comment),
             personal_context: size(t.personal_context + t.about + t.knowledge_path),
             file_start: (6 * settings.files.inline_upload as usize + 64 * 1024).max(body_limit),

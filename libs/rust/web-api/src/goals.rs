@@ -40,10 +40,10 @@ pub(crate) fn findings_route<S: WebApiState>(sizes: &RequestSizes) -> Router<S> 
     lorebay_http::apply_limits(
         apply_body_limit(
             Router::new().route(findings::FINDINGS_ROUTE, post(findings::add::<S>)),
-            sizes.file_start,
+            sizes.file_start.max(sizes.verdict),
         ),
         lorebay_http::RouteLimits::builder()
-            .body_limit(sizes.file_start)
+            .body_limit(sizes.file_start.max(sizes.verdict))
             .build(),
     )
     .layer(idempotency_layer())

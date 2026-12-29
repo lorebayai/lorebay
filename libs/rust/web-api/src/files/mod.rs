@@ -61,16 +61,19 @@ pub fn routes<S: WebApiState>(state: &S, sizes: &RequestSizes) -> Router<S> {
             .build(),
     );
     let changes = apply_limits(
-        Router::new()
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
-                post(link::link::<S>),
-            )
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
-                delete(delete::delete::<S>),
-            ),
-        RouteLimits::builder().build(),
+        apply_body_limit(
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/tasks/{task}/link",
+                    post(link::link::<S>),
+                )
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+                    delete(delete::delete::<S>),
+                ),
+            sizes.verdict,
+        ),
+        RouteLimits::builder().body_limit(sizes.verdict).build(),
     );
     let remove = apply_limits(
         Router::new().route(remove::REMOVE_FILE_ROUTE, delete(remove::remove::<S>)),
