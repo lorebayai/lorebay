@@ -1,10 +1,19 @@
 .loadMore {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-xs);
-  padding-block: var(--load-more-padding-block-start, var(--space-sm))
+  padding-block: var(--load-more-padding-block-start, var(--space-2xs))
     var(--space-sm);
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-sm)
+  );
+}
+
+.button {
+  color: var(--color-on-surface-muted);
+  font-weight: 500;
+  padding-inline: 0;
 }
 
 .end {
@@ -16,6 +25,9 @@
 
 @media (width <= 640px) {
   .loadMore {
-    align-items: stretch;
+    align-items: flex-start;
+    padding-inline-start: calc(
+      var(--queue-row-tile-size) + var(--space-sm) + 4px
+    );
   }
 }

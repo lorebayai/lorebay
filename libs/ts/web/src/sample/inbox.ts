@@ -578,7 +578,11 @@ export function stateRequests(
   later: boolean,
 ): readonly Request[] {
   const base = dataset(worst || state === "worst-case");
-  if (["empty", "first-run", "all-empty", "no-access"].includes(state))
+  if (
+    ["empty", "empty-resolved", "first-run", "all-empty", "no-access"].includes(
+      state,
+    )
+  )
     return [];
   if (state === "one-question") return base.filter(({ id }) => id === "R-31");
   if (state === "folds" || state === "newcomer")
@@ -715,7 +719,8 @@ const allServerResolved: Resolved = {
 };
 
 export function stateResolved(state: string): readonly Resolved[] {
-  if (["first-run", "all-empty", "no-access"].includes(state)) return [];
+  if (["empty", "first-run", "all-empty", "no-access"].includes(state))
+    return [];
   if (state === "all-server") return [...resolvedToday, allServerResolved];
   if (state === "not-me-effects")
     return resolvedToday.map((entry) =>
@@ -1514,6 +1519,7 @@ type BaseInboxState =
   | "filtered"
   | "no-results"
   | "empty"
+  | "empty-resolved"
   | "first-run"
   | "decision"
   | "result-review"

@@ -178,6 +178,10 @@
   padding: var(--space-md) var(--sheet-pad);
 }
 
+.phonePaneBody .paneBody:has(> [data-question-center]) {
+  align-content: center;
+}
+
 .phonePaneBody .paneBody:last-child {
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }

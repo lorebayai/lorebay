@@ -209,7 +209,6 @@ export function WaitingList({
           })}
         </div>
       )}
-      {end}
       {(also.length > 0 || resolved.length > 0) && (
         <Accordion
           multiple
@@ -318,6 +317,7 @@ export function WaitingList({
             )}
         </Accordion>
       )}
+      {end}
     </div>
   );
   return (

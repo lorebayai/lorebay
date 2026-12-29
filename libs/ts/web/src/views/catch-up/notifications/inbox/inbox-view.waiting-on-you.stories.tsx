@@ -222,6 +222,16 @@ export const EmptyPhone = {
   name: "Nothing is waiting on you · phone",
 };
 
+export const EmptyWithResolved = {
+  ...scenario("empty-resolved"),
+  name: "Nothing is waiting on you · with resolved",
+};
+
+export const EmptyWithResolvedPhone = {
+  ...scenario("empty-resolved", true),
+  name: "Nothing is waiting on you · with resolved · phone",
+};
+
 export const WaitingOnly = {
   ...scenario("first-run"),
   args: { state: "first-run", allTab: false },

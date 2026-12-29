@@ -12,6 +12,10 @@
   border-block-end: 0;
 }
 
+.page:not([data-phone]) .headerRow > * {
+  border-block-end: 0;
+}
+
 .page[data-phone] .headerRow {
   gap: var(--space-xs);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
@@ -34,6 +38,12 @@
 
 .page[data-empty] .split {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.split[data-only-resolved] {
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: min(392px, 100%);
+  margin-inline: auto;
 }
 
 .titleWrap,
@@ -72,7 +82,7 @@
   display: grid;
   align-content: start;
   gap: var(--space-sm);
-  padding-block-end: var(--space-lg);
+  padding-block: 22px var(--space-lg);
   overflow-wrap: anywhere;
 }
 

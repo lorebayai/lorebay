@@ -6,7 +6,6 @@ import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
-import { EmptyState } from "@lorebay/ui/empty-state";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
@@ -215,6 +214,7 @@ function InboxFrame({
       released={view.navigation.released}
       restrictedTo={view.navigation.restrictedTo}
       area="inbox"
+      hideDesktopHeader
       singleKeyShortcuts={view.singleKeyShortcuts}
       onSingleKeyShortcutsChange={view.onSingleKeyShortcutsChange}
       scrollPhoneWorkspace
@@ -1536,6 +1536,7 @@ function InboxContent(projection: InboxViewProps) {
   const paging = view.older && pagingStates[view.older];
   const { onLoadOlder } = view;
   const older = paging &&
+    !(tab === "waiting" && rows.length === 0 && !view.count) &&
     (paging === "end"
       ? tab === "all" && allRows.length > 0
       : Boolean(onLoadOlder)) && (
@@ -1866,26 +1867,25 @@ function InboxContent(projection: InboxViewProps) {
                         !(pickedAlso && view.emptyCardSaysNothingWaiting) ? (
                         view.emptyCard
                       ) : pickedAlso ||
-                        (view.hasBanner ??
-                          Boolean(
-                            view.inboxBanner,
-                          )) ? null : resolvedToday.length ||
-                        view.newWork?.some(({ id }) => view.unread.has(id)) ? (
-                        <EmptyState
-                          placement="inline"
-                          headingLevel={2}
-                          title={emptyTitle}
-                          description={null}
-                          action={liveWork}
-                        />
-                      ) : (
+                        (view.hasBanner ?? Boolean(view.inboxBanner)) ? null : (
                         <PageListState
                           title={emptyTitle}
                           line={t("web.catchUp.inbox.nothingWaitingLine")}
                           actionContent={liveWork}
                         />
                       ))}
-                    <div ref={answerScope} className={css.split}>
+                    <div
+                      ref={answerScope}
+                      className={css.split}
+                      data-only-resolved={
+                        (!rows.length &&
+                          !also.length &&
+                          !view.count &&
+                          resolvedToday.length > 0 &&
+                          !currentId) ||
+                        undefined
+                      }
+                    >
                       <WaitingList
                         rows={rows}
                         resolved={resolvedToday}

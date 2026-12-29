@@ -75,11 +75,34 @@
   position: relative;
   display: grid;
   align-items: center;
-  column-gap: var(--space-sm);
+  column-gap: var(--space-xs);
   padding-inline: var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-block-end: 0;
+  border-radius: var(--radius-lg);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.activityRow:has(+ .activityRow)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(
+    var(--queue-row-dot-size) + var(--space-xs) + var(--queue-row-tile-size) +
+      var(--space-sm) + var(--space-xs)
+  );
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  pointer-events: none;
+}
+
+.activityRow[data-selected]::after,
+.activityRow:has(+ .activityRow[data-selected])::after {
+  content: none;
+}
+
+.activityRow[data-phone]:has(+ .activityRow)::after {
+  inset-inline-start: 0;
 }
 
 .activityRow:hover {
@@ -90,6 +113,10 @@
   background: var(--color-primary-subtle);
 }
 
+.activityRow[data-selected] .compactTile {
+  --tile-fill: var(--color-surface-raised);
+}
+
 .activityRow[data-unread] .activitySentence {
   color: var(--color-on-surface);
   font-weight: 600;
@@ -97,13 +124,13 @@
 
 .activityDot {
   grid-area: dot;
-  width: 6px;
-  height: 6px;
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
   border-radius: var(--radius-full);
 }
 
 .activityRow[data-unread] .activityDot {
-  background: var(--color-primary);
+  background: var(--color-accent);
 }
 
 .indexItem:hover,
@@ -226,17 +253,79 @@
 }
 
 .activityList .activityRow {
-  grid-template-columns: 6px 28px minmax(0, 1fr) auto;
+  grid-template-columns:
+    var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
+    auto;
   grid-template-areas:
     "dot actor sentence time"
     "dot actor context context";
   grid-template-rows: auto auto;
   align-content: center;
   align-items: center;
-  column-gap: var(--space-sm);
-  row-gap: 2px;
-  min-block-size: max(60px, 2.5rem);
-  block-size: max(60px, 2.5rem);
+  column-gap: var(--space-xs);
+  row-gap: 0;
+  min-block-size: var(--queue-row-compact-height);
+  padding-block: var(--queue-row-compact-padding);
+}
+
+.compactMark,
+.cardMark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.compactMark {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
+}
+
+.compactTile {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
+}
+
+.cardMark {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.cardTile {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.compactToolBadge,
+.cardToolBadge {
+  position: absolute;
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.compactToolBadge {
+  inline-size: var(--queue-row-badge-size);
+  block-size: var(--queue-row-badge-size);
+}
+
+.cardToolBadge {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.compactToolGlyph {
+  inline-size: 11px;
+  block-size: 11px;
+}
+
+.cardToolGlyph {
+  inline-size: 12px;
+  block-size: 12px;
 }
 
 .activityList .activityRow[data-task-request] {

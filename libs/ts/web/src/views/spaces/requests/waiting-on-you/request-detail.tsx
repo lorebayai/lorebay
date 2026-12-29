@@ -837,7 +837,11 @@ export function RequestDetail({
     >
       {back}
       {isQuestionCard && phone && outcome ? null : isQuestionCard ? (
-        <div className={css.questionCenter} data-phone={phone || undefined}>
+        <div
+          className={css.questionCenter}
+          data-question-center=""
+          data-phone={phone || undefined}
+        >
           <div className={css.askerHead}>
             <span className={css.askerMark} aria-hidden="true">
               {actor.type === "person" ? (
