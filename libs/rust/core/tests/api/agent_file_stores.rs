@@ -1986,6 +1986,26 @@ async fn file_lists_page_and_count_only_visible_files() {
     .await;
 }
 
+async fn finish_for_review(fixture: &Fixture, task: &CreatedTask) {
+    let finish = TaskFinishInput::builder()
+        .result(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Needs review".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        )
+        .reviewer(ReviewerRef::Id(fixture.person.person_id().to_owned()))
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), finish).await)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn ranked_space_files_puts_waiting_old_task_file_first() {
     with_blob_stores(async |store| {
@@ -1993,25 +2013,7 @@ async fn ranked_space_files_puts_waiting_old_task_file_first() {
         fixture.space().await;
         let older = fixture.task("Older waiting task").await;
         let waiting_file = uploaded_named(store, &older, "old-review.txt", b"Wait").await;
-        let finish = TaskFinishInput::builder()
-            .result(
-                TaskResultInput::try_new(
-                    TaskResultDraft::builder()
-                        .headline(Some("Needs review".to_owned()))
-                        .build(),
-                )
-                .unwrap(),
-            )
-            .reviewer(ReviewerRef::Id(fixture.person.person_id().to_owned()))
-            .ending(TaskEnding::Done)
-            .build();
-        fixture
-            .state
-            .run_write(async |write| {
-                finish_task(write, &fixture.agent, target(&older), finish).await
-            })
-            .await
-            .unwrap();
+        finish_for_review(fixture, &older).await;
         super::helpers::wait_until_after(fixture.read(&older).await.files[0].completed_at).await;
         let newer = fixture.task("Newer task").await;
         let newer_file = uploaded_named(store, &newer, "newer.txt", b"New").await;

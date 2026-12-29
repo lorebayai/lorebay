@@ -1185,6 +1185,42 @@ fn space_file_after(
     }
 }
 
+async fn build_task_file_groups(
+    tx: &DatabaseTransaction,
+    (settings, caller, identity): (&crate::LibrarySettings, &Caller, &SpaceIdentity),
+    (space, task_ids): (Uuid, &[Uuid]),
+    files: Vec<space_agent_file::Model>,
+) -> Result<Vec<TaskFileGroup>, AgentFileError> {
+    let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(task_ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let names = agent_names_for_caller(tx, &[space], caller).await?;
+    let versions = FileVisibility::load(tx, &files).await?;
+    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
+    let turned_down = TurnedDown::load(tx, &files).await?;
+    let mut items = Vec::with_capacity(task_ids.len());
+    for id in task_ids {
+        let task = task_rows.get(id).ok_or(AgentFileError::NotFound)?;
+        let states = (&versions, &turned_down);
+        let group = task_file_group(
+            task,
+            &files,
+            states,
+            (&names, &people),
+            (identity, settings),
+        )?;
+        if !group.files.is_empty() {
+            items.push(group);
+        }
+    }
+    Ok(items)
+}
+
 async fn list_file_page(
     handle: OperationHandle<'_>,
     settings: &crate::LibrarySettings,
@@ -1230,33 +1266,8 @@ async fn list_file_page(
     let files = repository
         .files_in_tasks(scope.1, file_filter.as_deref(), &ids)
         .await?;
-    let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, task))
-        .collect();
-    let names = agent_names_for_caller(tx, &[authorized.space.id], caller).await?;
-    let versions = FileVisibility::load(tx, &files).await?;
-    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
-    let turned_down = TurnedDown::load(tx, &files).await?;
-    let mut items = Vec::with_capacity(tasks.len());
-    for (id, _) in tasks {
-        let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
-        let states = (&versions, &turned_down);
-        let group = task_file_group(
-            task,
-            &files,
-            states,
-            (&names, &people),
-            (&identity, settings),
-        )?;
-        if !group.files.is_empty() {
-            items.push(group);
-        }
-    }
+    let items =
+        build_task_file_groups(tx, (settings, caller, &identity), (scope.1, &ids), files).await?;
     Ok(Page { items, next_cursor })
 }
 
