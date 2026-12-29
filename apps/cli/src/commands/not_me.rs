@@ -1,5 +1,3 @@
-use std::io::{self, IsTerminal};
-
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -9,7 +7,7 @@ use crate::addressing::{Space, resolve_sign_in};
 use crate::agent_shell;
 use crate::args::OutputMode;
 use crate::constants::{
-    CLI_CANCELLED, CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP,
+    CLI_NOTHING_TO_TAKE_BACK, CONNECTION_EXIT, KNOWLEDGE_GROUP, NAMESPACES, TASK_GROUP,
     VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
@@ -89,8 +87,8 @@ pub(super) async fn task(
     let named = records::named(store, supplied, task, RecordKind::Task).await?;
     let (space, current) = if named.space.is_none() && records::is_task_id(&named.item) {
         let session = resolve_sign_in(&named.store, TASK_GROUP)?;
-        if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
-            return retry_task(&session, bound, (yes, mode)).await;
+        if let Some(saved) = WriteKey::saved_with_target(&session.store, &session.sign_in).await? {
+            return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
         let current = Http::new()?
@@ -102,8 +100,8 @@ pub(super) async fn task(
     } else {
         let (space, item) = Space::task(&named.store, named.space.as_deref(), &named.item).await?;
         let session = space.session.clone();
-        if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
-            return retry_task(&session, bound, (yes, mode)).await;
+        if let Some(saved) = WriteKey::saved_with_target(&session.store, &session.sign_in).await? {
+            return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = space.path(&[TASKS, &item])?;
         let current = Http::new()?
@@ -133,20 +131,20 @@ pub(super) async fn task(
 
 async fn retry_task(
     session: &Session,
-    bound: WriteTarget,
+    (write, bound): (WriteKey, WriteTarget),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    if let Some(preview) = &bound.preview {
-        let label = bound.label.as_deref().unwrap_or("the task");
-        let named = format!("verdict {} on {label}", bound.id);
-        confirm_list(json!(preview), (mode, yes), "", ("Take back", &named))?;
-    } else if !yes && !io::stdin().is_terminal() {
-        return Err(Failure::local(
-            CLI_CANCELLED,
-            "This needs confirming. Run it again with --yes.",
-        ));
+    let Some(preview) = bound.preview.as_ref() else {
+        write.finish(&session.store, CONNECTION_EXIT).await?;
+        return Err(invalid_response());
+    };
+    let label = bound.label.as_deref().unwrap_or("the task");
+    let named = format!("verdict {} on {label}", bound.id);
+    if let Err(error) = confirm_list(json!(preview), (mode, yes), "", ("Take back", &named)) {
+        write.finish(&session.store, CONNECTION_EXIT).await?;
+        return Err(error);
     }
-    deliver(session, bound).await
+    send_with_key(session, &write, &bound).await
 }
 
 async fn named_knowledge(
@@ -379,9 +377,17 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
     {
         return Err(bound_elsewhere());
     }
-    let result = send(session, Some(&write), &bound, true)
+    send_with_key(session, &write, &bound).await
+}
+
+async fn send_with_key(
+    session: &Session,
+    write: &WriteKey,
+    bound: &WriteTarget,
+) -> Result<Outcome> {
+    let result = send(session, Some(write), bound, true)
         .await
-        .map(|body| receipt(body, &bound));
+        .map(|body| receipt(body, bound));
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(&session.store, exit).await?;
     result

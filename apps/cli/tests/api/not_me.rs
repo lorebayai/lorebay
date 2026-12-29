@@ -1,8 +1,8 @@
 use std::fs::File;
 use std::io::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
 
-use reqwest::{Client, Method};
+use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr};
@@ -10,9 +10,10 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create, create_entry,
-    create_task, knowledge_context, read_task, result_page, show_entry, show_person_request,
-    space_path, team, terminal, terminal_answer,
+    create_task, knowledge_context, result_page, show_entry, show_person_request, space_path, team,
+    terminal, terminal_answer,
 };
+use crate::network::{LOSE_TASK_NOT_ME, Proxy};
 
 /// A space where Harbor asks and Juno records its person's words.
 struct Team<'a> {
@@ -130,7 +131,9 @@ impl<'a> Team<'a> {
             .flat_map(|item| item["verdicts"].as_array().into_iter().flatten())
             .find(|v| v["id"] == id)
             .unwrap();
-        verdict["voided_by"].is_object()
+        let field = verdict.get("voided_by").unwrap();
+        assert!(field.is_null() || field.is_object());
+        field.is_object()
     }
 
     async fn preview(&self, key: &str, id: &str) -> Vec<String> {
@@ -143,10 +146,9 @@ impl<'a> Team<'a> {
             .as_str()
             .unwrap()
             .to_owned();
-        let body: Value = Client::builder()
-            .no_proxy()
-            .build()
-            .unwrap()
+        let body: Value = self
+            .server
+            .client
             .post(url)
             .header("Lorebay-Client-Address", "127.0.0.1")
             .header(
@@ -334,41 +336,41 @@ async fn task_not_me_changes_nothing_without_terminal() {
 }
 
 #[tokio::test]
-async fn task_not_me_nonterminal_retry_keeps_saved_write() {
-    let (server, space) = knowledge_context().await;
-    let t = Team::new(&server, space).await;
-    let (tid, key, vid) = t.delivered_verdict("Retry", &t.juno, "accept").await;
+async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Team").await;
+    let t = Team::new(&proxy.server, space).await;
+    let (_, key, vid) = t.delivered_verdict("Retry", &t.juno, "accept").await;
     let expected = t.preview(&key, &vid).await;
     let args = task_args(&key, Some(&t.space), &vid, &[]);
-    let ns_id = server.namespace_id(None, "team").await;
-    let space_id = read_task(&server, &t.space, &key).await["space"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let hex: Vec<String> = args
-        .iter()
-        .map(|a| a.bytes().map(|b| format!("{b:02x}")).collect())
-        .collect();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let pending = json!([{
-        "command": hex, "input_digest": null, "created_at": now,
-        "key": "01950000-0000-7000-8000-000000000001",
-        "write_target": {
-            "id": vid, "label": key, "preview": expected, "kind": "task_verdict",
-            "path": format!("namespaces/{ns_id}/spaces/{space_id}/tasks/{tid}/not-me")
-        }
-    }]);
-    let mut creds = server.credentials();
-    creds["pending"] = pending.clone();
-    server.save_credentials(&creds);
-    let out = server.run(&args).await;
+    proxy.fault.store(LOSE_TASK_NOT_ME, Ordering::SeqCst);
+    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
+    assert_eq!(lost.status.code(), Some(8));
+    assert!(t.voided(&key, &vid).await);
+
+    let out = proxy.server.run(&args).await;
     assert_eq!(out.status.code(), Some(2));
     assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
-    assert!(!t.voided(&key, &vid).await);
-    assert_eq!(server.credentials()["pending"], pending);
+
+    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
+    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
+    first_keys.write_all(b"y\n").unwrap();
+    assert!(
+        timeout(WAIT, first.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    second_keys.write_all(b"y\n").unwrap();
+    assert!(
+        timeout(WAIT, second.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 const CANCEL_LINE: &str = "This needs confirming. Run it again with --yes.";

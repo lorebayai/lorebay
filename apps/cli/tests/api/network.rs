@@ -320,6 +320,7 @@ const WRITE_REFUSED: u8 = 53;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
+pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -554,6 +555,10 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         || (headers.starts_with("POST ")
             && headers.contains("/personal-context")
             && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+        || (headers.starts_with("POST ")
+            && path.contains("/tasks/")
+            && path.contains("/not-me")
+            && take_fault(&state.fault, LOSE_TASK_NOT_ME))
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
