@@ -3,10 +3,7 @@ import {
   linkDestinationEnd,
   wholeLink,
 } from "../markdown-view/link-destination";
-import {
-  losesMarkdownSpacing,
-  parseMarkdown,
-} from "../markdown-view/parse-markdown";
+import { parseMarkdown } from "../markdown-view/parse-markdown";
 import type { DifferenceLine } from "./difference";
 import {
   fenceMetadata,
@@ -153,7 +150,7 @@ function blockKind(line: string): BlockKind {
   return "paragraph";
 }
 
-function blocks(markdown: string, discloseInvisible: boolean): Block[] {
+function blocks(markdown: string): Block[] {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const result: Block[] = [];
   let cursor = 0;
@@ -163,11 +160,7 @@ function blocks(markdown: string, discloseInvisible: boolean): Block[] {
     current = lines[cursor]
   ) {
     const start = cursor++;
-    if (
-      !current.trim() &&
-      !(discloseInvisible && losesMarkdownSpacing(current))
-    )
-      continue;
+    if (!current.trim()) continue;
     const kind = blockKind(current);
 
     if (kind === "code") {
@@ -439,11 +432,7 @@ function drawnCells(block: Block) {
     : block.source;
 }
 
-function visibleBlock(
-  block: Block,
-  other: Block | undefined,
-  discloseInvisible: boolean,
-): Block {
+function visibleBlock(block: Block, other?: Block): Block {
   const marker = (block: Block) =>
     block.kind === "code"
       ? fenceMetadata(block.source).join("\n")
@@ -451,7 +440,6 @@ function visibleBlock(
         ? block.source.split("\n")[1]
         : (block.kind === "item" ? listItem : heading).exec(block.source)?.[0];
   return sourceSyntax.test(block.source) ||
-    (discloseInvisible && losesMarkdownSpacing(block.source)) ||
     // The table parser splits at an escaped pipe too.
     (block.kind === "table" && block.source.includes("\\|")) ||
     !block.text.trim() ||
@@ -472,11 +460,10 @@ export function diffMarkdown(
   previous: string,
   next: string,
   cells = maxAlignmentCells,
-  discloseInvisible = false,
 ) {
   const budget = { remaining: cells };
-  const before = blocks(previous, discloseInvisible);
-  const after = blocks(next, discloseInvisible);
+  const before = blocks(previous);
+  const after = blocks(next);
   const matches = matchingItems(
     before.map(({ source }) => source),
     after.map(({ source }) => source),
@@ -491,8 +478,8 @@ export function diffMarkdown(
     while (i < match.before || j < match.after) {
       const old = i < match.before ? before[i] : undefined;
       const next = j < match.after ? after[j] : undefined;
-      const left = old && visibleBlock(old, next, discloseInvisible);
-      const right = next && visibleBlock(next, old, discloseInvisible);
+      const left = old && visibleBlock(old, next);
+      const right = next && visibleBlock(next, old);
       if (
         left &&
         right &&

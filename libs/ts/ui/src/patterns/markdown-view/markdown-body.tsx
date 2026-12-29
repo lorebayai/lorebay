@@ -6,11 +6,7 @@ import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
 import styles from "./markdown-view.module.css";
 import { bareAddress, linkDestinationEnd } from "./link-destination";
-import {
-  losesMarkdownSpacing,
-  parseMarkdown,
-  type MarkdownBlock,
-} from "./parse-markdown";
+import { parseMarkdown, type MarkdownBlock } from "./parse-markdown";
 import {
   drawsNothing,
   hasFenceMetadata,
@@ -324,7 +320,6 @@ export type MarkdownBodyProps = {
   topDepth?: number | "first";
   entries: Entries | undefined;
   review?: boolean;
-  reveal?: boolean;
   discloseAddresses?: boolean;
 };
 
@@ -338,44 +333,33 @@ export function MarkdownBody({
   topDepth = 0,
   entries,
   review,
-  reveal,
   discloseAddresses,
 }: MarkdownBodyProps) {
   const t = useTranslations();
   const blocks = parseMarkdown(markdown);
-  const lines =
-    discloseAddresses || reveal
-      ? markdown.replace(/\r\n?/gu, "\n").split("\n")
-      : undefined;
+  const lines = discloseAddresses
+    ? markdown.replace(/\r\n?/gu, "\n").split("\n")
+    : undefined;
   const render = (text: string) =>
     discloseAddresses && drawsNothing(text)
       ? reviewText(text)
       : renderMarkdownInline(text, entries, {
           review,
-          reveal,
           showAddress: discloseAddresses ? reviewAddress : undefined,
         });
   const top =
     topDepth === "first"
       ? (blocks.find((block) => block.kind === "heading")?.depth ?? 0)
       : topDepth;
-  if (reveal && blocks.length === 0 && losesMarkdownSpacing(markdown, blocks))
-    return (
-      <pre className={styles.wrapCode} dir="ltr">
-        <code>{reviewSource(markdown)}</code>
-      </pre>
-    );
   return blocks.map((block, index) => {
     if (lines) {
       const source = lines
-        .slice(reveal && index === 0 ? 0 : block.line, blocks[index + 1]?.line)
+        .slice(block.line, blocks[index + 1]?.line)
         .join("\n")
-        .replace(reveal ? /[ \t\n]+$/u : /\s+$/u, "");
+        .trimEnd();
       if (
-        (reveal && losesMarkdownSpacing(source, [block])) ||
-        (discloseAddresses &&
-          (sourceSyntax.test(source) ||
-            (block.kind === "code" && hasFenceMetadata(source))))
+        sourceSyntax.test(source) ||
+        (block.kind === "code" && hasFenceMetadata(source))
       ) {
         return (
           <pre className={styles.wrapCode} dir="ltr" key={block.line}>

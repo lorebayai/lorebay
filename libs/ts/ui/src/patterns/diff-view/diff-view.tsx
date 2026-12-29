@@ -47,11 +47,10 @@ export interface DiffViewProps {
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   layout?: "inline" | "side-by-side";
   context?: "folded" | "full";
-  discloseInvisible?: boolean;
   surface?: "card" | "embedded";
   headingLevel?: 1 | 2 | 3;
-  /** `legend` shows the change key. `none` leaves the heading to the surrounding view. */
-  header?: "full" | "legend" | "none";
+  /** `legend` leaves the path, title and byline to the text around the diff. */
+  header?: "full" | "legend";
   className?: string;
 }
 
@@ -148,7 +147,6 @@ export function DiffView({
   entries,
   layout = "inline",
   context = "folded",
-  discloseInvisible,
   surface = "card",
   headingLevel = 1,
   header = "full",
@@ -170,9 +168,9 @@ export function DiffView({
   const rows = useMemo(
     () =>
       before !== undefined && after !== undefined
-        ? diffMarkdown(before, after, diffCells, discloseInvisible)
+        ? diffMarkdown(before, after, diffCells)
         : [],
-    [before, after, diffCells, discloseInvisible],
+    [before, after, diffCells],
   );
   const canStepEarlier = index > 0;
   const canStepLater = index + 1 < changes.length;
@@ -224,7 +222,7 @@ export function DiffView({
     headingLevel === 1 ? 2 : headingLevel === 2 ? 3 : 4;
   const content = (
     <div className={styles.content}>
-      <header className={styles.header} hidden={header === "none"}>
+      <header className={styles.header}>
         <div className={styles.top} data-variant={header}>
           {header === "full" && <p className={styles.path}>{path}</p>}
           <span className={styles.legend} aria-hidden="true">
@@ -310,7 +308,6 @@ export function DiffView({
           {layout === "side-by-side" && (
             <ComparedDiff
               rows={rows}
-              discloseInvisible={discloseInvisible}
               entries={entries}
               headingLevel={redlineHeadingLevel}
             />
@@ -318,7 +315,6 @@ export function DiffView({
           <div className={styles.inlineLayout}>
             <InlineDiff
               rows={rows}
-              discloseInvisible={discloseInvisible}
               entries={entries}
               context={context}
               onReveal={setAnnouncement}

@@ -352,13 +352,6 @@
   min-inline-size: var(--row-controls-width, 0px);
   justify-content: flex-end;
 }
-.row[data-stack-controls]:has(> .rowControls) {
-  flex-direction: column;
-  align-items: stretch;
-}
-.row[data-stack-controls] .rowControls {
-  padding-inline: var(--space-md);
-}
 .identity {
   display: inline-flex;
   align-items: center;

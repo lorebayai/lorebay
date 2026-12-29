@@ -213,7 +213,6 @@ type RowProps = {
   /** The record's address. A plain press still runs `onOpen`; a modified one opens the link. */
   href?: string;
   controls?: ReactNode;
-  stackControls?: boolean;
   role?: ReactNode;
   selected?: boolean;
   kept?: boolean;
@@ -246,7 +245,6 @@ function RowRecord({
   onOpen,
   href,
   controls,
-  stackControls,
   role,
   selected,
   kept,
@@ -306,7 +304,6 @@ function RowRecord({
       data-no-leading={leading == null || undefined}
       data-has-figure={!!figure || undefined}
       data-wrap-reason={wrapReason || undefined}
-      data-stack-controls={stackControls || undefined}
       data-whole-reason={wholeReason || undefined}
       data-row-role={!!role || undefined}
     >

@@ -145,27 +145,3 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
 
   return blocks;
 }
-
-/** Finds invisible spacing that the Markdown parser consumed as syntax. */
-export function losesMarkdownSpacing(
-  source: string,
-  parsed?: readonly MarkdownBlock[],
-) {
-  const spacing = (text: string) => text.match(/[^\S \t\r\n]/gu) ?? [];
-  const original = spacing(source);
-  return (
-    original.length > 0 &&
-    original.join("") !==
-      (parsed ?? parseMarkdown(source))
-        .flatMap((block) => {
-          if ("text" in block) return spacing(block.text);
-          if ("items" in block)
-            return block.items.flatMap(({ text }) => spacing(text));
-          return [
-            ...block.columns.flatMap(spacing),
-            ...block.rows.flatMap(({ cells }) => cells.flatMap(spacing)),
-          ];
-        })
-        .join("")
-  );
-}
