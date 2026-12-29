@@ -3538,7 +3538,10 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
-  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-bare: {width: 412px}
+  focused-page-bare-seal: {height: 184px}
+  focused-page-bare-title: {size: 30px}
+  focused-page-sheet: {width: 560px, padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}

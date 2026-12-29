@@ -26,7 +26,7 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
   const signUpHref = releasedEntryAddress("sign_up", released);
   const completedAccountId = store.get(accountDeletedCookie)?.value;
   return (
-    <SignedOutLanguage show={!access.viewer}>
+    <SignedOutLanguage show={!access.viewer} variant="menu">
       <AccountDeletedClient
         webBase={host.bases.web}
         completedAccountId={completedAccountId || undefined}

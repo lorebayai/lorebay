@@ -18,6 +18,8 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   description?: ReactNode;
   fullScreen?: boolean;
   appearance?: "default" | "decision" | "record" | "outcome" | "sheet";
+  /** Draws the content without a card in a centered 412px column with the footer at the bottom. */
+  bare?: boolean;
   /** The way back, at the start of the line above a sheet; `brand` ends that line. */
   back?: ReactNode;
   width?: "standard" | "wide";
@@ -41,6 +43,7 @@ export function FocusedPage({
   description,
   fullScreen = false,
   appearance = "default",
+  bare = false,
   back,
   width = "standard",
   variant = "centered",
@@ -66,6 +69,7 @@ export function FocusedPage({
         "data-full-screen": fullScreen || undefined,
         "data-width": width,
         "data-appearance": appearance === "default" ? undefined : appearance,
+        "data-bare": bare || undefined,
         children: (
           <div className={styles.layout}>
             {sheet ? (
