@@ -145,6 +145,11 @@
   white-space: pre;
 }
 
+.indexTarget[data-error] > .inlineAge {
+  flex: none;
+  white-space: nowrap;
+}
+
 .indexEntry[data-has-undo] .indexTarget {
   padding-inline-end: 50px;
 }
