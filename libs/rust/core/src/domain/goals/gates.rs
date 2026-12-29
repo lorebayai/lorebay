@@ -220,15 +220,7 @@ pub(super) async fn waiting(
     let names = people_with_former(tx, &goal.tenant_id.to_string(), &ids).await?;
     rows.into_iter()
         .filter(|row| row.status == "pending")
-        .map(|row| {
-            Ok(RequestRead::Full(GoalWaiting {
-                request: request_identity(&row),
-                kind: "approval".into(),
-                waits_on: words::person(&names, row.waits_on.ok_or(GoalError::NotFound)?)?,
-                since: words::api_time(row.created_at),
-                needs: None,
-            }))
-        })
+        .map(|row| super::requests::waiting_row(row, &names).map(RequestRead::Full))
         .collect()
 }
 
