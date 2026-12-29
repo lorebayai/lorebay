@@ -277,7 +277,7 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
             surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
             ..Gates::default()
         });
-        suggestions
+        let sent = suggestions
             .run_write(async |write| {
                 lorebay_core::suggest_task(
                     write,
@@ -291,6 +291,20 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
                                 .build(),
                         ])
                         .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        suggestions
+            .run_write(async |write| {
+                lorebay_core::withdraw_suggestion(
+                    write,
+                    &f.person,
+                    lorebay_core::SuggestionTarget {
+                        path_space: None,
+                        suggestion_id: &sent.id,
+                    },
                 )
                 .await
             })
