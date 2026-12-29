@@ -492,6 +492,10 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
     );
     assert!(text.contains("Decisions: Second.md: Decline\n"), "{text}");
     assert!(!text.contains("Approve ("), "{text}");
+    let listed = server.run(&["request", "list", "--space", &space]).await;
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("Second.md"), "{listed}");
+    assert!(!listed.contains("First.md"), "{listed}");
 }
 
 #[cfg_attr(

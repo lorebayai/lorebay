@@ -183,6 +183,7 @@ pub(crate) struct RenderCandidate<'a> {
     pub(crate) fields: &'a Fields,
     pub(crate) goal: Option<Box<GoalNoticeFacts>>,
     pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
+    pub(crate) operator_reason: Option<String>,
     pub(crate) proposal: Option<ProposalFacts>,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -258,6 +259,7 @@ pub(crate) fn render_text(
         goal: candidate.goal,
         proposal: candidate.proposal,
         agent_person: candidate.agent_person,
+        operator_reason: candidate.operator_reason,
         ..base.clone()
     };
     let rendered = state

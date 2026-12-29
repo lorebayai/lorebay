@@ -1588,16 +1588,26 @@ impl Records {
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
-        if tombstoned || (removed && self.reader_kind == ReaderKind::SharedAgent) {
-            return Some(removed_knowledge_sentence(&row.subkind).into());
+        if tombstoned
+            || (removed
+                && (self.reader_kind == ReaderKind::SharedAgent
+                    || row.subkind == "knowledge_moved"))
+        {
+            return Some(removed_knowledge_sentence(&row.subkind));
         }
         let Some(title) = self.effective_title(version) else {
-            return Some(removed_knowledge_sentence(&row.subkind).into());
+            return Some(removed_knowledge_sentence(&row.subkind));
         };
         Some(match row.subkind.as_str() {
             "knowledge_removed" => format!("Removed {title}"),
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
+            "knowledge_moved" => message!(
+                messages,
+                "core-feed-knowledge-moved",
+                title = MessageValue::Text(title)
+            )
+            .english(),
             "knowledge_restored" => format!("Restored {title}"),
             "knowledge_rule_changed" => {
                 knowledge_rule_sentence(self.reader_kind, &row.values, &title)
@@ -2451,15 +2461,16 @@ fn knowledge_approved_sentence(reader: ReaderKind, values: &Value, title: &str) 
     }
 }
 
-fn removed_knowledge_sentence(subkind: &str) -> &'static str {
+fn removed_knowledge_sentence(subkind: &str) -> String {
     match subkind {
-        "knowledge_written" => "Wrote a removed Knowledge entry",
-        "knowledge_edited" => "Edited a removed Knowledge entry",
-        "knowledge_removed" => "Removed a Knowledge entry",
-        "knowledge_restored" => "Restored a removed Knowledge entry",
-        "knowledge_rule_changed" => "Changed a removed rule",
-        "knowledge_approved" => "Approved a removed Knowledge entry",
-        _ => "Removed Knowledge entry",
+        "knowledge_written" => "Wrote a removed Knowledge entry".into(),
+        "knowledge_edited" => "Edited a removed Knowledge entry".into(),
+        "knowledge_moved" => message!(messages, "core-feed-knowledge-moved-removed").english(),
+        "knowledge_removed" => "Removed a Knowledge entry".into(),
+        "knowledge_restored" => "Restored a removed Knowledge entry".into(),
+        "knowledge_rule_changed" => "Changed a removed rule".into(),
+        "knowledge_approved" => "Approved a removed Knowledge entry".into(),
+        _ => "Removed Knowledge entry".into(),
     }
 }
 

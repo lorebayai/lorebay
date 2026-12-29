@@ -1139,6 +1139,11 @@ async fn task_checkpoint_saves_for_holding_agent() {
     let text = String::from_utf8_lossy(&saved.stdout);
     let rows = "\nSteps: 3 of 7\nBody: Waiting for the amount.\nSaved at: ";
     assert!(text.contains(rows), "{text}");
+    let saved_at = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Saved at: "))
+        .unwrap();
+    assert!(saved_at.ends_with(" UTC"), "{saved_at}");
     let listed = server
         .run(&["task", "list", "--space", &space, "--json"])
         .await;

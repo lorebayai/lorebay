@@ -97,6 +97,7 @@ export interface TaskLiveQuestion {
   why: string;
   meanwhile: string;
   fallback?: string;
+  fallbackBy?: string;
   chat: boolean;
   chatHint?: string;
   options: readonly { id: string; label: string; recommended?: boolean }[];

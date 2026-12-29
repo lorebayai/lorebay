@@ -1117,11 +1117,26 @@ export function SpaceSettingsClient({
           label: t("web.spaceManage.settingsClient.toolLabel"),
           initial:
             joinPrompt?.last_named_tool ?? joinPrompt?.connected_tool ?? "",
-          choices: toolChoices.map(({ code }) => ({
-            value: code,
-            label: toolLabelFor(t, code),
-            tool: code,
-          })),
+          initialChoice: (() => {
+            const initial =
+              joinPrompt?.last_named_tool ?? joinPrompt?.connected_tool;
+            if (!initial) return undefined;
+            const match = toolChoices.find(({ code }) => code === initial);
+            return match
+              ? {
+                  value: match.code,
+                  label: toolLabelFor(t, match.code),
+                  tool: match.code,
+                }
+              : undefined;
+          })(),
+          choices: toolChoices
+            .filter(({ code }) => code !== "gemini-cli")
+            .map(({ code }) => ({
+              value: code,
+              label: toolLabelFor(t, code),
+              tool: code,
+            })),
           hint: t("web.spaceManage.settingsClient.toolHint"),
         },
         verb: t("web.spaceManage.settingsClient.connectTool"),

@@ -78,6 +78,8 @@ const groups = [
 
 const initialTools: readonly ToolId[] = ["claude-app", "claude-code", "codex"];
 const allTools = groups.flatMap(({ ids }) => [...ids]);
+// Gemini CLI stays recognized for connected agents and saved choices, while pickers offer Antigravity.
+const pickerTools = allTools.filter((id) => id !== "gemini-cli");
 
 function availableGroups(available: readonly ToolId[]) {
   return groups
@@ -191,7 +193,7 @@ export interface ToolPickerProps {
 
 export function ToolPicker({
   variant = "cards",
-  available = variant === "cards" ? initialTools : allTools,
+  available = variant === "cards" ? initialTools : pickerTools,
   value,
   defaultValue = null,
   onValueChange,
@@ -377,7 +379,7 @@ export function ToolConnectionPopover({
   className,
   organization,
   organizationSlug,
-  available = allTools,
+  available = pickerTools,
   initialTool,
   disabledTools = [],
   advanced,
