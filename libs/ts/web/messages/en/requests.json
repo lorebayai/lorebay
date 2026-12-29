@@ -135,8 +135,7 @@
     "addressedLink": "Addressed ›",
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
-    "ifNoAnswerBy": "If no answer by {when}: <v></v>",
-    "eraseCounts": "{count, plural, one {# erasure count} other {# erasure counts}}"
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

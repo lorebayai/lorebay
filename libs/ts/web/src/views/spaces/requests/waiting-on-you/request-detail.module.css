@@ -99,6 +99,12 @@
   white-space: pre-wrap;
 }
 
+.eraseSummary {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
 .activityTitle:focus,
 .question:focus,
 .longWords:focus {

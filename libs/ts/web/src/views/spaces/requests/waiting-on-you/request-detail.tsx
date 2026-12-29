@@ -5,11 +5,6 @@ import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -828,7 +823,7 @@ export function RequestDetail({
           {request.approval.values.length > 0 && (
             <ApprovalFacts
               values={request.approval.values}
-              foldCounts={request.target.section === "knowledge"}
+              compactCounts={request.target.section === "knowledge"}
             />
           )}
           {request.approval.gate && (
@@ -1020,40 +1015,59 @@ function RemovedKnowledgeEvidence({
 
 function ApprovalFacts({
   values,
-  foldCounts,
+  compactCounts,
 }: {
   values: readonly { name: string; value: string }[];
-  foldCounts: boolean;
+  compactCounts: boolean;
 }) {
-  const t = useTranslations();
-  const facts = values.map(({ name, value }, index) => ({
-    id: String(index),
-    label: name,
-    value: (
-      <span className={css.asWritten} dir="auto">
-        {isolateValues(value, "", true)}
-      </span>
-    ),
-  }));
-  if (!foldCounts || facts.length <= 1) {
-    return <FactList variant="sheet" facts={facts} />;
+  const sharedLabel =
+    compactCounts &&
+    values.length > 1 &&
+    values.every((row) => row.name === values[0]?.name);
+  if (sharedLabel) {
+    const counts = values.slice(0, -1);
+    const consequence = values.at(-1);
+    return (
+      <FactList
+        variant="sheet"
+        facts={[
+          {
+            id: "erase",
+            label: consequence?.name ?? counts[0]?.name ?? "",
+            value: (
+              <div className={css.eraseSummary}>
+                <span className={css.asWritten} dir="auto">
+                  <DotValues
+                    values={counts.map(({ value }) =>
+                      isolateValues(value, "", true),
+                    )}
+                  />
+                </span>
+                {consequence && (
+                  <span className={css.asWritten} dir="auto">
+                    {isolateValues(consequence.value, "", true)}
+                  </span>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
+    );
   }
-  const counts = facts.slice(0, -1);
-  const consequence = facts.slice(-1);
   return (
-    <>
-      <FactList variant="sheet" facts={consequence} />
-      <Disclosure>
-        <DisclosureTrigger variant="inline">
-          {t("web.requests.requestDetail.eraseCounts", {
-            count: counts.length,
-          })}
-        </DisclosureTrigger>
-        <DisclosurePanel>
-          <FactList variant="sheet" facts={counts} />
-        </DisclosurePanel>
-      </Disclosure>
-    </>
+    <FactList
+      variant="sheet"
+      facts={values.map(({ name, value }, index) => ({
+        id: String(index),
+        label: name,
+        value: (
+          <span className={css.asWritten} dir="auto">
+            {isolateValues(value, "", true)}
+          </span>
+        ),
+      }))}
+    />
   );
 }
 
