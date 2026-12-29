@@ -920,6 +920,20 @@ async fn approval_refuses_demoted_check_decider_or_gate_person() {
         let proposed = propose(&f.state, &f.agent, change(1, json!({"checks":[{"kind":"judgment","decider":dana.person_id(),"wording":{"parts":[{"quoted":"Approved by Dana"}]}}],"gate":{"wording":{"parts":[{"quoted":"Before shipping"}]},"person":dana.person_id()}}))).await;
         let key = request(&proposed);
         change_space_member_role(&f.state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
+        let edit: lorebay_core::GoalEditReviewInput = serde_json::from_value(
+            json!({"request": key, "version": 1, "gates": {"add": {"wording": "Gate", "person": "dana"}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            edit_review(&f.state, &f.person, edit)
+                .await
+                .unwrap_err()
+                .problem()
+                .unwrap()
+                .code
+                .code,
+            "validation.failed"
+        );
         let err = approve(&f.state, &f.person, &key, 1, None).await.unwrap_err();
         assert_eq!(err.problem().unwrap().code.code, "goal.decider_not_allowed");
     })
@@ -1235,9 +1249,10 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         f.space().await;
         let state = f.state_with(Gates { decision_pages: DecisionPages {step_up:true, ..Default::default()}, ..Default::default() });
         state.run_write(async |w| set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
         let goal = propose(&state, &f.agent, change(1, json!({"title":"Small launch"}))).await;
         let key = request(&goal);
-        let mut approval: GoalApproval = serde_json::from_value(json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":"Partners use the release"},{"wording":"Publish the guide"}],"gates":{"add":{"wording":"Before publishing","person":f.person.person_id()}}})).unwrap();
+        let mut approval: GoalApproval = serde_json::from_value(json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":"Partners use the release"},{"wording":"Publish the guide","kind":"judgment","decider":"dana"}],"gates":{"add":{"wording":"Before publishing","person":"dana"}}})).unwrap();
         let ConfirmGoalOutcome::Waiting(wait) = approve_edit(&state, &f.person, approval.clone()).await.unwrap() else { panic!("expected wait") };
         let review = wait.review.unwrap();
         assert!(review.requires_step_up);
@@ -1245,7 +1260,7 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
             review
                 .difference
                 .iter()
-                .any(|line| line.contains("gate decider") && line.contains(f.person.person_id())),
+                .any(|line| line.contains("gate decider") && line.contains(dana.person_id())),
             "{:?}",
             review.difference
         );
@@ -1267,6 +1282,7 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         let ConfirmGoalOutcome::Done(saved) = approve_edit(&state, &browser, approval.clone()).await.unwrap() else { panic!("unexpected wait") };
         assert_eq!(saved.terms.checks.len(), 2);
         assert!(saved.terms.made.edited.is_some());
+        change_space_member_role(&state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
         assert!(matches!(approve_edit(&state, &browser, approval).await.unwrap(), ConfirmGoalOutcome::Done(_)));
     }).await;
 }

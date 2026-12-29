@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::change::{self, Draft};
+use super::input::PersonLookup;
 use super::{GoalChanges, GoalCheckChange, GoalError, GoalGateChanges, GoalHealth, NewGoalBudget};
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::knowledge_hash::canonical_json;
@@ -217,7 +218,7 @@ pub(super) async fn review_edits(
         (space, goal),
         original.clone(),
         base.as_ref(),
-        (edit, context.1.read_time()),
+        (edit, context.1.read_time(), PersonLookup::ActiveDecider),
     )
     .await?;
     let edit_hash = draft_hash(request.target_version, &original, &edited)?;
@@ -307,7 +308,7 @@ pub(super) async fn repeats_edits(
         (space, goal),
         original.clone(),
         base.as_ref(),
-        (&input.edit, approved_at),
+        (&input.edit, approved_at, PersonLookup::AnyInTenant),
     )
     .await
     {
@@ -324,7 +325,7 @@ async fn apply_edits(
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     mut draft: Draft,
     base: Option<&Draft>,
-    (edit, now): (&GoalEdits, DateTime<Utc>),
+    (edit, now, lookup): (&GoalEdits, DateTime<Utc>, PersonLookup),
 ) -> Result<Draft, GoalError> {
     if !edit.has_edits() {
         return Ok(draft);
@@ -336,7 +337,7 @@ async fn apply_edits(
     let original_checks = draft.checks.clone();
     change::change_terms(&mut draft.terms, caller, &changes);
     change::change_checks(
-        (tx, limits, now),
+        (tx, limits, now, lookup),
         (caller, space),
         goal,
         &mut draft,
@@ -354,7 +355,7 @@ async fn apply_edits(
             .cloned()
             .ok_or(GoalError::NotFound)?;
         change::change_gates(
-            (tx, limits),
+            (tx, limits, lookup),
             (caller, space),
             goal,
             &mut rows,

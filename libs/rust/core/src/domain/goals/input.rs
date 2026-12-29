@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::{
     DeciderRefusal, GoalChanges, GoalCheckKind, GoalError, NewGoal, NewGoalBudget, NewGoalCheck,
 };
+use crate::domain::people::person_by_username;
 use crate::domain::space_access::{AuthorizedSpace, SpaceRole};
 use crate::domain::stored::stored_id;
 use crate::domain::task_input::validate_one_line;
@@ -152,11 +153,30 @@ pub(super) fn validate_check(
     )
 }
 
+/// How `resolve_person` validates a named check decider or gate person.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PersonLookup {
+    /// Active non-Viewer space member (for new writes and pending reviews).
+    ActiveDecider,
+    /// Any person in the tenant regardless of space role or removal (for repeat matching).
+    AnyInTenant,
+}
+
 pub(super) async fn deciding_person(
     tx: &DatabaseTransaction,
     caller: &Caller,
     space: &AuthorizedSpace,
     reference: Option<&str>,
+) -> Result<Uuid, GoalError> {
+    resolve_person(tx, caller, space, reference, PersonLookup::ActiveDecider).await
+}
+
+pub(super) async fn resolve_person(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    reference: Option<&str>,
+    lookup: PersonLookup,
 ) -> Result<Uuid, GoalError> {
     let reference = reference.unwrap_or(caller.person_id());
     let id = if let Some(id) = stored_id(reference) {
@@ -174,8 +194,12 @@ pub(super) async fn deciding_person(
             .build()
             .by_id(&caller.tenant_id, reference)
             .await?
-            .filter(|person| person.removed_at.is_none())
+            .filter(|person| lookup == PersonLookup::AnyInTenant || person.removed_at.is_none())
             .map(|person| person.id)
+    } else if lookup == PersonLookup::AnyInTenant {
+        person_by_username(tx, &caller.tenant_id, reference)
+            .await?
+            .and_then(|person| stored_id(&person.id))
     } else {
         active_person_by_username(tx, &caller.tenant_id, reference)
             .await?
@@ -186,6 +210,9 @@ pub(super) async fn deciding_person(
             space: space.space.name.clone(),
         })
     })?;
+    if lookup == PersonLookup::AnyInTenant {
+        return Ok(id);
+    }
     match read_role(tx, &id.to_string(), &space.space.id.to_string()).await? {
         None => Err(GoalError::DeciderNotAllowed(DeciderRefusal::NotMember {
             space: space.space.name.clone(),

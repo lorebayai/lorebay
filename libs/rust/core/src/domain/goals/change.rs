@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::confirmation::{self, Touched};
 use super::health;
 use super::input::{
-    clean, clean_changed, deciding_person, invalid, is_target_sentence, validate_check,
-    validate_terms,
+    PersonLookup, clean, clean_changed, invalid, is_target_sentence, resolve_person,
+    validate_check, validate_terms,
 };
 use super::pursuit::{latest_row, queue_goal_agent_notices, queue_pursuer_notice};
 use super::read::render;
@@ -89,6 +89,7 @@ pub async fn change_goal(
             write.transaction(),
             &write.state().settings().core.texts,
             super::health::now(write)?,
+            PersonLookup::ActiveDecider,
         ),
         (caller, &authorized),
         &row,
@@ -132,7 +133,11 @@ pub async fn change_goal_gates(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?;
     change_gates(
-        (write.transaction(), &write.state().settings().core.texts),
+        (
+            write.transaction(),
+            &write.state().settings().core.texts,
+            PersonLookup::ActiveDecider,
+        ),
         (caller, &authorized),
         &row,
         &mut gates,
@@ -389,10 +394,11 @@ pub(super) fn change_terms(
 }
 
 pub(super) async fn change_checks(
-    (tx, limits, now): (
+    (tx, limits, now, lookup): (
         &sea_orm::DatabaseTransaction,
         &crate::TextSettings,
         DateTime<Utc>,
+        PersonLookup,
     ),
     (caller, space): (&Caller, &AuthorizedSpace),
     row: &space_goal::Model,
@@ -411,7 +417,14 @@ pub(super) async fn change_checks(
             })
             .map_or(draft.next_number, |id| id.number);
         let current = index.map(|index| &draft.checks[index]);
-        let check = merged_check((tx, limits), caller, space, (current, change), number).await?;
+        let check = merged_check(
+            (tx, limits, lookup),
+            caller,
+            space,
+            (current, change),
+            number,
+        )
+        .await?;
         if let Some(index) = index {
             draft.checks[index] = check;
         } else {
@@ -625,7 +638,11 @@ fn has_quote(words: &Value) -> bool {
 }
 
 async fn merged_check(
-    (tx, limits): (&sea_orm::DatabaseTransaction, &crate::TextSettings),
+    (tx, limits, lookup): (
+        &sea_orm::DatabaseTransaction,
+        &crate::TextSettings,
+        PersonLookup,
+    ),
     caller: &Caller,
     space: &AuthorizedSpace,
     (current, change): (Option<&space_goal_term_check::Model>, GoalCheckChange),
@@ -677,7 +694,7 @@ async fn merged_check(
     )?;
     let decider = if input.kind == Some(GoalCheckKind::Judgment) {
         if decider_changed || current.is_none() {
-            Some(deciding_person(tx, caller, space, input.decider.as_deref()).await?)
+            Some(resolve_person(tx, caller, space, input.decider.as_deref(), lookup).await?)
         } else {
             current.and_then(|row| row.decider_person_id)
         }
@@ -935,7 +952,11 @@ async fn sync_confirmation(
 }
 
 pub(super) async fn change_gates(
-    (tx, limits): (&sea_orm::DatabaseTransaction, &crate::TextSettings),
+    (tx, limits, lookup): (
+        &sea_orm::DatabaseTransaction,
+        &crate::TextSettings,
+        PersonLookup,
+    ),
     (caller, space): (&Caller, &AuthorizedSpace),
     row: &space_goal::Model,
     gates: &mut Vec<Value>,
@@ -987,7 +1008,7 @@ pub(super) async fn change_gates(
         }
         if let Some(person) = edit.person {
             gates[index]["person_id"] =
-                json!(gate_person(tx, caller, space, &person, "edit.person").await?);
+                json!(gate_person(tx, caller, (space, lookup), &person, "edit.person").await?);
         }
     }
     if let Some(index) = remove {
@@ -995,7 +1016,7 @@ pub(super) async fn change_gates(
     }
     if let Some(mut add) = changes.add {
         clean(&mut add.wording, "add.wording", limit)?;
-        gates.push(json!({"id":primary_key(),"wording":quoted(&add.wording, caller),"person_id":gate_person(tx, caller, space, &add.person, "add.person").await?}));
+        gates.push(json!({"id":primary_key(),"wording":quoted(&add.wording, caller),"person_id":gate_person(tx, caller, (space, lookup), &add.person, "add.person").await?}));
     }
     Ok(())
 }
@@ -1030,11 +1051,11 @@ fn gate_index(
 async fn gate_person(
     tx: &sea_orm::DatabaseTransaction,
     caller: &Caller,
-    space: &AuthorizedSpace,
+    (space, lookup): (&AuthorizedSpace, PersonLookup),
     person: &str,
     field: &'static str,
 ) -> Result<Uuid, GoalError> {
-    deciding_person(tx, caller, space, Some(person))
+    resolve_person(tx, caller, space, Some(person), lookup)
         .await
         .map_err(|error| match error {
             GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.message()),

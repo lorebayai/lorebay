@@ -5,7 +5,9 @@ use utoipa::ToSchema;
 
 use super::change::{change_checks, change_terms, draft, goal_key, require_state};
 use super::confirm::lock_decided_goal;
-use super::input::{clean, deciding_person, invalid, validate_term_fields, validate_terms};
+use super::input::{
+    PersonLookup, clean, deciding_person, invalid, validate_term_fields, validate_terms,
+};
 use super::propose::{ProposedGoalBudget, ProposedGoalGate, TextInput};
 use super::read::render;
 use super::{
@@ -273,6 +275,7 @@ pub(super) async fn revise_draft(
             write.transaction(),
             &write.state().settings().core.texts,
             super::health::now(write)?,
+            PersonLookup::ActiveDecider,
         ),
         (caller, space),
         row,
