@@ -880,11 +880,11 @@ async fn file_delete_superseded_prints_progress() {
     assert_success(&output);
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("Trimming deletes 1 older versions in Team"),
+            .contains("Trimming deletes 1 older version in Team"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Deleted 1 older versions in Team"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Deleted 1 older version in Team"));
     let output = server.run(&args).await;
     assert_success(&output);
     assert!(String::from_utf8_lossy(&output.stdout).contains("Nothing to trim in Team"));

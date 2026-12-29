@@ -89,7 +89,7 @@ async fn trim(
 }
 
 fn finish(run: Value, name: &str) -> Result<Outcome> {
-    let deleted = count(
+    let deleted = older_versions(
         run["versions_deleted"]
             .as_u64()
             .ok_or_else(invalid_response)?,
@@ -97,7 +97,7 @@ fn finish(run: Value, name: &str) -> Result<Outcome> {
     let bytes = size(run["bytes_deleted"].as_u64().ok_or_else(invalid_response)?);
     if run["state"] == "stopped" {
         let detail = format!(
-            "The trim of {name} stopped after deleting {deleted} older versions, freeing {bytes}. Run it again to go on."
+            "The trim of {name} stopped after deleting {deleted}, freeing {bytes}. Run it again to go on."
         );
         return Err(Failure::server(
             json!({"code":run["stop_code"], "detail":detail, "exit_code":1, "trim":run}),
@@ -107,7 +107,7 @@ fn finish(run: Value, name: &str) -> Result<Outcome> {
         return Err(invalid_response());
     }
     let kept = run["versions_kept"].as_u64().ok_or_else(invalid_response)?;
-    let mut line = format!("Deleted {deleted} older versions in {name}, freeing {bytes}.");
+    let mut line = format!("Deleted {deleted} in {name}, freeing {bytes}.");
     if kept > 0 {
         line.push_str(&format!(
             " Kept {} that a check, a result or a pin holds since.",
@@ -115,6 +115,14 @@ fn finish(run: Value, name: &str) -> Result<Outcome> {
         ));
     }
     Ok(Outcome::sentence(run, line))
+}
+
+fn older_versions(value: u64) -> String {
+    format!(
+        "{} older version{}",
+        count(value),
+        if value == 1 { "" } else { "s" }
+    )
 }
 
 fn count(value: u64) -> String {
@@ -144,8 +152,8 @@ fn size(bytes: u64) -> String {
 fn plan_line(preview: &Value, name: &str, versions: u64) -> Result<String> {
     let bytes = size(preview["bytes"].as_u64().ok_or_else(invalid_response)?);
     let mut line = format!(
-        "Trimming deletes {} older versions in {name}, freeing {bytes}, each leaving its tombstone with your reason.",
-        count(versions)
+        "Trimming deletes {} in {name}, freeing {bytes}, each leaving its tombstone with your reason.",
+        older_versions(versions)
     );
     if preview["more"] == true {
         line.push_str(" More remain for a later trim.");
