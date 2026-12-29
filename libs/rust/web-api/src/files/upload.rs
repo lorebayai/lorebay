@@ -7,10 +7,10 @@ use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
     AgentFileError, Caller, CompleteUploadError, CompletedUpload, FileAt, GoalError,
-    KnowledgeError, LibraryState, RecordedFinding, StartedAgentFile, StorePart, StoreReport,
-    TenantError, complete_upload_in_write, find_repeat, prepare_agent_file_report,
+    KnowledgeError, LibraryState, RecordedFinding, SpaceError, StartedAgentFile, StorePart,
+    StoreReport, TenantError, complete_upload_in_write, find_repeat, prepare_agent_file_report,
     put_agent_file_part, read_started_agent_file, resolve_upload_report_target,
-    upload_address_caller,
+    settle_knowledge_report_access_refusal, upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, WriteResult, malformed};
@@ -304,12 +304,34 @@ async fn report<S: WebApiState>(
         operation: WriteOperation::CompleteAgentFile,
         target: CallTarget::Object(lorebay_core::TargetKind::File, &file),
     };
+    let report = StoreReport {
+        at: Some(FileAt {
+            space: &space,
+            file: &file,
+        }),
+        store: &query.store,
+        sent,
+    };
     if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), caller, call.operation, call.target)
+        authorize_report_key(state, &call, &report).await?;
+    }
+    let written = finish_report(state, caller, report, call).await?;
+    completed_report_response(state, caller, written).await
+}
+
+async fn authorize_report_key<S: WebApiState>(
+    state: &S,
+    call: &WriteCall<'_>,
+    report: &StoreReport<'_>,
+) -> Result<(), ApiProblem> {
+    let result =
+        lorebay_core::authorize_repeat(state.library(), call.caller, call.operation, call.target)
+            .await;
+    if let Err(SpaceError::Access(ref refusal)) = result {
+        settle_knowledge_report_access_refusal(state.library(), call.caller, report, refusal)
             .await?;
     }
-    let written = finish_report(state, caller, (&space, &file, &query.store, sent), call).await?;
-    completed_report_response(state, caller, written).await
+    result.map_err(Into::into)
 }
 
 async fn completed_report_response<S: WebApiState>(
@@ -378,23 +400,15 @@ async fn resolve_report_target<S: WebApiState>(
 async fn finish_report<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (space, file, store, sent): (&str, &str, &str, u64),
+    report: StoreReport<'_>,
     call: WriteCall<'_>,
 ) -> Result<Written<CompletedUpload>, ApiProblem> {
     if let Some(outcome) = find_repeat::<ApiProblem>(state.library(), &call).await? {
         return Ok(Written::Repeated(outcome));
     }
-    let prepared = prepare_agent_file_report(
-        state.library(),
-        state.file_streams(),
-        caller,
-        StoreReport {
-            at: Some(FileAt { space, file }),
-            store,
-            sent,
-        },
-    )
-    .await?;
+    let store = report.store;
+    let prepared =
+        prepare_agent_file_report(state.library(), state.file_streams(), caller, report).await?;
     let store_id = Uuid::parse_str(store).map_err(anyhow::Error::from)?;
     // Complete and claim the idempotency key in one transaction so a reused key cannot publish.
     let written = write_once(state.library(), call, async |write| {

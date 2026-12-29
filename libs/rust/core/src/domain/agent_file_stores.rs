@@ -611,17 +611,7 @@ pub async fn prepare_agent_file_report<'a>(
     report: StoreReport<'a>,
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
-    let (parent, row) = match read_report_store(state, caller, &report).await {
-        Ok(pair) => pair,
-        Err(AgentFileError::GoalRefused { code, detail }) => {
-            let err = AgentFileError::GoalRefused { code, detail };
-            if let Some(ended) = refuse_goal_report_store(state, caller, &report, err).await? {
-                return Err(ended);
-            }
-            read_report_store(state, caller, &report).await?
-        }
-        Err(error) => return Err(error),
-    };
+    let (parent, row) = check_report_with_refusals(state, caller, &report).await?;
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     if row.completed_at.is_some() {
         return Ok(PreparedReport {
@@ -658,6 +648,129 @@ pub async fn prepare_agent_file_report<'a>(
             attempt_id: None,
         })
     }
+}
+
+async fn check_report_with_refusals(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<(file::Model, version::Model), AgentFileError> {
+    let ended = match read_report_store(state, caller, report).await {
+        Ok(pair) => return Ok(pair),
+        Err(error @ AgentFileError::GoalRefused { .. }) => {
+            refuse_goal_report_store(state, caller, report, error).await?
+        }
+        Err(AgentFileError::Access(TaskAccessError::Space(refusal)))
+            if terminal_knowledge_access(&refusal) =>
+        {
+            settle_knowledge_report_access_refusal(state, caller, report, &refusal).await?
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(ended) = ended {
+        return Err(ended);
+    }
+    read_report_store(state, caller, report).await
+}
+
+fn terminal_knowledge_access(error: &SpaceAccessError) -> bool {
+    matches!(
+        error,
+        SpaceAccessError::ViewerOnly { .. }
+            | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::Archived { .. }
+            | SpaceAccessError::Held { .. }
+    )
+}
+
+/// Ends a person's unfinished Knowledge store when the report's refusal still holds under lock.
+pub async fn settle_knowledge_report_access_refusal(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+    refusal: &SpaceAccessError,
+) -> Result<Option<AgentFileError>, AgentFileError> {
+    if !terminal_knowledge_access(refusal) {
+        return Ok(None);
+    }
+    state
+        .run_retrying_write(async |write| {
+            settle_knowledge_report_refusal(write, caller, report).await
+        })
+        .await
+}
+
+async fn settle_knowledge_report_refusal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<Option<AgentFileError>, AgentFileError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::RefuseAgentFile,
+            store_target(report.at.as_ref(), report.store),
+        )
+        .await??;
+    let tx = write.transaction();
+    let candidate = store_row(tx, caller, report.store).await?;
+    if candidate.knowledge_id.is_none() || !owns_person_store(caller, &candidate) {
+        write.finish_without_record();
+        return Ok(None);
+    }
+    let parent = file_parent(tx, candidate.file_id, false).await?;
+    if let Some(at) = &report.at {
+        check_store_path(tx, caller, at, &parent).await?;
+    }
+    let space = candidate.space_id.to_string();
+    let allowed = async {
+        let access = authorize_removal_member(write, caller, &space).await?;
+        open_space(write, access.space.id, SpaceEntry::Target(access.role)).await?;
+        Ok::<_, AgentFileError>(())
+    }
+    .await;
+    let Err(error) = allowed else {
+        write.finish_without_record();
+        return Ok(None);
+    };
+    if !matches!(&error, AgentFileError::Access(TaskAccessError::Space(refusal)) if terminal_knowledge_access(refusal))
+    {
+        return Err(error);
+    }
+    let (_, row) = lock_store(write.handle(), parent, candidate, false).await?;
+    check_store_owner(caller, &row)?;
+    finish_refused_knowledge_report(write, caller, &row, &error).await?;
+    Ok(Some(error))
+}
+
+async fn finish_refused_knowledge_report(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &version::Model,
+    error: &AgentFileError,
+) -> Result<(), AgentFileError> {
+    check_scopes(write.transaction(), row).await?;
+    if row.completed_at.is_some() || row.refused_at.is_some() {
+        write.finish_without_record();
+        return Ok(());
+    }
+    queue_version_bytes_for_deletion(
+        write.transaction(),
+        from_ref(row),
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await?;
+    let detail = json!({ "detail": error.message().english() });
+    end_store(
+        write,
+        row,
+        &caller.tenant_id,
+        (error.code(), Some(detail)),
+        WriteOperation::RefuseAgentFile,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn refuse_goal_report_store(
@@ -1947,16 +2060,22 @@ pub async fn resolve_upload_report_target(
             "get_file",
             CallTarget::Space(at.space),
             async |handle| {
+                let file = path_file(
+                    handle,
+                    caller,
+                    at.space,
+                    ItemRef::parse(KeyKind::File, at.file),
+                )
+                .await;
+                match file {
+                    Ok(file) => return Ok((file.space_id.to_string(), file.id.to_string())),
+                    Err(AgentFileError::NotFound) if !caller.is_agent() => (),
+                    Err(error) => return Err(error),
+                }
+                // A new Knowledge store may have no readable file until the first report lands.
                 let row = store_row(handle.transaction(), caller, store).await?;
                 if row.knowledge_id.is_none() {
-                    let file = path_file(
-                        handle,
-                        caller,
-                        at.space,
-                        ItemRef::parse(KeyKind::File, at.file),
-                    )
-                    .await?;
-                    return Ok((file.space_id.to_string(), file.id.to_string()));
+                    return Err(AgentFileError::NotFound);
                 }
                 check_store_owner(caller, &row)?;
                 let parent = file_parent(handle.transaction(), row.file_id, false).await?;
@@ -4907,9 +5026,7 @@ async fn lock_check_file_for_removal(
         )
         .await?
         .ok_or(AgentFileError::NotFound)?;
-    let (Some(goal_id), Some(check_id)) = (parent.goal_id, parent.check_id) else {
-        return Err(AgentFileError::NotCheckFile);
-    };
+    let (goal_id, check_id) = removal_check_ids(&files, &parent, caller, authorized.role).await?;
     let goal = GoalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -4941,6 +5058,25 @@ async fn lock_check_file_for_removal(
         name,
         person_id,
     })
+}
+
+async fn removal_check_ids(
+    files: &AgentFileRepository<'_, DatabaseTransaction>,
+    parent: &file::Model,
+    caller: &Caller,
+    role: SpaceRole,
+) -> Result<(Uuid, Uuid), AgentFileError> {
+    if let Some(ids) = parent.goal_id.zip(parent.check_id) {
+        return Ok(ids);
+    }
+    if parent.knowledge_id.is_some()
+        && !files
+            .attachment_readable(parent, Some((require_stored_id(caller.person_id())?, role)))
+            .await?
+    {
+        return Err(AgentFileError::NotFound);
+    }
+    Err(AgentFileError::NotCheckFile)
 }
 
 async fn lock_latest_version_and_finding(
