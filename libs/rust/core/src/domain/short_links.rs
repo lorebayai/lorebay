@@ -485,10 +485,7 @@ pub async fn knowledge_version_kept(
     let Some(requested) = requested else {
         return Ok(true);
     };
-    if entry
-        .version
-        .is_none_or(|latest| requested < 1 || requested > latest)
-    {
+    if requested < 1 {
         return Ok(false);
     }
     let space = entry.space.as_ref().ok_or(KnowledgeError::NotFound)?;

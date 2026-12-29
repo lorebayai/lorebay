@@ -82,6 +82,61 @@ async fn restores_current(f: &Fixture) {
 }
 
 #[tokio::test]
+async fn erase_restored_version_keeps_later_removal_history() {
+    with_sqlite(async |f, _| keeps_removal_history(f).await).await;
+    with_postgres(keeps_removal_history).await;
+}
+
+async fn keeps_removal_history(f: &Fixture) {
+    f.space().await;
+    create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| {
+            delete_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target().unwrap(), 1).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| {
+            roll_back_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap(),
+                1,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    erase(f, 3).await.unwrap();
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(1));
+    let removal = read_knowledge_version(&f.state, &f.person, SPACE, target().unwrap(), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        removal.kind,
+        Some(lorebay_core::KnowledgeVersionKind::Deletion)
+    );
+    assert!(
+        knowledge_version_kept(&f.state, &f.person, &current, Some(2))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn erase_only_content_version_erases_live_and_removed_entries() {
     for removed in [false, true] {
         with_sqlite(async |f, _| erases_only(f, removed).await).await;
