@@ -152,13 +152,15 @@ async fn wait_until_ready(
             Some("ready") => return Ok(record),
             Some("running") => (),
             Some("voided") => {
-                let name = record["name"].as_str().ok_or_else(invalid_response)?;
-                return Err(Failure::local(
-                    "export.voided",
+                let sentence = if record["scope"] == "space" && record["space"].is_null() {
+                    "This export was voided because its space was deleted.".to_owned()
+                } else {
+                    let name = record["name"].as_str().ok_or_else(invalid_response)?;
                     format!(
                         "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
-                    ),
-                ));
+                    )
+                };
+                return Err(Failure::local("export.voided", sentence));
             }
             Some("failed") => {
                 let name = record["name"].as_str().ok_or_else(invalid_response)?;

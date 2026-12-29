@@ -152,6 +152,7 @@ const downloadNotices = new Map<string, DownloadRefusal>([
   ["export.expired", "expired"],
   ["export.refused", "refused"],
   ["export.voided", "voided"],
+  ["export.voided_space_deleted", "voided_space_deleted"],
 ]);
 
 type EmailChangeResume = ResumeEntryBase & {
