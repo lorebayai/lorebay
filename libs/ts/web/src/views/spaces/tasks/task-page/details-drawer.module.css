@@ -43,3 +43,16 @@
 .files {
   min-inline-size: 0;
 }
+
+.phoneState {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  margin: 0;
+}
+
+.phoneWhy {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

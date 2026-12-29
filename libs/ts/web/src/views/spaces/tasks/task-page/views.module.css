@@ -134,6 +134,87 @@
   min-block-size: var(--space-target-touch);
 }
 
+.phoneCentered {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-md);
+  inline-size: 100%;
+  min-block-size: 0;
+  padding-block: var(--space-md) var(--space-sm);
+}
+
+.phoneCenterBody {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  margin-block: auto;
+  text-align: center;
+}
+
+.phoneCenterTitle {
+  margin: 0;
+  max-inline-size: 20ch;
+  overflow-wrap: anywhere;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  letter-spacing: var(--type-headline-md-tracking);
+  text-wrap: balance;
+}
+
+.phoneCenterMeta {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.phoneProgress {
+  inline-size: min(240px, 100%);
+  block-size: 6px;
+  overflow: hidden;
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-full);
+}
+
+.phoneProgress > span {
+  display: block;
+  block-size: 100%;
+  background: var(--color-primary);
+  border-radius: var(--radius-full);
+}
+
+.phoneFoot {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  margin-block-start: auto;
+}
+
+.phoneFoot > * {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+}
+
+.failedCard {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.failedCardHint {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.failedCardActions > button {
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+}
+
 .outlineRow {
   display: flex;
   gap: var(--space-xs);

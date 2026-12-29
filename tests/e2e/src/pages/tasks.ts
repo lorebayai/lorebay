@@ -129,7 +129,7 @@ export class TaskPage {
 
   async openTested(scope: Page | Locator = this.page): Promise<Locator> {
     const inline = scope
-      .locator("[data-result-decision-bar]")
+      .locator("[data-result-checks], [data-result-decision-bar]")
       .getByRole("button", { name: /checked|not run|claimed pass|failed/iu })
       .first();
     await expect(inline).toBeVisible();

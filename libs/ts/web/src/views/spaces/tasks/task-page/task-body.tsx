@@ -22,24 +22,36 @@ function ResultComments({ view }: { view: TaskView }) {
 export function TaskBody({
   view,
   compact,
+  wide = false,
+  strip,
 }: {
   view: TaskView;
   compact?: boolean;
+  wide?: boolean;
+  strip?: ReactNode;
 }): ReactNode {
   const { kind } = view.scene;
-  if (kind === "result" || kind === "delivered")
+  if (kind === "result" || kind === "delivered") {
+    const useWideLayout =
+      wide && !view.phone && !view.historyRequest && !view.compareOpen;
     return (
       <>
-        <ResultPage view={view} />
+        <ResultPage
+          view={view}
+          wide={useWideLayout}
+          strip={useWideLayout ? strip : undefined}
+          folds={useWideLayout ? <TaskFolds view={view} /> : undefined}
+        />
         {!view.historyRequest && !view.compareOpen && (
           <>
-            {!view.phone && <TaskFolds view={view} />}
+            {!view.phone && !useWideLayout && <TaskFolds view={view} />}
             {!isWaitingResultReview(view) && <SeeDetailsLine view={view} />}
           </>
         )}
         {view.historyRequest && <TaskHistory view={view} />}
       </>
     );
+  }
   if (view.historyRequest) return <TaskHistory view={view} />;
   const body =
     kind === "now" ? (
@@ -56,7 +68,9 @@ export function TaskBody({
       {body}
       {kind === "canceled" && <ResultComments view={view} />}
       {!view.phone && <TaskFolds view={view} />}
-      <SeeDetailsLine view={view} />
+      {!(view.phone && (kind === "now" || kind === "failed")) && (
+        <SeeDetailsLine view={view} />
+      )}
     </>
   );
 }

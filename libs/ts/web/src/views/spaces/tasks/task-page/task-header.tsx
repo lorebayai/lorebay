@@ -27,24 +27,31 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
     namespace: view.namespace,
     space: view.spaceSlug,
   });
-  const back = (
-    <>
-      <Icon icon={ArrowLeft} />
-      <span>{t("web.tasks.taskPage.backToTasks")}</span>
-    </>
-  );
+  const back = <Icon icon={ArrowLeft} />;
   return (
     <div className={css.phoneHeaderRow} data-phone-header="">
       {/* In a panel, Back closes it, which keeps the list's filters and focus. */}
       {closePanel ? (
-        <button type="button" className={css.phoneBack} onClick={closePanel}>
+        <button
+          type="button"
+          className={css.phoneBack}
+          aria-label={t("web.tasks.taskPage.backToTasks")}
+          onClick={closePanel}
+        >
           {back}
         </button>
       ) : (
-        <TaskLink className={css.phoneBack} href={tasksHref}>
+        <TaskLink
+          className={css.phoneBack}
+          href={tasksHref}
+          aria-label={t("web.tasks.taskPage.backToTasks")}
+        >
           {back}
         </TaskLink>
       )}
+      <h1 className={css.phoneHeaderTitle} data-task-heading="" tabIndex={-1}>
+        {view.scene.title}
+      </h1>
       {!view.versionPage?.unavailable && (
         <span className={css.phoneHeaderActions}>
           <TitleTools view={view} phoneHeader />
@@ -242,6 +249,40 @@ export function Header({
   const closeFocusVerdicts =
     phone && view.onCloseFocus && view.supplementVerdicts;
   const Title = level === 1 ? "h1" : "h2";
+  if (phone && !view.onCloseFocus) {
+    return (
+      <>
+        {unavailable && (
+          <div className={css.phoneFactsLine}>
+            <VersionSwitcher view={view} />
+          </div>
+        )}
+        {versionPage?.error &&
+          versionPage.loading === undefined &&
+          (!view.detailsOpen || unavailable) && (
+            <OutcomeLine
+              outcome={{ kind: "failed", message: versionPage.error }}
+              onRetry={
+                unavailable
+                  ? undefined
+                  : (onRetryVersion ?? versionPage.onRetry)
+              }
+            />
+          )}
+        {!unavailable &&
+          (view.availability === "offline" ||
+            view.availability === "read-only") && (
+            <TaskAvailability
+              offline={view.availability === "offline"}
+              retry={view.onRetry}
+            />
+          )}
+        {!unavailable && level === 1 && view.availability !== "offline" && (
+          <FrameOfflineNotice />
+        )}
+      </>
+    );
+  }
   return (
     <header className={css.header}>
       <div className={css.titleRow}>

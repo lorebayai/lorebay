@@ -476,7 +476,7 @@ export const FailedCheckAutoOpen: Story = {
   async play({ canvasElement }) {
     await waitFor(async () => {
       const trigger = canvasElement.querySelector<HTMLButtonElement>(
-        '[data-result-decision-bar] button[aria-expanded="true"]',
+        '[data-result-checks] button[aria-expanded="true"], [data-result-decision-bar] button[aria-expanded="true"]',
       );
       await expect(trigger).not.toBeNull();
     });
@@ -1723,9 +1723,7 @@ export const RetryPromptCopyRefused: Story = {
     await expect(page.queryByText(prompt)).not.toBeInTheDocument();
     await expect(retryClipboard.writes).toEqual([]);
 
-    await userEvent.click(
-      page.getByRole("button", { name: "Copy a prompt to retry" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Copy prompt" }));
     const fallback = await page.findByLabelText(manual);
     await expect(fallback.textContent).toBe(original);
     const hide = page.getByRole("button", { name: "Hide the prompt" });

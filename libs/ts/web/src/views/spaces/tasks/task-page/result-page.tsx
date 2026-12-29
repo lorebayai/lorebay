@@ -305,17 +305,7 @@ function FileThread({ view }: { view: TaskView }) {
   );
 }
 
-function ResultDecisionBar({
-  view,
-  showActions = true,
-  onExpandPhone,
-}: {
-  view: TaskView;
-  showActions?: boolean;
-  onExpandPhone: () => void;
-}) {
-  const t = useTranslations();
-  useReadFirstVersion();
+function useResultChecksOpen(view: TaskView) {
   const failedIds = view.tested
     .filter(({ state }) => state === "failed")
     .map(({ id }) => id);
@@ -331,13 +321,83 @@ function ResultDecisionBar({
     seenFailed.current = { version: view.version, ids: new Set(failedIds) };
     if (hasNewFailure) setChecksOpen(true);
   }, [failedKey, failedIds, view.version]);
+  return [checksOpen, setChecksOpen] as const;
+}
+
+function ResultChecks({
+  view,
+  open,
+  onOpenChange,
+}: {
+  view: TaskView;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const t = useTranslations();
+  const unavailableHidden = hasUnavailableHiddenRuns(view);
+  const hiddenCount = hiddenTextFilesCount(view);
+  const hasChecks = view.tested.length > 0;
+  const checksSummary = hasChecks
+    ? (view.verifiedCount ?? checkedWords(view.tested, t))
+    : t("web.tasks.taskReview.noChecksAgreed");
+
+  return (
+    <div className={css.checksSlot} data-result-checks="">
+      {hiddenCount > 0 && (
+        <p className={css.hiddenWarning}>
+          <Icon icon={EyeOff} />
+          <span>
+            {t("web.tasks.taskReview.hiddenTextSentence", {
+              count: hiddenCount,
+            })}
+          </span>
+        </p>
+      )}
+      {unavailableHidden && (
+        <p className={css.checksPlain}>
+          {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
+        </p>
+      )}
+      {hasChecks ? (
+        <Disclosure open={open} onOpenChange={onOpenChange}>
+          <DisclosureTrigger variant="row" className={css.checksTrigger}>
+            <span className={css.checksInline}>
+              <Pips items={view.tested} />
+              <span>{checksSummary}</span>
+            </span>
+          </DisclosureTrigger>
+          <DisclosurePanel>
+            <TestedContent
+              view={view}
+              onOpenEvidence={(file) => {
+                view.openResultFile(file);
+              }}
+            />
+          </DisclosurePanel>
+        </Disclosure>
+      ) : (
+        <p className={css.checksPlain}>{checksSummary}</p>
+      )}
+    </div>
+  );
+}
+
+function ResultDecisionBar({
+  view,
+  showActions = true,
+  onExpandPhone,
+}: {
+  view: TaskView;
+  showActions?: boolean;
+  onExpandPhone: () => void;
+}) {
+  const t = useTranslations();
+  useReadFirstVersion();
   const shownAt = useRef(0);
   const hadUnread = useRef(false);
   const unread = unreadResultPart(view, view.version);
   const isUnread = Boolean(unread);
-  const unavailableHidden = hasUnavailableHiddenRuns(view);
   const failedDocs = view.failedDocuments;
-  const hiddenCount = hiddenTextFilesCount(view);
   const canAcceptNow = canAcceptResultNow(view, view.version);
   const canShowMain =
     view.canAccept &&
@@ -363,49 +423,10 @@ function ResultDecisionBar({
       ? view.verdictConflict.message
       : view.decisionError;
 
-  const checksSummary = view.tested.length
-    ? (view.verifiedCount ?? checkedWords(view.tested, t))
-    : t("web.tasks.taskReview.noChecksAgreed");
-
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
       {conflict && (
         <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
-      )}
-      {hiddenCount > 0 && (
-        <p className={css.hiddenWarning}>
-          <Icon icon={EyeOff} />
-          <span>
-            {t("web.tasks.taskReview.hiddenTextSentence", {
-              count: hiddenCount,
-            })}
-          </span>
-        </p>
-      )}
-      {unavailableHidden && (
-        <p className={css.checksPlain}>
-          {t("web.tasks.taskPage.hiddenTextScanUnavailable")}
-        </p>
-      )}
-      {view.tested.length > 0 ? (
-        <Disclosure open={checksOpen} onOpenChange={setChecksOpen}>
-          <DisclosureTrigger variant="row" className={css.checksTrigger}>
-            <span className={css.checksInline}>
-              <Pips items={view.tested} />
-              <span>{checksSummary}</span>
-            </span>
-          </DisclosureTrigger>
-          <DisclosurePanel>
-            <TestedContent
-              view={view}
-              onOpenEvidence={(file) => {
-                view.openResultFile(file);
-              }}
-            />
-          </DisclosurePanel>
-        </Disclosure>
-      ) : (
-        <p className={css.checksPlain}>{checksSummary}</p>
       )}
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
@@ -481,8 +502,19 @@ function ResultDecisionBar({
   );
 }
 
-export function ResultPage({ view }: { view: TaskView }) {
+export function ResultPage({
+  view,
+  wide = false,
+  strip,
+  folds,
+}: {
+  view: TaskView;
+  wide?: boolean;
+  strip?: ReactNode;
+  folds?: ReactNode;
+}) {
   const t = useTranslations();
+  const [checksOpen, setChecksOpen] = useResultChecksOpen(view);
   const [phoneExpanded, setPhoneExpanded] = useState(false);
   const [initialToken] = useState(() => view.readingFileRequest?.token ?? 0);
   const [previewOverflow, setPreviewOverflow] = useState(false);
@@ -667,6 +699,11 @@ export function ResultPage({ view }: { view: TaskView }) {
   ) : (
     content
   );
+  const phoneReview = view.phone && waitingReview && !view.compareOpen;
+  const activeIndex = Math.max(
+    0,
+    items.findIndex(({ id }) => id === selected),
+  );
   const bodyContent =
     view.compareOpen && compareDoc ? (
       <CompareView
@@ -676,6 +713,53 @@ export function ResultPage({ view }: { view: TaskView }) {
           view.closeCompare();
         }}
       />
+    ) : phoneReview ? (
+      <div
+        className={css.phoneReviewBody}
+        data-expanded={!clipPhone || undefined}
+      >
+        <div className={css.phoneCardHead}>
+          <div className={css.phoneWho}>
+            <Mark name={view.scene.agent} size="lg" />
+            <div>
+              <strong>
+                {t("web.tasks.taskReview.phoneAsksForReview", {
+                  agent: view.scene.agent,
+                })}
+              </strong>
+              <small>{view.scene.space}</small>
+            </div>
+          </div>
+          {view.scene.headline && (
+            <p className={css.phoneQuestion}>
+              <bdi>{view.scene.headline}</bdi>
+            </p>
+          )}
+        </div>
+        {item && (
+          <div className={css.phoneFileMeta}>
+            <span className={css.phoneFileName}>{item.title}</span>
+            {items.length > 1 && (
+              <span className={css.phoneFilePosition}>
+                {t("web.tasks.taskPage.filePosition", {
+                  current: activeIndex + 1,
+                  total: items.length,
+                })}
+              </span>
+            )}
+          </div>
+        )}
+        <div
+          ref={previewRef}
+          className={css.previewCard}
+          data-phone-preview-clip=""
+          data-expanded={!clipPhone || undefined}
+          data-overflowing={(clipPhone && previewOverflow) || undefined}
+        >
+          {content}
+          {clipPhone && textEnd}
+        </div>
+      </div>
     ) : view.phone || !row ? (
       <>
         {row}
@@ -696,8 +780,20 @@ export function ResultPage({ view }: { view: TaskView }) {
         </TabsPanel>
       </Tabs>
     );
-  return (
-    <div className={css.result} data-phone={view.phone || undefined}>
+  const checksNode = (
+    <ResultChecks view={view} open={checksOpen} onOpenChange={setChecksOpen} />
+  );
+  const decisionBarNode = (
+    <ResultDecisionBar
+      view={view}
+      showActions={waitingReview}
+      onExpandPhone={() => {
+        setPhoneExpanded(true);
+      }}
+    />
+  );
+  const noticesAndContent = (
+    <>
       {earlier && (
         <div className={css.earlier}>
           <p>
@@ -730,13 +826,10 @@ export function ResultPage({ view }: { view: TaskView }) {
         ))}
       {bodyContent}
       {!clipPhone && textEnd}
-      <ResultDecisionBar
-        view={view}
-        showActions={waitingReview}
-        onExpandPhone={() => {
-          setPhoneExpanded(true);
-        }}
-      />
+    </>
+  );
+  const afterBar = (
+    <>
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}
@@ -756,6 +849,39 @@ export function ResultPage({ view }: { view: TaskView }) {
           phone={view.phone}
           labelId={view.resultCommentsHeading}
         />
+      )}
+    </>
+  );
+  const useWideLayout = wide && !view.phone && !view.compareOpen;
+  return (
+    <div
+      className={css.result}
+      data-result-root=""
+      data-wide-result={useWideLayout || undefined}
+      data-phone={view.phone || undefined}
+      data-phone-review={phoneReview || undefined}
+      data-expanded={(phoneReview && !clipPhone) || undefined}
+    >
+      {useWideLayout ? (
+        <div className={css.wideResultGrid}>
+          <div className={css.wideResultMain}>
+            {strip}
+            {noticesAndContent}
+            {decisionBarNode}
+            {afterBar}
+          </div>
+          <aside className={css.wideResultSide}>
+            {checksNode}
+            {folds}
+          </aside>
+        </div>
+      ) : (
+        <>
+          {noticesAndContent}
+          {checksNode}
+          {decisionBarNode}
+          {!(phoneReview && clipPhone) && afterBar}
+        </>
       )}
     </div>
   );
