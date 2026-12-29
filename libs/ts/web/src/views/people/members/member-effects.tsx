@@ -12,6 +12,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { firstName } from "@lorebay/ui/role-picker";
 import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
@@ -130,13 +131,9 @@ function hasPreviewEffects(impact: RemovalImpact) {
 function summarizeTotals(t: Translate, impact: RemovalImpact) {
   const agents = impact.agents ?? [];
   let tasksCanceled = impact.privateTasks?.tasks ?? 0;
-  let plannedReturned = impact.privateTasks?.plannedTasks ?? 0;
-  let pursuitsReleased = impact.privateTasks?.pursuits ?? 0;
   let taskRequestsWithdrawn = impact.privateTasks?.taskRequests ?? 0;
   for (const agent of agents) {
     tasksCanceled += agent.tasks ?? 0;
-    plannedReturned += agent.plannedTasks ?? 0;
-    pursuitsReleased += agent.pursuits ?? 0;
     taskRequestsWithdrawn += agent.taskRequests ?? 0;
   }
   const withdrawnTotal =
@@ -168,17 +165,12 @@ function summarizeTotals(t: Translate, impact: RemovalImpact) {
   return {
     agents,
     tasksCanceled,
-    plannedReturned,
-    pursuitsReleased,
     withdrawnTotal,
     assignedGoals,
     assignedRequests,
     unassignedRequests,
     recipientNames,
     hasPrivateOwner,
-    tokens: impact.tokens ?? 0,
-    cliSignIns: impact.cliSignIns ?? 0,
-    webhooks: impact.webhooks ?? 0,
   };
 }
 
@@ -205,39 +197,77 @@ function recipientLabel(
   });
 }
 
-function handoffSentence(
+function phoneTargetLabel(
   t: Translate,
-  goals: number,
-  requests: number,
   recipients: Map<string, string>,
   hasPrivateOwner: boolean,
 ) {
   if (hasPrivateOwner) {
-    return t("web.people.memberEffects.summaryHandoffToDeciders", {
-      goals,
-      requests,
-    });
+    return t("web.people.memberEffects.phoneTargetDeciders");
   }
   const entries = [...recipients.values()].map((name) => isolate(t, name));
   const firstEntry = entries[0];
   if (!firstEntry) {
-    return t("web.people.memberEffects.summaryHandoffToDeciders", {
-      goals,
-      requests,
-    });
+    return t("web.people.memberEffects.phoneTargetDeciders");
   }
-  if (entries.length === 1) {
-    return t("web.people.memberEffects.summaryHandoffToOne", {
-      goals,
-      requests,
-      name: firstEntry,
-    });
-  }
-  return t("web.people.memberEffects.summaryHandoffToPeople", {
-    goals,
-    requests,
+  if (entries.length === 1) return firstEntry;
+  return t("web.people.memberEffects.phoneTargetPeople", {
     count: entries.length,
   });
+}
+
+function phoneOutcomeSentence(
+  t: Translate,
+  tasks: number,
+  requestsWithdrawn: number,
+  goals: number,
+  requestsAssigned: number,
+  recipients: Map<string, string>,
+  hasPrivateOwner: boolean,
+) {
+  const hasHandoff = goals + requestsAssigned > 0;
+  const target = phoneTargetLabel(t, recipients, hasPrivateOwner);
+  if (tasks > 0 && requestsWithdrawn > 0 && hasHandoff) {
+    return t("web.people.memberEffects.phoneOutcomeBothAndHandoff", {
+      tasks,
+      requests: requestsWithdrawn,
+      target,
+    });
+  }
+  if (tasks > 0 && requestsWithdrawn > 0) {
+    return t("web.people.memberEffects.phoneOutcomeBoth", {
+      tasks,
+      requests: requestsWithdrawn,
+    });
+  }
+  if (tasks > 0 && hasHandoff) {
+    return t("web.people.memberEffects.phoneOutcomeTasksAndHandoff", {
+      tasks,
+      target,
+    });
+  }
+  if (requestsWithdrawn > 0 && hasHandoff) {
+    return t("web.people.memberEffects.phoneOutcomeRequestsAndHandoff", {
+      requests: requestsWithdrawn,
+      target,
+    });
+  }
+  if (tasks > 0) {
+    return t("web.people.memberEffects.phoneOutcomeTasks", { count: tasks });
+  }
+  if (requestsWithdrawn > 0) {
+    return t("web.people.memberEffects.phoneOutcomeRequests", {
+      count: requestsWithdrawn,
+    });
+  }
+  if (hasHandoff) {
+    return t("web.people.memberEffects.phoneOutcomeHandoff", {
+      goals,
+      requests: requestsAssigned,
+      target,
+    });
+  }
+  return undefined;
 }
 
 function buildDetailSections(
@@ -513,33 +543,27 @@ export function MemberEffects({
         ]
       : undefined;
 
-  const lossRow: ConfirmDialogRow | undefined =
-    totals.tasksCanceled > 0 && totals.withdrawnTotal > 0
+  const canceledRow: ConfirmDialogRow | undefined =
+    totals.tasksCanceled > 0
       ? [
-          t("web.people.memberEffects.canceledAndWithdrawnCounts", {
-            tasks: totals.tasksCanceled,
-            requests: totals.withdrawnTotal,
+          t("web.people.memberEffects.canceledSummary", {
+            count: totals.tasksCanceled,
           }),
-          t("web.people.memberEffects.canceledAndWithdrawnOutcome"),
-          "lost-work",
+          t("web.people.memberEffects.canceled"),
+          "canceled-work",
         ]
-      : totals.tasksCanceled > 0
-        ? [
-            t("web.people.memberEffects.canceledSummary", {
-              count: totals.tasksCanceled,
-            }),
-            t("web.people.memberEffects.canceled"),
-            "canceled-work",
-          ]
-        : totals.withdrawnTotal > 0
-          ? [
-              t("web.people.memberEffects.withdrawnCount", {
-                count: totals.withdrawnTotal,
-              }),
-              t("web.people.memberEffects.withdrawn"),
-              "withdrawn-work",
-            ]
-          : undefined;
+      : undefined;
+
+  const withdrawnRow: ConfirmDialogRow | undefined =
+    totals.withdrawnTotal > 0
+      ? [
+          t("web.people.memberEffects.withdrawnCount", {
+            count: totals.withdrawnTotal,
+          }),
+          t("web.people.memberEffects.withdrawn"),
+          "withdrawn-work",
+        ]
+      : undefined;
 
   const unassignedRow: ConfirmDialogRow | undefined =
     totals.unassignedRequests > 0
@@ -601,98 +625,57 @@ export function MemberEffects({
       : undefined;
 
   const candidateRows = [
-    ...(ownerRow ? [ownerRow] : []),
-    ...(unassignedRow ? [unassignedRow] : []),
-    ...(lossRow ? [lossRow] : []),
+    ...(canceledRow ? [canceledRow] : []),
+    ...(withdrawnRow ? [withdrawnRow] : []),
     ...(handoffRow ? [handoffRow] : []),
-    ...(agentRow ? [agentRow] : []),
+    ...(unassignedRow ? [unassignedRow] : []),
+    ...(ownerRow ? [ownerRow] : []),
   ];
   const desktopFacts = candidateRows.slice(0, 3);
-  const phoneFacts = [
-    ...(ownerRow ? [ownerRow] : []),
-    ...(unassignedRow ? [unassignedRow] : []),
-  ];
-  const facts = refusedWithoutPreview ? [] : phone ? phoneFacts : desktopFacts;
+  const facts = refusedWithoutPreview || phone ? [] : desktopFacts;
 
+  const shortName = isolate(t, firstName(name));
   const baseAccess = refusedWithoutPreview
     ? undefined
-    : impact.access !== undefined
-      ? peopleText(t, impact.access)
-      : totals.agents.length === 1 && singleAgent
-        ? t("web.people.memberEffects.losesAccessWithAgent", {
-            ...names,
+    : phone
+      ? totals.agents.length === 1 && singleAgent
+        ? t("web.people.memberEffects.losesAccessWithAgentPhone", {
+            name: shortName,
             agent: isolate(t, singleAgent.agent.name),
           })
         : totals.agents.length > 1
-          ? t("web.people.memberEffects.losesAccessWithAgents", {
-              ...names,
+          ? t("web.people.memberEffects.losesAccessWithAgentsPhone", {
+              name: shortName,
               count: totals.agents.length,
             })
-          : t("web.people.memberEffects.losesAccess", names);
+          : t("web.people.memberEffects.losesAccessPhone", { name: shortName })
+      : impact.access !== undefined
+        ? peopleText(t, impact.access)
+        : totals.agents.length === 1 && singleAgent
+          ? t("web.people.memberEffects.losesAccessWithAgent", {
+              ...names,
+              agent: isolate(t, singleAgent.agent.name),
+            })
+          : totals.agents.length > 1
+            ? t("web.people.memberEffects.losesAccessWithAgents", {
+                ...names,
+                count: totals.agents.length,
+              })
+            : t("web.people.memberEffects.losesAccess", names);
 
   const summaryParts: string[] = [];
   if (baseAccess) summaryParts.push(baseAccess);
-  const agentRowVisible = Boolean(agentRow && facts.includes(agentRow));
-  const agentAlreadyNamed =
-    impact.access === undefined && totals.agents.length > 0;
-  if (
-    !refusedWithoutPreview &&
-    totals.agents.length > 0 &&
-    !agentRowVisible &&
-    !agentAlreadyNamed
-  ) {
-    summaryParts.push(
-      singleAgent
-        ? t("web.people.memberEffects.agentLosesAccessToo", {
-            agent: isolate(t, singleAgent.agent.name),
-          })
-        : t("web.people.memberEffects.agentsLoseAccessToo", {
-            count: totals.agents.length,
-          }),
+  if (!refusedWithoutPreview && phone) {
+    const phoneOutcome = phoneOutcomeSentence(
+      t,
+      totals.tasksCanceled,
+      totals.withdrawnTotal,
+      totals.assignedGoals,
+      totals.assignedRequests,
+      recipients,
+      totals.hasPrivateOwner,
     );
-  }
-  const lossRowVisible = Boolean(lossRow && facts.includes(lossRow));
-  if (!refusedWithoutPreview && !lossRowVisible) {
-    if (totals.tasksCanceled > 0 && totals.withdrawnTotal > 0) {
-      summaryParts.push(
-        t("web.people.memberEffects.summaryTasksAndRequestsLost", {
-          tasks: totals.tasksCanceled,
-          requests: totals.withdrawnTotal,
-        }),
-      );
-    } else if (totals.tasksCanceled > 0) {
-      summaryParts.push(
-        t("web.people.memberEffects.summaryTasksCanceled", {
-          count: totals.tasksCanceled,
-        }),
-      );
-    } else if (totals.withdrawnTotal > 0) {
-      summaryParts.push(
-        t("web.people.memberEffects.summaryRequestsWithdrawn", {
-          count: totals.withdrawnTotal,
-        }),
-      );
-    }
-  }
-  const credentialTotal = totals.tokens + totals.cliSignIns + totals.webhooks;
-  if (!refusedWithoutPreview && credentialTotal > 0) {
-    summaryParts.push(
-      t("web.people.memberEffects.summaryCredentialsEnd", {
-        count: credentialTotal,
-      }),
-    );
-  }
-  const handoffRowVisible = Boolean(handoffRow && facts.includes(handoffRow));
-  if (!refusedWithoutPreview && handoffTotal > 0 && !handoffRowVisible) {
-    summaryParts.push(
-      handoffSentence(
-        t,
-        totals.assignedGoals,
-        totals.assignedRequests,
-        recipients,
-        totals.hasPrivateOwner,
-      ),
-    );
+    if (phoneOutcome) summaryParts.push(phoneOutcome);
   }
 
   const description =

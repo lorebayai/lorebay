@@ -28,6 +28,7 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, Check, ChevronRight } from "lucide-react";
 import {
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -457,6 +458,13 @@ function Record({
   );
   const canPick =
     canStart && !waitingSelfRefresh && (hasOtherRole || locked || roleRunning);
+  const wasAbleToPickRef = useRef(canPick);
+  useEffect(() => {
+    if (self && wasAbleToPickRef.current && !canPick) {
+      title.current?.focus({ preventScroll: true });
+    }
+    wasAbleToPickRef.current = canPick;
+  }, [canPick, self]);
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =

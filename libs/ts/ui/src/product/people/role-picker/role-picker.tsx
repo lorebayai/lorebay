@@ -596,8 +596,20 @@ export function RoleImpactDialog({
     nowContent ?? (isSheet && showStops ? labels.nowPhone : labels.now);
   const phoneSummaryParts: ReactNode[] = [baseDescription];
   if (isSheet) {
-    if (showStops && totalAgents > 0) {
-      const named = singleAgent?.name.trim();
+    const hasAgent = showStops && totalAgents > 0;
+    const named = singleAgent?.name.trim();
+    if (hasAgent && passSummary) {
+      const agentClause = named
+        ? t("ui.people.rolePicker.namedAgentReadsOnlyShort", {
+            name: `\u2068${named}\u2069`,
+          })
+        : t("ui.people.rolePicker.agentReadsOnlyShort", {
+            count: totalAgents,
+          });
+      phoneSummaryParts.push(
+        `${agentClause}; ${passSummary.charAt(0).toLowerCase()}${passSummary.slice(1)}`,
+      );
+    } else if (hasAgent) {
       phoneSummaryParts.push(
         named
           ? t("ui.people.rolePicker.namedAgentReadsOnlyToo", {
@@ -607,8 +619,7 @@ export function RoleImpactDialog({
               count: totalAgents,
             }),
       );
-    }
-    if (passSummary) {
+    } else if (passSummary) {
       phoneSummaryParts.push(passSummary);
     }
   }

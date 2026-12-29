@@ -98,6 +98,8 @@
     "canOnlyReadToo": "Can only read too",
     "namedAgentReadsOnlyToo": "{name} can only read too.",
     "agentReadsOnlyToo": "{count, plural, one {# agent can only read too.} other {# agents can only read too.}}",
+    "namedAgentReadsOnlyShort": "{name} reads only",
+    "agentReadsOnlyShort": "{count, plural, one {# agent reads only} other {# agents read only}}",
     "agentsCount": "{count, plural, one {# agent} other {# agents}}",
     "agentsHeading": "Agents",
     "chooseNewRole": "Choose a new role",
