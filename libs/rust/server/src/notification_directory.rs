@@ -10,8 +10,8 @@ use lorebay_auth::{
     AccountEmailState as AuthEmailState, AccountStop as AuthStop, account_email_states_in,
     account_languages_in, account_stops_in, account_time_zones_in, agent_names_in,
     agent_sponsors_in, deleting_accounts_in, notification_accounts_in,
-    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
-    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
+    notification_tenant_links_in, operator_act_reasons_in, person_identities_in,
+    personal_namespaces_in, personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, DecisionNotificationRead, FactsReader, IdenticalQuestionAsk, InboxTask,
@@ -25,11 +25,12 @@ use lorebay_core::{
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
-    DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY,
-    EmailLookup, GoalNoticeFacts, IdenticalAsk, NotificationCandidate, NotificationFacts,
-    NotificationReadKind, NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY,
-    REQUESTS_ANSWERED_TYPE_KEY, RecipientDirectory, RequestFacts, personal_org, qualified_agent,
+    ACCOUNT_EXPORTED_TYPE_KEY, AccountEmailRead, AccountEmailState, AccountStop,
+    CommentNoticeFacts, CurrentNotification, DECISIONS_ANSWERED_TYPE_KEY,
+    DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY, EmailLookup,
+    GoalNoticeFacts, IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY, REQUESTS_ANSWERED_TYPE_KEY,
+    RecipientDirectory, RequestFacts, personal_org, qualified_agent,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -88,6 +89,9 @@ impl ServerNotificationDirectory {
             .iter()
             .cloned()
             .partition(|c| c.type_key == EXPORT_READY_TYPE_KEY);
+        let (operator_exports, other): (Vec<_>, Vec<_>) = other
+            .into_iter()
+            .partition(|c| c.type_key == ACCOUNT_EXPORTED_TYPE_KEY);
         let (comments, other): (Vec<_>, Vec<_>) = other
             .into_iter()
             .partition(|c| c.type_key == COMMENT_TYPE_KEY);
@@ -102,7 +106,19 @@ impl ServerNotificationDirectory {
         });
         let mut out = read_notifications_on(tx, self, r, &other).await?;
         out.extend(self.export_reads(tx, r, &exports).await?);
+        out.extend(self.operator_export_reads(tx, r, &operator_exports).await?);
         out.extend(self.answer_reads(tx, r, &answers).await?);
+        out.extend(self.comment_reads(tx, r, &comments).await?);
+        Ok(out)
+    }
+
+    async fn comment_reads(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+        comments: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        let mut out = HashMap::new();
         if comments.is_empty() {
             return Ok(out);
         }
@@ -171,6 +187,45 @@ impl ServerNotificationDirectory {
                     CurrentNotification::Ready(
                         NotificationFacts::builder()
                             .names(BTreeMap::from([named]))
+                            .build(),
+                    )
+                });
+                (candidate.id, current)
+            })
+            .collect())
+    }
+
+    /// An operator export notice reads its reason from `operator_act` scoped to the recipient account.
+    async fn operator_export_reads(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+        candidates: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        if candidates.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let act_id = |c: &NotificationCandidate| {
+            c.refs
+                .record
+                .as_ref()
+                .filter(|rec| rec.kind == "operator_act")
+                .map(|rec| rec.id)
+        };
+        let mut reasons = HashMap::new();
+        if account_is_readable(tx, r).await? {
+            let ids: Vec<_> = candidates.iter().filter_map(act_id).collect();
+            reasons = operator_act_reasons_in(tx, r.account_id, &ids).await?;
+        }
+        Ok(candidates
+            .iter()
+            .map(|candidate| {
+                let reason = act_id(candidate).and_then(|id| reasons.remove(&id));
+                let current = reason.map_or(CurrentNotification::Denied, |reason| {
+                    CurrentNotification::Ready(
+                        NotificationFacts::builder()
+                            .names(BTreeMap::new())
+                            .operator_reason(Some(reason))
                             .build(),
                     )
                 });
