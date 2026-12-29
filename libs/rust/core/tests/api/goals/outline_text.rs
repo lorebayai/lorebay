@@ -98,6 +98,7 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
                 .reason("Plan delivery")
                 .items(vec![NewPlanItem {
                     title: Some("Draft email".into()),
+                    brief: Some("Draft the launch email".into()),
                     ..NewPlanItem::default()
                 }])
                 .build(),
@@ -111,9 +112,15 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
                 .build(),
         ];
         send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let as_of =
+            chrono::DateTime::<chrono::Utc>::from(lorebay_types::Clock::now(t.clock.as_ref()))
+                .to_rfc3339();
         let mut update = report(GoalHealthValue::OnTrack);
         update.spend = Some(
-            serde_json::from_value(json!({"amount":12,"unit":"USD","basis":"metered"})).unwrap(),
+            serde_json::from_value(
+                json!({"amount":12,"unit":"USD","basis":"metered","as_of":as_of}),
+            )
+            .unwrap(),
         );
         send(&t.state, &t.quill, update).await.unwrap();
         let input = Input::builder().chapter(Some(Json(json!(1)))).build();
@@ -176,24 +183,25 @@ async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
         send_round(&t.state, &t.quill, "G-1", round_input("Later"))
             .await
             .unwrap();
-        let second = outline(
-            &t.state,
-            &t.ana,
-            at("G-1"),
-            Input::builder()
-                .round(Some(Json(json!(1))))
-                .part(Some(Json(json!(2))))
-                .revision(Some(Text(first.revision.clone())))
-                .build(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(second.revision, first.revision);
+        let mut combined = first.text.clone();
+        for part in 2..=first.parts {
+            let next = outline(
+                &t.state,
+                &t.ana,
+                at("G-1"),
+                Input::builder()
+                    .round(Some(Json(json!(1))))
+                    .part(Some(Json(json!(part))))
+                    .revision(Some(Text(first.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(next.revision, first.revision);
+            combined.push_str(&next.text);
+        }
         assert_eq!(
-            format!("{}{}", first.text, second.text)
-                .chars()
-                .filter(|c| *c == '\u{754c}')
-                .count(),
+            combined.chars().filter(|c| *c == '\u{754c}').count(),
             choice.chars().count()
         );
     })
@@ -243,7 +251,7 @@ async fn large_outline_lists_ten_unclaimed_tasks_inside_the_cap() {
             send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
             t.clock.advance(7 * 24 * 3600);
         }
-        let items = (0..200).map(|n| NewPlanItem { title: Some(format!("Item {n} {}", "\u{9577}".repeat(980))), ..NewPlanItem::default() }).collect::<Vec<_>>();
+        let items = (0..200).map(|n| NewPlanItem { title: Some(format!("Item {n} {}", "\u{9577}".repeat(980))), brief: Some(format!("Brief {n}")), ..NewPlanItem::default() }).collect::<Vec<_>>();
         revise(&t.state, &t.quill, "G-1", NewPlanRevision::builder().base(0).reason("Deliver the plan").items(items).build()).await.unwrap();
         let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
         for n in 0..4 {
