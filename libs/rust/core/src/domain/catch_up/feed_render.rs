@@ -20,8 +20,8 @@ use super::feed_query::{
 };
 use super::mapping::scopes;
 use crate::domain::goals::{
-    GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
-    summaries_with_updates,
+    GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, mark_member_departure_reason,
+    missed_update_notes, state_words, summaries_with_updates,
 };
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{policy_readable_entries, resolved_display_name};
@@ -728,6 +728,7 @@ impl Records {
                 goal = MessageValue::Text(key)
             )
             .english(),
+            "goal_ended" if is_departure_line(row) => self.departure_goal_ended(row, key),
             "goal_ended" => message!(
                 messages,
                 "core-feed-goal-ended",
@@ -1211,7 +1212,7 @@ impl Records {
         removed: bool,
         voider: Option<Uuid>,
     ) -> (Option<FeedActor>, String) {
-        if removed {
+        if removed || is_departure_line(row) {
             return (None, text);
         }
         let approval = row.subkind == "knowledge_approved"
@@ -1263,8 +1264,103 @@ impl Records {
     }
 
     fn qualified(&self, agent: &str, person: Option<&FeedPerson>) -> String {
-        let person = person.filter(|person| Some(person.id) != self.reader);
-        qualified_agent_name(agent, person.map(|person| person.name.as_str()))
+        let person = person
+            .filter(|person| Some(person.id) != self.reader)
+            .map(|person| former_person_name(&person.name, person.former));
+        qualified_agent_name(agent, person.as_deref())
+    }
+
+    fn departure_agent(&self, row: &change::Model) -> Option<String> {
+        let id = value_id(row, "agent_id")?;
+        self.agent_for_reader(row.tenant_id, row.space_id, id)
+    }
+
+    fn departure_goal_ended(&self, row: &change::Model, key: String) -> String {
+        if self.reader_kind == ReaderKind::SharedAgent {
+            return message!(
+                messages,
+                "core-feed-goal-ended",
+                goal = MessageValue::Text(key)
+            )
+            .english();
+        }
+        match self.departure_agent(row) {
+            Some(agent) => message!(
+                messages,
+                "core-feed-goal-ended-departure",
+                agent = MessageValue::Text(agent),
+                goal = MessageValue::Text(key)
+            )
+            .english(),
+            None => message!(
+                messages,
+                "core-feed-goal-ended-departure-plain",
+                goal = MessageValue::Text(key)
+            )
+            .english(),
+        }
+    }
+
+    fn departure_task_ended(&self, row: &change::Model) -> String {
+        if self.reader_kind == ReaderKind::SharedAgent {
+            return "Stopped working".into();
+        }
+        match self.departure_agent(row) {
+            Some(agent) => message!(
+                messages,
+                "core-feed-task-ended-departure",
+                agent = MessageValue::Text(agent)
+            )
+            .english(),
+            None => message!(messages, "core-feed-task-ended-departure-plain").english(),
+        }
+    }
+
+    fn departure_cancel_reason(&self, row: &change::Model, task: &task::Model) -> Option<String> {
+        if let Some(words) = task
+            .cancel_words
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+        {
+            return Some(words.to_owned());
+        }
+        let settings = self.settings.as_ref()?;
+        let reason = StoredReason::task(task)?;
+        let sponsor = value_id(row, "agent_id")
+            .and_then(|id| self.agents.get(&(row.space_id, id)))
+            .and_then(|member| self.person(member.account_id));
+        let reason = match sponsor {
+            Some(sponsor) => mark_member_departure_reason(reason, &sponsor.name, sponsor.former),
+            None => reason,
+        };
+        Some(reason.message(&settings.catalogs).english())
+    }
+
+    fn departure_task_canceled(&self, row: &change::Model, task: &task::Model) -> String {
+        let agent = self.departure_agent(row);
+        let reason = self.departure_cancel_reason(row, task);
+        match (agent, reason) {
+            (Some(agent), Some(reason)) => message!(
+                messages,
+                "core-feed-task-canceled-departure-reason",
+                agent = MessageValue::Text(agent),
+                reason = MessageValue::Text(reason)
+            )
+            .english(),
+            (Some(agent), None) => message!(
+                messages,
+                "core-feed-task-canceled-departure",
+                agent = MessageValue::Text(agent)
+            )
+            .english(),
+            (None, Some(reason)) => message!(
+                messages,
+                "core-feed-task-canceled-departure-plain-reason",
+                reason = MessageValue::Text(reason)
+            )
+            .english(),
+            (None, None) => message!(messages, "core-feed-task-canceled-departure-plain").english(),
+        }
     }
 
     fn person(&self, id: Uuid) -> Option<FeedPerson> {
@@ -1396,10 +1492,12 @@ impl Records {
         if removed {
             return Some(removed_member_sentence(&row.subkind).into());
         }
-        let name = self.person(row.record_id)?.name;
+        let person = self.person(row.record_id)?;
+        let name = former_person_name(&person.name, person.former);
+        let left = row.values.get("left").and_then(Value::as_bool) == Some(true);
         let self_actor = row.actor_agent_id.is_none() && row.actor_person_id == Some(row.record_id);
         let shown = (!self_actor).then_some(name.as_str());
-        Some(member_sentence(&row.subkind, shown, !self_actor))
+        Some(member_sentence(&row.subkind, shown, !self_actor && !left))
     }
 
     fn task_words(
@@ -1449,6 +1547,7 @@ impl Records {
         }
         match row.subkind.as_str() {
             "task_started" => "Started working".into(),
+            "task_ended" if is_departure_line(row) => self.departure_task_ended(row),
             "task_ended" => "Stopped working".into(),
             "task_failed" => self
                 .settings
@@ -1461,6 +1560,7 @@ impl Records {
                     },
                 ),
             "task_canceled" if self.reader_kind == ReaderKind::SharedAgent => "Canceled".into(),
+            "task_canceled" if is_departure_line(row) => self.departure_task_canceled(row, task),
             "task_canceled" => task
                 .cancel_words
                 .as_deref()
@@ -2305,6 +2405,27 @@ fn removed_member_sentence(subkind: &str) -> &'static str {
         "A removed member joined"
     } else {
         "A removed member left"
+    }
+}
+
+fn is_departure_line(row: &change::Model) -> bool {
+    match row.subkind.as_str() {
+        "task_canceled" | "task_ended" => row.values.get("cause").and_then(Value::as_str).is_some(),
+        "goal_ended" => row.values.get("departure").and_then(Value::as_bool) == Some(true),
+        _ => false,
+    }
+}
+
+fn former_person_name(name: &str, former: bool) -> String {
+    if former {
+        message!(
+            messages,
+            "core-feed-former-member",
+            name = MessageValue::Text(name.to_owned())
+        )
+        .english()
+    } else {
+        name.to_owned()
     }
 }
 

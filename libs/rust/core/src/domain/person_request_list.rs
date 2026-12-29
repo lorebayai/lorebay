@@ -1635,7 +1635,11 @@ impl RequestProjection<'_> {
             requester_agent_name: row
                 .requester_agent_id
                 .and_then(|id| self.agents.get(row.space_id, id).cloned()),
-            waits_on: row.waits_on.map(|id| person(self.names, id)).transpose()?,
+            waits_on: (row.status == "pending")
+                .then_some(row.waits_on)
+                .flatten()
+                .map(|id| person(self.names, id))
+                .transpose()?,
             target: self.target(row, &proposals),
             proposals,
             assignments: history,

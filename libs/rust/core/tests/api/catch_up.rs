@@ -3756,3 +3756,175 @@ async fn latest_event(database: &sea_orm::DatabaseConnection, kind: &str) -> Eve
         .rfind(|event| event.kind == kind)
         .unwrap()
 }
+
+fn find_line<'a>(
+    cards: &'a [lorebay_core::FeedCard],
+    pred: impl Fn(&FeedLine) -> bool,
+) -> &'a FeedLine {
+    fn walk<'a>(lines: &'a [FeedLine], pred: &impl Fn(&FeedLine) -> bool) -> Option<&'a FeedLine> {
+        for line in lines {
+            if pred(line) {
+                return Some(line);
+            }
+            if let Some(found) = walk(&line.folded, pred) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    cards
+        .iter()
+        .find_map(|card| walk(&card.lines, &pred))
+        .expect("expected feed line")
+}
+
+#[tokio::test]
+async fn departure_feed_marks_leaving_and_credits_no_owner() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let resolver = TestCallerResolver::default();
+        let owner = &fixture.person;
+        let (sam, _) = org_member(&fixture.state, &resolver, owner, "sam", &[SPACE]).await;
+        let (pat, _) = org_member(&fixture.state, &resolver, owner, "pat", &[SPACE]).await;
+        let (bob, _) = org_member(&fixture.state, &resolver, owner, "bob", &[SPACE]).await;
+        let harbor = fixture.agent_named(&sam, "Harbor").await;
+        let beacon = fixture.agent_named(&bob, "Beacon").await;
+        for agent in [&harbor, &beacon] {
+            let goal = fixture
+                .state
+                .run_write(async |w| set_goal(w, owner, SPACE, super::goals::input()).await)
+                .await
+                .unwrap();
+            fixture
+                .state
+                .run_write(async |w| pursue_goal(w, agent, feed_goal_at(&goal.key)).await)
+                .await
+                .unwrap();
+        }
+        let canceled = new_task(&fixture.state, &harbor, "Sam working task").await;
+        fixture
+            .state
+            .run_write(async |w| {
+                lorebay_core::release_goal(
+                    w,
+                    owner,
+                    PursuitTarget::builder()
+                        .path_space(Some(SPACE))
+                        .goal_id("G-2")
+                        .build(),
+                    "Manual stop",
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        fixture
+            .state
+            .run_write(async |w| {
+                lorebay_core::leave_person(w, &owner.tenant_id, pat.person_id()).await
+            })
+            .await
+            .unwrap();
+        fixture
+            .state
+            .run_write(async |w| lorebay_core::remove_person_as(w, owner, sam.person_id()).await)
+            .await
+            .unwrap();
+        let events = wait_for_events(&fixture.database, 4, |e| {
+            matches!(
+                e.kind.as_str(),
+                "member.left" | "member.removed" | "goal.pursuit_released" | "task.canceled"
+            )
+        })
+        .await
+        .unwrap();
+        let departure_events: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.kind.as_str(),
+                    "member.left" | "member.removed" | "goal.pursuit_released" | "task.canceled"
+                )
+            })
+            .cloned()
+            .collect();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        apply_batch(
+            &fixture.runtime,
+            consumer.after_commit().unwrap(),
+            &departure_events,
+        )
+        .await
+        .unwrap();
+        let page = list_feed(
+            &fixture.state,
+            owner,
+            SPACE,
+            FeedFilters::default(),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        let pat_left = find_line(&page.items, |l| l.text.contains("pat"));
+        assert_eq!(pat_left.text, "pat · former member left");
+        let sam_removed = find_line(&page.items, |l| {
+            l.kind == "people" && l.text.contains("sam")
+        });
+        assert_eq!(sam_removed.text, "sam · former member was removed");
+        let goal_dep = find_line(&page.items, |l| l.text.contains("G-1"));
+        assert!(goal_dep.actor.is_none(), "{goal_dep:?}");
+        assert_eq!(
+            goal_dep.text,
+            "sam · former member's Harbor stopped working on G-1 · disconnected by Lorebay"
+        );
+        let goal_manual = find_line(&page.items, |l| l.text.contains("G-2"));
+        assert_eq!(
+            goal_manual.actor.as_ref().unwrap().id,
+            uid(owner.person_id())
+        );
+        assert_eq!(goal_manual.text, "Stopped working on G-2");
+        let task_cancel = find_line(&page.items, |l| {
+            l.records
+                .iter()
+                .any(|r| r.key.as_deref() == Some(canceled.key.as_str()))
+        });
+        assert!(task_cancel.actor.is_none(), "{task_cancel:?}");
+        assert!(
+            task_cancel.text.contains("Canceled"),
+            "{}",
+            task_cancel.text
+        );
+        assert!(
+            task_cancel.text.contains("sam · former member's Harbor"),
+            "{}",
+            task_cancel.text
+        );
+        assert!(
+            task_cancel.text.contains("disconnected by Lorebay"),
+            "{}",
+            task_cancel.text
+        );
+        assert!(
+            task_cancel
+                .text
+                .contains("sam · former member was removed from"),
+            "{}",
+            task_cancel.text
+        );
+        let filtered = list_feed(
+            &fixture.state,
+            owner,
+            SPACE,
+            FeedFilters {
+                person: Some(uid(owner.person_id())),
+                ..FeedFilters::default()
+            },
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        let dep_filtered = find_line(&filtered.items, |l| l.text.contains("G-1"));
+        assert_eq!(dep_filtered.changes, goal_dep.changes);
+    })
+    .await;
+}

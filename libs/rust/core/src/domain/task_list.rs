@@ -23,7 +23,8 @@ use super::task_offers::claimable_exclusions;
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
     LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
-    listing_space, named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
+    listing_space, named_task, names_for_with_former, parents_for, waiting_holding_for,
+    waiting_request_record,
 };
 use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
@@ -341,7 +342,7 @@ pub(super) async fn summaries(
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
-    let names = names_for(
+    let (names, former) = names_for_with_former(
         caller,
         handle,
         &records,
@@ -366,6 +367,7 @@ pub(super) async fn summaries(
                 true,
                 (&parents, &goals),
             )?;
+            task.person_former = former.contains(&task.person_id);
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request =
                     Some(waiting_request_record(request, &names, state.settings())?);

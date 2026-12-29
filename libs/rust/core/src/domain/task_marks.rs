@@ -1,6 +1,6 @@
 //! The tool mark and person of each agent an answer names, read once for the whole answer.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::once;
 
 use chrono::{DateTime, Utc};
@@ -8,7 +8,7 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::people::people_names;
+use super::people::names_and_former;
 use super::stored::require_stored_id;
 use super::{
     Checkpoint, KnowledgeProposalVendor, PersonRef, Task, TaskLink, TaskRead, TaskResultVersion,
@@ -51,9 +51,9 @@ pub(super) async fn add_agent_marks(
         .values()
         .map(|found| found.sponsor_id.to_string())
         .collect();
-    let people = people_names(tx, tenant, &sponsors).await?;
+    let (people, former) = names_and_former(tx, tenant, &sponsors).await?;
     for ((_, mark), id) in slots.into_iter().zip(ids) {
-        *mark = agent_mark(marks.get(&id), &people)?;
+        *mark = agent_mark(marks.get(&id), &people, &former)?;
     }
     Ok(())
 }
@@ -76,17 +76,19 @@ pub(super) async fn vendor_marks(
 pub(super) fn agent_mark(
     found: Option<&AgentVendorMark>,
     people: &HashMap<String, String>,
+    former: &HashSet<String>,
 ) -> Result<Option<Box<AgentMark>>, DbErr> {
     let Some(found) = found else {
         return Ok(None);
     };
+    let sponsor_id = found.sponsor_id.to_string();
     let name = people
-        .get(&found.sponsor_id.to_string())
+        .get(&sponsor_id)
         .ok_or_else(|| DbErr::Type("Missing agent sponsor".into()))?;
     let sponsor = PersonRef {
         id: found.sponsor_id,
         name: name.clone(),
-        former: false,
+        former: former.contains(&sponsor_id),
     };
     Ok(Some(Box::new(AgentMark {
         vendor: found.into(),

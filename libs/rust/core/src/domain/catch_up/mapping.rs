@@ -611,34 +611,43 @@ fn anchor_task(event: &Event, record: &RecordRef, tasks: &RequestTargets) -> Opt
 }
 
 fn change_values(event: &Event) -> Value {
-    Value::Object(
-        [
-            "action",
-            "decision",
-            "edited",
-            "kind",
-            "relayed",
-            "request",
-            "verdict",
-            "before",
-            "after",
-            "finding_id",
-            "plan_id",
-            "agent_id",
-            "from",
-            "to",
-            "headline",
-            "stated_health",
-            "health",
-            "to_version",
-        ]
-        .into_iter()
-        .filter_map(|field| {
-            let value = change_value(event, field)?;
-            Some((field.into(), value))
-        })
-        .collect(),
-    )
+    let mut values: serde_json::Map<String, Value> = [
+        "action",
+        "decision",
+        "edited",
+        "kind",
+        "relayed",
+        "request",
+        "verdict",
+        "before",
+        "after",
+        "finding_id",
+        "plan_id",
+        "agent_id",
+        "cause",
+        "departure",
+        "from",
+        "to",
+        "headline",
+        "stated_health",
+        "health",
+        "to_version",
+    ]
+    .into_iter()
+    .filter_map(|field| {
+        let value = change_value(event, field)?;
+        Some((field.into(), value))
+    })
+    .collect();
+    if event.kind == "member.left" {
+        values.insert("left".into(), json!(true));
+    }
+    if !values.contains_key("agent_id")
+        && let Some(agent_id) = id(event, "agent")
+    {
+        values.insert("agent_id".into(), json!(agent_id));
+    }
+    Value::Object(values)
 }
 
 pub(super) fn anchor(change: &indexed_change::Model) -> Anchor {
@@ -685,7 +694,18 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
                 | "failed"
                 | "passed"
         ))?),
-        "edited" | "relayed" => json!(input.as_bool()?),
+        "edited" | "relayed" | "departure" => json!(input.as_bool()?),
+        "cause" => json!(input.as_str().filter(|value| matches!(
+            *value,
+            "person_left"
+                | "person_removed"
+                | "sponsor_left"
+                | "sponsor_removed"
+                | "sponsor_role_changed"
+                | "agent_disconnected"
+                | "agent_removed"
+                | "space_archived"
+        ))?),
         "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
         "action" => json!(
             input

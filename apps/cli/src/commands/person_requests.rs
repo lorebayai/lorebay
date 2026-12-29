@@ -413,7 +413,11 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| *field != "decisions" || body["proposals"][0].is_null())
+    .filter(|(_, field)| match *field {
+        "decisions" => body["proposals"][0].is_null(),
+        "waits_on" => body["status"] == "pending",
+        _ => true,
+    })
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
@@ -839,6 +843,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])
         ),
+        "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         // Core records an agent's revision under its sponsor too.

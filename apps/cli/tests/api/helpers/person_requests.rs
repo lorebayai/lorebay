@@ -155,7 +155,11 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
     assert!(output.stderr.is_empty());
     let mut fields = REQUEST_FIELDS
         .into_iter()
-        .filter(|(_, field)| *field != "decisions" || request["proposals"][0].is_null())
+        .filter(|(_, field)| match *field {
+            "decisions" => request["proposals"][0].is_null(),
+            "waits_on" => request["status"] == "pending",
+            _ => true,
+        })
         .map(|(label, field)| (label, field, request))
         .collect::<Vec<_>>();
     for assignment in request["assignments"].as_array().unwrap() {

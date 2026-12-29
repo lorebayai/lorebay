@@ -55,6 +55,8 @@ export type Task = {
   agentId?: string;
   personId?: string;
   sponsor: string;
+  sponsorId?: string;
+  sponsorFormer?: boolean;
   group: TaskGroup;
   status: TaskStatus;
   goal?: string;
