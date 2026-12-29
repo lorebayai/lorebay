@@ -257,26 +257,39 @@ function recipientLabel(
   });
 }
 
-function phoneTargetLabel(
-  t: Translate,
-  recipients: Map<string, string>,
-  privateCount: number,
-) {
+function collectGainingReaders(impact: RemovalImpact) {
+  const byId = new Map<
+    string,
+    { id: string; name: string; username?: string; spaces: Set<string> }
+  >();
+  let gainingSpaceCount = 0;
+  for (const space of impact.spaceOwners ?? []) {
+    if (!space.private || !space.gainingOwnerIds?.length) continue;
+    gainingSpaceCount += 1;
+    const gainingSet = new Set(space.gainingOwnerIds);
+    for (const owner of space.owners) {
+      if (!gainingSet.has(owner.id)) continue;
+      const entry = byId.get(owner.id) ?? {
+        id: owner.id,
+        name: owner.name,
+        username: owner.username,
+        spaces: new Set<string>(),
+      };
+      entry.spaces.add(space.name);
+      byId.set(owner.id, entry);
+    }
+  }
+  const readers = [...byId.values()];
+  const nonGainingVisible =
+    (impact.spaceOwners?.length ?? 0) - gainingSpaceCount;
+  return { readers, gainingSpaceCount, nonGainingVisible };
+}
+
+function phoneTargetLabel(t: Translate, recipients: Map<string, string>) {
   const entries = [...recipients.values()].map((name) => `\u2068${name}\u2069`);
   const firstEntry = entries[0];
   if (!firstEntry) {
     return t("web.people.memberEffects.phoneTargetDeciders");
-  }
-  if (privateCount > 0) {
-    return entries.length === 1
-      ? t("web.people.memberEffects.goToWithPrivate", {
-          name: firstEntry,
-          count: privateCount,
-        })
-      : t("web.people.memberEffects.goToPeopleWithPrivate", {
-          count: entries.length,
-          private: privateCount,
-        });
   }
   if (entries.length === 1) return firstEntry;
   return t("web.people.memberEffects.phoneTargetPeople", {
@@ -284,22 +297,74 @@ function phoneTargetLabel(
   });
 }
 
+function phoneHandoffSentence(
+  t: Translate,
+  impact: RemovalImpact,
+  recipients: Map<string, string>,
+) {
+  const visibleGoals = impact.goals ?? [];
+  const visibleRequests = (impact.requests ?? []).filter(
+    (req) => req.recipient !== null,
+  );
+  const visibleRequestCount = visibleRequests.reduce(
+    (sum, req) => sum + (req.count ?? 1),
+    0,
+  );
+  const privateGoals = impact.privateGoals?.goals ?? 0;
+  const privateRequests = impact.privateRequests?.requests ?? 0;
+  const parts: string[] = [];
+  if (visibleGoals.length === 1 && visibleGoals[0]) {
+    const goal = isolate(t, visibleGoals[0].name);
+    const target = phoneTargetLabel(t, recipients);
+    parts.push(
+      visibleRequestCount > 0
+        ? t("web.people.memberEffects.phoneGoalAndRequests", {
+            goal,
+            count: visibleRequestCount,
+            target,
+          })
+        : t("web.people.memberEffects.phoneGoalAndPrivate", {
+            goal,
+            target,
+          }),
+    );
+  } else if (visibleGoals.length + visibleRequestCount > 0) {
+    parts.push(
+      t("web.people.memberEffects.phoneOutcomeHandoff", {
+        goals: visibleGoals.length,
+        requests: visibleRequestCount,
+        target: phoneTargetLabel(t, recipients),
+      }),
+    );
+  }
+  if (privateGoals > 0) {
+    parts.push(
+      t("web.people.memberEffects.phonePrivateGoals", { count: privateGoals }),
+    );
+  }
+  if (privateRequests > 0) {
+    parts.push(
+      t("web.people.memberEffects.phonePrivateRequests", {
+        count: privateRequests,
+      }),
+    );
+  }
+  return parts.join(" ");
+}
+
 function phoneOutcomeSentence(
   t: Translate,
+  impact: RemovalImpact,
   tasks: number,
   requestsWithdrawn: number,
-  goals: number,
-  requestsAssigned: number,
   recipients: Map<string, string>,
-  privateCount: number,
 ) {
-  const hasHandoff = goals + requestsAssigned > 0;
-  const target = phoneTargetLabel(t, recipients, privateCount);
-  if (tasks > 0 && requestsWithdrawn > 0 && hasHandoff) {
+  const handoff = phoneHandoffSentence(t, impact, recipients);
+  if (tasks > 0 && requestsWithdrawn > 0 && handoff) {
     return t("web.people.memberEffects.phoneOutcomeBothAndHandoff", {
       tasks,
       requests: requestsWithdrawn,
-      target,
+      handoff,
     });
   }
   if (tasks > 0 && requestsWithdrawn > 0) {
@@ -308,16 +373,16 @@ function phoneOutcomeSentence(
       requests: requestsWithdrawn,
     });
   }
-  if (tasks > 0 && hasHandoff) {
+  if (tasks > 0 && handoff) {
     return t("web.people.memberEffects.phoneOutcomeTasksAndHandoff", {
       count: tasks,
-      target,
+      handoff,
     });
   }
-  if (requestsWithdrawn > 0 && hasHandoff) {
+  if (requestsWithdrawn > 0 && handoff) {
     return t("web.people.memberEffects.phoneOutcomeRequestsAndHandoff", {
       count: requestsWithdrawn,
-      target,
+      handoff,
     });
   }
   if (tasks > 0) {
@@ -328,14 +393,7 @@ function phoneOutcomeSentence(
       count: requestsWithdrawn,
     });
   }
-  if (hasHandoff) {
-    return t("web.people.memberEffects.phoneOutcomeHandoff", {
-      goals,
-      requests: requestsAssigned,
-      target,
-    });
-  }
-  return undefined;
+  return handoff || undefined;
 }
 
 function buildDetailSections(
@@ -344,6 +402,7 @@ function buildDetailSections(
   name: string,
   impact: RemovalImpact,
   viewerId: string,
+  resolveName: (name: string, username?: string) => string,
 ): ConfirmDialogSection[] {
   const sections: ConfirmDialogSection[] = [];
   for (const effects of impact.agents ?? []) {
@@ -391,47 +450,24 @@ function buildDetailSections(
     }
   }
 
-  const byRecipient = new Map<
-    string,
-    { label: string; rows: ConfirmDialogRow[] }
-  >();
-  const nameIds = new Map<string, Set<string>>();
-  const trackName = (name: string, id: string | null | undefined) => {
-    if (!id) return;
-    const ids = nameIds.get(name) ?? new Set<string>();
-    ids.add(id);
-    nameIds.set(name, ids);
-  };
-  for (const goal of impact.goals ?? []) {
-    trackName(goal.recipient, goal.recipientId);
-  }
-  for (const req of impact.requests ?? []) {
-    if (req.recipient !== null) trackName(req.recipient, req.recipientId);
-  }
-  const recipientDisplay = (name: string, username?: string) => {
-    const base = peopleText(t, name);
-    const collides = (nameIds.get(name)?.size ?? 0) > 1;
-    return collides && username ? `${base} (@${username})` : base;
-  };
+  const byRecipient = new Map<string, { label: string; lines: string[] }>();
   for (const goal of impact.goals ?? []) {
     const key = goal.recipientId ?? `name:${goal.recipient}`;
-    const display = recipientDisplay(goal.recipient, goal.recipientUsername);
+    const display = resolveName(goal.recipient, goal.recipientUsername);
     const entry = byRecipient.get(key) ?? {
       label: t("web.people.memberEffects.goesToHeading", {
         name: `\u2068${display}\u2069`,
       }),
-      rows: [],
+      lines: [],
     };
-    entry.rows.push([
+    entry.lines.push(
       goal.spaceName
-        ? t("web.people.memberEffects.goalInSpace", {
+        ? t("web.people.memberEffects.goalTitleSpace", {
             name: isolate(t, goal.name),
             space: isolate(t, goal.spaceName),
           })
-        : t("web.people.memberEffects.goal", { name: isolate(t, goal.name) }),
-      <bdi>{display}</bdi>,
-      `goal:${goal.id}`,
-    ]);
+        : isolate(t, goal.name),
+    );
     byRecipient.set(key, entry);
   }
   const unassignedRows: ConfirmDialogRow[] = [];
@@ -452,21 +488,24 @@ function buildDetailSections(
       continue;
     }
     const key = req.recipientId ?? `name:${req.recipient}`;
-    const display = recipientDisplay(req.recipient, req.recipientUsername);
+    const display = resolveName(req.recipient, req.recipientUsername);
     const entry = byRecipient.get(key) ?? {
       label: t("web.people.memberEffects.goesToHeading", {
         name: `\u2068${display}\u2069`,
       }),
-      rows: [],
+      lines: [],
     };
-    entry.rows.push([label, <bdi>{display}</bdi>, `req:${req.id}`]);
+    entry.lines.push(label);
     byRecipient.set(key, entry);
   }
   for (const [key, entry] of byRecipient) {
     sections.push({
       id: `recipient:${key}`,
       heading: entry.label,
-      rows: entry.rows,
+      contentStyle: "plain",
+      content: entry.lines.map((line, index) => (
+        <p key={`${key}:${String(index)}`}>{line}</p>
+      )),
     });
   }
 
@@ -475,7 +514,7 @@ function buildDetailSections(
     const { goals, spaces } = impact.privateGoals;
     privateHandoffs.push([
       t("web.people.memberEffects.privateGoals", { count: goals, spaces }),
-      t("web.people.memberEffects.goToDeciders", { total: goals }),
+      t("web.people.memberEffects.itsSpaceOwner"),
       "private-goals",
     ]);
   }
@@ -509,12 +548,11 @@ function buildDetailSections(
   if (privateHandoffs.length > 0) {
     sections.push({
       id: "private-handoffs",
-      heading: t("web.people.memberEffects.whoTakesOver"),
+      heading: t("web.people.memberEffects.privateHandoffsHeading"),
       rows: privateHandoffs,
     });
   }
 
-  const resolveName = displayNameResolver(t, impact);
   const ownership = ownerLines(t, format, impact, viewerId, resolveName);
   if (ownership.length > 0) {
     sections.push({
@@ -667,6 +705,16 @@ export function MemberEffects({
     ownerGroups.length === 1 && privateOwners === 0
       ? ownerGroups[0]
       : undefined;
+  const { readers: gainingReaders, nonGainingVisible } =
+    collectGainingReaders(impact);
+  const otherPrivateOwners = Math.max(0, privateOwners - privateYours);
+  const otherPromotions = nonGainingVisible + otherPrivateOwners;
+  const gainingReaderNames = format.list(
+    gainingReaders.map(
+      (owner) => `\u2068${resolveName(owner.name, owner.username)}\u2069`,
+    ),
+    "and",
+  );
   const ownerRow: ConfirmDialogRow | undefined = singleSpaceOwner
     ? [
         peopleText(t, singleSpaceOwner.name),
@@ -707,23 +755,63 @@ export function MemberEffects({
           t("web.people.memberEffects.newOwnersCount", {
             count: totalNewOwnerSpaces,
           }),
-          privateYours > 0
-            ? t("web.people.memberEffects.newOwnersWithYours", {
+          gainingReaders.length > 0 && privateYours > 0 && otherPromotions > 0
+            ? t("web.people.memberEffects.newOwnersReadersYoursAndOthers", {
+                names: gainingReaderNames,
                 yours: privateYours,
+                count: otherPromotions,
               })
-            : t("web.people.memberEffects.newOwnersValue"),
+            : gainingReaders.length > 0 && privateYours > 0
+              ? t("web.people.memberEffects.newOwnersReadersWithYours", {
+                  names: gainingReaderNames,
+                  yours: privateYours,
+                })
+              : gainingReaders.length > 0 && otherPromotions > 0
+                ? t("web.people.memberEffects.newOwnersReadersAndOthers", {
+                    names: gainingReaderNames,
+                    count: otherPromotions,
+                  })
+                : gainingReaders.length > 0
+                  ? t("web.people.memberEffects.newOwnersReaders", {
+                      names: gainingReaderNames,
+                    })
+                  : privateYours > 0
+                    ? t("web.people.memberEffects.newOwnersWithYours", {
+                        yours: privateYours,
+                      })
+                    : t("web.people.memberEffects.newOwnersValue"),
           "new-owners",
         ]
       : undefined;
 
   const handoffTotal = totals.assignedGoals + totals.assignedRequests;
+  const visibleGoals = impact.goals ?? [];
+  const visibleRequestCount = (impact.requests ?? [])
+    .filter((req) => req.recipient !== null)
+    .reduce((sum, req) => sum + (req.count ?? 1), 0);
+  const handoffLabel =
+    visibleGoals.length === 1 && visibleGoals[0]
+      ? (() => {
+          const goalTitle = isolate(t, visibleGoals[0].name);
+          return visibleRequestCount > 0
+            ? t("web.people.memberEffects.goalSummaryWithMore", {
+                name: goalTitle,
+                more: t("web.people.memberEffects.withdrawnCount", {
+                  count: visibleRequestCount,
+                }),
+              })
+            : t("web.people.memberEffects.goalSummaryLabel", {
+                name: goalTitle,
+              });
+        })()
+      : t("web.people.memberEffects.handoffCounts", {
+          goals: totals.assignedGoals,
+          requests: totals.assignedRequests,
+        });
   const handoffRow: ConfirmDialogRow | undefined =
     handoffTotal > 0
       ? [
-          t("web.people.memberEffects.handoffCounts", {
-            goals: totals.assignedGoals,
-            requests: totals.assignedRequests,
-          }),
+          handoffLabel,
           recipientLabel(
             t,
             handoffTotal,
@@ -801,12 +889,10 @@ export function MemberEffects({
   if (!refusedWithoutPreview && phone) {
     const phoneOutcome = phoneOutcomeSentence(
       t,
+      impact,
       totals.tasksCanceled,
       totals.withdrawnTotal,
-      totals.assignedGoals,
-      totals.assignedRequests,
       recipients,
-      totals.privateHandoffCount,
     );
     if (phoneOutcome) summaryParts.push(phoneOutcome);
     if (privateYours > 0) {
@@ -816,26 +902,35 @@ export function MemberEffects({
         }),
       );
     }
-    const otherPrivate = privateOwners - privateYours;
-    if (otherPrivate > 0) {
+    if (otherPrivateOwners > 0) {
       summaryParts.push(
         t("web.people.memberEffects.newOwnersPrivateCount", {
-          count: otherPrivate,
+          count: otherPrivateOwners,
         }),
       );
     }
-    if (
-      singleSpaceOwner?.private &&
-      singleSpaceOwner.gainingOwnerIds?.length === 1
-    ) {
-      const gaining = singleSpaceOwner.owners.find(
-        (owner) => owner.id === singleSpaceOwner.gainingOwnerIds?.[0],
+    if (gainingReaders.length > 0) {
+      const uniqueSpaces = new Set(
+        gainingReaders.flatMap((reader) => [...reader.spaces]),
       );
-      if (gaining) {
+      if (uniqueSpaces.size === 1) {
+        const space = isolate(t, [...uniqueSpaces][0] ?? "");
         summaryParts.push(
-          t("web.people.memberEffects.newOwnerPrivateReads", {
-            name: `\u2068${resolveName(gaining.name, gaining.username)}\u2069`,
-            space: isolate(t, singleSpaceOwner.name),
+          gainingReaders.length === 1
+            ? t("web.people.memberEffects.newOwnerPrivateReads", {
+                name: gainingReaderNames,
+                space,
+              })
+            : t("web.people.memberEffects.newOwnersPrivateReads", {
+                names: gainingReaderNames,
+                space,
+              }),
+        );
+      } else {
+        summaryParts.push(
+          t("web.people.memberEffects.newOwnersPrivateReadsSpaces", {
+            names: gainingReaderNames,
+            count: uniqueSpaces.size,
           }),
         );
       }
@@ -857,7 +952,7 @@ export function MemberEffects({
     summaryParts.length > 0 ? summaryParts.join(" ") : undefined;
   const details = refusedWithoutPreview
     ? []
-    : buildDetailSections(t, format, name, impact, viewerId);
+    : buildDetailSections(t, format, name, impact, viewerId, resolveName);
   const showFooterNotice = Boolean(
     previewChanged ||
     (outcome && (outcome.kind !== "pending" || outcome.message)),

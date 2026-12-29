@@ -2337,6 +2337,9 @@ export function OrgMembersStory({
             }))
         : undefined;
     return {
+      access: transfersPriyaWork
+        ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
+        : undefined,
       spaceOwners,
       privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
@@ -2361,8 +2364,9 @@ export function OrgMembersStory({
       requests: transfersPriyaWork
         ? [
             {
-              id: "priya-crew-copy-review",
-              name: "Crew copy review",
+              id: "priya-crew-launch-requests",
+              name: "Crew launch",
+              count: 1,
               recipient: recipient.name,
               recipientId: recipient.id,
               recipientUsername: recipient.username,

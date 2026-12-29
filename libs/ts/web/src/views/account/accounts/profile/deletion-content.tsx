@@ -6,7 +6,7 @@ import {
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { routePath } from "../../../../routes";
 import {
@@ -17,45 +17,87 @@ import {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
-function countLines(
+function agentEffectBuckets(
   t: Translate,
+  label: string,
   counts: {
     tasksCanceled: number;
     plannedTasksReturned: number;
     goalsReleased: number;
     requests: number;
   },
-): string[] {
-  const lines: string[] = [];
+  buckets: {
+    canceled: string[];
+    returned: string[];
+    released: string[];
+    withdrawn: string[];
+  },
+) {
+  const push = (list: string[], work: string) => {
+    list.push(
+      t("web.account.profile.delete.agentWithWork", { agent: label, work }),
+    );
+  };
   if (counts.tasksCanceled > 0) {
-    lines.push(
+    push(
+      buckets.canceled,
       t("web.account.profile.delete.tasksCanceled", {
         count: counts.tasksCanceled,
       }),
     );
   }
   if (counts.plannedTasksReturned > 0) {
-    lines.push(
+    push(
+      buckets.returned,
       t("web.account.profile.delete.plannedTasksReturned", {
         count: counts.plannedTasksReturned,
       }),
     );
   }
   if (counts.goalsReleased > 0) {
-    lines.push(
+    push(
+      buckets.released,
       t("web.account.profile.delete.goalsReleased", {
         count: counts.goalsReleased,
       }),
     );
   }
   if (counts.requests > 0) {
-    lines.push(
+    push(
+      buckets.withdrawn,
       t("web.account.profile.delete.requestsWithdrawn", {
         count: counts.requests,
       }),
     );
   }
-  return lines;
+}
+
+interface OwnerPromotion {
+  owner: { id: string; name: string; username?: string };
+  spaces: Array<{
+    spaceId: string;
+    spaceName: string;
+    isPrivate: boolean;
+    gainsAccess: boolean;
+  }>;
+}
+
+function ownerPromotionsById(deletion: DeleteAccount): OwnerPromotion[] {
+  const byId = new Map<string, OwnerPromotion>();
+  for (const space of orgSpaceOwners(deletion)) {
+    const gainingSet = new Set(space.private ? space.gainingOwnerIds : []);
+    for (const owner of space.owners) {
+      const entry = byId.get(owner.id) ?? { owner, spaces: [] };
+      entry.spaces.push({
+        spaceId: space.spaceId,
+        spaceName: space.spaceName,
+        isPrivate: space.private,
+        gainsAccess: gainingSet.has(owner.id),
+      });
+      byId.set(owner.id, entry);
+    }
+  }
+  return [...byId.values()];
 }
 
 export function hasPersonalData(personal: DeleteAccount["personal"]): boolean {
@@ -204,55 +246,92 @@ export function deletionPhoneSummary(
 ): string {
   const resolveName = deletionNameResolver(deletion);
   const parts = [t("web.account.profile.delete.phoneSummary")];
-  const allOwners = orgSpaceOwners(deletion);
-  const gaining = allOwners.filter(
-    (space) => space.private && space.gainingOwnerIds.length > 0,
+  const promotions = ownerPromotionsById(deletion);
+  const gaining = promotions.filter((p) => p.spaces.some((s) => s.gainsAccess));
+  const existing = promotions.filter((p) =>
+    p.spaces.some((s) => !s.gainsAccess),
   );
-  if (gaining.length === 1 && gaining[0]) {
-    const space = gaining[0];
-    const gainingSet = new Set(space.gainingOwnerIds);
-    const readers = space.owners.filter((owner) => gainingSet.has(owner.id));
-    if (readers.length === 1 && readers[0]) {
-      parts.push(
-        t("web.account.profile.delete.phoneNewReader", {
-          name: isolate(resolveName(readers[0])),
-          space: isolate(space.spaceName),
-        }),
+  const goals = deletion.organizations.flatMap((org) => org.passingGoals ?? []);
+  const singleGaining =
+    gaining.length === 1 && existing.length === 0 ? gaining[0] : undefined;
+  const singleGoal = goals.length === 1 ? goals[0] : undefined;
+  const combinedGoalAndGrant = Boolean(
+    singleGaining &&
+    singleGoal &&
+    singleGaining.owner.id === singleGoal.recipient.id &&
+    singleGaining.spaces.length === 1,
+  );
+  if (combinedGoalAndGrant && singleGaining && singleGoal) {
+    const space = singleGaining.spaces[0];
+    parts.push(
+      t("web.account.profile.delete.phoneNewReaderAndGoal", {
+        name: isolate(resolveName(singleGaining.owner)),
+        space: isolate(space?.spaceName ?? singleGoal.spaceName),
+        goal: isolate(singleGoal.title),
+      }),
+    );
+  } else {
+    if (gaining.length > 0) {
+      const gainedSpaceIds = new Set(
+        gaining.flatMap((p) =>
+          p.spaces.filter((s) => s.gainsAccess).map((s) => s.spaceId),
+        ),
       );
-    } else {
+      const readerNames = gaining
+        .map((p) => isolate(resolveName(p.owner)))
+        .join(", ");
+      if (gainedSpaceIds.size === 1) {
+        const spaceName = isolate(
+          gaining[0]?.spaces.find((s) => s.gainsAccess)?.spaceName ?? "",
+        );
+        parts.push(
+          gaining.length === 1
+            ? t("web.account.profile.delete.phoneNewReader", {
+                name: readerNames,
+                space: spaceName,
+              })
+            : t("web.account.profile.delete.phoneNewReaders", {
+                names: readerNames,
+                space: spaceName,
+              }),
+        );
+      } else {
+        parts.push(
+          t("web.account.profile.delete.phoneNewReadersSpaces", {
+            names: readerNames,
+            count: gainedSpaceIds.size,
+          }),
+        );
+      }
+    }
+    if (existing.length > 0) {
+      const existingSpaceIds = new Set(
+        existing.flatMap((p) =>
+          p.spaces.filter((s) => !s.gainsAccess).map((s) => s.spaceId),
+        ),
+      );
+      const names = existing
+        .map((p) => isolate(resolveName(p.owner)))
+        .join(", ");
       parts.push(
-        t("web.account.profile.delete.phoneNewReadersMany", {
-          count: gaining.length,
+        t("web.account.profile.delete.phoneOwnerPromotions", {
+          names,
+          count: existingSpaceIds.size,
         }),
       );
     }
-  } else if (gaining.length > 1) {
-    parts.push(
-      t("web.account.profile.delete.phoneNewReadersMany", {
-        count: gaining.length,
-      }),
-    );
-  }
-  const otherPromotions = allOwners.length - gaining.length;
-  if (otherPromotions > 0) {
-    parts.push(
-      t("web.account.profile.delete.phoneOwnerPromotions", {
-        count: otherPromotions,
-      }),
-    );
-  }
-  const goals = deletion.organizations.flatMap((org) => org.passingGoals ?? []);
-  if (goals.length === 1 && goals[0]) {
-    parts.push(
-      t("web.account.profile.delete.phoneGoalPasses", {
-        title: isolate(goals[0].title),
-        name: isolate(resolveName(goals[0].recipient)),
-      }),
-    );
-  } else if (goals.length > 1) {
-    parts.push(
-      t("web.account.profile.delete.phoneGoalsPass", { count: goals.length }),
-    );
+    if (singleGoal) {
+      parts.push(
+        t("web.account.profile.delete.phoneGoalPasses", {
+          title: isolate(singleGoal.title),
+          name: isolate(resolveName(singleGoal.recipient)),
+        }),
+      );
+    } else if (goals.length > 1) {
+      parts.push(
+        t("web.account.profile.delete.phoneGoalsPass", { count: goals.length }),
+      );
+    }
   }
   const totals = workTotals(deletion);
   if (totals.canceled > 0) {
@@ -372,8 +451,10 @@ function ownershipSummaryRow(
 ): ConfirmDialogSummaryRow | undefined {
   const allOwners = orgSpaceOwners(deletion);
   if (allOwners.length === 0) return undefined;
-  const gainingSpaces = allOwners.filter(
-    (space) => space.private && space.gainingOwnerIds.length > 0,
+  const promotions = ownerPromotionsById(deletion);
+  const gaining = promotions.filter((p) => p.spaces.some((s) => s.gainsAccess));
+  const existing = promotions.filter((p) =>
+    p.spaces.some((s) => !s.gainsAccess),
   );
   if (allOwners.length === 1 && allOwners[0]) {
     const space = allOwners[0];
@@ -383,17 +464,6 @@ function ownershipSummaryRow(
           space: isolate(space.spaceName),
         })
       : isolate(space.spaceName);
-    const ownerText = (owner: {
-      id: string;
-      name: string;
-      username?: string;
-    }) => {
-      const name = isolate(resolveName(owner));
-      return gainingSet.has(owner.id)
-        ? t("web.account.profile.delete.gainsReadAccess", { name })
-        : name;
-    };
-    const allNames = space.owners.map(ownerText);
     const onlyOwner = space.owners[0];
     if (space.owners.length === 1 && onlyOwner) {
       return {
@@ -408,6 +478,12 @@ function ownershipSummaryRow(
             }),
       };
     }
+    const allNames = space.owners.map((owner) => {
+      const name = isolate(resolveName(owner));
+      return gainingSet.has(owner.id)
+        ? t("web.account.profile.delete.gainsReadAccess", { name })
+        : name;
+    });
     return {
       id: "space-owners",
       label,
@@ -416,36 +492,40 @@ function ownershipSummaryRow(
       }),
     };
   }
-  const readersById = new Map<
-    string,
-    { id: string; name: string; username?: string }
-  >();
-  for (const space of gainingSpaces) {
-    const gainingSet = new Set(space.gainingOwnerIds);
-    for (const owner of space.owners) {
-      if (gainingSet.has(owner.id)) readersById.set(owner.id, owner);
-    }
-  }
-  const otherSpaceCount = allOwners.length - gainingSpaces.length;
-  const readerNames = [...readersById.values()].map((owner) =>
-    isolate(resolveName(owner)),
-  );
+  const readerNames = gaining.map((p) => isolate(resolveName(p.owner)));
+  const existingNames = existing.map((p) => isolate(resolveName(p.owner)));
+  const readerValue =
+    gaining.length === 1 && readerNames[0]
+      ? t("web.account.profile.delete.ownerCanRead", { name: readerNames[0] })
+      : t("web.account.profile.delete.ownersBecomeWithRead", {
+          names: readerNames.join(", "),
+        });
+  const otherValue =
+    existing.length === 1 && existingNames[0]
+      ? t("web.account.profile.delete.newOwner", { name: existingNames[0] })
+      : existingNames.join(", ");
   return {
     id: "space-owners",
     label: t("web.account.profile.delete.spacesNewOwners", {
       count: allOwners.length,
     }),
     value:
-      readerNames.length > 0 && otherSpaceCount > 0
+      readerNames.length > 0 && existingNames.length > 0
         ? t("web.account.profile.delete.newReadersPlusOthers", {
             names: readerNames.join(", "),
-            count: otherSpaceCount,
+            others: otherValue,
           })
         : readerNames.length > 0
-          ? t("web.account.profile.delete.ownersBecomeWithRead", {
-              names: readerNames.join(", "),
-            })
-          : t("web.account.profile.delete.multipleRecipients"),
+          ? readerValue
+          : existingNames.length === 1 && existingNames[0]
+            ? t("web.account.profile.delete.newOwner", {
+                name: existingNames[0],
+              })
+            : existingNames.length > 1
+              ? t("web.account.profile.delete.ownersBecome", {
+                  names: existingNames.join(", "),
+                })
+              : t("web.account.profile.delete.multipleRecipients"),
   };
 }
 
@@ -537,17 +617,50 @@ export function deletionSummaryRows(
   const rows: ConfirmDialogSummaryRow[] = [];
   const personalRow = personalSummaryRow(t, deletion, exportHref, onFollow);
   if (personalRow) rows.push(personalRow);
-  const ownerRow = ownershipSummaryRow(t, deletion, resolveName);
-  if (ownerRow) rows.push(ownerRow);
+  const promotions = ownerPromotionsById(deletion);
+  const gaining = promotions.filter((p) => p.spaces.some((s) => s.gainsAccess));
+  const existing = promotions.filter((p) =>
+    p.spaces.some((s) => !s.gainsAccess),
+  );
   const passingGoals = deletion.organizations.flatMap(
     (org) => org.passingGoals ?? [],
   );
   const workRow = workSummaryRow(t, deletion);
+  const singleGaining =
+    gaining.length === 1 && existing.length === 0 ? gaining[0] : undefined;
+  const singleGoal = passingGoals.length === 1 ? passingGoals[0] : undefined;
+  const canCombineGoalAndGrant = Boolean(
+    singleGaining &&
+    singleGoal &&
+    singleGaining.owner.id === singleGoal.recipient.id &&
+    singleGaining.spaces.length === 1,
+  );
+  if (canCombineGoalAndGrant && singleGaining && singleGoal) {
+    const space = singleGaining.spaces[0];
+    rows.push({
+      id: "owner-and-goal",
+      label: t("web.account.profile.delete.ownerGoalLabel", {
+        space: space?.isPrivate
+          ? t("web.account.profile.delete.privateSpaceLabel", {
+              space: isolate(space.spaceName),
+            })
+          : isolate(space?.spaceName ?? singleGoal.spaceName),
+        title: isolate(singleGoal.title),
+      }),
+      value: t("web.account.profile.delete.ownerAndGoalSame", {
+        name: isolate(resolveName(singleGaining.owner)),
+      }),
+    });
+    if (workRow) rows.push(workRow.row);
+    return rows;
+  }
+  const ownerRow = ownershipSummaryRow(t, deletion, resolveName);
+  if (ownerRow) rows.push(ownerRow);
   const allOwners = orgSpaceOwners(deletion);
   const singleOwnerSpaceId =
     allOwners.length === 1 ? allOwners[0]?.spaceId : undefined;
-  if (passingGoals.length === 1 && passingGoals[0]) {
-    const goal = passingGoals[0];
+  if (singleGoal) {
+    const goal = singleGoal;
     const goalLabel =
       singleOwnerSpaceId && goal.spaceId === singleOwnerSpaceId
         ? t("web.account.profile.delete.passingGoalShort", {
@@ -632,259 +745,241 @@ export function deletionSections(
 ): readonly ConfirmDialogSection[] {
   const resolveName = deletionNameResolver(deletion);
   const personal = deletion.personal;
+  const plainSection = (
+    id: string,
+    heading: string,
+    lines: readonly ReactNode[],
+  ): ConfirmDialogSection => ({
+    id,
+    heading,
+    contentStyle: "plain",
+    content: lines.map((line, index) => (
+      <p key={`${id}:${String(index)}`}>{line}</p>
+    )),
+  });
+  const personalLines: ReactNode[] = [
+    ...(personal
+      ? [
+          exportHref ? (
+            <span key="spaces">
+              {t("web.account.profile.delete.personalSpaces", {
+                count: personal.spaces,
+              })}{" "}
+              <Link
+                href={exportHref}
+                onClick={(event) => {
+                  onFollow(event, exportHref);
+                }}
+              >
+                {t("web.account.profile.delete.exportSpaces")}
+              </Link>
+            </span>
+          ) : (
+            t("web.account.profile.delete.personalSpaces", {
+              count: personal.spaces,
+            })
+          ),
+          t("web.account.profile.delete.personalGoalsDetail", {
+            count: personal.goals,
+          }),
+          t("web.account.profile.delete.personalFilesDetail", {
+            count: personal.files,
+          }),
+          t("web.account.profile.delete.personalAgentsDetail", {
+            count: personal.agents,
+          }),
+          t("web.account.profile.delete.personalTokensDetail", {
+            count: personal.tokens,
+          }),
+          ...(includeWebhooks && personal.webhooks !== undefined
+            ? [
+                t("web.account.profile.delete.personalWebhooksDetail", {
+                  count: personal.webhooks,
+                }),
+              ]
+            : []),
+        ]
+      : []),
+    t("web.account.profile.delete.inboxAndSettings"),
+  ];
   return [
-    {
-      id: "personal",
-      heading: t("web.account.profile.delete.goesHeading"),
-      rows: [
-        ...(personal
-          ? [
-              [
-                t("web.account.profile.delete.personalSpaces", {
-                  count: personal.spaces,
-                }),
-                exportHref ? (
-                  <Link
-                    href={exportHref}
-                    onClick={(event) => {
-                      onFollow(event, exportHref);
-                    }}
-                  >
-                    {t("web.account.profile.delete.exportSpaces")}
-                  </Link>
-                ) : (
-                  t("web.account.profile.delete.deleted")
-                ),
-                "spaces",
-              ] as const,
-              [
-                t("web.account.profile.delete.personalGoalsCount", {
-                  count: personal.goals,
-                }),
-                t("web.account.profile.delete.deleted"),
-                "goals",
-              ] as const,
-              [
-                t("web.account.profile.delete.personalFilesCount", {
-                  count: personal.files,
-                }),
-                t("web.account.profile.delete.deleted"),
-                "files",
-              ] as const,
-              [
-                t("web.account.profile.delete.personalAgentsCount", {
-                  count: personal.agents,
-                }),
-                t("web.account.profile.delete.deleted"),
-                "agents",
-              ] as const,
-              [
-                t("web.account.profile.delete.personalTokensCount", {
-                  count: personal.tokens,
-                }),
-                t("web.account.profile.delete.deleted"),
-                "tokens",
-              ] as const,
-              ...(includeWebhooks && personal.webhooks !== undefined
-                ? [
-                    [
-                      t("web.account.profile.delete.personalWebhooksCount", {
-                        count: personal.webhooks,
-                      }),
-                      t("web.account.profile.delete.deleted"),
-                      "webhooks",
-                    ] as const,
-                  ]
-                : []),
-            ]
-          : []),
-        [
-          t("web.account.profile.delete.inboxAndSettings"),
-          t("web.account.profile.delete.deleted"),
-          "inbox",
-        ],
-      ],
-    },
+    plainSection(
+      "personal",
+      t("web.account.profile.delete.goesHeading"),
+      personalLines,
+    ),
     ...deletion.organizations.flatMap(
-      (organization): ConfirmDialogSection[] => [
-        {
-          id: `stops:${organization.id}`,
-          heading: t("web.account.profile.delete.stopsIn", {
-            name: isolate(organization.name),
+      (organization): ConfirmDialogSection[] => {
+        const orgName = isolate(organization.name);
+        const disconnectLines: ReactNode[] = [
+          t("web.account.profile.delete.orgAgents", {
+            count: organization.agents.length,
           }),
-          rows: [
-            [
-              t("web.account.profile.delete.orgAgents", {
-                count: organization.agents.length,
+          ...organization.agents.map((agent) => (
+            <AgentMark
+              variant="plain"
+              key={agent.id}
+              name={agent.name}
+              harness={agent.harness}
+              tone={agent.tone}
+              nested
+            />
+          )),
+        ];
+        const endLines: string[] = [
+          t("web.account.profile.delete.orgSignIns", {
+            count: organization.signIns,
+          }),
+          ...(organization.cliSignIns && organization.cliSignIns > 0
+            ? [
+                t("web.account.profile.delete.orgCliSignIns", {
+                  count: organization.cliSignIns,
+                }),
+              ]
+            : []),
+          t("web.account.profile.delete.orgTokens", {
+            count: organization.tokens,
+          }),
+        ];
+        const buckets = {
+          canceled: [] as string[],
+          returned: [] as string[],
+          released: [] as string[],
+          withdrawn: [] as string[],
+        };
+        for (const agent of organization.agents) {
+          agentEffectBuckets(t, isolate(agent.name), agent, buckets);
+        }
+        if (organization.privateWork && organization.privateWork.spaces > 0) {
+          agentEffectBuckets(
+            t,
+            t("web.account.profile.delete.inPrivateSpaces", {
+              count: organization.privateWork.spaces,
+            }),
+            {
+              tasksCanceled: organization.privateWork.tasksCanceled,
+              plannedTasksReturned:
+                organization.privateWork.plannedTasksReturned,
+              goalsReleased: organization.privateWork.goalsReleased,
+              requests: organization.privateWork.requestsWithdrawn,
+            },
+            buckets,
+          );
+        }
+        for (const group of organization.withdrawnRequests ?? []) {
+          buckets.withdrawn.push(
+            group.spaceName
+              ? t("web.account.profile.delete.withdrawnRequests", {
+                  count: group.count,
+                  space: isolate(group.spaceName),
+                })
+              : t("web.account.profile.delete.withdrawnRequestsOutside", {
+                  count: group.count,
+                }),
+          );
+        }
+        const stayLines: string[] = [
+          t("web.account.profile.delete.yourWork"),
+          ...(organization.spaceOwners ?? []).map((space) => {
+            const gaining = new Set(space.gainingOwnerIds);
+            const ownerLabels = space.owners.map((owner) => {
+              const name = isolate(resolveName(owner));
+              return gaining.has(owner.id)
+                ? t("web.account.profile.delete.gainsReadAccess", { name })
+                : name;
+            });
+            const label = space.private
+              ? t("web.account.profile.delete.privateSpaceLabel", {
+                  space: isolate(space.spaceName),
+                })
+              : isolate(space.spaceName);
+            const onlyOwner = ownerLabels[0];
+            const value =
+              ownerLabels.length === 1 && onlyOwner
+                ? t("web.account.profile.delete.newOwner", { name: onlyOwner })
+                : t("web.account.profile.delete.newOwners", {
+                    names: ownerLabels.join(", "),
+                  });
+            return `${label}: ${value}`;
+          }),
+          ...(organization.passingGoals ?? []).map((goal) =>
+            t("web.account.profile.delete.passingToLine", {
+              item: t("web.account.profile.delete.passingGoalInSpace", {
+                key: isolate(goal.key),
+                title: isolate(goal.title),
+                space: isolate(goal.spaceName),
               }),
-              t("web.account.profile.delete.disconnect"),
-              "agents",
-            ],
-            [
-              t("web.account.profile.delete.orgSignIns", {
-                count: organization.signIns,
+              name: isolate(resolveName(goal.recipient)),
+            }),
+          ),
+          ...(organization.passingRequests ?? []).map((group) =>
+            t("web.account.profile.delete.passingToLine", {
+              item: t("web.account.profile.delete.passingRequests", {
+                count: group.count,
+                space: isolate(group.spaceName ?? ""),
               }),
-              t("web.account.profile.delete.end"),
-              "sign-ins",
-            ],
-            ...(organization.cliSignIns && organization.cliSignIns > 0
-              ? [
-                  [
-                    t("web.account.profile.delete.orgCliSignIns", {
-                      count: organization.cliSignIns,
-                    }),
-                    t("web.account.profile.delete.end"),
-                    "cli-sign-ins",
-                  ] as const,
-                ]
-              : []),
-            [
-              t("web.account.profile.delete.orgTokens", {
-                count: organization.tokens,
-              }),
-              t("web.account.profile.delete.end"),
-              "tokens",
-            ],
-            ...organization.agents.flatMap((agent) => {
-              const lines = countLines(t, agent);
-              const mark = (
-                <AgentMark
-                  variant="plain"
-                  key={agent.id}
-                  name={agent.name}
-                  harness={agent.harness}
-                  tone={agent.tone}
-                  nested
-                />
-              );
-              if (lines.length === 0) {
-                return [
-                  [
-                    mark,
-                    t("web.account.profile.delete.noOpenWork"),
-                    `agent:${agent.id}`,
-                  ] as const,
-                ];
-              }
-              return [
-                [
-                  mark,
-                  t("web.account.profile.delete.disconnect"),
-                  `agent:${agent.id}`,
-                ] as const,
-                ...lines.map(
-                  (line, index) =>
-                    [
-                      line,
-                      t("web.account.profile.delete.end"),
-                      `agent:${agent.id}:${String(index)}`,
-                    ] as const,
+              name: group.recipient
+                ? isolate(resolveName(group.recipient))
+                : t("web.account.profile.delete.passingNoRecipient"),
+            }),
+          ),
+        ];
+        return [
+          plainSection(
+            `disconnects:${organization.id}`,
+            t("web.account.profile.delete.disconnectsIn", { name: orgName }),
+            disconnectLines,
+          ),
+          plainSection(
+            `ends:${organization.id}`,
+            t("web.account.profile.delete.endsIn", { name: orgName }),
+            endLines,
+          ),
+          ...(buckets.canceled.length > 0
+            ? [
+                plainSection(
+                  `canceled:${organization.id}`,
+                  t("web.account.profile.delete.canceledIn", { name: orgName }),
+                  buckets.canceled,
                 ),
-              ];
-            }),
-            ...(organization.privateWork && organization.privateWork.spaces > 0
-              ? countLines(t, {
-                  tasksCanceled: organization.privateWork.tasksCanceled,
-                  plannedTasksReturned:
-                    organization.privateWork.plannedTasksReturned,
-                  goalsReleased: organization.privateWork.goalsReleased,
-                  requests: organization.privateWork.requestsWithdrawn,
-                }).map(
-                  (line, index) =>
-                    [
-                      line,
-                      t("web.account.profile.delete.inPrivateSpaces", {
-                        count: organization.privateWork?.spaces ?? 0,
-                      }),
-                      `private-work:${organization.id}:${String(index)}`,
-                    ] as const,
-                )
-              : []),
-            ...(organization.withdrawnRequests ?? []).map(
-              (group, index) =>
-                [
-                  group.spaceName
-                    ? t("web.account.profile.delete.withdrawnRequests", {
-                        count: group.count,
-                        space: isolate(group.spaceName),
-                      })
-                    : t("web.account.profile.delete.withdrawnRequestsOutside", {
-                        count: group.count,
-                      }),
-                  t("web.account.profile.delete.end"),
-                  `withdrawn:${organization.id}:${group.spaceId ?? String(index)}`,
-                ] as const,
-            ),
-          ],
-        },
-        {
-          id: `stays:${organization.id}`,
-          heading: t("web.account.profile.delete.staysIn", {
-            name: isolate(organization.name),
-          }),
-          rows: [
-            [
-              t("web.account.profile.delete.yourWork"),
-              t("web.account.profile.delete.formerMember"),
-            ],
-            ...(organization.spaceOwners ?? []).map((space) => {
-              const gaining = new Set(space.gainingOwnerIds);
-              const ownerLabels = space.owners.map((owner) => {
-                const name = isolate(resolveName(owner));
-                return gaining.has(owner.id)
-                  ? t("web.account.profile.delete.gainsReadAccess", { name })
-                  : name;
-              });
-              const label = space.private
-                ? t("web.account.profile.delete.privateSpaceLabel", {
-                    space: isolate(space.spaceName),
-                  })
-                : isolate(space.spaceName);
-              const onlyOwner = ownerLabels[0];
-              return [
-                label,
-                ownerLabels.length === 1 && onlyOwner
-                  ? t("web.account.profile.delete.newOwner", {
-                      name: onlyOwner,
-                    })
-                  : t("web.account.profile.delete.newOwners", {
-                      names: ownerLabels.join(", "),
-                    }),
-                `owners:${organization.id}:${space.spaceId}`,
-              ] as const;
-            }),
-            ...(organization.passingGoals ?? []).map(
-              (goal) =>
-                [
-                  t("web.account.profile.delete.passingGoalInSpace", {
-                    key: isolate(goal.key),
-                    title: isolate(goal.title),
-                    space: isolate(goal.spaceName),
+              ]
+            : []),
+          ...(buckets.returned.length > 0
+            ? [
+                plainSection(
+                  `returned:${organization.id}`,
+                  t("web.account.profile.delete.returnedIn", { name: orgName }),
+                  buckets.returned,
+                ),
+              ]
+            : []),
+          ...(buckets.released.length > 0
+            ? [
+                plainSection(
+                  `released:${organization.id}`,
+                  t("web.account.profile.delete.releasedIn", { name: orgName }),
+                  buckets.released,
+                ),
+              ]
+            : []),
+          ...(buckets.withdrawn.length > 0
+            ? [
+                plainSection(
+                  `withdrawn:${organization.id}`,
+                  t("web.account.profile.delete.withdrawnIn", {
+                    name: orgName,
                   }),
-                  t("web.account.profile.delete.passingTo", {
-                    name: isolate(resolveName(goal.recipient)),
-                  }),
-                  `goal:${organization.id}:${goal.spaceId}:${goal.goalId}`,
-                ] as const,
-            ),
-            ...(organization.passingRequests ?? []).map(
-              (group, index) =>
-                [
-                  t("web.account.profile.delete.passingRequests", {
-                    count: group.count,
-                    space: isolate(group.spaceName ?? ""),
-                  }),
-                  group.recipient
-                    ? t("web.account.profile.delete.passingTo", {
-                        name: isolate(resolveName(group.recipient)),
-                      })
-                    : t("web.account.profile.delete.passingNoRecipient"),
-                  `passing:${organization.id}:${group.spaceId ?? String(index)}`,
-                ] as const,
-            ),
-          ],
-        },
-      ],
+                  buckets.withdrawn,
+                ),
+              ]
+            : []),
+          plainSection(
+            `stays:${organization.id}`,
+            t("web.account.profile.delete.staysIn", { name: orgName }),
+            stayLines,
+          ),
+        ];
+      },
     ),
   ];
 }

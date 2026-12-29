@@ -175,12 +175,17 @@
 
 .section {
   display: grid;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
 }
 
 .section h2 {
   margin: 0;
   font: var(--type-label-md);
+}
+
+.section p {
+  margin: 0;
+  font: var(--type-body-sm);
 }
 
 .counts {

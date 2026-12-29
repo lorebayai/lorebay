@@ -51,7 +51,7 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   await view.openDetails();
   await expect(session.page.getByText(/\d+ personal spaces?/u)).toBeVisible();
   await expect(
-    session.page.getByRole("heading", { name: /^Stops in /u }),
+    session.page.getByRole("heading", { name: /^Disconnects in /u }),
   ).toContainText(org.name);
   await view.confirm("another-person");
   await view.expectRefusal(`Type ${person.username} to delete your account.`);
