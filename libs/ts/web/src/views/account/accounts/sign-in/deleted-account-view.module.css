@@ -3,12 +3,8 @@
 }
 
 .create.create {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   inline-size: 100%;
   min-block-size: var(--space-2xl);
-  text-decoration: none;
 }
 
 .loading {

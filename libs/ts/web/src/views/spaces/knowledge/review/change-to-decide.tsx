@@ -65,6 +65,9 @@ export function sheetDetailLabels(t: Translate) {
   return {
     about: t("web.knowledge.about"),
     folder: t("web.knowledge.folder"),
+    address: t("web.knowledge.address"),
+    afterApproval: t("web.knowledge.afterApproval"),
+    similar: t("web.knowledge.similar"),
     seeDetails: t("web.knowledge.seeDetails"),
     whyAndDetails: t("web.knowledge.whyAndDetails"),
   };

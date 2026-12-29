@@ -16,7 +16,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { FactList } from "@lorebay/ui/fact-list";
+import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -923,7 +923,12 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
+  sheet?: {
+    why?: ReactNode;
+    details?: ReactNode;
+    detailRows?: readonly Fact[];
+    notice?: ReactNode;
+  };
   /** Approval-sheet metadata for streamlined Rule approval sheets (`listed` keeps title and full text visible even when ineligible). */
   ruleSheet?: { eligible: boolean; listed?: boolean; heading?: ReactNode };
   headingLevel?: EvidenceHeadingLevel;
@@ -1121,6 +1126,72 @@ export function KnowledgeProposal({
       ) : undefined))
     : undefined;
   const sheetLabels = listedRuleSheet ? sheetDetailLabels(t) : undefined;
+  const wholeTextOnCard = Boolean(
+    listedRuleSheet &&
+    !tooLarge &&
+    (showsRemovalBody ||
+      stackedRuleDiff ||
+      (showsNewText && (!entry || typeof entry.body === "string"))),
+  );
+  const addressShownAbove = Boolean(
+    before && entry && before.path !== entry.path,
+  );
+  const sheetDetailRows: Fact[] = listedRuleSheet
+    ? [
+        ...(movedSummary
+          ? [
+              {
+                id: "about",
+                label: sheetLabels?.about ?? "",
+                value: <span dir="auto">{movedSummary}</span>,
+              },
+            ]
+          : []),
+        ...(!rawFacts.movesTo && (proposal.placement || movedFolder)
+          ? [
+              {
+                id: "folder",
+                label: sheetLabels?.folder ?? "",
+                value: (
+                  <span dir="auto">{proposal.placement || movedFolder}</span>
+                ),
+              },
+            ]
+          : []),
+        ...(!addressShownAbove && (entry?.path ?? proposal.entry.path)
+          ? [
+              {
+                id: "address",
+                label: sheetLabels?.address ?? "",
+                value: (
+                  <LtrValue>{entry?.path ?? proposal.entry.path}</LtrValue>
+                ),
+              },
+            ]
+          : []),
+        ...(movedEffects.length > 0
+          ? [
+              {
+                id: "after-approval",
+                label: sheetLabels?.afterApproval ?? "",
+                value: <span dir="auto">{movedEffects.join(" ")}</span>,
+              },
+            ]
+          : []),
+        ...(proposal.similar?.length
+          ? [
+              {
+                id: "similar",
+                label: sheetLabels?.similar ?? "",
+                value: (
+                  <span dir="auto">{format.list(proposal.similar, "dot")}</span>
+                ),
+              },
+            ]
+          : []),
+        ...(sheet?.detailRows ?? []),
+      ]
+    : [];
   const isRule = Boolean(proposal.rule_change || entry?.rule);
   const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
@@ -1157,50 +1228,16 @@ export function KnowledgeProposal({
                 phone: listedRuleSheet ? phone : undefined,
                 disclosureLabel: sheetLabels?.seeDetails,
                 phoneLabel: sheetLabels?.whyAndDetails,
-                details:
-                  movedSummary || movedFolder || movedEffects.length > 0 ? (
-                    <>
-                      {(movedSummary ||
-                        movedFolder ||
-                        movedEffects.length > 0) && (
-                        <FactList
-                          variant="sheet"
-                          facts={[
-                            ...(movedSummary
-                              ? [
-                                  {
-                                    id: "about",
-                                    label: sheetLabels?.about ?? "",
-                                    value: (
-                                      <span dir="auto">{movedSummary}</span>
-                                    ),
-                                  },
-                                ]
-                              : []),
-                            ...(movedFolder
-                              ? [
-                                  {
-                                    id: "folder",
-                                    label: sheetLabels?.folder ?? "",
-                                    value: (
-                                      <span dir="auto">{movedFolder}</span>
-                                    ),
-                                  },
-                                ]
-                              : []),
-                            ...movedEffects.map((effect, index) => ({
-                              id: `effect-${String(index)}`,
-                              label: "",
-                              value: <span dir="auto">{effect}</span>,
-                            })),
-                          ]}
-                        />
-                      )}
-                      {sheet.details}
-                    </>
-                  ) : (
-                    sheet.details
-                  ),
+                details: listedRuleSheet ? (
+                  <>
+                    {sheetDetailRows.length > 0 && (
+                      <FactList variant="sheet" facts={sheetDetailRows} />
+                    )}
+                    {sheet.details}
+                  </>
+                ) : (
+                  sheet.details
+                ),
               }
             : undefined
         }
@@ -1262,82 +1299,89 @@ export function KnowledgeProposal({
         }
         facts={sheet ? withReplaced(proposal, facts) : facts}
         details={
-          <>
-            <p className={css.muted} dir="auto">
-              <ReviewLink {...context} url={proposal.entry.short_link}>
-                {proposal.entry.key}
-              </ReviewLink>
-              {keepTogether(" · ")}
-              <LtrValue>{proposal.entry.path}</LtrValue>
-              {proposal.placement && keepTogether(` · ${proposal.placement}`)}
-            </p>
-            {proposal.written_for !== null && !proposal.out_of_date && (
-              <p className={css.muted} dir="auto">
-                {writtenForText(t, proposal.written_for)}
-              </p>
-            )}
-            {proposal.similar && (
-              <p className={css.muted}>
-                {keepTogether(
-                  t("web.requestReview.evidence.similarEntries", {
-                    entries: proposal.similar.length
-                      ? format.list(proposal.similar, "dot")
-                      : t("web.requestReview.evidence.noneStated"),
-                  }),
-                )}
-              </p>
-            )}
-            <section
-              aria-label={t("web.requestReview.evidence.entryAfterApproval")}
-              className={css.preview}
-            >
-              <Sub className={css.previewTitle}>
-                {t("web.requestReview.evidence.previewAsApproved")}
-              </Sub>
-              {entry ? (
+          listedRuleSheet && wholeTextOnCard ? undefined : (
+            <>
+              {!listedRuleSheet && (
                 <>
-                  <p className={css.muted}>
-                    {keepTogether(
-                      format.list(
-                        [
-                          entry.path,
-                          t("web.requestReview.evidence.entryKind", {
-                            rule: entry.rule ? "yes" : "no",
-                          }),
-                        ],
-                        "dot",
-                      ),
-                    )}
+                  <p className={css.muted} dir="auto">
+                    <ReviewLink {...context} url={proposal.entry.short_link}>
+                      {proposal.entry.key}
+                    </ReviewLink>
+                    {keepTogether(" · ")}
+                    <LtrValue>{proposal.entry.path}</LtrValue>
+                    {proposal.placement &&
+                      keepTogether(` · ${proposal.placement}`)}
                   </p>
-                  <p>
-                    <strong>{entry.name}</strong>
-                  </p>
-                  <p dir="auto">{entry.summary}</p>
-                  {typeof entry.body === "string" ? (
-                    <MarkdownView
-                      markdown={entry.body}
-                      entries={entries}
-                      headingLevel={sub}
-                      variant="review"
-                    />
-                  ) : (
-                    <LargeText which="text" {...entry.body.too_large} />
+                  {proposal.written_for !== null && !proposal.out_of_date && (
+                    <p className={css.muted} dir="auto">
+                      {writtenForText(t, proposal.written_for)}
+                    </p>
                   )}
-                  <Attached {...context} files={entry.files} />
+                  {proposal.similar && (
+                    <p className={css.muted}>
+                      {keepTogether(
+                        t("web.requestReview.evidence.similarEntries", {
+                          entries: proposal.similar.length
+                            ? format.list(proposal.similar, "dot")
+                            : t("web.requestReview.evidence.noneStated"),
+                        }),
+                      )}
+                    </p>
+                  )}
                 </>
-              ) : (
-                <p>{t("web.requestReview.evidence.removesEntry")}</p>
               )}
-              {!!change.folder.length && (
-                <>
-                  <p className={css.muted}>
-                    {t("web.requestReview.evidence.folderAfterApproval")}
-                  </p>
-                  <TextLines lines={change.folder} />
-                </>
-              )}
-            </section>
-          </>
+              <section
+                aria-label={t("web.requestReview.evidence.entryAfterApproval")}
+                className={css.preview}
+              >
+                <Sub className={css.previewTitle}>
+                  {t("web.requestReview.evidence.previewAsApproved")}
+                </Sub>
+                {entry ? (
+                  <>
+                    <p className={css.muted}>
+                      {keepTogether(
+                        format.list(
+                          [
+                            entry.path,
+                            t("web.requestReview.evidence.entryKind", {
+                              rule: entry.rule ? "yes" : "no",
+                            }),
+                          ],
+                          "dot",
+                        ),
+                      )}
+                    </p>
+                    <p>
+                      <strong>{entry.name}</strong>
+                    </p>
+                    <p dir="auto">{entry.summary}</p>
+                    {typeof entry.body === "string" ? (
+                      <MarkdownView
+                        markdown={entry.body}
+                        entries={entries}
+                        headingLevel={sub}
+                        variant="review"
+                      />
+                    ) : (
+                      <LargeText which="text" {...entry.body.too_large} />
+                    )}
+                    <Attached {...context} files={entry.files} />
+                  </>
+                ) : (
+                  <p>{t("web.requestReview.evidence.removesEntry")}</p>
+                )}
+                {!!change.folder.length && (
+                  <>
+                    <p className={css.muted}>
+                      {t("web.requestReview.evidence.folderAfterApproval")}
+                    </p>
+                    <TextLines lines={change.folder} />
+                  </>
+                )}
+              </section>
+            </>
+          )
         }
       >
         {tooLarge && <LargeText which="difference" {...tooLarge} />}

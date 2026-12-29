@@ -3,7 +3,6 @@
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { Link } from "@lorebay/ui/link";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -122,7 +121,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
           props.signUpHref && (
             <Button
               render={
-                <Link
+                <a
                   href={props.signUpHref}
                   onClick={
                     props.onSignUp &&

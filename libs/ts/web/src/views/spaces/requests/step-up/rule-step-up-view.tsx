@@ -380,7 +380,7 @@ export function RuleStepUpView({
                         </blockquote>
                       </figure>
                     ),
-                    details: openerDetails,
+                    detailRows: requestFacts,
                     notice: change.edited
                       ? t("web.requestStepUp.dialog.heldEditNotice")
                       : undefined,

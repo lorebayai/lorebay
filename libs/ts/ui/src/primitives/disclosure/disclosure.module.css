@@ -51,6 +51,7 @@
 
 .trigger[data-variant="detail"] {
   min-block-size: var(--space-target-min);
+  font: var(--type-body-sm);
 }
 
 @container (width <= 520px) {

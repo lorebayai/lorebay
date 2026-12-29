@@ -15,7 +15,7 @@
     "decidedRejected": "Declined",
     "decidedDismissed": "Dismissed",
     "decidedWithdrawn": "Withdrawn",
-    "declineNote": "Tell {name} why (optional)",
+    "declineNote": "Tell {name} why",
     "declineSubmit": "Decline",
     "approveUnavailable": "{brand} couldn’t record this approval. Try again.",
     "declineUnavailable": "{brand} couldn’t record this decline. Try again.",
