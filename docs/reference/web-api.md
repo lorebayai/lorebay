@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **233** (184 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **234** (185 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -26,7 +26,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Namespaces and spaces](#namespaces-and-spaces) (36)
 - [Goals](#goals) (29)
 - [Tasks](#tasks) (23)
-- [Files and previews](#files-and-previews) (15)
+- [Files and previews](#files-and-previews) (16)
 - [Knowledge](#knowledge) (21)
 - [Personal context](#personal-context) (7)
 - [Requests](#requests) (18)
@@ -235,6 +235,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/preview-grants/renewals` | `renew_preview_grants` | Bearer | Internal | 200, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files` | `list_space_files` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/storage` | `get_file_storage` | Bearer | Public | 200, 401, 402, 403, 404, 500, 501, 503 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/tasks` | `list_space_file_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `get_space_file` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}` | `remove_file` | Bearer | Public | 200, 400, 401, 403, 404, 409, 422, 500 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare` | `get_file_compare` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 503 | — |
