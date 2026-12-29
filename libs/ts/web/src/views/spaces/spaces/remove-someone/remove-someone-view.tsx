@@ -67,7 +67,6 @@ export interface RemoveSomeoneViewProps {
   person: RosterPerson;
   data: RemovalData;
   confirmPending?: boolean;
-  confirmPending?: boolean;
   confirmError?: string;
   previewPending?: boolean;
   previewError?: string;
