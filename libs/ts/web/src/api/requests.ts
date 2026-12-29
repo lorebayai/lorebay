@@ -126,6 +126,7 @@ const words = z.intersection(
             key: z.string(),
           }),
           difference: z.array(z.string()),
+          removes_rule: z.boolean().optional(),
         }),
       ),
     }),
