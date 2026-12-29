@@ -329,7 +329,7 @@ async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value
     assert!(target["short_link"].as_str().is_some(), "{asked}");
     let id = asked["request"]["id"].as_str().unwrap();
     let approved = browser_request(server, browser, Method::POST, &approve_path(id))
-        .json(&json!({}))
+        .json(&approval(server, browser, &by_key(id)).await)
         .send()
         .await
         .unwrap();

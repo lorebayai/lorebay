@@ -1194,15 +1194,16 @@ async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() 
         read(&server, &owner, &slug).await["about"],
         "Updated while name stayed long"
     );
+    let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
     let approved = idempotency::send(
         &server,
         &signed_in,
         (
             Method::POST,
-            &format!("{}/requests/{ask_id}/approve", namespace_space_path(&slug)),
+            &format!("{ask_path}/approve"),
             &Uuid::now_v7().to_string(),
         ),
-        json!({}),
+        api_helpers::approval(&server, &signed_in, &ask_path).await,
     )
     .await;
     assert_eq!(approved.status(), StatusCode::OK);
