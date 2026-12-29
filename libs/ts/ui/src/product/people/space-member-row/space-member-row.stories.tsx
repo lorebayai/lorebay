@@ -36,7 +36,11 @@ export const PersonList: Story = {
       <SpaceMemberRowGroup>
         {elena && (
           <SpaceMemberRow
-            mark={<Face name={elena.name} />}
+            mark={
+              <span aria-hidden="true">
+                <Face name={elena.name} />
+              </span>
+            }
             name={elena.name}
             you
             end="Owner"
@@ -45,7 +49,11 @@ export const PersonList: Story = {
         )}
         {alex && (
           <SpaceMemberRow
-            mark={<Face name={alex.name} />}
+            mark={
+              <span aria-hidden="true">
+                <Face name={alex.name} />
+              </span>
+            }
             name={alex.name}
             end="Contributor"
             onOpen={() => {}}
@@ -53,7 +61,11 @@ export const PersonList: Story = {
         )}
         {miles && (
           <SpaceMemberRow
-            mark={<Face name={miles.name} />}
+            mark={
+              <span aria-hidden="true">
+                <Face name={miles.name} />
+              </span>
+            }
             name={miles.name}
             end="Owner"
             onOpen={() => {}}
@@ -61,7 +73,11 @@ export const PersonList: Story = {
         )}
         {priya && (
           <SpaceMemberRow
-            mark={<Face name={priya.name} />}
+            mark={
+              <span aria-hidden="true">
+                <Face name={priya.name} />
+              </span>
+            }
             name={priya.name}
             former
             end="Left in May"
@@ -127,7 +143,11 @@ export const LongNamePhone: Story = {
     <SpaceMemberRowGroup phone>
       <SpaceMemberRow
         phone
-        mark={<Face name={longName} />}
+        mark={
+          <span aria-hidden="true">
+            <Face name={longName} />
+          </span>
+        }
         name={longName}
         end="Viewer"
         onOpen={() => {}}
@@ -135,7 +155,11 @@ export const LongNamePhone: Story = {
       {elena && (
         <SpaceMemberRow
           phone
-          mark={<Face name={elena.name} />}
+          mark={
+            <span aria-hidden="true">
+              <Face name={elena.name} />
+            </span>
+          }
           name={elena.name}
           you
           end="Owner"

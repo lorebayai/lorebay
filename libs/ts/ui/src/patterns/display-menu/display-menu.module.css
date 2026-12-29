@@ -6,14 +6,17 @@
   border-color: transparent;
   background: var(--color-primary-subtle);
   color: var(--color-on-primary-subtle);
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
-.trigger[data-changed]:hover:not([data-disabled]) {
-  background: color-mix(
-    in oklab,
-    var(--color-primary-subtle) 92%,
-    var(--color-on-primary-subtle)
-  );
+@media (hover: hover) and (pointer: fine) {
+  .trigger[data-changed]:hover:not([data-disabled]) {
+    background: color-mix(
+      in oklab,
+      var(--color-primary-subtle) 92%,
+      var(--color-on-primary-subtle)
+    );
+  }
 }
 
 .content[data-presentation="popover"] {
@@ -111,9 +114,10 @@
   font: var(--type-label-md);
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .sheetDisclosure:hover {
     background: var(--color-surface-hover);
   }

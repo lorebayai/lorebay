@@ -35,6 +35,7 @@
   font: var(--type-body-md);
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 .row[data-phone] .button {
@@ -62,7 +63,7 @@
   outline: none;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .button:hover {
     background: var(--color-surface-hover);
   }

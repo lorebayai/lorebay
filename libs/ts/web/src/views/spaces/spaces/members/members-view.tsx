@@ -1163,7 +1163,9 @@ function Roster({
                     tint={item.tint}
                   />
                 ) : (
-                  <Face name={item.name} />
+                  <span aria-hidden="true">
+                    <Face name={item.name} />
+                  </span>
                 )
               }
               name={item.name}
@@ -1198,7 +1200,11 @@ function Roster({
                 key={person.left ? `${person.id}:${person.left}` : person.id}
                 data-member={person.id}
                 phone={phone}
-                mark={<Face name={person.name} />}
+                mark={
+                  <span aria-hidden="true">
+                    <Face name={person.name} />
+                  </span>
+                }
                 name={person.name}
                 you={readerId !== undefined && person.id === readerId}
                 former={Boolean(person.left)}
