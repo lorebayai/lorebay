@@ -365,14 +365,12 @@ async fn authorize_offer_repeat(
     (row, authorized, operation): (&space_goal::Model, &AuthorizedSpace, WriteOperation),
 ) -> Result<bool, SpaceError> {
     if operation == WriteOperation::DeclineGoal {
-        let proposal = PersonRequestRepository::builder()
+        let request = PersonRequestRepository::builder()
             .connection(handle.transaction())
             .build()
-            .goal_proposals(&[row.id])
-            .await?
-            .into_iter()
-            .any(|r| r.waits_on.or(r.decided_by) == stored_id(caller.person_id()));
-        if !proposal {
+            .decision_for_goal(row.id, require_stored_id(caller.person_id())?, &["goal_proposal", "goal_change", "ownership"])
+            .await?;
+        if request.is_none_or(|request| request.kind == "ownership") {
             authorize_request_repeat(state, handle, caller, (row, operation)).await?;
             return Ok(true);
         }

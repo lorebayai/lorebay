@@ -398,3 +398,25 @@ async fn not_me_acceptance_keeps_taken_back_offer_withdrawn() {
         assert_eq!(serde_json::to_value(read).unwrap()["state"], "withdrawn");
     }).await;
 }
+
+#[tokio::test]
+async fn decline_repeat_uses_newer_offer_after_former_owners_proposal() {
+    databases(async |f| {
+        f.space().await;
+        let sam = member(f, "sam", SpaceRole::Contributor).await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let change = serde_json::from_value(json!({"version":1,"rationale":"Narrow the release","title":"Smaller release"})).unwrap();
+        f.state.run_write(async |w| lorebay_core::propose_goal_change(w, &f.agent, at("G-1"), change).await).await.unwrap();
+        let decline = GoalDecline { from_step_up_page: false, request: None, version: Some(1), reason: "Keep the scope".into(), quote: None };
+        f.state.run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline).await).await.unwrap();
+        let goal = get_goal(&f.state, &f.person, SPACE, "G-1", None).await.unwrap().goal.id.to_string();
+        let target = lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Goal, &goal);
+        lorebay_core::authorize_repeat(&f.state, &f.person, lorebay_core::WriteOperation::DeclineGoal, target).await.unwrap();
+        offer(&f.state, &f.person, &sam, None).await.unwrap();
+        accept(&f.state, &sam, None).await.unwrap();
+        offer(&f.state, &sam, &f.person, None).await.unwrap();
+        let decline = GoalDecline { from_step_up_page: false, request: None, version: None, reason: "No capacity".into(), quote: None };
+        f.state.run_write(async |w| decline_goal(w, &f.person, at("G-1"), decline).await).await.unwrap();
+        lorebay_core::authorize_repeat(&f.state, &f.person, lorebay_core::WriteOperation::DeclineGoal, target).await.unwrap();
+    }).await;
+}
