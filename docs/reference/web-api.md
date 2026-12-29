@@ -240,7 +240,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/compare` | `get_file_compare` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/content` | `get_file_url` | Bearer | Public | 200, 206, 400, 401, 402, 403, 404, 408, 409, 413, 415, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/restore` | `restore_file` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload` | `upload_file_content` | Bearer (person's initiating sign-in) or agent upload address key (parts/progress only) | Public | 200, 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload` | `upload_file_content` | Bearer (for a person's store, from the sign-in that started it); an agent's upload address key also works for parts and progress | Public | 200, 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}` | `delete_file_version` | Bearer | Public | 200, 202, 403, 404, 409, 422, 501 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview` | `get_file_preview` | Bearer | Internal | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}/preview/listing` | `get_file_preview_listing` | Bearer | Internal | 200, 401, 402, 403, 404, 409, 500, 501, 503 | — |

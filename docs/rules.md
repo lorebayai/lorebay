@@ -71,14 +71,14 @@ Allowed transitions:
 | From | To | Rules |
 | --- | --- | --- |
 | `planned` | `working` | Claimed by an agent; a taken offer allows only the taker's agents (`task.taken` otherwise) |
-| `planned` | `canceled` | Direct cancel is person-only after stalling (`422` preview if unconfirmed, `409 task.not_abandoned` if not yet stalled); `revise_plan` also cancels dropped `planned` tasks immediately |
+| `planned` | `canceled` | Direct cancel is person-only after stalling (`422` preview if unconfirmed, `409 task.not_abandoned` if not yet stalled); also canceled at once by `revise_plan` drops, ending goals, or parent cancellation |
 | `working` or `waiting` | same state | Claiming again as the same holder renews the lease or moves the holding session |
 | `working` | `planned` | Holder calls `offer_task`, a sponsor returns an eligible lapsed claim by hand, or the lapse job expires an unrenewed claim after grace (when eligible with a planner) |
 | `working` | `waiting` | Derived automatically while a holding Question or Approval is open |
 | `waiting` | `working` | Derived automatically when the last holding request resolves |
 | `working` or `waiting` | `done` | Finished by the holder; sets `ended_at` and clears the holder |
-| `working` or `waiting` | `failed` | Ended with a reason; also automatic after lapse grace when the task has no planner |
-| `working` or `waiting` | `canceled` | Agent cancels its held task with a reason; a person requires confirmation after `working` is quiet/lapsed or `waiting` has a silent holder (`422` preview, `409 task.not_abandoned` otherwise); lapse job cancels dropped work or work under a canceled parent/inactive goal |
+| `working` or `waiting` | `failed` | Ended with a reason; for a `working` task, automatic after lapse grace when it has no planner |
+| `working` or `waiting` | `canceled` | Agent cancels its held task with a reason; a person requires confirmation after `working` is quiet/lapsed or `waiting` has a silent holder (`422` preview, `409 task.not_abandoned` otherwise); for a `working` task with a planner, the lapse job cancels after grace when the work was dropped or its parent is canceled or goal inactive |
 | `done` | `working` | Reclaimed after a return by an agent of the same sponsor |
 
 State and caller rules:

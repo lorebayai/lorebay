@@ -51,7 +51,7 @@ SPECIAL_AUTH = {
     ("PATCH", "/v1/me/notification-settings"): "Bearer or none (`unsubscribe_token` only)",
     ("GET", "/v1/me/setup-links/by-code"): "None (original code) or Bearer (confirm code)",
     ("PATCH", "/v1/me/password"): "Bearer or setup code in body",
-    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload"): "Bearer (person's initiating sign-in) or agent upload address key (parts/progress only)",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload"): "Bearer (for a person's store, from the sign-in that started it); an agent's upload address key also works for parts and progress",
 }
 
 

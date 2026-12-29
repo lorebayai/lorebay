@@ -17,12 +17,35 @@ ANGLE_PROSE = re.compile(r"(?<!`)(<[a-zA-Z0-9_-]+>(?:/<[a-zA-Z0-9_-]+>)?)(?!`)")
 USAGE_OVERRIDE = {
     ("lorebay", "request", "answer"): "lorebay request answer [OPTIONS] <REQUEST> <ANSWER|--option <ID>>",
 }
+MULTI_GROUP_COMMANDS = {
+    ("lorebay", "knowledge", "edit"),
+    ("lorebay", "person", "change"),
+    ("lorebay", "profile", "change"),
+    ("lorebay", "request", "change"),
+    ("lorebay", "space", "change"),
+    ("lorebay", "task", "change"),
+}
 EXTRA_NOTES = {
+    ("lorebay", "agent", "sign-ins"): "Conditional requirement: `--sponsor` requires `<AGENT>`.",
     ("lorebay", "audit", "list"): "Conflict: `--csv` cannot be combined with `--json` or `--after`.",
-    ("lorebay", "goal", "propose"): "Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`.",
-    ("lorebay", "goal", "set"): "Requirement: at least one check is required.",
-    ("lorebay", "knowledge", "decline"): "Conditional requirement: `--duplicate-of` is required when `--reason duplicate`.",
+    ("lorebay", "goal", "change"): "Conflict: `--budget` cannot be combined with `--no-budget`.",
+    ("lorebay", "goal", "gate"): "Requirements: requires `--add`, `--edit`, or `--remove`; `--add` requires `--person`.",
+    ("lorebay", "goal", "propose"): "Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`; each `--gate` requires `--person`. Conflict: `--budget` cannot be combined with `--no-budget`.",
+    ("lorebay", "goal", "set"): "Requirements: at least one check is required; each `--gate` requires `--person`.",
+    ("lorebay", "goal", "update"): "Conflict: `--done` cannot be combined with `--stopped`.",
+    ("lorebay", "knowledge", "approve"): "Conflict: `--content`, `--content-file`, and `--body-file` cannot be combined.",
+    ("lorebay", "knowledge", "decline"): "Conditional requirements: `--duplicate-of` requires `--reason` and is required when `--reason duplicate`.",
+    ("lorebay", "knowledge", "edit"): "Conflict: `--content` cannot be combined with `--content-file`.",
+    ("lorebay", "knowledge", "not-me"): "Requirements: requires exactly one of `--version` or `--mark`.",
+    ("lorebay", "knowledge", "review-date"): "Requirements: requires exactly one of `--on` or `--clear`.",
+    ("lorebay", "person", "add"): "Conflict: `--id` cannot be combined with `--username`.",
+    ("lorebay", "request", "approve"): "Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content-file`, and `--body-file` cannot be combined.",
+    ("lorebay", "request", "change"): "Conflict: `--content` cannot be combined with `--content-file`.",
+    ("lorebay", "request", "list"): "Conditional requirement: `--status` and `--keyword` require `--space`.",
+    ("lorebay", "request", "revise"): "Conflict: `--content` cannot be combined with `--content-file`.",
+    ("lorebay", "server", "setup-link"): "Requirements: requires `<PERSON>` or `--id`.",
     ("lorebay", "space", "leave"): "Repeatability: `--goal <GOAL=PERSON>` may be repeated.",
+    ("lorebay", "task", "checkpoint"): "Conflict: `--body` cannot be combined with `--body-file`.",
     ("lorebay", "task", "decline"): "Conditional requirement: `--of` is required when `--reason duplicate`.",
     ("lorebay", "task", "finish"): "Conditional requirement: `--reason` is required when `--state failed`.",
     ("lorebay", "task", "show"): "Conditional requirement: `--after` requires `--results`.",
@@ -155,7 +178,7 @@ def usage_position(spec: str, usage: str) -> int:
     return m.start() if m else 10_000
 
 
-def is_required_in_usage(spec: str, usage: str) -> str:
+def is_required_in_usage(spec: str, usage: str, group_label: str = "One of group") -> str:
     if not usage:
         return "No"
     group_flags, group_pos = find_group_tokens(usage)
@@ -163,7 +186,7 @@ def is_required_in_usage(spec: str, usage: str) -> str:
     if m:
         flag = m.group(2)
         if flag in group_flags:
-            return "One of group"
+            return group_label
         if re.search(rf"\[[^\]]*{re.escape(flag)}(?:\s|<|=|\]|$)", usage):
             return "No"
         if re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", usage):
@@ -172,7 +195,7 @@ def is_required_in_usage(spec: str, usage: str) -> str:
     token = spec.split()[0].rstrip(".")
     base = token.strip("<>[]").upper()
     if base in group_pos:
-        return "One of group"
+        return group_label
     if f"<{base}>" in usage or f"<{base}>..." in usage:
         return "Yes"
     if f"[{base}]" in usage or f"[<{base}>]" in usage:
@@ -206,15 +229,16 @@ def render_node(lines: list[str], name: str, node: dict, level: int, skip_opts: 
         lines.append(note)
         lines.append("")
     rows = []
+    group_label = "At least one of group" if (name, *node["path"]) in MULTI_GROUP_COMMANDS else "One of group"
     ordered_args = sorted(node["arguments"], key=lambda item: usage_position(item[0], usage))
     for spec, desc in ordered_args:
-        req = is_required_in_usage(spec, usage)
+        req = is_required_in_usage(spec, usage, group_label)
         rows.append((spec, req, desc))
     for spec, desc in node["options"]:
         m = LONG_FLAG.match(spec)
         if m and m.group(2) in skip_opts:
             continue
-        req = is_required_in_usage(spec, usage)
+        req = is_required_in_usage(spec, usage, group_label)
         rows.append((spec, req, desc))
     if not rows:
         lines.append("Takes no command-specific flags or arguments.")

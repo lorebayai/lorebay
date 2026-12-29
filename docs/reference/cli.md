@@ -154,6 +154,8 @@ List one page of an agent's tool connections, or of all your own
 
 Usage: `lorebay agent sign-ins [OPTIONS] [AGENT]`
 
+Conditional requirement: `--sponsor` requires `<AGENT>`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `[AGENT]` | No | Stable named agent ID; omit to list your own connections |
@@ -565,6 +567,8 @@ Change a goal's terms and checks
 
 Usage: `lorebay goal change [OPTIONS] <GOAL>`
 
+Conflict: `--budget` cannot be combined with `--no-budget`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
@@ -675,6 +679,8 @@ Add, edit or remove ask-first gates
 
 Usage: `lorebay goal gate [OPTIONS] <GOAL>`
 
+Requirements: requires `--add`, `--edit`, or `--remove`; `--add` requires `--person`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
@@ -759,7 +765,7 @@ Propose a goal when asked; quote your person and mark inferred fields with --inf
 
 Usage: `lorebay goal propose [OPTIONS] [REFERENCE]`
 
-Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`.
+Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`; each `--gate` requires `--person`. Conflict: `--budget` cannot be combined with `--no-budget`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -844,7 +850,7 @@ Set a goal with its checks and deadline
 
 Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME> --due <DUE>`
 
-Requirement: at least one check is required.
+Requirements: at least one check is required; each `--gate` requires `--person`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -895,6 +901,8 @@ Post a periodic update as the goal's pursuing agent
 
 Usage: `lorebay goal update [OPTIONS] --headline <HEADLINE> --health <HEALTH> <GOAL>`
 
+Conflict: `--done` cannot be combined with `--stopped`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
@@ -919,6 +927,8 @@ Approve a Knowledge proposal and apply its change
 
 Usage: `lorebay knowledge approve [OPTIONS] --hash <HASH> <PROPOSAL>`
 
+Conflict: `--content`, `--content-file`, and `--body-file` cannot be combined.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<PROPOSAL>` | Yes | Proposal UUID |
@@ -938,7 +948,7 @@ Decline a Knowledge proposal
 
 Usage: `lorebay knowledge decline [OPTIONS] --hash <HASH> <PROPOSAL>`
 
-Conditional requirement: `--duplicate-of` is required when `--reason duplicate`.
+Conditional requirements: `--duplicate-of` requires `--reason` and is required when `--reason duplicate`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -966,15 +976,17 @@ Change an entry's name, summary or content
 
 Usage: `lorebay knowledge edit [OPTIONS] --version <VERSION> <--name <NAME>|--summary <SUMMARY>|--content <CONTENT>|--content-file <PATH|->> <ENTRY>`
 
+Conflict: `--content` cannot be combined with `--content-file`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ENTRY>` | Yes | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
 | `--version <VERSION>` | Yes | Current version being replaced |
-| `--name <NAME>` | One of group | New display name |
-| `--summary <SUMMARY>` | One of group | New summary of the entry |
-| `--content <CONTENT>` | One of group | UTF-8 content text |
-| `--content-file <PATH\|->` | One of group | Read UTF-8 content from a file, or '-' for standard input |
+| `--name <NAME>` | At least one of group | New display name |
+| `--summary <SUMMARY>` | At least one of group | New summary of the entry |
+| `--content <CONTENT>` | At least one of group | UTF-8 content text |
+| `--content-file <PATH\|->` | At least one of group | Read UTF-8 content from a file, or '-' for standard input |
 
 ### `lorebay knowledge erase`
 
@@ -1046,6 +1058,8 @@ Take back an approval or mark an agent recorded in your name
 
 Usage: `lorebay knowledge not-me [OPTIONS] <ENTRY>`
 
+Requirements: requires exactly one of `--version` or `--mark`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ENTRY>` | Yes | Entry path, key, ID, text reference, address or short link |
@@ -1098,6 +1112,8 @@ Usage: `lorebay knowledge restore [OPTIONS] --version <VERSION> <ENTRY>`
 Set or clear an entry's time-sensitive review date
 
 Usage: `lorebay knowledge review-date [OPTIONS] <ENTRY>`
+
+Requirements: requires exactly one of `--on` or `--clear`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -1302,6 +1318,8 @@ Add a person to the org
 
 Usage: `lorebay person add [OPTIONS] <NAME>`
 
+Conflict: `--id` cannot be combined with `--username`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<NAME>` | Yes | The person's name |
@@ -1317,8 +1335,8 @@ Usage: `lorebay person change [OPTIONS] <--name <NAME>|--role <ROLE>> <PERSON>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<PERSON>` | Yes | Person ID |
-| `--name <NAME>` | One of group | New name |
-| `--role <ROLE>` | One of group | New org role [possible values: admin, member] |
+| `--name <NAME>` | At least one of group | New name |
+| `--role <ROLE>` | At least one of group | New org role [possible values: admin, member] |
 
 ### `lorebay person list`
 
@@ -1365,6 +1383,8 @@ Approve a Knowledge proposal or an agent's join, by key, ID, address or short li
 
 Usage: `lorebay request approve [OPTIONS] <REQUEST>`
 
+Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content-file`, and `--body-file` cannot be combined.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
@@ -1385,16 +1405,18 @@ Propose changes to an entry's name, summary or content
 
 Usage: `lorebay request change [OPTIONS] --version <VERSION> <--path <PATH>|--name <NAME>|--summary <SUMMARY>|--content <CONTENT>|--content-file <PATH|->> <ENTRY>`
 
+Conflict: `--content` cannot be combined with `--content-file`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ENTRY>` | Yes | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
 | `--version <VERSION>` | Yes | Entry version the proposal is based on |
-| `--path <PATH>` | One of group | New entry path |
-| `--name <NAME>` | One of group | New display name |
-| `--summary <SUMMARY>` | One of group | New summary of the entry |
-| `--content <CONTENT>` | One of group | UTF-8 content text |
-| `--content-file <PATH\|->` | One of group | Read UTF-8 content from a file, or '-' for standard input |
+| `--path <PATH>` | At least one of group | New entry path |
+| `--name <NAME>` | At least one of group | New display name |
+| `--summary <SUMMARY>` | At least one of group | New summary of the entry |
+| `--content <CONTENT>` | At least one of group | UTF-8 content text |
+| `--content-file <PATH\|->` | At least one of group | Read UTF-8 content from a file, or '-' for standard input |
 | `--rationale <TEXT>` | No | One-line reason for the change (required for agents; not accepted from people) |
 
 ### `lorebay request confirm`
@@ -1460,6 +1482,8 @@ List one page of what waits on you, or of one space's requests
 
 Usage: `lorebay request list [OPTIONS]`
 
+Conditional requirement: `--status` and `--keyword` require `--space`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | List this space's requests instead |
@@ -1498,6 +1522,8 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 Revise your own pending request, keeping its key
 
 Usage: `lorebay request revise [OPTIONS] --proposal-id <PROPOSAL_ID> <REQUEST>`
+
+Conflict: `--content` cannot be combined with `--content-file`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
@@ -1609,10 +1635,10 @@ Usage: `lorebay profile change [OPTIONS] <--name <NAME>|--username <USERNAME>|--
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `--name <NAME>` | One of group | New name |
-| `--username <USERNAME>` | One of group | New username |
-| `--time-zone <ZONE>` | One of group | New IANA time zone |
-| `--email <ADDRESS>` | One of group | New email address |
+| `--name <NAME>` | At least one of group | New name |
+| `--username <USERNAME>` | At least one of group | New username |
+| `--time-zone <ZONE>` | At least one of group | New IANA time zone |
+| `--email <ADDRESS>` | At least one of group | New email address |
 
 ### `lorebay profile show`
 
@@ -1643,6 +1669,8 @@ Make a setup link that resets a person's sign-in
 
 Usage: `lorebay server setup-link [OPTIONS] [PERSON]`
 
+Requirements: requires `<PERSON>` or `--id`.
+
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `[PERSON]` | No | The person's name, username or ID |
@@ -1672,13 +1700,13 @@ Usage: `lorebay space change [OPTIONS] <--name <NAME>|--about <ABOUT>|--agent-ok
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space slug, such as team |
-| `--name <NAME>` | One of group | New space name |
-| `--about <ABOUT>` | One of group | New About line, at most 120 characters. An empty string clears the line |
-| `--agent-ok <AGENT_OK>` | One of group | Require a space lead to approve new agents [possible values: true, false] |
-| `--agent-role <AGENT_ROLE>` | One of group | Default role for joining agents [possible values: contributor, viewer] |
-| `--visibility <VISIBILITY>` | One of group | Who can find the space in an org [possible values: open, private] |
-| `--joining-role <JOINING_ROLE>` | One of group | Default role for joining people [possible values: admin, contributor, viewer] |
-| `--adders <ADDERS>` | One of group | Who can add people to the space [possible values: contributors, leads] |
+| `--name <NAME>` | At least one of group | New space name |
+| `--about <ABOUT>` | At least one of group | New About line, at most 120 characters. An empty string clears the line |
+| `--agent-ok <AGENT_OK>` | At least one of group | Require a space lead to approve new agents [possible values: true, false] |
+| `--agent-role <AGENT_ROLE>` | At least one of group | Default role for joining agents [possible values: contributor, viewer] |
+| `--visibility <VISIBILITY>` | At least one of group | Who can find the space in an org [possible values: open, private] |
+| `--joining-role <JOINING_ROLE>` | At least one of group | Default role for joining people [possible values: admin, contributor, viewer] |
+| `--adders <ADDERS>` | At least one of group | Who can add people to the space [possible values: contributors, leads] |
 
 ### `lorebay space create`
 
@@ -1866,15 +1894,17 @@ Usage: `lorebay task change [OPTIONS] <--title <TITLE>|--goal <GOAL>|--body-file
 | --- | --- | --- |
 | `<TASK>` | Yes | Task key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the task |
-| `--title <TITLE>` | One of group | New task title |
-| `--goal <GOAL>` | One of group | Goal key or ID in this space, or `unfiled` |
-| `--body-file <PATH\|->` | One of group | Read a JSON object holding result from a file or stdin |
+| `--title <TITLE>` | At least one of group | New task title |
+| `--goal <GOAL>` | At least one of group | Goal key or ID in this space, or `unfiled` |
+| `--body-file <PATH\|->` | At least one of group | Read a JSON object holding result from a file or stdin |
 
 ### `lorebay task checkpoint`
 
 Save a checkpoint on a task you hold, as its agent
 
 Usage: `lorebay task checkpoint [OPTIONS] --headline <HEADLINE> <TASK>`
+
+Conflict: `--body` cannot be combined with `--body-file`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |

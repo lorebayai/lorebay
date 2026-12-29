@@ -13,7 +13,7 @@ if [ -z "$CHANGED" ]; then
   exit 0
 fi
 
-if grep -qE '^(docs/reference/|ci/docs/|apps/cli/|services/daemon/|libs/rust/)' <<< "$CHANGED"; then
+if grep -qE '^(docs/reference/|ci/docs/|apps/cli/|services/daemon/|libs/rust/|Cargo\.(toml|lock)$|rust-toolchain\.toml$)' <<< "$CHANGED"; then
   printf 'affected=true\n'
 else
   printf 'affected=false\n'

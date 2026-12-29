@@ -25,9 +25,13 @@ def md_cell(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().replace("|", "\\|")
 
 
+def wrap_placeholders(text: str) -> str:
+    return re.sub(r"(?<!`)([M#]<n>)(?!`)", r"`\1`", text)
+
+
 def first_sentence(text: str) -> str:
     m = re.search(r"\.(?:\s|$)", text)
-    return md_cell(text[: m.start() + 1] if m else text)
+    return wrap_placeholders(md_cell(text[: m.start() + 1] if m else text))
 
 
 def format_type(schema: dict) -> str:
@@ -178,7 +182,7 @@ def generate() -> str:
         lines.append(f"**Annotations:** {kind_label(tool, entry.get('surface'))}")
         lines.append("")
         if desc := tool.get("description"):
-            lines.append(md_cell(desc).replace("\\|", "|"))
+            lines.append(wrap_placeholders(md_cell(desc).replace("\\|", "|")))
             lines.append("")
         rows: list[tuple[str, str, str, str]] = []
         for key, child in props.items():
