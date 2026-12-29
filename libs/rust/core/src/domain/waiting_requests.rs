@@ -8,7 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{valid_wire_time, wire_time};
+use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace,
@@ -156,7 +156,7 @@ pub async fn list_waiting_requests(
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
     options.validate(state.settings().core.pages.largest)?;
-    filters.validate(state.settings().core.texts.name)?;
+    filters.validate()?;
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
@@ -534,12 +534,11 @@ impl WaitingRequestsHead {
 }
 
 impl WaitingRequestFilters {
-    pub(super) fn validate(&self, name_limit: usize) -> Result<(), PersonRequestError> {
+    pub(super) fn validate(&self) -> Result<(), PersonRequestError> {
         validate_request_filters(
             self.space.as_deref(),
             self.kind.as_deref(),
             self.agent.as_deref(),
-            name_limit,
         )
     }
 }
@@ -548,14 +547,13 @@ pub(super) fn validate_request_filters(
     space: Option<&str>,
     kind: Option<&str>,
     agent: Option<&str>,
-    name_limit: usize,
 ) -> Result<(), PersonRequestError> {
     for value in [space, agent].into_iter().flatten() {
         super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
     }
     let kinds = ["achievement", "proposal", "question", "approval", "result"];
     if kind.is_some_and(|kind| !kinds.contains(&kind))
-        || agent.is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > name_limit)
+        || agent.is_some_and(|agent| stored_id(agent).is_none())
     {
         return Err(PersonRequestError::InvalidFilter);
     }

@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_USERNAME, assert_problem, authorize_for,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     create_password_session_for, create_password_session_ok, create_space, exchange_client_with,
     join_agent_in_space, list, list_page, login, namespace_path, namespace_space_path, request,
     two_people, web_page, web_response,
@@ -321,7 +321,11 @@ async fn assert_demoted_rule_handoff(
 
 #[tokio::test]
 async fn inbox_view_isolates_second_account_and_second_tenant() {
-    let server = two_people().await;
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["texts"]["advanced"]["name"] = json!(20),
+    )
+    .await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     let agent = authorize_for(&server, &alice, "Asker").await;
@@ -340,9 +344,18 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     .await;
     let alice_web = create_password_session_ok(&server, DEVICE_A).await;
     let team_inbox = namespace_path("/requests");
-    let visible = web_page(&server, &alice_web, &team_inbox, &[("view", "inbox")]).await;
-    assert_eq!(visible["items"].as_array().unwrap().len(), 1);
-    assert_eq!(visible["items"][0]["id"], asked["id"]);
+    let agent_id = asked["requester_agent_id"].as_str().unwrap();
+    for view in ["waiting", "inbox"] {
+        let visible = web_page(
+            &server,
+            &alice_web,
+            &team_inbox,
+            &[("view", view), ("agent", agent_id)],
+        )
+        .await;
+        assert_eq!(visible["items"].as_array().unwrap().len(), 1);
+        assert_eq!(visible["items"][0]["id"], asked["id"]);
+    }
 
     let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
     let bob_team = web_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
