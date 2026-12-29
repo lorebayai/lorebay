@@ -192,15 +192,16 @@ pub async fn step_file_trim(
     state: &LibraryState,
     claim: &mut TrimClaim,
 ) -> Result<bool, AgentFileError> {
-    loop {
-        let batch = claim.batch;
-        match state
-            .run_write(async |write| step_claim(write, claim, batch).await)
-            .await
-        {
-            Err(error) if batch > 1 && is_database_timeout(&error) => claim.batch /= 2,
-            result => return result,
+    let batch = claim.batch;
+    match state
+        .run_write(async |write| step_claim(write, claim, batch).await)
+        .await
+    {
+        Err(error) if batch > 1 && is_database_timeout(&error) => {
+            claim.batch /= 2;
+            Ok(true)
         }
+        result => result,
     }
 }
 
