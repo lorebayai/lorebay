@@ -48,16 +48,8 @@ pub(super) async fn relay_not_me(
     (tenant, person): (Uuid, Uuid),
     rows: &[relay::Model],
     settings: &LibrarySettings,
-    results: Option<&HashMap<Uuid, result::Model>>,
+    results: &HashMap<Uuid, result::Model>,
 ) -> Result<HashMap<Uuid, NotMe>> {
-    let loaded;
-    let results = match results {
-        Some(results) => results,
-        None => {
-            loaded = verdict_results(tx, tenant, rows).await?;
-            &loaded
-        }
-    };
     let targets: HashMap<_, _> = rows
         .iter()
         .filter_map(|row| {
@@ -123,14 +115,8 @@ async fn read_relay_batch(
     let mut targets =
         read_relay_targets(tx, (caller, policy), (tenant, person), &places, &mut rows).await?;
     targets.load_names(tx, tenant, &rows).await?;
-    let not_me = relay_not_me(
-        tx,
-        (tenant, person),
-        &rows,
-        settings,
-        Some(&targets.results),
-    )
-    .await?;
+    let owner = (tenant, person);
+    let not_me = relay_not_me(tx, owner, &rows, settings, &targets.results).await?;
     let agents = relay_agent_names(tx, &caller.tenant_id, &rows, &targets.requests).await?;
     let rows: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
     Ok(events

@@ -70,7 +70,6 @@ pub struct RelayedDecisionTarget {
     #[schema(required = true)]
     pub short_link: Option<String>,
     pub version: Option<i64>,
-    pub path: Option<String>,
 }
 
 /// Lists only decisions recorded for the signed-in person, including for their own agents.
@@ -294,7 +293,7 @@ async fn project_relay_rows(
         .retain(|id, _| rows.iter().any(|row| row.request_id == Some(*id)));
     targets.load_names(tx, owner.0, rows).await?;
     let names = relay_agent_names(tx, &caller.tenant_id, rows, &targets.requests).await?;
-    let mut states = relay_not_me(tx, owner, rows, settings, Some(&targets.results)).await?;
+    let mut states = relay_not_me(tx, owner, rows, settings, &targets.results).await?;
     let goals = unique_ids(
         &targets
             .requests
@@ -473,46 +472,36 @@ impl RelayTargets {
         let request = row.request_id.and_then(|id| self.requests.get(&id));
         let (key, title) = relay_target(row, self, request);
         let result = self.results.get(&row.id);
-        let (kind, link_kind, id, token, version, path) =
-            if let Some((entry, version)) = self.entry(row) {
-                let path = Some(entry.path.clone());
-                (
-                    "entry",
-                    LinkKind::Knowledge,
-                    entry.id.to_string(),
-                    entry.deleted_at.is_none().then_some(&entry.link_token),
-                    version,
-                    path,
-                )
-            } else if let Some(goal) = request
-                .filter(|_| result.is_none())
-                .and_then(|row| self.goals.get(&row.goal_id?))
-            {
-                let version = request.map(|row| row.target_version);
-                (
-                    "goal",
-                    LinkKind::Goal,
-                    goal.id.to_string(),
-                    Some(&goal.link_token),
-                    version,
-                    None,
-                )
-            } else {
-                let task_id = result
-                    .map(|row| row.task_id)
-                    .or_else(|| request?.from_task_id)?;
-                let task = self.tasks.get(&task_id)?;
-                let version = result.map(|row| row.version);
-                let id = encode_task_id(task.random_id);
-                (
-                    "task",
-                    LinkKind::Task,
-                    id,
-                    Some(&task.link_token),
-                    version,
-                    None,
-                )
-            };
+        let (kind, link_kind, id, token, version) = if let Some((entry, version)) = self.entry(row)
+        {
+            (
+                "entry",
+                LinkKind::Knowledge,
+                entry.id.to_string(),
+                entry.deleted_at.is_none().then_some(&entry.link_token),
+                version,
+            )
+        } else if let Some(goal) = request
+            .filter(|_| result.is_none())
+            .and_then(|row| self.goals.get(&row.goal_id?))
+        {
+            let version = request.map(|row| row.target_version);
+            (
+                "goal",
+                LinkKind::Goal,
+                goal.id.to_string(),
+                Some(&goal.link_token),
+                version,
+            )
+        } else {
+            let task_id = result
+                .map(|row| row.task_id)
+                .or_else(|| request?.from_task_id)?;
+            let task = self.tasks.get(&task_id)?;
+            let version = result.map(|row| row.version);
+            let id = encode_task_id(task.random_id);
+            ("task", LinkKind::Task, id, Some(&task.link_token), version)
+        };
         Some(RelayedDecisionTarget {
             kind,
             id,
@@ -520,7 +509,6 @@ impl RelayTargets {
             title: title?,
             short_link: token.and_then(|token| short_link(settings, link_kind, token)),
             version,
-            path,
         })
     }
 }
