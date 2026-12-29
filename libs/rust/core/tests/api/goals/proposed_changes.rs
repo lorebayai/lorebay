@@ -359,12 +359,14 @@ async fn reworded_check_needs_a_step_up() {
 }
 
 #[tokio::test]
-async fn not_me_restores_terms_while_version_is_current() {
+async fn not_me_restores_current_terms_and_names_owner_on_health_change() {
     databases(async |f| {
         let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
-        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","due":"2026-11-30","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
+        let proposed = propose(&r.state, &r.quill, change(1, json!({"title":"Smaller scope","due":"2026-12-02","checks":[{"wording":{"parts":[{"inferred":"Partners can sign in"}]}}]}))).await;
         let key = request(&proposed);
         approve(&r.state, &r.juno, &key, 1, Some("Approved")).await.unwrap();
+        r.clock.advance(2 * 24 * 3600);
+        super::health::tick(&r.state).await;
         assert_eq!(read(&r.state, &r.sam).await.health.health, Some(GoalHealthValue::OffTrack));
         let decision = super::proposing::relayed_decision(&r, &key).await;
         super::confirming::confirm_not_me(&r, &key, decision).await;
@@ -372,7 +374,7 @@ async fn not_me_restores_terms_while_version_is_current() {
         assert_eq!(restored.terms.version, 3);
         assert_eq!(restored.title, "Launch plan");
         assert_eq!(restored.state, GoalState::Active);
-        assert!(restored.health.health.is_none());
+        assert_eq!(restored.health.health, Some(GoalHealthValue::AtRisk));
         super::health::assert_recipients(f, "NotMeRequest", &[restored.owner.id]).await;
         assert_eq!(restored.terms.checks.len(), 1);
         assert!(restored.terms.made.taken_back.is_some());
