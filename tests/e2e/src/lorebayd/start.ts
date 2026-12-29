@@ -117,7 +117,7 @@ export async function startLorebaydWith(
     });
     const dbAccountsUrl = process.env[dbAccountsDatabaseVariable];
     if (process.env.DATABASE_URL?.startsWith("postgres") && dbAccountsUrl) {
-      const dbFolder = join(folder, "servers", "db-accounts");
+      const dbFolder = join(folder, "servers", "2");
       await mkdir(dbFolder, { recursive: true });
       const dbAt = addresses(2);
       const dbOrg = { slug: "db-accounts", name: "Database Accounts" };

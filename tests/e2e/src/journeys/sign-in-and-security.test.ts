@@ -160,7 +160,9 @@ test("web/account/accounts: Change how I sign in", async ({
     const account =
       hasPasswordFlow &&
       sessionMode === "run" &&
-      dbDiscovery.surfaces.includes("cli_sign_in")
+      dbDiscovery.surfaces.includes("cli_sign_in") &&
+      dbDiscovery.surfaces.includes("oauth") &&
+      dbDiscovery.capabilities.sign_in_methods.device_code
         ? await addDatabasePerson(
             await signIn(dbOrg, personAt(dbOrg, 0)),
             page,

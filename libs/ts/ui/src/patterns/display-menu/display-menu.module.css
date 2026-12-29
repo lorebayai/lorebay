@@ -47,7 +47,7 @@
   background: var(--segmented-control-background-color);
 }
 
-.viewOption.viewOption {
+.content .viewControl .viewOption.viewOption {
   box-sizing: border-box;
   flex: 1 1 0;
   justify-content: center;
@@ -66,19 +66,30 @@
     color var(--duration-fast) var(--easing-out);
 }
 
-.viewOption.viewOption:active:not([data-disabled]) {
+.content .viewControl .viewOption.viewOption:active:not([data-disabled]) {
   transform: scale(var(--segmented-control-press-scale, var(--scale-press)));
 }
 
-.viewOption.viewOption[data-checked] {
+.content .viewControl .viewOption.viewOption[data-checked] {
   background: var(--segmented-control-selected-background-color);
   color: var(--segmented-control-selected-text-color);
   box-shadow: var(--shadow-control);
 }
 
-.viewOption.viewOption[data-highlighted]:not([data-checked], [data-disabled]) {
+.content
+  .viewControl
+  .viewOption.viewOption[data-highlighted]:not(
+    [data-checked],
+    [data-disabled]
+  ) {
   background: var(--menu-item-hover-background-color);
   color: var(--color-on-surface);
+}
+
+@media (pointer: coarse) {
+  .content .viewControl .viewOption.viewOption {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .disclosureItem {
