@@ -390,7 +390,7 @@ async fn seed_pins(
     fixture.database.execute(&insert).await.unwrap();
 }
 
-async fn pin_targets(fixture: &Fixture) -> Vec<(i64, Uuid)> {
+pub(super) async fn pin_targets(fixture: &Fixture) -> Vec<(i64, Uuid)> {
     let place = Alias::new("place");
     fixture
         .database

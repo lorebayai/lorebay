@@ -167,6 +167,6 @@ pub(super) async fn remove_entry_pins(
     entry: &space_knowledge::Model,
 ) -> Result<(), DbErr> {
     PinRepository(tx)
-        .delete_for_entry(entry.space_id, entry.id)
+        .delete_for_entry((entry.tenant_id, entry.space_id), entry.id)
         .await
 }

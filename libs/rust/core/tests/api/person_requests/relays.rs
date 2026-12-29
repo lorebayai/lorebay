@@ -3,15 +3,15 @@ use std::sync::Arc;
 
 use lorebay_core::{
     ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
-    KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
-    PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
-    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
-    WaitingRequestFilters, add_space_member, answer_request, answer_request_in_namespace,
-    approve_person_request, delete_knowledge_entry, list_agent_waiting_requests,
-    list_person_requests, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NotMeKnowledgeInput, NotMeRead,
+    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole,
+    VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member, answer_request,
+    answer_request_in_namespace, approve_person_request, delete_knowledge_entry,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::json;
@@ -23,6 +23,8 @@ use super::super::helpers::{
     with_postgres, with_sqlite,
 };
 use super::{questions, writes};
+use crate::knowledge::{create as create_knowledge, files::attach_using_streams};
+use crate::pins::pin_targets;
 
 const WORDS: &str = "Please decline this change.";
 
@@ -938,6 +940,43 @@ async fn assert_taken_back_approval_notice(fixture: &Fixture) {
             ..
         })
     ));
+}
+
+#[tokio::test]
+async fn taking_back_attachment_approval_compacts_the_remaining_pin() {
+    with_sqlite(async |fixture, _| assert_reopened_attachment_unpins(fixture).await).await;
+    with_postgres(assert_reopened_attachment_unpins).await;
+}
+
+async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let owner = &fixture.person;
+    let entry = create_knowledge(&state, owner, "Guide", "Summary", "Details")
+        .await
+        .unwrap();
+    let editor = writes::person(fixture, "editor").await.unwrap();
+    writes::member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let attachment = attach_using_streams(fixture, &fixture.streams, editor, (&entry.id, 1)).await;
+    let KnowledgeWriteOutcome::Proposed(pending) = attachment.outcome else {
+        panic!("expected a proposal");
+    };
+    relay_approval(&state, &agent, &pending.person_request, 0).await;
+    for key in [&attachment.file.key, &entry.key] {
+        state
+            .run_write(async |write| add_pin(write, owner, SPACE, (key, None), None).await)
+            .await
+            .unwrap();
+    }
+    let entry_id = entry.id.parse().unwrap();
+    assert_eq!(
+        pin_targets(fixture).await,
+        vec![(1, attachment.file.id.parse().unwrap()), (2, entry_id)]
+    );
+    take_back_approval(&state, owner, &entry.id, 2).await;
+    assert_eq!(pin_targets(fixture).await, vec![(1, entry_id)]);
 }
 
 #[tokio::test]

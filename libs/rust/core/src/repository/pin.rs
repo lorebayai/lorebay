@@ -120,20 +120,23 @@ impl PinRepository<'_> {
     }
 
     pub async fn delete_and_compact(&self, row: &pin::Model) -> Result<(), DbErr> {
-        self.delete_matching(row.space_id, Expr::col(pin::Column::Id).eq(row.id))
-            .await
+        self.delete_matching(
+            (row.tenant_id, row.space_id),
+            Expr::col(pin::Column::Id).eq(row.id),
+        )
+        .await
     }
 
     pub async fn ids_at_version(
         &self,
-        space: Uuid,
+        scope: (Uuid, Uuid),
         version: Uuid,
         limit: u64,
     ) -> Result<Vec<Uuid>, DbErr> {
-        use pin::Column::{Id, SpaceId, VersionId};
+        use pin::Column::{Id, VersionId};
 
         pin::Entity::find()
-            .filter(SpaceId.eq(space))
+            .filter(pin_space_condition(scope))
             .filter(VersionId.eq(version))
             .select_only()
             .column(Id)
@@ -144,10 +147,10 @@ impl PinRepository<'_> {
             .await
     }
 
-    pub async fn delete_for_entry(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
+    pub async fn delete_for_entry(&self, scope: (Uuid, Uuid), id: Uuid) -> Result<(), DbErr> {
         use pin::Column::{TargetId, TargetKind};
         self.delete_matching(
-            space,
+            scope,
             Expr::col(TargetId)
                 .eq(id)
                 .and(Expr::col(TargetKind).eq("entry")),
@@ -155,16 +158,18 @@ impl PinRepository<'_> {
         .await
     }
 
-    pub async fn delete_for_outer(&self, space: Uuid, id: Uuid) -> Result<(), DbErr> {
-        self.delete_matching(space, Expr::col(pin::Column::OuterId).eq(id))
+    pub async fn delete_for_outer(&self, scope: (Uuid, Uuid), id: Uuid) -> Result<(), DbErr> {
+        self.delete_matching(scope, Expr::col(pin::Column::OuterId).eq(id))
             .await
     }
 
-    pub async fn delete_matching(&self, space: Uuid, removing: Expr) -> Result<(), DbErr> {
-        use pin::Column::{Place, SpaceId};
+    /// Keep `removing` unqualified so the compaction subquery matches its own rows.
+    pub async fn delete_matching(&self, scope: (Uuid, Uuid), removing: Expr) -> Result<(), DbErr> {
+        use pin::Column::Place;
 
+        let in_space = pin_space_condition(scope);
         let first = pin::Entity::find()
-            .filter(SpaceId.eq(space))
+            .filter(in_space.clone())
             .filter(removing.clone())
             .order_by_asc(Place)
             .one(self.0)
@@ -172,15 +177,15 @@ impl PinRepository<'_> {
         let Some(first) = first else {
             return Ok(());
         };
-        let staged_above = self.stage_compaction(space, first.place, &removing).await?;
+        let staged_above = self.stage_compaction(scope, first.place, &removing).await?;
         pin::Entity::delete_many()
-            .filter(SpaceId.eq(space))
+            .filter(in_space.clone())
             .filter(removing)
             .exec(self.0)
             .await?;
         if let Some(high) = staged_above {
             pin::Entity::update_many()
-                .filter(SpaceId.eq(space))
+                .filter(in_space)
                 .filter(Place.gt(high))
                 .col_expr(Place, Expr::col(Place).sub(high))
                 .col_expr(pin::Column::UpdatedAt, Expr::val(Utc::now()))
@@ -190,8 +195,8 @@ impl PinRepository<'_> {
         Ok(())
     }
 
-    pub async fn purge_matching(&self, space: Uuid, ids: &[Uuid]) -> Result<usize, DbErr> {
-        use pin::Column::{Id, Place, SpaceId};
+    pub async fn purge_matching(&self, scope: (Uuid, Uuid), ids: &[Uuid]) -> Result<usize, DbErr> {
+        use pin::Column::{Id, Place};
 
         const SHIFT_ROWS: i64 = 500;
         let Some(&first_id) = ids.first() else {
@@ -199,7 +204,7 @@ impl PinRepository<'_> {
         };
         let removing = Expr::col(Id).is_in(ids.iter().copied());
         let Some(first) = pin::Entity::find()
-            .filter(SpaceId.eq(space))
+            .filter(pin_space_condition(scope))
             .filter(removing.clone())
             .order_by_asc(Place)
             .one(self.0)
@@ -207,17 +212,21 @@ impl PinRepository<'_> {
         else {
             return Ok(ids.len());
         };
-        let high = self.max_place(space).await?.unwrap_or(first.place);
+        let high = self.max_place(scope).await?.unwrap_or(first.place);
         if high - first.place < SHIFT_ROWS {
-            self.delete_matching(space, removing).await?;
+            self.delete_matching(scope, removing).await?;
             return Ok(ids.len());
         }
 
-        let Some(pin) = pin::Entity::find_by_id(first_id).one(self.0).await? else {
+        let Some(pin) = pin::Entity::find_by_id(first_id)
+            .filter(pin_space_condition(scope))
+            .one(self.0)
+            .await?
+        else {
             return Ok(1);
         };
         if high - pin.place < SHIFT_ROWS {
-            self.delete_matching(space, Expr::col(Id).eq(pin.id))
+            self.delete_matching(scope, Expr::col(Id).eq(pin.id))
                 .await?;
             return Ok(1);
         }
@@ -227,10 +236,10 @@ impl PinRepository<'_> {
         Ok(0)
     }
 
-    pub async fn max_place(&self, space: Uuid) -> Result<Option<i64>, DbErr> {
-        use pin::Column::{Place, SpaceId};
+    pub async fn max_place(&self, scope: (Uuid, Uuid)) -> Result<Option<i64>, DbErr> {
+        use pin::Column::Place;
         pin::Entity::find()
-            .filter(SpaceId.eq(space))
+            .filter(pin_space_condition(scope))
             .select_only()
             .column(Place)
             .order_by_desc(Place)
@@ -240,20 +249,24 @@ impl PinRepository<'_> {
     }
 
     pub async fn move_place(&self, pin: &pin::Model, end: i64) -> Result<(), DbErr> {
-        let high = self.max_place(pin.space_id).await?.unwrap_or(pin.place);
+        let high = self
+            .max_place((pin.tenant_id, pin.space_id))
+            .await?
+            .unwrap_or(pin.place);
         self.shift_place(pin, end, high).await
     }
 
     async fn shift_place(&self, pin: &pin::Model, end: i64, high: i64) -> Result<(), DbErr> {
-        use pin::Column::{Id, Place, SpaceId, UpdatedAt};
+        use pin::Column::{Id, Place, UpdatedAt};
+        let in_space = pin_space_condition((pin.tenant_id, pin.space_id));
         pin::Entity::update_many()
-            .filter(SpaceId.eq(pin.space_id))
+            .filter(in_space.clone())
             .filter(Place.between(min(pin.place, end), max(pin.place, end)))
             .col_expr(Place, Expr::col(Place).add(high))
             .exec(self.0)
             .await?;
         pin::Entity::update_many()
-            .filter(SpaceId.eq(pin.space_id))
+            .filter(in_space)
             .filter(Place.gt(high))
             .col_expr(
                 Place,
@@ -274,16 +287,16 @@ impl PinRepository<'_> {
 
     async fn stage_compaction(
         &self,
-        space: Uuid,
+        (tenant, space): (Uuid, Uuid),
         first: i64,
         removing: &Expr,
     ) -> Result<Option<i64>, DbErr> {
         use pin::{
-            Column::{Id, Place, SpaceId},
+            Column::{Id, Place, SpaceId, TenantId},
             Entity,
         };
 
-        let high = self.max_place(space).await?.unwrap_or(first);
+        let high = self.max_place((tenant, space)).await?.unwrap_or(first);
         if high == first {
             return Ok(None);
         }
@@ -291,6 +304,7 @@ impl PinRepository<'_> {
         let before = Query::select()
             .expr(Expr::col((removed.clone(), Id)).count())
             .from_as(Entity, removed.clone())
+            .and_where(Expr::col((removed.clone(), TenantId)).eq(tenant))
             .and_where(Expr::col((removed.clone(), SpaceId)).eq(space))
             .and_where(Expr::col((removed.clone(), Place)).gte(first))
             .and_where(Expr::col((removed, Place)).lt(Expr::col((Entity, Place))))
@@ -298,7 +312,7 @@ impl PinRepository<'_> {
             .to_owned();
         // Keep the removed rows in place while counting gaps and stage survivors above the unique place range.
         let staged = Entity::update_many()
-            .filter(SpaceId.eq(space))
+            .filter(pin_space_condition((tenant, space)))
             .filter(Place.gt(first))
             .filter(removing.clone().not())
             .col_expr(Place, Expr::col(Place).add(high).sub(Expr::from(before)))
@@ -306,4 +320,9 @@ impl PinRepository<'_> {
             .await?;
         Ok((staged.rows_affected != 0).then_some(high))
     }
+}
+
+fn pin_space_condition((tenant, space): (Uuid, Uuid)) -> Expr {
+    use pin::Column::{SpaceId, TenantId};
+    TenantId.eq(tenant).and(SpaceId.eq(space))
 }

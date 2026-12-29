@@ -148,7 +148,7 @@ impl KnowledgeErasure {
         let files = AgentFileRepository::builder().connection(tx).build();
         if let Some(space) = self.space {
             PinRepository(tx)
-                .delete_for_outer(space, self.entry)
+                .delete_for_outer((self.tenant, space), self.entry)
                 .await?;
         }
         let ids = files

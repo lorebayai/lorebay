@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{PurgeClass, StorageError};
-use sea_orm::sea_query::{ExprTrait, LockType};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -729,11 +729,10 @@ pub(super) async fn unpublish_proposal_files(
     {
         PinRepository(tx)
             .delete_matching(
-                row.space_id,
-                PinColumn::TenantId
-                    .eq(row.tenant_id)
-                    .and(PinColumn::TargetId.eq(row.id))
-                    .and(PinColumn::TargetKind.eq("file")),
+                (row.tenant_id, row.space_id),
+                Expr::col(PinColumn::TargetId)
+                    .eq(row.id)
+                    .and(Expr::col(PinColumn::TargetKind).eq("file")),
             )
             .await?;
         let mut model = row.into_active_model();

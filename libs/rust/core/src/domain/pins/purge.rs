@@ -64,11 +64,11 @@ pub(in crate::domain) async fn purge_file_version_pins(
     }
     let pins = PinRepository(tx);
     let ids = pins
-        .ids_at_version(space, version.id, step_rows + 1)
+        .ids_at_version((tenant, space), version.id, step_rows + 1)
         .await
         .map_err(anyhow::Error::from)?;
     let processed = pins
-        .purge_matching(space, &ids[..ids.len().min(step_rows as usize)])
+        .purge_matching((tenant, space), &ids[..ids.len().min(step_rows as usize)])
         .await
         .map_err(anyhow::Error::from)?;
     Ok(processed == ids.len())
@@ -301,7 +301,7 @@ async fn purge_record_pins(
         return Err(anyhow::anyhow!("Missing pin lock").into());
     }
     Ok(PinRepository(tx)
-        .purge_matching(space, &ids)
+        .purge_matching((tenant, space), &ids)
         .await
         .map_err(anyhow::Error::from)?)
 }

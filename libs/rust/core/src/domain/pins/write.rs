@@ -94,7 +94,7 @@ async fn save_pin(
         target_id: Set(target.id),
         outer_id: Set(target.outer),
         version_id: Set(target.version),
-        place: Set(repo.max_place(space_id).await?.unwrap_or(0) + 1),
+        place: Set(repo.max_place((tenant_id, space_id)).await?.unwrap_or(0) + 1),
         pinned_by: Set(person_id),
         pinned_at: Set(now),
         created_at: Set(now),
