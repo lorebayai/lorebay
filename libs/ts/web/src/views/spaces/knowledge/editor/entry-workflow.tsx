@@ -272,6 +272,7 @@ export function EntryHistoryActions({
 export type EntryHistoryProps = SceneNavigation & {
   entry: Entry;
   versions: readonly EntryVersion[];
+  currentVersion: number | undefined;
   selected: number;
   phone: boolean;
   canRestore: boolean;
@@ -289,6 +290,7 @@ export type EntryHistoryProps = SceneNavigation & {
 export function EntryHistory({
   entry,
   versions,
+  currentVersion,
   selected,
   phone,
   canRestore,
@@ -312,7 +314,7 @@ export function EntryHistory({
   const canWrite = scope.navigation.permissions?.has("write_content") === true;
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
-  const current = versions.find(({ kind }) => kind !== "erased");
+  const current = versions.find(({ n }) => n === currentVersion);
   const prior =
     chosenDraft &&
     chosen &&

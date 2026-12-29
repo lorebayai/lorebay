@@ -1,14 +1,14 @@
 use lorebay_core::{
     Caller, DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges,
     KnowledgeError, KnowledgeInputError, KnowledgeTarget, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, VersionedKnowledgeTarget, delete_knowledge_entry,
-    erase_knowledge, knowledge_version_kept, list_knowledge_rules, list_knowledge_versions,
-    read_knowledge_entry, read_knowledge_version, read_person_request, roll_back_knowledge_entry,
-    rule_knowledge, submit_person_request,
+    PersonRequestSource, PersonRequestStatus, VersionedKnowledgeTarget, approve_person_request,
+    delete_knowledge_entry, erase_knowledge, knowledge_version_kept, list_knowledge_rules,
+    list_knowledge_versions, read_knowledge_entry, read_knowledge_version, read_person_request,
+    roll_back_knowledge_entry, rule_knowledge, submit_person_request,
 };
 
 use super::{change, create, target};
-use crate::helpers::{Fixture, SPACE, add_test_comment, page, with_postgres, with_sqlite};
+use crate::helpers::{Fixture, SPACE, add_test_comment, browser, page, with_postgres, with_sqlite};
 
 #[tokio::test]
 async fn erase_version_keeps_history_and_opens_current_text() {
@@ -23,6 +23,8 @@ async fn keeps_history(f: &Fixture) {
         .await
         .unwrap();
     let erased = history.items.iter().find(|row| row.version == 2).unwrap();
+    assert!(history.items[0].previous_path.is_none());
+    assert!(history.items[0].previous_name.is_none());
     assert_eq!(
         erased.erased.as_ref().unwrap().by.as_ref().unwrap().id,
         f.person.person_id
@@ -79,6 +81,69 @@ async fn restores_current(f: &Fixture) {
         .unwrap();
     assert_eq!(next.version, Some(4));
     assert_eq!(next.summary.as_deref(), Some("Second summary"));
+}
+
+#[tokio::test]
+async fn approval_after_current_version_erasure_keeps_writer() {
+    with_sqlite(async |f, _| approval_keeps_writer(f).await).await;
+    with_postgres(approval_keeps_writer).await;
+}
+
+async fn approval_keeps_writer(f: &Fixture) {
+    seed(f).await;
+    erase(f, 3).await.unwrap();
+    let pending = f
+        .state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                &f.agent,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap(),
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        Some("Fourth".into()),
+                        None,
+                    )
+                    .unwrap(),
+                    rationale: Some("Clarify the retained guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let proposal = &pending.person_request.details.proposals[0];
+    f.state
+        .run_write(async |w| {
+            approve_person_request(
+                w,
+                &browser(&f.person),
+                SPACE,
+                &pending.proposal_ids[0],
+                (proposal.hash.clone(), None),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(4));
+    let provenance = current.provenance.unwrap();
+    let writer = provenance
+        .written_by
+        .expect("the approved version keeps its writer");
+    assert_eq!(writer.person.id, f.person.person_id);
+    assert_eq!(
+        writer.agent.unwrap().id,
+        f.agent.agent_id().unwrap().to_string()
+    );
+    assert!(provenance.mark.is_some());
 }
 
 #[tokio::test]

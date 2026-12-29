@@ -1743,6 +1743,7 @@ async fn takes_back_around_erasure(f: &Fixture) {
         );
         assert!(provenance.approved_by.is_none());
         assert_eq!(provenance.put_back.as_ref().unwrap().version, 3);
+        assert_eq!(provenance.put_back.as_ref().unwrap().from_version, 1);
     }
 }
 

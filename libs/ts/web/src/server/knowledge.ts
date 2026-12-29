@@ -340,7 +340,11 @@ function entryCredit(
     putBack: put_back
       ? {
           ...(put_back.change === "taken_back"
-            ? { change: put_back.change, version: put_back.version }
+            ? {
+                change: put_back.change,
+                version: put_back.version,
+                fromVersion: put_back.from_version,
+              }
             : { change: put_back.change }),
           name: put_back.by.name,
           former: put_back.by.former,
@@ -612,7 +616,7 @@ async function resolveEntryAddress(
         (requestedVersion !== undefined
           ? sorted.find((item) => item.version === requestedVersion)
           : undefined) ??
-        sorted.find((item) => !item.erased) ??
+        sorted.find((item) => item.version === current.version) ??
         sorted[0];
       const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
       const priorItem =

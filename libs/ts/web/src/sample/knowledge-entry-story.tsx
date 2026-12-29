@@ -1770,6 +1770,7 @@ function KnowledgeRecordStory({
         putBack: {
           change: "taken_back" as const,
           version: replay.takenBack.version,
+          fromVersion: replay.source.n,
           name: replay.takenBack.person,
           date: today,
         },
@@ -2872,6 +2873,15 @@ function KnowledgeRecordStory({
                       approver: (chosen ?? versions[0])?.relayApproval,
                     }}
                     versions={versions}
+                    currentVersion={
+                      versions.find(
+                        ({ kind }) =>
+                          kind !== "erased" &&
+                          (active.removed
+                            ? kind === "removed"
+                            : kind !== "removed"),
+                      )?.n
+                    }
                     selected={selected}
                     phone={phone}
                     canRestore={canEdit}

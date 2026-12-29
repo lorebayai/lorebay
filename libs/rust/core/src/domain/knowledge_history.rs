@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::entity::space_knowledge;
+use crate::entity::{space_knowledge, space_knowledge_version as version};
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
@@ -95,10 +95,8 @@ pub async fn list_knowledge_versions(
                     .await?;
                 let has_more = rows.len() > options.page_size as usize;
                 let page_len = rows.len().min(options.page_size as usize);
-                let changes: Vec<_> = (0..page_len)
-                    .map(|index| row_change(&rows[index], rows.get(index + 1)))
-                    .collect();
                 rows.truncate(page_len);
+                let changes = history_changes(handle, entry.id, &rows).await?;
                 let next_cursor = rows
                     .last()
                     .filter(|_| has_more)
@@ -230,10 +228,7 @@ struct VersionChange {
     previous_name: Option<String>,
 }
 
-fn row_change(
-    current: &KnowledgeVersionRow,
-    previous: Option<&KnowledgeVersionRow>,
-) -> VersionChange {
+fn row_change(current: &KnowledgeVersionRow, previous: Option<&version::Model>) -> VersionChange {
     let Some(previous) = previous else {
         return VersionChange {
             previous_path: None,
@@ -242,8 +237,14 @@ fn row_change(
     };
     let previous_path = (current.path_key != previous.path_key || current.path != previous.path)
         .then(|| previous.path.clone());
-    let previous_shown = shown_title(previous);
-    let current_shown = shown_title(current);
+    let previous_shown = previous
+        .display_name
+        .clone()
+        .unwrap_or_else(|| derive_knowledge_title(&previous.path, previous.content.as_deref()));
+    let current_shown = current
+        .display_name
+        .clone()
+        .unwrap_or_else(|| derive_knowledge_title(&current.path, current.content.as_deref()));
     let previous_name = (current.display_name != previous.display_name
         && current_shown != previous_shown)
         .then_some(previous_shown);
@@ -253,10 +254,30 @@ fn row_change(
     }
 }
 
-fn shown_title(row: &KnowledgeVersionRow) -> String {
-    row.display_name
-        .clone()
-        .unwrap_or_else(|| derive_knowledge_title(&row.path, row.content.as_deref()))
+async fn history_changes(
+    handle: OperationHandle<'_>,
+    entry: Uuid,
+    rows: &[KnowledgeVersionRow],
+) -> Result<Vec<VersionChange>, KnowledgeError> {
+    let pairs = rows
+        .iter()
+        .map(|row| (entry, row.version))
+        .collect::<Vec<_>>();
+    let predecessors = KnowledgeVersionRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_pairs_with_predecessors(&pairs)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let previous = predecessors
+                .iter()
+                .filter(|previous| previous.version < row.version && previous.erased_at.is_none())
+                .max_by_key(|previous| previous.version);
+            row_change(row, previous)
+        })
+        .collect())
 }
 
 fn named_version(

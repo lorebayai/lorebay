@@ -44,6 +44,7 @@ const named = z.object({
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
   version: z.number().int().positive(),
+  from_version: z.number().int().positive(),
   by: named,
   at: time,
   line: z.string().optional(),
