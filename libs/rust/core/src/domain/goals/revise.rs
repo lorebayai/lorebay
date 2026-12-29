@@ -294,9 +294,13 @@ async fn revision_draft(
         None => change::draft(write.transaction(), goal).await?,
     };
     change::merge_identities(write.transaction(), goal.id, &mut initial).await?;
-    let draft =
+    let mut draft =
         super::propose_change::revise_draft(write, caller, (authorized, goal), initial, &mut input)
             .await?;
+    if request.kind == "goal_change" {
+        let base = change::draft(write.transaction(), goal).await?;
+        change::preserve_draft_checks(&base, None, &mut draft)?;
+    }
     Ok((input, draft))
 }
 

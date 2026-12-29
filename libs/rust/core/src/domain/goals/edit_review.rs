@@ -221,19 +221,30 @@ pub(super) async fn review_edits(
     };
     let mut original: Draft = serde_json::from_value(value).map_err(anyhow::Error::from)?;
     change::merge_identities(tx, goal.id, &mut original).await?;
-    let edited = apply_edits(context, (space, goal), original.clone(), edit).await?;
+    let base = if request.kind == "goal_change" {
+        Some(change::draft(tx, goal).await?)
+    } else {
+        None
+    };
+    let edited = apply_edits(
+        context,
+        (space, goal),
+        original.clone(),
+        base.as_ref(),
+        edit,
+    )
+    .await?;
     let edit_hash = draft_hash(request.target_version, &original, &edited)?;
     let preview = Box::pin(super::read::render_draft(context, goal, (space, &edited))).await?;
-    let (difference, effects, requires_step_up) = if request.kind == "goal_proposal" {
-        (super::proposal::lines(&preview), Vec::new(), false)
-    } else {
-        let base = change::draft(tx, goal).await?;
+    let (difference, effects, requires_step_up) = if let Some(base) = base.as_ref() {
         let before = Box::pin(super::read::render(context, goal.clone(), space, None)).await?;
         (
-            super::difference::lines(&base, &edited),
+            super::difference::lines(base, &edited),
             super::change_proposal::effects(&before, &preview),
-            super::difference::reworded(&base, &edited),
+            super::difference::reworded(base, &edited),
         )
+    } else {
+        (super::proposal::lines(&preview), Vec::new(), false)
     };
     Ok((
         Some(edited),
@@ -260,19 +271,32 @@ pub(super) async fn repeats_edits(
     let repo = crate::repository::GoalProposalVersionRepository::builder()
         .connection(tx)
         .build();
-    let original = repo
+    let original_version = repo
         .at_version(request.id, input.version)
         .await?
         .ok_or(GoalError::NotFound)?;
     let approved = super::change_proposal::version(tx, request).await?;
-    let (Some(original), Some(approved)) = (original.draft, approved.draft) else {
+    let (Some(original), Some(approved)) = (original_version.draft, approved.draft) else {
         return Ok(false);
     };
     let mut original: Draft = serde_json::from_value(original).map_err(anyhow::Error::from)?;
     let mut approved: Draft = serde_json::from_value(approved).map_err(anyhow::Error::from)?;
     change::merge_identities(tx, goal.id, &mut original).await?;
     change::merge_identities(tx, goal.id, &mut approved).await?;
-    match apply_edits(context, (space, goal), original.clone(), &input.edit).await {
+    let base = if request.kind == "goal_change" {
+        Some(change::draft_at(tx, goal, original_version.base_terms_version).await?)
+    } else {
+        None
+    };
+    match apply_edits(
+        context,
+        (space, goal),
+        original.clone(),
+        base.as_ref(),
+        &input.edit,
+    )
+    .await
+    {
         Ok(edited) => {
             Ok(canonical_draft(&original, &edited) == canonical_draft(&original, &approved))
         }
@@ -285,6 +309,7 @@ async fn apply_edits(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     mut draft: Draft,
+    base: Option<&Draft>,
     edit: &GoalEdits,
 ) -> Result<Draft, GoalError> {
     if !edit.has_edits() {
@@ -299,6 +324,7 @@ async fn apply_edits(
         &draft.terms,
     )?;
     let original_terms = draft.terms.clone();
+    let original_checks = draft.checks.clone();
     change::change_terms(&mut draft.terms, caller, &changes);
     change::change_checks(
         (tx, limits, state.read_time()),
@@ -308,6 +334,9 @@ async fn apply_edits(
         changes,
     )
     .await?;
+    if let Some(base) = base {
+        change::preserve_draft_checks(base, Some(&original_checks), &mut draft)?;
+    }
     if let Some(gates) = &edit.gates {
         let mut rows = draft
             .terms

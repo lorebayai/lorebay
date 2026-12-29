@@ -990,6 +990,17 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
             }),
             "{proposal}"
         );
+        let approval: GoalApproval = serde_json::from_value(json!({"request":key,"version":1,"due":"2099-12-30","checks":[{"check":"C-1","wording":"The release is usable"}]})).unwrap();
+        let ConfirmGoalOutcome::Done(saved) = approve_edit(&r.state, &r.sam, approval).await.unwrap() else {
+            panic!("unexpected wait");
+        };
+        assert_eq!(saved.terms.checks[0].state, "passed");
+        let second = request(&propose(&r.state, &r.quill, change(saved.terms.version, json!({"checks":[{"check":"C-1","wording":{"parts":[{"quoted":"Partners verify the release"}]}}]}))).await);
+        super::proposing::revise(&r.state, &r.quill, &second, json!({"due":"2099-12-29","checks":[{"check":"C-1","wording":{"parts":[{"quoted":"The release is usable"}]}}]})).await.unwrap();
+        let ConfirmGoalOutcome::Done(saved) = approve(&r.state, &r.sam, &second, 2, None).await.unwrap() else {
+            panic!("unexpected wait");
+        };
+        assert_eq!(saved.terms.checks[0].state, "passed");
     })
     .await;
 }

@@ -327,16 +327,24 @@ pub(super) async fn draft(
     tx: &sea_orm::DatabaseTransaction,
     row: &space_goal::Model,
 ) -> Result<Draft, GoalError> {
+    draft_at(tx, row, row.terms_version).await
+}
+
+pub(super) async fn draft_at(
+    tx: &sea_orm::DatabaseTransaction,
+    row: &space_goal::Model,
+    version: i64,
+) -> Result<Draft, GoalError> {
     let terms = GoalTermsRepository::builder()
         .connection(tx)
         .build()
-        .at_version(row.id, row.terms_version)
+        .at_version(row.id, version)
         .await?
         .ok_or(GoalError::NotFound)?;
     let checks = GoalTermCheckRepository::builder()
         .connection(tx)
         .build()
-        .at_version(row.id, row.terms_version)
+        .at_version(row.id, version)
         .await?;
     Ok(Draft {
         terms,
@@ -1063,6 +1071,42 @@ pub(super) fn preserve_check(
         .clone_from(&current.evidence_needed);
     if &comparable == current {
         row.wording_version = current.wording_version;
+    }
+    Ok(())
+}
+
+/// Restores wording versions from `base` when a check returns to the terms in force.
+pub(super) fn preserve_draft_checks(
+    base: &Draft,
+    original_checks: Option<&[space_goal_term_check::Model]>,
+    draft: &mut Draft,
+) -> Result<(), GoalError> {
+    for check in &mut draft.checks {
+        let Some(base_check) = base.checks.iter().find(|c| c.check_id == check.check_id) else {
+            continue;
+        };
+        let orig_check = original_checks
+            .and_then(|checks| checks.iter().find(|c| c.check_id == check.check_id));
+        let keep_wording = match original_checks {
+            None => Some(check.wording.clone()),
+            Some(_) => orig_check
+                .filter(|orig| orig.wording == check.wording)
+                .map(|_| check.wording.clone()),
+        };
+        let keep_evidence = match original_checks {
+            None => Some(check.evidence_needed.clone()),
+            Some(_) => orig_check
+                .filter(|orig| orig.evidence_needed == check.evidence_needed)
+                .map(|_| check.evidence_needed.clone()),
+        };
+        let evidence = check.evidence_needed.as_ref().map(text_words).transpose()?;
+        preserve_check(base_check, check, &evidence)?;
+        if let Some(wording) = keep_wording {
+            check.wording = wording;
+        }
+        if let Some(evidence) = keep_evidence {
+            check.evidence_needed = evidence;
+        }
     }
     Ok(())
 }
