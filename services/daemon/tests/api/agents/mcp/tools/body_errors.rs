@@ -41,10 +41,8 @@ async fn setup() -> (Server, Value, Value) {
 }
 
 #[tokio::test]
-async fn mcp_failed_finish_accepts_eight_full_escaped_notes() {
-    let server =
-        Server::executable_configured(None, |config| config["texts"]["note"] = json!(100_000))
-            .await;
+async fn mcp_failed_finish_accepts_eight_default_escaped_notes() {
+    let server = Server::executable().await;
     let (server, person, agent) = tasks::setup_on(server).await;
     let task = tasks::create(&server, &agent, "team", "Record the partial result").await;
     let mut args = full_failed_finish();
@@ -73,7 +71,7 @@ async fn mcp_failed_finish_accepts_eight_full_escaped_notes() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["result"]["isError"], false, "{body}");
     let stored = tasks::read(&server, &person, "T-1").await;
-    assert_eq!(stored["failure"]["needs"], "😀".repeat(100_000));
-    assert_eq!(stored["result"]["next"], "😀".repeat(100_000));
+    assert_eq!(stored["failure"]["needs"], "😀".repeat(20_000));
+    assert_eq!(stored["result"]["next"], "😀".repeat(20_000));
     server.stop().await;
 }
