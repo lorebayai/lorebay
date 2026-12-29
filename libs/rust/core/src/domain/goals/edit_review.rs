@@ -9,7 +9,7 @@ use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::knowledge_hash::canonical_json;
 use crate::domain::request_decide::request_label;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{space_goal, space_goal_terms, space_person_request};
 use crate::repository::{GoalRepository, PersonRequestRepository};
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, WriteOperation, messages,
@@ -265,6 +265,7 @@ async fn apply_edits(
         limits,
         &draft.terms,
     )?;
+    let original_terms = draft.terms.clone();
     change::change_terms(&mut draft.terms, caller, &changes);
     change::change_checks(
         (tx, limits, state.read_time()),
@@ -291,7 +292,42 @@ async fn apply_edits(
         .await?;
         draft.terms.gates = json!(rows);
     }
+    preserve_terms_words(&original_terms, &mut draft.terms)?;
     Ok(draft)
+}
+
+fn preserve_terms_words(
+    original: &space_goal_terms::Model,
+    edited: &mut space_goal_terms::Model,
+) -> Result<(), GoalError> {
+    preserve_words(&original.outcome, &mut edited.outcome)?;
+    for (before, after) in [
+        (&original.constraints, &mut edited.constraints),
+        (&original.budget_words, &mut edited.budget_words),
+    ] {
+        if let (Some(before), Some(after)) = (before, after) {
+            preserve_words(before, after)?;
+        }
+    }
+    if let Some(gates) = edited.gates.as_array_mut() {
+        for gate in gates {
+            if let Some(before) = original
+                .gates
+                .as_array()
+                .and_then(|gates| gates.iter().find(|before| before["id"] == gate["id"]))
+            {
+                preserve_words(&before["wording"], &mut gate["wording"])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn preserve_words(original: &Value, edited: &mut Value) -> Result<(), GoalError> {
+    if change::text_words(original)? == change::text_words(edited)? {
+        edited.clone_from(original);
+    }
+    Ok(())
 }
 
 fn draft_hash(version: i64, original: &Draft, edited: &Draft) -> Result<Option<String>, GoalError> {

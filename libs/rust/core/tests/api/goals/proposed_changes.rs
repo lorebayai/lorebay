@@ -1167,7 +1167,7 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
         let goal = propose(
             &f.state,
             &f.agent,
-            change(1, json!({"title":"Small launch"})),
+            change(1, json!({"title":"Small launch","outcome":{"parts":[{"inferred":"Ship a focused launch"}]},"constraints":{"parts":[{"inferred":"Keep existing clients"}]},"budget":{"amount":400,"unit":"USD","words":{"parts":[{"inferred":"400 USD"}]}},"gate":{"wording":{"parts":[{"inferred":"Before publishing"}]},"person":f.person.person_id()}})),
         )
         .await;
         let key = request(&goal);
@@ -1177,7 +1177,7 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
             .await
             .unwrap();
         let mut noop = input.clone();
-        noop.edit.due = goal.terms.deadline.clone();
+        noop.edit = serde_json::from_value(json!({"due":goal.terms.deadline,"outcome":"Ship a focused launch","constraints":"Keep existing clients","budget":{"amount":400,"unit":"USD","words":"400 USD"},"gates":{"edit":{"gate":"1","wording":"Before publishing"}}})).unwrap();
         assert!(
             edit_review(&f.state, &f.person, noop)
                 .await
