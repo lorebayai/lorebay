@@ -12,13 +12,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         decline_goal(texts),
         get_goal(),
         get_goal_history(),
-        tool(
-            ToolName::GetGoalOutline,
-            "Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.",
-            json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer","minimum":1}, "round":{"type":"integer","minimum":1}, "part":{"type":"integer","minimum":1}, "revision":{"type":"string"}, "order":{"type":"string","enum":["oldest","newest"]}}),
-            &["goal_id"],
-            true,
-        ),
+        get_goal_outline(),
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",
@@ -353,5 +347,15 @@ fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
             "spend":spend_schema(texts)}),
         &["goal_id", "headline", "health"],
         false,
+    )
+}
+
+fn get_goal_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetGoalOutline,
+        "Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.",
+        json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer","minimum":1}, "round":{"type":"integer","minimum":1}, "part":{"type":"integer","minimum":1}, "revision":{"type":"string"}, "order":{"type":"string","enum":["oldest","newest"]}}),
+        &["goal_id"],
+        true,
     )
 }

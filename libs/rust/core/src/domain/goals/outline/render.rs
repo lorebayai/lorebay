@@ -213,7 +213,7 @@ pub(super) fn selected(
             lines.push(format!("Plan rev {}:", plan.number).into());
             lines.extend(plan.items.iter().map(|i| {
                 format!(
-                    "- {}: {} · {:?} · serves {} · {}",
+                    "- {}: {} · {:?} · serves {} · verifies {} · planned by {} · {}",
                     i.key,
                     cap(&i.title, 200),
                     i.state,
@@ -222,6 +222,15 @@ pub(super) fn selected(
                         .map(|c| c.key.as_str())
                         .collect::<Vec<_>>()
                         .join(", "),
+                    i.verifies
+                        .iter()
+                        .map(|c| c.key.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    cap(
+                        forms.name(Some(&i.planned_by.id.to_string()), &i.planned_by.name),
+                        100
+                    ),
                     task_date(data, &i.key)
                 )
                 .into()
@@ -236,7 +245,16 @@ pub(super) fn selected(
                         .as_ref()
                         .is_none_or(|p| !p.items.iter().any(|i| i.key == t.key)) =>
                 {
-                    Some(format!("- {}: {} · {:?}", t.key, cap(&t.title, 200), t.state).into())
+                    Some(
+                        format!(
+                            "- {}: {} · {:?} · {}",
+                            t.key,
+                            cap(&t.title, 200),
+                            t.state,
+                            task_date(data, &t.key)
+                        )
+                        .into(),
+                    )
                 }
                 _ => None,
             }
