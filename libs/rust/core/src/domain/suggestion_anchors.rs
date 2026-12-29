@@ -244,7 +244,7 @@ async fn add_checkpoint_records(
     let checkpoints = CheckpointRepository::builder()
         .connection(tx)
         .build()
-        .for_task(task.id)
+        .for_task(task.tenant_id, task.id)
         .await?;
     records.extend(checkpoints.into_iter().map(|row| {
         AnchorRecord {

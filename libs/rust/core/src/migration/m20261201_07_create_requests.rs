@@ -1394,6 +1394,11 @@ fn request_text_columns(table: &mut TableCreateStatement) {
 async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     for definition in [
         index(
+            "space_person_request_tenant_task",
+            SpacePersonRequest::Table,
+            [SpacePersonRequest::TenantId, SpacePersonRequest::FromTaskId],
+        ),
+        index(
             "space_person_request_from_task_id_status_idx",
             SpacePersonRequest::Table,
             [SpacePersonRequest::FromTaskId, SpacePersonRequest::Status],
