@@ -197,7 +197,11 @@ async fn assert_past_deadline(f: &Fixture, state: &LibraryState, clock: &StepClo
 
 const DAY: u64 = 86_400;
 
-async fn rules_goal(f: &Fixture, due: &str, cadence: &str) -> (LibraryState, Arc<StepClock>) {
+pub(super) async fn rules_goal(
+    f: &Fixture,
+    due: &str,
+    cadence: &str,
+) -> (LibraryState, Arc<StepClock>) {
     f.space().await;
     let clock = clock();
     let state = f.state_with(Gates {
@@ -230,7 +234,12 @@ fn has_reason(goal: &Goal, text: &str) -> bool {
     goal.health.reason.contains(text) || goal.health.fired.iter().any(|r| r.reason.contains(text))
 }
 
-async fn spend_now(state: &LibraryState, clock: &StepClock, agent: &Caller, amount: f64) {
+pub(super) async fn spend_now(
+    state: &LibraryState,
+    clock: &StepClock,
+    agent: &Caller,
+    amount: f64,
+) {
     use lorebay_types::Clock;
     let now: chrono::DateTime<chrono::Utc> = clock.now().into();
     let input = lorebay_core::SpendInput::builder()

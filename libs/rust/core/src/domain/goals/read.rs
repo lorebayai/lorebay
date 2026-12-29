@@ -1319,7 +1319,14 @@ async fn draft_derived(
         (state.read_time(), state.settings().core.tasks.stalled_after),
     );
     inputs.apply(
-        (row, &draft.terms, latest.as_ref().map(|p| &p.row)),
+        (
+            row,
+            &draft.terms,
+            latest
+                .as_ref()
+                .map(|p| &p.row)
+                .filter(|p| p.ended_at.is_none()),
+        ),
         &standings,
         (state.read_time(), &state.settings().core.tasks),
         &mut derived,

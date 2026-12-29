@@ -92,6 +92,43 @@ async fn approved_change_becomes_next_terms_version() {
 }
 
 #[tokio::test]
+async fn change_preview_keeps_spend_ahead_after_pursuer_releases_goal() {
+    databases(async |f| {
+        let (state, clock) = super::health::rules_goal(f, "2026-12-31", "daily").await;
+        clock.advance(36 * 3600);
+        super::health::spend_now(&state, &clock, &f.agent, 312.0).await;
+        clock.advance(3 * 24 * 3600);
+        let released = super::pursuit::release(&state, &f.agent, "G-1", "Handing over")
+            .await
+            .unwrap();
+        assert_eq!(released.health.health, Some(GoalHealthValue::AtRisk));
+        assert!(released.health.reason.contains("78% of budget spent"));
+        let proposed = propose(
+            &state,
+            &f.agent,
+            change(1, json!({"title":"Partner launch"})),
+        )
+        .await;
+        let key = request(&proposed);
+        let detail = serde_json::to_value(
+            read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = &detail["words"]["proposals"][0]["preview"];
+        assert_eq!(preview["health"], "at_risk", "{preview}");
+        let ConfirmGoalOutcome::Done(saved) =
+            approve(&state, &f.person, &key, 1, None).await.unwrap()
+        else {
+            panic!("unexpected wait")
+        };
+        assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn change_preview_clears_failure_streak_when_check_is_removed() {
     databases(async |f| {
         let (state, _) = super::health::failure_setup(f).await;
