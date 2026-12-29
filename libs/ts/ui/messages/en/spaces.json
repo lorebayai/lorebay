@@ -122,6 +122,7 @@
     "showMatchCount": "{count, plural, one {Show # result} other {Show # results}}",
     "noMatches": "No matches",
     "clearAll": "Clear all",
+    "done": "Done",
     "tryAgain": "Try again"
   },
   "loading": {
