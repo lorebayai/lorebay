@@ -236,6 +236,22 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         .await
     }
 
+    pub async fn completed_for_tasks_across_spaces(
+        &self,
+        tasks: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut files = Entity::find()
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .filter(Column::CompletedAt.is_not_null())
+            .all(self.connection)
+            .await?;
+        files.sort_by_key(|file| (task_file_rank(file), file.number));
+        Ok(files)
+    }
+
     pub async fn by_task_and_name(
         &self,
         task: Uuid,

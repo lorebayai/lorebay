@@ -291,6 +291,7 @@ core-suggestion-waiting-no-call = not picked up · { $hours } h · { $agent } ha
 core-suggestion-waiting = not picked up · { $hours } h · { $agent }'s last call { $last } h ago
 core-suggestion-checkpoint = checkpoint { $number }
 core-suggestion-decision = the { $number } decision of v{ $version }
+core-suggestion-decision-draft = the { $number } decision so far
 core-suggestion-anchor-outdated = { $label } · outdated
 core-suggestion-anchor-behind = { $label } · selected at rev { $selected }, now rev { $current }
 core-suggestion-anchor-current = { $label } · selected at rev { $revision }

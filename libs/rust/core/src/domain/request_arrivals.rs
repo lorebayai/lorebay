@@ -2317,25 +2317,29 @@ async fn load_suggestion_reads(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let tasks: BTreeSet<_> = ids
+    let delivered: Vec<_> = ids
         .iter()
-        .filter_map(|id| lookups.suggestions.get(id).map(|row| row.task_id))
+        .filter_map(|id| lookups.suggestions.get(id).cloned())
         .collect();
-    // Each task supplies its own version context; hydrate once per distinct task, never per suggestion.
-    for id in tasks {
-        if let Some(task) = lookups.tasks.get(&id) {
-            let reads =
-                super::suggestions::suggestions_for_task(state, write.transaction(), caller, task)
-                    .await
-                    .map_err(anyhow::Error::from)?;
-            lookups.suggestion_reads.extend(
-                reads
-                    .into_iter()
-                    .map(|read| (read.id.clone(), read))
-                    .filter_map(|(id, read)| stored_id(&id).map(|id| (id, read))),
-            );
-        }
-    }
+    let task_ids: BTreeSet<_> = delivered.iter().map(|row| row.task_id).collect();
+    let tasks: Vec<_> = task_ids
+        .iter()
+        .filter_map(|id| lookups.tasks.get(id))
+        .collect();
+    let reads = super::suggestions::hydrate_suggestions(
+        state,
+        write.transaction(),
+        caller,
+        &tasks,
+        delivered,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    lookups.suggestion_reads.extend(
+        reads
+            .into_iter()
+            .filter_map(|read| stored_id(&read.id).map(|id| (id, read))),
+    );
     let now = stored_time(write.now_millis()?)?;
     let picked = crate::repository::MemberSuggestionRepository::builder()
         .connection(write.transaction())

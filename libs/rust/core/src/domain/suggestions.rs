@@ -16,7 +16,9 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::stored::{require_stored_id, stored_time};
-use super::suggestion_anchors::{anchor_records, selected_anchors, visible_anchors};
+use super::suggestion_anchors::{
+    anchor_records, anchor_records_for_tasks, selected_anchors, visible_anchors,
+};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::tasks::{TaskError, TaskTarget};
 use crate::entity::{space, space_member_suggestion as suggestion, space_task};
@@ -297,16 +299,44 @@ pub(super) async fn suggestions_for_task(
         .build()
         .for_task(task.tenant_id, task.space_id, task.id)
         .await?;
+    hydrate_suggestions(state, tx, caller, from_ref(&task), rows).await
+}
+
+pub(super) async fn hydrate_suggestions(
+    state: &LibraryState,
+    tx: &impl ConnectionTrait,
+    caller: &Caller,
+    tasks: &[&space_task::Model],
+    rows: Vec<suggestion::Model>,
+) -> Result<Vec<Suggestion>, TaskError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
+    let task_map: HashMap<Uuid, &space_task::Model> =
+        tasks.iter().map(|task| (task.id, *task)).collect();
+    let tenant_id = rows[0].tenant_id;
     let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
     let anchors = MemberSuggestionAnchorRepository::builder()
         .connection(tx)
         .build()
         .for_suggestions(&ids)
         .await?;
-    let records = anchor_records(tx, task).await?;
+    let anchored_task_ids: BTreeSet<_> = {
+        let anchored_ids: BTreeSet<_> = anchors.iter().map(|anchor| anchor.suggestion_id).collect();
+        rows.iter()
+            .filter(|row| anchored_ids.contains(&row.id))
+            .map(|row| row.task_id)
+            .collect()
+    };
+    let anchored_tasks: Vec<_> = anchored_task_ids
+        .iter()
+        .filter_map(|id| task_map.get(id).copied())
+        .collect();
+    let records_by_task = if anchored_tasks.is_empty() {
+        HashMap::new()
+    } else {
+        anchor_records_for_tasks(tx, tenant_id, &anchored_tasks).await?
+    };
     let authors: Vec<_> = rows
         .iter()
         .map(|row| row.author_person_id.to_string())
@@ -314,21 +344,31 @@ pub(super) async fn suggestions_for_task(
         .into_iter()
         .collect();
     let names = people_names(tx, &caller.tenant_id, &authors).await?;
-    let agents = agent_names(tx, from_ref(&task.space_id)).await?;
+    let space_ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let agents = agent_names(tx, &space_ids).await?;
     let last_calls = AgentActivityRepository::builder()
         .connection(tx)
         .build()
         .last_calls(
-            task.tenant_id,
+            tenant_id,
             rows.iter()
                 .filter_map(|row| row.recipient_agent_id)
                 .collect(),
         )
         .await?;
     rows.into_iter()
-        .map(|row| {
+        .filter_map(|row| {
+            let task = task_map.get(&row.task_id).copied()?;
+            let records = records_by_task
+                .get(&row.task_id)
+                .map_or(&[][..], Vec::as_slice);
             let on = visible_anchors(
-                &records,
+                records,
                 anchors
                     .iter()
                     .filter(|anchor| anchor.suggestion_id == row.id),
@@ -337,8 +377,17 @@ pub(super) async fn suggestions_for_task(
                 id: id.to_string(),
                 name: agents.get(&id).cloned().unwrap_or_else(|| id.to_string()),
             });
-            let waiting = waiting_words(state, task, &row, &last_calls, &agents)?;
-            suggestion_record(state, task, row, on, (&names, relayed_by, waiting))
+            let waiting = match waiting_words(state, task, &row, &last_calls, &agents) {
+                Ok(waiting) => waiting,
+                Err(error) => return Some(Err(error)),
+            };
+            Some(suggestion_record(
+                state,
+                task,
+                row,
+                on,
+                (&names, relayed_by, waiting),
+            ))
         })
         .collect()
 }

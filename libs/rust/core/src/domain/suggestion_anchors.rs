@@ -8,10 +8,11 @@ use uuid::Uuid;
 
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::space_files::FileVisibility;
 use super::suggestions::{SuggestionAnchor, SuggestionAnchorInput};
 use super::task_outline::ordinal;
-use super::tasks::TaskError;
-use crate::entity::{space_member_suggestion_anchor as anchor, space_task};
+use super::tasks::{TaskError, current_result_versions};
+use crate::entity::{space_member_suggestion_anchor as anchor, space_task, space_task_result};
 use crate::messages;
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, PersonRequestRepository,
@@ -34,109 +35,178 @@ pub(super) async fn anchor_records(
     tx: &impl ConnectionTrait,
     task: &space_task::Model,
 ) -> Result<Vec<AnchorRecord>, DbErr> {
-    let mut records = vec![AnchorRecord {
-        id: task.id,
-        wire_id: encode_task_id(task.random_id),
-        key: Some(format_key(KeyKind::Task, task.number)),
-        kind: "task",
-        revision: task.result_version.max(1),
-        label: format_key(KeyKind::Task, task.number),
-        current: true,
-    }];
-    let files = AgentFileRepository::builder()
-        .connection(tx)
-        .build()
-        .completed_for_task(task.space_id, task.id)
-        .await?;
-    records.extend(files.into_iter().map(|file| AnchorRecord {
-        id: file.id,
-        wire_id: file.id.to_string(),
-        key: Some(format_key(KeyKind::File, file.number)),
-        kind: "file",
-        revision: file.latest_version.unwrap_or(1),
-        label: format_key(KeyKind::File, file.number),
-        current: true,
-    }));
-    add_checkpoint_records(tx, task, &mut records).await?;
+    Ok(
+        anchor_records_for_tasks(tx, task.tenant_id, from_ref(&task))
+            .await?
+            .remove(&task.id)
+            .unwrap_or_default(),
+    )
+}
+
+pub(super) async fn anchor_records_for_tasks(
+    tx: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    tasks: &[&space_task::Model],
+) -> Result<HashMap<Uuid, Vec<AnchorRecord>>, DbErr> {
+    if tasks.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut records: HashMap<Uuid, Vec<AnchorRecord>> = tasks
+        .iter()
+        .map(|task| {
+            let key = format_key(KeyKind::Task, task.number);
+            (
+                task.id,
+                vec![AnchorRecord {
+                    id: task.id,
+                    wire_id: encode_task_id(task.random_id),
+                    key: Some(key.clone()),
+                    kind: "task",
+                    revision: task.result_version.max(1),
+                    label: key,
+                    current: true,
+                }],
+            )
+        })
+        .collect();
+    let task_ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+    add_file_records(tx, &task_ids, &mut records).await?;
+    add_checkpoint_records(tx, tenant_id, &task_ids, &mut records).await?;
     let requests = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .for_task(task.tenant_id, task.id)
+        .for_tasks(tenant_id, &task_ids)
         .await?;
-    records.extend(requests.into_iter().filter_map(|row| {
-        Some(AnchorRecord {
+    for row in requests {
+        let (Some(task_id), Some(number)) = (row.from_task_id, row.number) else {
+            continue;
+        };
+        let key = format_key(KeyKind::Request, number);
+        records.entry(task_id).or_default().push(AnchorRecord {
             id: row.id,
             wire_id: row.id.to_string(),
-            key: row.number.map(|n| format_key(KeyKind::Request, n)),
+            key: Some(key.clone()),
             kind: "request",
             revision: 1,
-            label: format_key(KeyKind::Request, row.number?),
+            label: key,
             current: true,
-        })
-    }));
-    add_result_records(tx, task, &mut records).await?;
+        });
+    }
+    add_result_records(tx, tasks, &task_ids, &mut records).await?;
     Ok(records)
+}
+
+async fn add_file_records(
+    tx: &impl ConnectionTrait,
+    task_ids: &[Uuid],
+    records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
+) -> Result<(), DbErr> {
+    let files = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .completed_for_tasks_across_spaces(task_ids)
+        .await?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let visibility = FileVisibility::load_for_search(tx, &files).await?;
+    for file in files {
+        let Some(task_id) = file.task_id else {
+            continue;
+        };
+        if !visibility.visible(&file) {
+            continue;
+        }
+        let revision = visibility
+            .version(file.id)
+            .and_then(|version| version.version_number)
+            .unwrap_or(1);
+        let key = format_key(KeyKind::File, file.number);
+        records.entry(task_id).or_default().push(AnchorRecord {
+            id: file.id,
+            wire_id: file.id.to_string(),
+            key: Some(key.clone()),
+            kind: "file",
+            revision,
+            label: key,
+            current: true,
+        });
+    }
+    Ok(())
 }
 
 async fn add_result_records(
     tx: &impl ConnectionTrait,
-    task: &space_task::Model,
-    records: &mut Vec<AnchorRecord>,
+    tasks: &[&space_task::Model],
+    task_ids: &[Uuid],
+    records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
 ) -> Result<(), DbErr> {
     let results = TaskResultRepository::builder()
         .connection(tx)
         .build()
-        .for_tasks(from_ref(&task.id))
+        .for_tasks(task_ids)
         .await?;
-    let versions: HashMap<_, _> = results
+    if results.is_empty() {
+        return Ok(());
+    }
+    let mut by_task: HashMap<Uuid, Vec<&space_task_result::Model>> = HashMap::new();
+    let mut result_meta: HashMap<Uuid, (Uuid, i64)> = HashMap::new();
+    let mut ids = Vec::with_capacity(results.len());
+    for result in &results {
+        by_task.entry(result.task_id).or_default().push(result);
+        result_meta.insert(result.id, (result.task_id, result.version));
+        ids.push(result.id);
+    }
+    let current_versions: HashMap<Uuid, Option<i64>> = tasks
         .iter()
-        .map(|result| (result.id, result.version))
+        .map(|task| {
+            let task_results = by_task.get(&task.id).map_or(&[][..], Vec::as_slice);
+            let current = current_result_versions(task)
+                .find(|version| task_results.iter().any(|row| row.version == *version));
+            (task.id, current)
+        })
         .collect();
-    let ids = results
-        .into_iter()
-        .map(|result| result.id)
-        .collect::<Vec<_>>();
-    let current_version = if task.state == "done" {
-        task.result_version
-    } else {
-        0
-    };
     let decisions = TaskResultDecisionRepository::builder()
         .connection(tx)
         .build()
         .for_results(&ids)
         .await?;
-    records.extend(decisions.into_iter().map(|row| {
-        AnchorRecord {
+    for row in decisions {
+        let Some(&(task_id, version)) = result_meta.get(&row.task_result_id) else {
+            continue;
+        };
+        let current = current_versions.get(&task_id).copied().flatten() == Some(version);
+        records.entry(task_id).or_default().push(AnchorRecord {
             id: row.id,
             wire_id: row.id.to_string(),
             key: None,
             kind: "decision",
             revision: 1,
-            label: message!(
-                messages,
-                "core-suggestion-decision",
-                number = Value::Text(ordinal(usize::try_from(row.number).unwrap_or_default())),
-                version = Value::Number(versions.get(&row.task_result_id).copied().unwrap_or(0))
-            )
-            .english(),
-            current: versions.get(&row.task_result_id) == Some(&current_version),
-        }
-    }));
+            label: decision_label(row.number, version),
+            current,
+        });
+    }
     let verified = TaskVerifiedItemRepository::builder()
         .connection(tx)
         .build()
         .for_results(&ids)
         .await?;
-    records.extend(verified.into_iter().map(|row| AnchorRecord {
-        id: row.id,
-        wire_id: row.id.to_string(),
-        key: Some(format_key(KeyKind::VerifiedItem, row.number)),
-        kind: "verified_item",
-        revision: 1,
-        label: format_key(KeyKind::VerifiedItem, row.number),
-        current: versions.get(&row.task_result_id) == Some(&current_version),
-    }));
+    for row in verified {
+        let Some(&(task_id, version)) = result_meta.get(&row.task_result_id) else {
+            continue;
+        };
+        let current = current_versions.get(&task_id).copied().flatten() == Some(version);
+        let key = format_key(KeyKind::VerifiedItem, row.number);
+        records.entry(task_id).or_default().push(AnchorRecord {
+            id: row.id,
+            wire_id: row.id.to_string(),
+            key: Some(key.clone()),
+            kind: "verified_item",
+            revision: 1,
+            label: key,
+            current,
+        });
+    }
     Ok(())
 }
 
@@ -238,16 +308,17 @@ fn invalid_anchor() -> TaskError {
 
 async fn add_checkpoint_records(
     tx: &impl ConnectionTrait,
-    task: &space_task::Model,
-    records: &mut Vec<AnchorRecord>,
+    tenant_id: Uuid,
+    task_ids: &[Uuid],
+    records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
 ) -> Result<(), DbErr> {
     let checkpoints = CheckpointRepository::builder()
         .connection(tx)
         .build()
-        .for_task(task.tenant_id, task.id)
+        .for_tasks(tenant_id, task_ids)
         .await?;
-    records.extend(checkpoints.into_iter().map(|row| {
-        AnchorRecord {
+    for row in checkpoints {
+        records.entry(row.task_id).or_default().push(AnchorRecord {
             id: row.id,
             wire_id: row.id.to_string(),
             key: None,
@@ -260,7 +331,33 @@ async fn add_checkpoint_records(
             )
             .english(),
             current: true,
-        }
-    }));
+        });
+    }
     Ok(())
+}
+
+fn decision_label(number: i64, version: i64) -> String {
+    let number = Value::Text(ordinal(usize::try_from(number).unwrap_or_default()));
+    if version == 0 {
+        message!(messages, "core-suggestion-decision-draft", number = number).english()
+    } else {
+        message!(
+            messages,
+            "core-suggestion-decision",
+            number = number,
+            version = Value::Number(version)
+        )
+        .english()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decision_label;
+
+    #[test]
+    fn decision_label_uses_draft_phrasing_for_version_zero() {
+        assert_eq!(decision_label(1, 0), "the 1st decision so far");
+        assert_eq!(decision_label(1, 1), "the 1st decision of v1");
+    }
 }
