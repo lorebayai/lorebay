@@ -2,10 +2,10 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::args::ContentOptions;
+use crate::args::{ContentOptions, KnowledgeApprovalChanges, KnowledgeChanges};
 use crate::constants::CLI_USAGE;
 use crate::error::{Failure, Result};
 
@@ -16,6 +16,40 @@ pub(super) fn read(options: ContentOptions) -> Result<(Option<String>, Option<St
     let text = read_source(&path)?;
     let hash = digest(&text);
     Ok((Some(text), Some(hash)))
+}
+
+pub(super) fn approval_edit(changes: KnowledgeApprovalChanges) -> Result<(Value, Option<String>)> {
+    let KnowledgeApprovalChanges {
+        mut fields,
+        body_file,
+    } = changes;
+    fields.content.content_file = fields.content.content_file.or(body_file);
+    let (mut fields, digest) = knowledge_fields(fields)?;
+    if fields.get("name").and_then(Value::as_str) == Some("") {
+        fields.insert("name".into(), Value::Null);
+    }
+    let body = if fields.is_empty() {
+        json!({})
+    } else {
+        json!({"edit": fields})
+    };
+    Ok((body, digest))
+}
+
+pub(super) fn knowledge_fields(
+    changes: KnowledgeChanges,
+) -> Result<(serde_json::Map<String, Value>, Option<String>)> {
+    let (text, digest) = read(changes.content)?;
+    let fields = [
+        ("path", changes.path),
+        ("name", changes.name),
+        ("summary", changes.summary),
+        ("content", text),
+    ]
+    .into_iter()
+    .filter_map(|(field, value)| Some((field.into(), json!(value?))))
+    .collect();
+    Ok((fields, digest))
 }
 
 pub(super) fn read_json_object(

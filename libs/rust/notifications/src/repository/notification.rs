@@ -15,7 +15,7 @@ use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntit
 use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
 use crate::repository::notification_generation::active_generation;
 use crate::types::COMMENT_MENTIONED;
-use crate::{InboxQuery, SPACES_REMOVED};
+use crate::{ANSWER_NOT_SENT_KEY, InboxQuery, SPACES_REMOVED};
 
 pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
 
@@ -335,7 +335,7 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         } else if let Some(vis) = q.visible_spaces {
             let cond = Condition::any()
                 .add(Column::SpaceId.is_null())
-                .add(Column::TypeKey.eq(SPACES_REMOVED));
+                .add(Column::TypeKey.is_in([SPACES_REMOVED, ANSWER_NOT_SENT_KEY]));
             s = s.filter(if vis.is_empty() {
                 cond
             } else {

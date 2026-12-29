@@ -45,16 +45,6 @@ impl<C: ConnectionTrait> CommentTargetRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_record(&self, key: CommentRecordKey) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::TenantId.eq(key.tenant_id))
-            .filter(Column::RecordKind.eq(key.kind))
-            .filter(Column::RecordId.eq(key.record_id))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
     pub async fn delete_outer(&self, tenant_id: Uuid, outer_id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))

@@ -378,7 +378,6 @@ async fn archive_locked(
     model.state = Set("archived".into());
     model.archived_by = Set(Some(require_stored_id(caller.person_id())?));
     model.archived_at = Set(Some(stored_time(now)?));
-    model.join_code = Set(Uuid::now_v7().simple().to_string());
     model.updated_at = Set(stored_time(now)?);
     authorized.space = SpaceRepository::builder()
         .connection(write.transaction())

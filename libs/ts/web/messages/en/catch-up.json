@@ -359,6 +359,13 @@
     "sentenceWithVerb": "<act>{actor}</act> {verb} <obj></obj>",
     "sentenceObjectAfter": "<obj></obj> {after}",
     "sentenceObject": "<obj></obj>",
+    "record": {
+      "file": "A file",
+      "goal": "A goal",
+      "knowledge": "A Knowledge entry",
+      "request": "A request",
+      "task": "A task"
+    },
     "amountToPayee": "{amount} to {payee}",
     "changesToTarget": "{count, plural, one {# change to {target}} other {# changes to {target}}}"
   }

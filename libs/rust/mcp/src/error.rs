@@ -443,6 +443,7 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::Access(error @ SpaceAccessError::Held { .. }) => {
                 Self::from_space_access(&error)
             }
+            PersonRequestError::AgentFile(error) => error.into(),
             PersonRequestError::Problem(problem) => Self::from_problem(*problem),
             PersonRequestError::StalePlan => Self::from_problem(server_timeout()),
             PersonRequestError::Task(TaskAccessError::Space(

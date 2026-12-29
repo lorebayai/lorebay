@@ -36,6 +36,14 @@ import {
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
+const recordNouns: Partial<Record<string, Parameters<Translate>[0]>> = {
+  F: "web.catchUp.inbox.record.file",
+  G: "web.catchUp.inbox.record.goal",
+  K: "web.catchUp.inbox.record.knowledge",
+  R: "web.catchUp.inbox.record.request",
+  T: "web.catchUp.inbox.record.task",
+};
+
 function requestObject(t: Translate, item: Activity): string {
   const req = item.request;
   if (req?.amount && req.payee) {
@@ -716,7 +724,12 @@ export function ActivityDetail({
           <KindMark actor={rowActor(item, actors, org)} kind={item.kind} />
         )}
         <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
-          <Sentence item={item} />
+          {/* The server's full sentence names a task by key; a titled record below names it better. */}
+          {item.taskActivity && item.records?.some(({ title }) => title) ? (
+            item.taskActivity
+          ) : (
+            <Sentence item={item} />
+          )}
         </h2>
       </div>
       {item.kind === "Result"
@@ -770,6 +783,9 @@ export function ActivityDetail({
               undefined,
               { spaceId: item.space },
             );
+            // A key never stands alone; without a title, its letter says what it names.
+            const noun = recordNouns[record.key.charAt(0)];
+            const name = !record.title && noun ? t(noun) : record.key;
             return (
               <li key={index}>
                 {href ? (
@@ -779,10 +795,10 @@ export function ActivityDetail({
                       followRouteLink(event, href, navigation.onNavigate);
                     }}
                   >
-                    {record.key}
+                    {name}
                   </Link>
                 ) : (
-                  <strong>{record.key}</strong>
+                  <strong>{name}</strong>
                 )}
                 {record.title && <> · {record.title}</>}
                 {record.state && <> · {record.state}</>}
