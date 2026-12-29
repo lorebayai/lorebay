@@ -56,7 +56,7 @@ pub(super) async fn erase(
             Some(&json!({"confirm":true,"name":name})),
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, "Knowledge erased."))
+    Ok(Outcome::completion_with_body(body, "Knowledge erased.").with_human_notice())
 }
 
 async fn read_preview(http: &Http, session: &Session, path: &str) -> Result<Value> {

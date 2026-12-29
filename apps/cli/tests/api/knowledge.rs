@@ -747,7 +747,7 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
 async fn knowledge_erase_version_prints_erased_history_line() {
     let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
-    let entry = create_entry(&server, &space, "Guide", "Summary", "Original").await;
+    let entry = erasable_rule(&server, &space, "Guide", 6000).await.unwrap();
     let key = entry["key"].as_str().unwrap();
     let edit = server
         .run(&[
@@ -757,12 +757,13 @@ async fn knowledge_erase_version_prints_erased_history_line() {
             "--space",
             &space,
             "--version",
-            "1",
+            "2",
             "--content",
             "Revised",
         ])
         .await;
     assert_success(&edit);
+    erasable_rule(&server, &space, "Other", 5000).await.unwrap();
     let erase = server
         .run(&[
             "knowledge",
@@ -771,16 +772,43 @@ async fn knowledge_erase_version_prints_erased_history_line() {
             "--space",
             &space,
             "--version",
-            "2",
+            "3",
             "--name",
             "Guide",
             "--yes",
         ])
         .await;
     assert_success(&erase);
+    assert!(String::from_utf8_lossy(&erase.stdout).contains("plain entry"));
     let history = server
         .run(&["knowledge", "history", key, "--space", &space])
         .await;
     assert_success(&history);
-    assert!(String::from_utf8_lossy(&history.stdout).contains("v2 erased by"));
+    assert!(String::from_utf8_lossy(&history.stdout).contains("v3 erased by"));
+}
+
+async fn erasable_rule(
+    server: &Server,
+    space: &str,
+    name: &str,
+    length: usize,
+) -> anyhow::Result<Value> {
+    let entry = create_entry(server, space, name, "Summary", &"x".repeat(length)).await;
+    knowledge_json(
+        server,
+        &[
+            "rule",
+            entry["key"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("entry key is missing"))?,
+            "--space",
+            space,
+            "--version",
+            "1",
+            "--rule",
+            "true",
+        ],
+    )
+    .await;
+    Ok(entry)
 }
