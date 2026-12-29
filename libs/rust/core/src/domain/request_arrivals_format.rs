@@ -1005,7 +1005,7 @@ pub(super) fn passing_words(
         if cause == "member_removed"
             && let Some(actor) = by
         {
-            let removed = from.map_or("they", |person| person.name.as_str());
+            let removed = from.map_or("the previous waiter", |person| person.name.as_str());
             return format!(
                 "{key} was reassigned to {} by {}: {removed} was removed from the space.",
                 person.name, actor.name
