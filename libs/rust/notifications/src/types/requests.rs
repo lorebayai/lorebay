@@ -1060,6 +1060,10 @@ impl TypeHandler for AnswerNotSent {
         ])))
     }
 
+    fn agent(&self, _event: &Event) -> Option<Uuid> {
+        None
+    }
+
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let request = MessageValue::Text(fields.text(REQUEST_KEY)?.to_owned());
         let reason = MessageValue::Text(fields.text(moments::REASON)?.to_owned());

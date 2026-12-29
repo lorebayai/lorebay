@@ -1,6 +1,8 @@
 use lorebay_http::{ApiTime, KeyedWrite, find_outcome};
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
+use std::pin::Pin;
 use std::slice::from_ref;
 use std::sync::Arc;
 
@@ -168,6 +170,8 @@ pub(super) enum ReaderWrite {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum HoldAction {
+    /// A held pick is taken back without its holder's Undo, naming why.
+    Cancel(&'static str),
     /// The request stops waiting: a pick is taken back, and a held Not me still counts.
     End,
     /// Like `End`, naming why a held pick wasn't sent.
@@ -177,8 +181,6 @@ pub(super) enum HoldAction {
     Keep,
     /// The holder's own Undo (or a Not me cancel): silent.
     TakeBack,
-    /// A held pick is taken back without its holder's Undo, naming why.
-    Cancel(&'static str),
 }
 
 impl HoldAction {
@@ -994,60 +996,97 @@ pub(super) async fn settle_or_take_back_hold(
     row: &mut space_person_request::Model,
     now: DateTime<Utc>,
     action: HoldAction,
-    mut hold: space_request_hold::Model,
+    hold: space_request_hold::Model,
 ) -> Result<space_request_hold::Model, PersonRequestError> {
-    // A pick answers an open request; a Not me reopens a decided one, or an open batch's proposal.
-    let applies = if hold.kind == "pick" {
-        row.status == "pending"
-    } else {
-        row.status == "resolved" || (row.status == "pending" && row.kind == "knowledge")
-    };
-    if !applies {
-        return Ok(hold);
-    }
-    let db_now = write.pick_now().await?;
-    let Some(pick) = RequestHoldRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .resolve(vec![hold.clone()], db_now)
-        .await?
-        .pop()
-    else {
-        return Ok(hold);
-    };
-    let was_held = hold.state == "held";
-    let due = can_settle_hold_now(write, row, &pick).await?;
-    let mut ends_at = pick.effective.deadline();
-    if let Some(deadline) = due.or_else(|| action.counts_now(row, &hold).then_some(now)) {
-        ends_at = deadline;
-        if hold.kind == "pick" {
-            settle_hold(write, row, &hold, deadline, now).await?;
+    settle_or_take_back_hold_with(write, row, (now, action), (hold, None)).await
+}
+
+pub(super) fn settle_or_take_back_hold_with<'a>(
+    write: &'a mut Write<'_>,
+    row: &'a mut space_person_request::Model,
+    (now, action): (DateTime<Utc>, HoldAction),
+    (mut hold, accounts): (space_request_hold::Model, Option<&'a HashMap<Uuid, Uuid>>),
+) -> Pin<Box<dyn Future<Output = Result<space_request_hold::Model, PersonRequestError>> + Send + 'a>>
+{
+    Box::pin(async move {
+        // A pick answers an open request; a Not me reopens a decided one, or an open batch's proposal.
+        let applies = if hold.kind == "pick" {
+            row.status == "pending"
         } else {
-            settle_void(write, row, &hold, deadline).await?;
+            row.status == "resolved" || (row.status == "pending" && row.kind == "knowledge")
+        };
+        if !applies {
+            return Ok(hold);
         }
-        hold.state = "settled".into();
-    } else if pick.effective.expired_at().is_some() && !pick.scope_held || action.takes_back(&hold)
-    {
-        hold.state = "taken_back".into();
-    }
-    hold.deadline_at = ends_at.fixed_offset();
-    if hold.state != "held" {
-        hold.updated_at = now.fixed_offset();
-        RequestHoldRepository::builder()
+        let db_now = write.pick_now().await?;
+        let Some(pick) = RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .update(hold.clone().into_active_model().reset_all())
-            .await?;
+            .resolve(vec![hold.clone()], db_now)
+            .await?
+            .pop()
+        else {
+            return Ok(hold);
+        };
+        let was_held = hold.state == "held";
+        let due = can_settle_hold_now(write, row, &pick).await?;
+        let mut ends_at = pick.effective.deadline();
+        if let Some(deadline) = due.or_else(|| action.counts_now(row, &hold).then_some(now)) {
+            ends_at = deadline;
+            if hold.kind == "pick" {
+                settle_hold(write, row, &hold, deadline, now).await?;
+            } else {
+                settle_void(write, row, &hold, deadline).await?;
+            }
+            hold.state = "settled".into();
+        } else if pick.effective.expired_at().is_some() && !pick.scope_held
+            || action.takes_back(&hold)
+        {
+            hold.state = "taken_back".into();
+        }
+        hold.deadline_at = ends_at.fixed_offset();
+        if hold.state != "held" {
+            hold.updated_at = now.fixed_offset();
+            RequestHoldRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .update(hold.clone().into_active_model().reset_all())
+                .await?;
+        }
+        record_hold_taken_back(write, row, &hold, (was_held, action, accounts)).await?;
+        Ok(hold)
+    })
+}
+
+pub(super) async fn pick_holder_accounts(
+    write: &Write<'_>,
+    tenant_id: Uuid,
+    holds: &BTreeMap<Uuid, space_request_hold::Model>,
+) -> Result<HashMap<Uuid, Uuid>, PersonRequestError> {
+    let holders: Vec<Uuid> = holds
+        .values()
+        .filter(|hold| hold.kind == "pick")
+        .map(|hold| hold.holder_person_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if holders.is_empty() {
+        return Ok(HashMap::new());
     }
-    record_hold_taken_back(write, row, &hold, (was_held, action)).await?;
-    Ok(hold)
+    Ok(write
+        .state()
+        .person_identities_in(write.transaction(), tenant_id, &holders)
+        .await?
+        .into_iter()
+        .map(|(person, (account, _))| (person, account))
+        .collect())
 }
 
 async fn record_hold_taken_back(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
     hold: &space_request_hold::Model,
-    (was_held, action): (bool, HoldAction),
+    (was_held, action, accounts): (bool, HoldAction, Option<&HashMap<Uuid, Uuid>>),
 ) -> Result<(), PersonRequestError> {
     if !was_held || hold.state != "taken_back" {
         return Ok(());
@@ -1061,7 +1100,7 @@ async fn record_hold_taken_back(
     if hold.kind == "pick"
         && let Some(reason) = action.pick_reason()
     {
-        return record_pick_not_sent(write, row, hold, reason).await;
+        return record_pick_not_sent(write, row, (hold, accounts), reason).await;
     }
     Ok(())
 }
@@ -1069,16 +1108,19 @@ async fn record_hold_taken_back(
 async fn record_pick_not_sent(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
-    hold: &space_request_hold::Model,
+    (hold, accounts): (&space_request_hold::Model, Option<&HashMap<Uuid, Uuid>>),
     reason: &str,
 ) -> Result<(), PersonRequestError> {
     let holder = hold.holder_person_id;
-    let account = write
-        .state()
-        .person_identities_in(write.transaction(), row.tenant_id, &[holder])
-        .await?
-        .get(&holder)
-        .map(|(account, _)| *account);
+    let account = match accounts {
+        Some(map) => map.get(&holder).copied(),
+        None => write
+            .state()
+            .person_identities_in(write.transaction(), row.tenant_id, &[holder])
+            .await?
+            .get(&holder)
+            .map(|(account, _)| *account),
+    };
     let mut refs = object_refs("request", row.id, row.space_id);
     if let Some(record) = refs.record.as_mut() {
         record.key = row
@@ -1263,10 +1305,17 @@ async fn take_back_task_request_holds(
         .active_for_requests(&req_ids)
         .await?;
     let mut settled = HashMap::new();
+    let accounts = match rows.first() {
+        Some(first) => pick_holder_accounts(write, first.tenant_id, &holds).await?,
+        None => HashMap::new(),
+    };
     let action = HoldAction::EndFor(reason);
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         if let Some(now) = time_of(row) {
-            let updated = boxed(|| settle_or_take_back_hold(write, row, now, action, hold)).await?;
+            let updated = boxed(|| {
+                settle_or_take_back_hold_with(write, row, (now, action), (hold, Some(&accounts)))
+            })
+            .await?;
             if updated.state == "settled" {
                 settled.insert(row.id, updated.id);
             }
