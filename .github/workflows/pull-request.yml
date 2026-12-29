@@ -142,8 +142,6 @@ jobs:
         run: bash ci/install-lychee.sh
       - name: Run Root Lint
         run: moon ci root:lint --downstream none
-      - name: Check Generated Docs
-        run: bash ci/docs/gen-cli.sh --check && bash ci/docs/gen-mcp.sh --check && bash ci/docs/gen-web-api.sh --check
       - name: Run Lint Checks
         if: ${{ !cancelled() }}
         run: moon exec :lint :check :plugin :stylelint --query "projectSource!~libs/ts/* && project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
@@ -288,6 +286,12 @@ jobs:
       - name: Run CLI Tests
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
+      - name: Check CLI Reference Doc
+        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
+        run: cargo build --locked --package lorebay-cli --package lorebay-daemon --bin lorebay --bin lorebayd && bash ci/docs/gen-cli.sh --check
+      - name: Check MCP and Web API Reference Docs
+        if: ${{ !cancelled() && matrix.shard == 'server' && steps.tests.outputs.affected == 'true' }}
+        run: cargo build --locked --package lorebay-server --features sqlite --bin dump-reference && bash ci/docs/gen-mcp.sh --check && bash ci/docs/gen-web-api.sh --check
 
   # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
   integration:

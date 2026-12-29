@@ -87,6 +87,10 @@ impl AppState {
             .limits(self.limits)
             .build()
     }
+
+    pub(crate) fn described_tools(&self) -> Vec<serde_json::Value> {
+        self.mcp.described_tools(&self.released)
+    }
 }
 
 impl FromRef<AppState> for AuthState {

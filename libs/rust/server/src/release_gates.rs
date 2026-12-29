@@ -41,7 +41,7 @@ pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> (Released, Ve
     (released, surfaces)
 }
 
-const CORE_RELEASES: &[(Surface, bool)] = &[
+pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("mcp"), true),
     (Surface("oauth"), true),
     (Surface("web_api"), true),

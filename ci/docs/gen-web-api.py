@@ -1,245 +1,16 @@
 #!/usr/bin/env python3
-"""Generate docs/reference/web-api.md from utoipa annotations in the server crates."""
+"""Generate docs/reference/web-api.md from dump-reference's assembled OpenAPI JSON."""
 
 from pathlib import Path
+import json
+import os
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-SCAN_DIRS = [
-    ("web-api", ROOT / "libs/rust/web-api/src"),
-    ("auth", ROOT / "libs/rust/auth/src"),
-    ("audit", ROOT / "libs/rust/audit/src"),
-    ("notifications", ROOT / "libs/rust/notifications/src"),
-    ("live", ROOT / "libs/rust/live/src"),
-]
-SERVER_FILES = [
-    ROOT / "libs/rust/server/src/discovery.rs",
-    ROOT / "libs/rust/server/src/skill.rs",
-    ROOT / "libs/rust/server/src/openapi.rs",
-]
 OUT = ROOT / "docs/reference/web-api.md"
-METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 METHOD_ORDER = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4, "HEAD": 5, "OPTIONS": 6}
-
-
-def find_matching(text: str, start: int, open_ch: str, close_ch: str) -> int:
-    depth = 0
-    i = start
-    in_str = False
-    while i < len(text):
-        ch = text[i]
-        if in_str:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-        elif text[i : i + 2] == "//":
-            nl = text.find("\n", i)
-            i = len(text) if nl == -1 else nl
-            continue
-        elif ch == open_ch:
-            depth += 1
-        elif ch == close_ch:
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    raise ValueError(f"Unmatched {open_ch} at {start}")
-
-
-def split_top_level(text: str, sep: str = ",") -> list[str]:
-    parts = []
-    buf = []
-    depth = 0
-    in_str = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if in_str:
-            buf.append(ch)
-            if ch == "\\" and i + 1 < len(text):
-                i += 1
-                buf.append(text[i])
-            elif ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-            buf.append(ch)
-        elif text[i : i + 2] == "//":
-            nl = text.find("\n", i)
-            i = len(text) if nl == -1 else nl
-            continue
-        elif ch in "({[":
-            depth += 1
-            buf.append(ch)
-        elif ch in ")}]":
-            depth = max(0, depth - 1)
-            buf.append(ch)
-        elif ch == sep and depth == 0:
-            item = "".join(buf).strip()
-            if item:
-                parts.append(item)
-            buf = []
-        else:
-            buf.append(ch)
-        i += 1
-    tail = "".join(buf).strip()
-    if tail:
-        parts.append(tail)
-    return parts
-
-
-def parse_params(raw: str) -> list[str]:
-    out = []
-    for item in split_top_level(raw):
-        item = item.strip()
-        if item.startswith("("):
-            m = re.match(r'\(\s*"([^"]+)"', item)
-            if m:
-                out.append(m.group(1))
-        elif re.match(r"^[A-Z][a-zA-Z0-9_]*$", item):
-            out.append(item)
-    return out
-
-
-def parse_responses(raw: str) -> list[str]:
-    codes = []
-    for item in split_top_level(raw):
-        m = re.search(r"status\s*=\s*(\d{3}|[A-Z_]+)", item)
-        if m:
-            codes.append(m.group(1))
-    return sorted(set(codes), key=lambda c: (0, int(c)) if c.isdigit() else (1, c))
-
-
-def parse_utoipa_block(crate: str, body: str, source: str) -> dict:
-    method = None
-    path = None
-    operation_id = ""
-    anonymous = False
-    internal = False
-    params: list[str] = []
-    statuses: list[str] = []
-
-    for item in split_top_level(body):
-        item = item.strip()
-        low = item.lower()
-        if low in METHODS and method is None:
-            method = low.upper()
-        elif m := re.match(r'^path\s*=\s*"([^"]+)"$', item):
-            path = m.group(1)
-        elif m := re.match(r'^operation_id\s*=\s*"([^"]+)"$', item):
-            operation_id = m.group(1)
-        elif re.sub(r"\s+", "", item) == "security(())":
-            anonymous = True
-        elif item.startswith("extensions(") and "x-internal" in item:
-            internal = True
-        elif item.startswith("params(") and item.endswith(")"):
-            params = parse_params(item[7:-1])
-        elif item.startswith("responses(") and item.endswith(")"):
-            statuses = parse_responses(item[10:-1])
-
-    if not method or not path:
-        raise ValueError(f"Could not parse utoipa path in {source}: {body[:120]}")
-    return {
-        "crate": crate,
-        "method": method,
-        "path": path,
-        "operation_id": operation_id,
-        "anonymous": anonymous,
-        "internal": internal,
-        "params": params,
-        "statuses": statuses,
-    }
-
-
-def extract_routes_from_file(crate: str, path: Path) -> list[dict]:
-    src = path.read_text(encoding="utf-8")
-    routes = []
-    rel = path.relative_to(ROOT).as_posix()
-    for m in re.finditer(r"#\[utoipa::path\s*\(", src):
-        paren_start = m.end() - 1
-        paren_end = find_matching(src, paren_start, "(", ")")
-        body = src[paren_start + 1 : paren_end]
-        routes.append(parse_utoipa_block(crate, body, rel))
-    return routes
-
-
-def expand_dynamic_routes(routes: list[dict]) -> list[dict]:
-    extra = []
-    # Matches describe_space_mark in libs/rust/web-api/src/openapi.rs.
-    for r in routes:
-        if r["path"] == "/v1/namespaces/{namespace}/mark-seen" and r["method"] == "POST":
-            clone = dict(r)
-            clone["path"] = "/v1/namespaces/{namespace}/spaces/{space}/mark-seen"
-            clone["operation_id"] = "mark_space_seen"
-            clone["params"] = list(r["params"]) + ["space"]
-            extra.append(clone)
-    # Matches describe_comments in libs/rust/web-api/src/openapi.rs.
-    result_base = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"
-    targets = [
-        ("file", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments", "file"),
-        ("entry", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments", "key"),
-        ("proposal", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments", "proposal"),
-    ]
-    for r in routes:
-        for suffix in ("", "/{comment}", "/{comment}/text"):
-            if r["path"] == result_base + suffix:
-                for kind, target_base, param_name in targets:
-                    clone = dict(r)
-                    clone["path"] = target_base + suffix
-                    clone["operation_id"] = r["operation_id"].replace("_result_", f"_{kind}_")
-                    clone["params"] = [param_name if p == "task" else p for p in r["params"]]
-                    extra.append(clone)
-    return routes + extra
-
-
-def group_for(route: dict) -> str:
-    p = route["path"]
-    if p in ("/v1/discovery", "/v1/skill", "/v1/openapi.json"):
-        return "Server metadata"
-    if p.startswith("/v1/me/") or p == "/v1/sign-in" or p.endswith(("/step-ups", "/tokens")):
-        return "Account and sign-in"
-    if "/audit-events" in p:
-        return "Audit"
-    if "/exports" in p:
-        return "Exports"
-    if "/notification-settings" in p or "/inbox" in p or p.endswith("/since-you-looked"):
-        return "Inbox and notifications"
-    if "/comments" in p:
-        return "Comments"
-    if "/pins" in p:
-        return "Pins"
-    if "/personal-context" in p:
-        return "Personal context"
-    if "/knowledge" in p:
-        return "Knowledge"
-    if "/requests" in p:
-        return "Requests"
-    if "/files" in p or "/previews" in p or "/preview-grants" in p:
-        return "Files and previews"
-    if "/goals" in p:
-        return "Goals"
-    if p.endswith("/changes") or p.endswith("/viewers"):
-        return "Live updates"
-    if "/tasks" in p:
-        return "Tasks"
-    if "/agents" in p or "/sign-ins" in p or "/join" in p or "/links/" in p or p.endswith("/session-start"):
-        return "Agents and sign-ins"
-    if "/people" in p or "/users" in p or "/cli-sign-ins" in p or "/setup-links" in p:
-        return "People and namespace administration"
-    if "/spaces" in p or p in ("/v1/namespaces", "/v1/namespaces/{namespace}") or "/home" in p or "/feed" in p or "/mark-seen" in p or "/search" in p or "/figures" in p or "/views/" in p:
-        return "Namespaces and spaces"
-    return "Other"
-
-
 GROUP_ORDER = [
     "Server metadata",
     "Account and sign-in",
@@ -255,83 +26,197 @@ GROUP_ORDER = [
     "Comments",
     "Pins",
     "Inbox and notifications",
-    "Feed",
     "Audit",
     "Exports",
     "Live updates",
     "Other",
 ]
+SPECIAL_HEADERS = {
+    ("POST", "/v1/me/sign-in-attempts"): "Required `Idempotency-Key`; forbids `Idempotency-Item`",
+    ("PATCH", "/v1/me/password"): "Required `Idempotency-Key`",
+    ("POST", "/v1/server/accounts/{account}/setup-links"): "Required `Idempotency-Key`",
+    ("DELETE", "/v1/me/account"): "`Idempotency-Key` required when confirming deletion",
+    ("DELETE", "/v1/namespaces/{namespace}/people/{person}"): "`Idempotency-Key` required when a fresh sign-in is required",
+    ("POST", "/v1/namespaces/{namespace}/step-ups"): "`Idempotency-Key` required without password confirmation",
+}
+SPECIAL_AUTH = {
+    ("POST", "/v1/me/sessions"): "None (password/email_link/recovery) or Bearer (hosted)",
+    ("PATCH", "/v1/me/notification-settings"): "Bearer or none (`unsubscribe_token` only)",
+    ("GET", "/v1/me/setup-links/by-code"): "None (original code) or Bearer (confirm code)",
+    ("PATCH", "/v1/me/password"): "Bearer or setup code in body",
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload"): "Bearer or upload address key (parts/progress only)",
+}
 
 
-def generate() -> str:
-    routes: list[dict] = []
-    for crate, directory in SCAN_DIRS:
-        for rs in sorted(directory.rglob("*.rs")):
-            routes.extend(extract_routes_from_file(crate, rs))
-    for rs in SERVER_FILES:
-        routes.extend(extract_routes_from_file("server", rs))
+def md_cell(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().replace("|", "\\|")
 
-    routes = expand_dynamic_routes(routes)
 
-    # Deduplicate by (method, path).
-    unique: dict[tuple[str, str], dict] = {}
-    for r in routes:
-        unique[(r["method"], r["path"])] = r
-    all_routes = list(unique.values())
+def group_for(path: str) -> str:
+    if path in ("/v1/discovery", "/v1/skill", "/v1/openapi.json"):
+        return "Server metadata"
+    if path.startswith("/v1/me/") or path == "/v1/sign-in" or path.endswith(("/step-ups", "/tokens")):
+        return "Account and sign-in"
+    if "/audit-events" in path:
+        return "Audit"
+    if "/exports" in path:
+        return "Exports"
+    if "/notification-settings" in path or "/inbox" in path or path.endswith("/since-you-looked"):
+        return "Inbox and notifications"
+    if "/comments" in path:
+        return "Comments"
+    if "/pins" in path:
+        return "Pins"
+    if "/personal-context" in path:
+        return "Personal context"
+    if "/knowledge" in path:
+        return "Knowledge"
+    if "/requests" in path:
+        return "Requests"
+    if "/files" in path or "/previews" in path or "/preview-grants" in path:
+        return "Files and previews"
+    if "/goals" in path:
+        return "Goals"
+    if path.endswith("/changes") or path.endswith("/viewers"):
+        return "Live updates"
+    if "/tasks" in path:
+        return "Tasks"
+    if "/agents" in path or "/sign-ins" in path or "/join" in path or "/links/" in path or path.endswith("/session-start"):
+        return "Agents and sign-ins"
+    if "/people" in path or "/users" in path or "/cli-sign-ins" in path or "/setup-links" in path:
+        return "People and namespace administration"
+    if "/spaces" in path or path in ("/v1/namespaces", "/v1/namespaces/{namespace}") or "/home" in path or "/feed" in path or "/mark-seen" in path or "/search" in path or "/figures" in path or "/views/" in path:
+        return "Namespaces and spaces"
+    return "Other"
 
-    grouped: dict[str, list[dict]] = {}
-    for r in all_routes:
-        grouped.setdefault(group_for(r), []).append(r)
 
-    public_count = sum(1 for r in all_routes if not r["internal"])
-    internal_count = sum(1 for r in all_routes if r["internal"])
+def auth_label(method: str, path: str, operation: dict) -> str:
+    if (method, path) in SPECIAL_AUTH:
+        return SPECIAL_AUTH[(method, path)]
+    security = operation.get("security")
+    if security is None:
+        return "Bearer"
+    if not security:
+        return "None"
+    schemes = []
+    has_none = False
+    for requirement in security:
+        if not requirement:
+            has_none = True
+        else:
+            for key in requirement:
+                label = "Bearer" if key == "bearer" else key
+                if label not in schemes:
+                    schemes.append(label)
+    if has_none and schemes:
+        return "None or " + " / ".join(schemes)
+    if has_none:
+        return "None"
+    return " or ".join(schemes) if schemes else "Bearer"
+
+
+def notes_for(method: str, path: str, operation: dict, prereqs: list[str], in_default: bool) -> str:
+    parts = []
+    if not in_default:
+        needs = ", ".join(f"`{p}`" for p in prereqs) if prereqs else "disabled by default"
+        parts.append(f"Conditional ({needs})")
+    if special := SPECIAL_HEADERS.get((method, path)):
+        parts.append(special)
+    else:
+        for param in operation.get("parameters") or []:
+            if isinstance(param, dict) and param.get("in") == "header" and param.get("name") == "Idempotency-Key" and param.get("required"):
+                parts.append("Required `Idempotency-Key`")
+                break
+    return "; ".join(parts)
+
+
+def collect_ops(doc: dict) -> dict[tuple[str, str], dict]:
+    ops: dict[tuple[str, str], dict] = {}
+    for path, item in (doc.get("paths") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        for method, operation in item.items():
+            upper = method.upper()
+            if upper in METHOD_ORDER and isinstance(operation, dict):
+                ops[(upper, path)] = operation
+    return ops
+
+
+def load_openapi(binary: str) -> dict:
+    result = subprocess.run([binary], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"{binary} failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)["openapi"]
+
+
+def generate(binary: str) -> str:
+    bundle = load_openapi(binary)
+    default_full = collect_ops(bundle["default_full"])
+    default_public = set(collect_ops(bundle["default_public"]).keys())
+    all_full = collect_ops(bundle["all_full"])
+    all_public = set(collect_ops(bundle["all_public"]).keys())
+    prerequisites = bundle.get("prerequisites") or {}
+
+    def_pub_count = len(default_public)
+    def_int_count = len(default_full) - def_pub_count
+    cond_count = len(all_full) - len(default_full)
+
+    grouped: dict[str, list[tuple[str, str, dict]]] = {}
+    for (method, path), op in all_full.items():
+        grouped.setdefault(group_for(path), []).append((method, path, op))
 
     lines = [
         "# Web API reference",
         "",
-        "Generated from `#[utoipa::path]` definitions in `libs/rust/web-api`,",
-        "`libs/rust/auth`, `libs/rust/audit`, `libs/rust/notifications`,",
-        "`libs/rust/live`, and `libs/rust/server`. Do not edit by hand; run",
-        "`bash ci/docs/gen-web-api.sh` to regenerate.",
+        "Generated from the server's assembled OpenAPI documents via",
+        "`dump-reference`. Do not edit by hand; run `bash ci/docs/gen-web-api.sh`",
+        "to regenerate.",
         "",
-        "The live server serves its filtered OpenAPI document at",
-        "`GET /api/v1/openapi.json` (Public listener) and `GET /openapi.json`",
-        "(Internal listener, including `x-internal` routes).",
+        "Paths in the tables below are relative to `bases.api` (which defaults",
+        "to `<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`",
+        "on the Public listener). The Internal listener serves `/openapi.json`",
+        "(including `x-internal` operations) at its root.",
         "",
-        f"Total endpoints: **{len(all_routes)}** ({public_count} public, {internal_count} internal).",
+        f"Default endpoints enabled in `lorebayd`: **{len(default_full)}** ({def_pub_count} public, {def_int_count} internal).",
+        f"Conditional endpoints (disabled by default): **{cond_count}** (labeled in Notes with their prerequisite surface or setting).",
         "",
-        "All non-anonymous endpoints expect `Authorization: Bearer <token>`. Write",
-        "requests accept optional `Idempotency-Key` (UUIDv7) and `Idempotency-Item`.",
-        "Errors return `application/problem+json`.",
+        "Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.",
+        "Most write requests accept optional `Idempotency-Key` (UUIDv7) and",
+        "`Idempotency-Item`; operations that require or forbid these headers are",
+        "called out in Notes. Errors return `application/problem+json`.",
         "",
         "## Sections",
         "",
     ]
-    present_groups = [g for g in GROUP_ORDER if g in grouped]
-    for g in present_groups:
+    present = [g for g in GROUP_ORDER if g in grouped]
+    for g in present:
         anchor = g.lower().replace(" ", "-")
         lines.append(f"- [{g}](#{anchor}) ({len(grouped[g])})")
     lines.append("")
 
-    for g in present_groups:
-        items = sorted(grouped[g], key=lambda r: (r["path"], METHOD_ORDER.get(r["method"], 99)))
-        lines.append(f"## {g}")
-        lines.append("")
-        lines.append("| Method | Path | Operation | Auth | Scope | Statuses |")
-        lines.append("| --- | --- | --- | --- | --- | --- |")
-        for r in items:
-            op = f"`{r['operation_id']}`" if r["operation_id"] else "—"
-            auth = "None" if r["anonymous"] else "Bearer"
-            scope = "Internal" if r["internal"] else "Public"
-            statuses = ", ".join(r["statuses"]) if r["statuses"] else "—"
-            lines.append(f"| `{r['method']}` | `{r['path']}` | {op} | {auth} | {scope} | {statuses} |")
+    for g in present:
+        items = sorted(grouped[g], key=lambda item: (item[1], METHOD_ORDER.get(item[0], 99)))
+        lines.extend([f"## {g}", "", "| Method | Path | Operation | Auth | Scope | Statuses | Notes |", "| --- | --- | --- | --- | --- | --- | --- |"])
+        for method, path, op in items:
+            op_id = f"`{op['operationId']}`" if op.get("operationId") else "—"
+            auth = md_cell(auth_label(method, path, op))
+            in_default = (method, path) in default_full
+            scope = "Public" if (method, path) in (default_public if in_default else all_public) else "Internal"
+            statuses = ", ".join(sorted((op.get("responses") or {}).keys(), key=lambda c: (0, int(c)) if c.isdigit() else (1, c))) or "—"
+            prereqs = prerequisites.get(f"{method} {path}", [])
+            notes = md_cell(notes_for(method, path, op, prereqs, in_default)) or "—"
+            lines.append(f"| `{method}` | `{path}` | {op_id} | {auth} | {scope} | {statuses} | {notes} |")
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 
 
 def main() -> int:
-    content = generate()
+    binary = os.environ.get("DUMP_REFERENCE_BIN", str(ROOT / "target/debug/dump-reference"))
+    if not Path(binary).is_file():
+        print(f"missing binary: {binary} (build with cargo build -p lorebay-server --features sqlite --bin dump-reference)", file=sys.stderr)
+        return 1
+    content = generate(binary)
     if "--check" in sys.argv[1:]:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != content:
