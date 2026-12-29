@@ -192,6 +192,42 @@ export function taskMarkVisual(
   task: TaskWithRequestKind,
   readerId?: string,
 ): { visual: TaskMarkVisual; tone: "attention" | "danger" | "good" | "quiet" } {
+  if (task.displayGroup) {
+    switch (task.displayGroup) {
+      case "waiting_on_you":
+        if (task.status === "to review") {
+          return { visual: "result", tone: "attention" };
+        }
+        return {
+          visual:
+            task.waitingRequestKind === "approval" ? "approval" : "question",
+          tone: "attention",
+        };
+      case "needs_a_look":
+        if (task.status === "failed") {
+          return { visual: "failed", tone: "danger" };
+        }
+        if (task.blocker) {
+          return { visual: "blocked", tone: "quiet" };
+        }
+        if (task.status === "quiet") {
+          return { visual: "quiet", tone: "quiet" };
+        }
+        if (task.status === "returned") {
+          return { visual: "returned", tone: "quiet" };
+        }
+        return { visual: "waiting_other", tone: "quiet" };
+      case "working":
+        return { visual: "working", tone: "good" };
+      case "planned":
+        return { visual: "planned", tone: "quiet" };
+      case "done":
+        return {
+          visual: task.status === "canceled" ? "canceled" : "done",
+          tone: "quiet",
+        };
+    }
+  }
   const onReader = isWaitingOnReader(task, undefined, readerId);
   if (task.status === "to review" || task.group === "review") {
     return onReader || task.mayReview

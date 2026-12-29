@@ -1,10 +1,9 @@
 "use client";
 
-import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import type { Translate } from "@lorebay/ui/messages";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   startTransition,
   useOptimistic,
@@ -13,12 +12,15 @@ import {
   type ReactNode,
 } from "react";
 
+import { agentName } from "../../agent-name";
 import {
   listTasks,
   taskGroupNames,
   taskStates,
   type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
+import { useAppRefresh } from "../../shell/navigation";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -26,14 +28,11 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../shell/route-navigation";
-import { useAppRefresh } from "../../shell/navigation";
-import { MAX_LIST_PAGE } from "../../web-settings";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import {
-  displayGroupOrder,
-  type TaskDisplayGroup,
-  type TaskGroup,
+import type {
+  TaskDisplayGroup,
+  TaskGroup,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
@@ -50,53 +49,42 @@ import {
 import { findSpacePeople } from "./tasks-people";
 import { usePhone } from "./use-phone";
 
-type ApiGroup = (typeof taskGroupNames)[number];
-
 type Paging = {
   kind: "loading" | "failed" | "offline";
-  sourceGroup: ApiGroup;
-  displayGroup: TaskDisplayGroup;
+  group: TaskDisplayGroup;
 };
 
 type TaskWindow = {
   source: { answer: TasksAnswer };
-  rows: TaskSummary[];
-  /** Independent cursor per server source group so merges never hide later pages. */
-  sourceCursors: Partial<Record<ApiGroup, string | null>>;
+  rows: WebTaskSummary[];
+  cursors: Partial<Record<TaskDisplayGroup, string | null>>;
+  displayCounts: Partial<Record<TaskDisplayGroup, number>>;
   counts: Partial<Record<TaskGroup, number>>;
+  hasFailed: boolean;
   now: number;
   paging?: Paging;
 };
 
 function initialWindow(first: TasksAnswer, now: number): TaskWindow {
   const counts: TaskWindow["counts"] = {};
-  const sourceCursors: TaskWindow["sourceCursors"] = {};
-  for (const { group, count, next_cursor } of first.groups ?? []) {
+  const displayCounts: TaskWindow["displayCounts"] = {};
+  const cursors: TaskWindow["cursors"] = {};
+  let hasFailed = false;
+  for (const { group, count, next_cursor, has_failed } of first.groups ?? []) {
+    displayCounts[group] = count;
     counts[viewGroup(group)] = count;
-    sourceCursors[group] = next_cursor;
+    cursors[group] = next_cursor;
+    if (group === "needs_a_look" && has_failed) hasFailed = true;
   }
   return {
     source: { answer: first },
     rows: first.items,
     counts,
-    sourceCursors,
+    displayCounts,
+    cursors,
+    hasFailed,
     now,
   };
-}
-
-function sourceGroupsForDisplay(display: TaskDisplayGroup): ApiGroup[] {
-  switch (display) {
-    case "waiting_on_you":
-      return ["waiting_on_people", "to_review"];
-    case "needs_a_look":
-      return ["failed_or_quiet", "returned", "waiting_on_people", "to_review"];
-    case "working":
-      return ["working"];
-    case "planned":
-      return ["planned"];
-    case "done":
-      return ["done", "canceled"];
-  }
 }
 
 function searchParams({
@@ -128,7 +116,7 @@ function listAddress(query: TasksQuery): TasksListAddress {
   return {
     mode: "list",
     groupBy: "status",
-    sort: "longest_wait",
+    sort: "priority",
     query: query.q ?? "",
     filters: {
       agent: selected(query.agent),
@@ -143,12 +131,14 @@ function listAddress(query: TasksQuery): TasksListAddress {
 
 function queryFromAddress(next: TasksListAddress) {
   const { agent, sponsor, goal, status, mine, group } = next.filters;
+  const person = sponsor?.at(-1);
+  const state = status?.at(-1);
   return tasksQuery({
     q: next.query,
     agent: agent?.at(-1),
-    person: sponsor?.at(-1),
+    person,
     goal: goal?.at(-1),
-    state: status?.at(-1),
+    state,
     own: mine?.includes("1") ? "1" : undefined,
     group: taskGroupNames.find((key) => viewGroup(key) === group?.at(-1)),
   });
@@ -174,12 +164,15 @@ function taskFilters(
     string,
     { name: string; sponsor?: { id: string; name: string } }
   >();
+  const goals = new Map<string, string>();
   for (const {
     agent_id: id,
     agent_name: name,
     agent_sponsor: sponsor,
+    goal,
   } of rows) {
     if (id && name) agents.set(id, { name, sponsor });
+    if (goal) goals.set(goal.id, goal.title);
   }
   return [
     {
@@ -195,6 +188,19 @@ function taskFilters(
       ),
     },
     person,
+    ...(goals.size > 0 || query.goal
+      ? [
+          {
+            id: "goal",
+            label: taskFilterLabel(t, "goal"),
+            single: true,
+            options: withChosen(
+              Array.from(goals, ([value, label]) => ({ value, label })),
+              query.goal,
+            ),
+          },
+        ]
+      : []),
     {
       id: "status",
       label: taskFilterLabel(t, "status"),
@@ -215,156 +221,129 @@ function taskFilters(
   ];
 }
 
-const keywordLimit = 200;
-const keywordCharacter = /\P{White_Space}/u;
-const isolate = (text: string) => `\u2068${text}\u2069`;
-const noop = () => {};
+const noop = () => undefined;
 
 export function TasksClient({
   scene,
   webBase,
+  spaceBanner,
   reader,
   readerId,
   query,
-  first,
-  initialError = false,
-  waitingOverflow = false,
   urlViewOverride,
+  first,
   readAt,
   unopened,
   moreUnopened,
   chosenPerson,
   canConnect,
   readOnly,
-  spaceBanner,
 }: {
   scene: SceneNavigation;
   webBase: string;
+  spaceBanner?: ReactNode;
   reader: string;
   readerId?: string;
   query: TasksQuery;
-  first: TasksAnswer;
-  initialError?: boolean;
-  waitingOverflow?: boolean;
   urlViewOverride?: "list" | "board" | "map";
+  first: TasksAnswer;
   readAt: number;
-  unopened: readonly TaskSummary[];
+  /** Finished tasks whose result the reader hasn't opened, newest first. */
+  unopened: readonly WebTaskSummary[];
   moreUnopened: boolean;
   chosenPerson?: FilterOption;
   canConnect: boolean;
   readOnly: boolean;
-  spaceBanner?: ReactNode;
 }) {
-  const locale = useLocale();
-  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { key: openTask } = useParams<{ key?: string }>();
+  const t = useTranslations();
+  const locale = useLocale();
   const phone = usePhone();
-  const [optimistic, showQuery] = useOptimistic(query);
   const [known] = useState(() => new Map<string, FilterOption>());
-  const [searchDraft, setSearchDraft] = useState({
-    source: optimistic.q,
-    value: optimistic.q ?? "",
-  });
-  if (searchDraft.source !== optimistic.q) {
-    setSearchDraft({
-      source: optimistic.q,
-      value:
-        optimistic.q ??
-        (keywordCharacter.test(searchDraft.value) ? "" : searchDraft.value),
-    });
-  }
+  const chosen =
+    chosenPerson ?? (query.person ? known.get(query.person) : undefined);
+  if (chosen && query.person) known.set(query.person, chosen);
+  const [optimistic, showQuery] = useOptimistic(query);
+  const address = listAddress(optimistic);
   const [stored, setWindow] = useState(() => initialWindow(first, readAt));
-  const pending = useRef<TaskWindow["source"] | undefined>(undefined);
   const current =
     stored.source.answer === first ? stored : initialWindow(first, readAt);
   if (current !== stored) setWindow(current);
-  const chosen = optimistic.person
-    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
-      known.get(optimistic.person) ??
-      chosenPerson)
-    : undefined;
-  const address = {
-    ...listAddress({ ...optimistic, person: chosen?.value }),
-    query: searchDraft.value,
-    record: openTask,
-  };
+  const pending = useRef<TaskWindow["source"] | undefined>(undefined);
 
   function onAddress(next: TasksListAddress) {
-    const draft =
-      next.query === searchDraft.value
-        ? next.query
-        : Array.from(next.query.replaceAll("\0", ""))
-            .slice(0, keywordLimit)
-            .join("");
-    if (draft !== searchDraft.value)
-      setSearchDraft({ ...searchDraft, value: draft });
-    const keyword = keywordCharacter.test(draft) ? draft : "";
-    const updated = queryFromAddress({ ...next, query: keyword });
-    const search = searchParams(updated).toString();
-    if (search === searchParams(optimistic).toString()) return;
-    const href = sceneRouteHref(webBase, scene, "tasks");
-    if (!href) return;
-    const url = new URL(href);
-    url.search = search;
+    const target = queryFromAddress(next);
+    const params = searchParams(target);
+    if (urlViewOverride) params.set("view", urlViewOverride);
+    const path = sceneRouteHref(webBase, scene, "tasks");
+    if (!path) return;
     startTransition(() => {
-      showQuery(updated);
-      router.replace(url.href, { scroll: false });
+      showQuery(target);
+      router.replace(params.size ? `${path}?${params.toString()}` : path, {
+        scroll: false,
+      });
     });
   }
 
-  async function fetchMoreSource(
-    apiGroup: ApiGroup,
-    displayGroup: TaskDisplayGroup,
-  ) {
-    const cursor = current.sourceCursors[apiGroup];
+  async function onMoreDisplay(group: TaskDisplayGroup) {
+    const cursor = current.cursors[group];
     const { source } = current;
     if (!cursor || pending.current === source) return;
     pending.current = source;
-    setWindow({
-      ...current,
-      paging: { kind: "loading", sourceGroup: apiGroup, displayGroup },
-    });
+    setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
-    const search = searchParams(query);
+    const search = searchParams({
+      ...query,
+      person: chosen?.value ?? query.person,
+    });
     search.set("namespace", scene.navigation.namespaceId ?? scene.namespace);
     search.set("space", scene.spaceId);
-    search.set("group", apiGroup);
+    search.set("group", group);
     search.set("cursor", cursor);
-    if (apiGroup === "waiting_on_people" || apiGroup === "to_review") {
-      search.set("limit", String(MAX_LIST_PAGE));
-    }
     url.search = search.toString();
     try {
       const response = await fetch(url);
-      if (!response.ok) throw new Error("Couldn’t load more tasks.");
+      if (!response.ok) throw new Error(t("web.tasks.list.failedMore"));
       const page = listTasks.answer.parse(await response.json());
       const now = Date.now();
       setWindow((value) => {
         if (value.source !== source) return value;
         const ids = new Set(value.rows.map(({ task_id }) => task_id));
+        const nextCounts = { ...value.counts };
+        const nextDisplayCounts = { ...value.displayCounts };
+        let nextHasFailed = value.hasFailed;
+        for (const entry of page.groups ?? []) {
+          nextDisplayCounts[entry.group] = entry.count;
+          nextCounts[viewGroup(entry.group)] = entry.count;
+          if (
+            entry.group === "needs_a_look" &&
+            entry.has_failed !== undefined
+          ) {
+            nextHasFailed = entry.has_failed;
+          }
+        }
         return {
           ...value,
           rows: [
             ...value.rows,
             ...page.items.filter(({ task_id }) => !ids.has(task_id)),
           ],
-          sourceCursors: {
-            ...value.sourceCursors,
-            [apiGroup]: page.next_cursor,
-          },
+          cursors: { ...value.cursors, [group]: page.next_cursor },
+          counts: nextCounts,
+          displayCounts: nextDisplayCounts,
+          hasFailed: nextHasFailed,
           now,
           paging: undefined,
         };
       });
     } catch {
-      const kind = navigator.onLine ? "failed" : "offline";
+      const offline = typeof navigator !== "undefined" && !navigator.onLine;
       setWindow((value) =>
         value.source === source
           ? {
               ...value,
-              paging: { kind, sourceGroup: apiGroup, displayGroup },
+              paging: { kind: offline ? "offline" : "failed", group },
             }
           : value,
       );
@@ -373,35 +352,17 @@ export function TasksClient({
     }
   }
 
-  function onMoreDisplay(displayGroup: TaskDisplayGroup) {
-    const nextSource = sourceGroupsForDisplay(displayGroup).find((source) =>
-      Boolean(current.sourceCursors[source]),
-    );
-    if (nextSource) void fetchMoreSource(nextSource, displayGroup);
-  }
-
   function onOpen(key: string) {
     const href = sceneRouteHref(webBase, scene, "task", key);
-    if (!href || key === openTask) return;
+    if (!href) return;
     router.push(href);
   }
 
-  const { paging, sourceCursors, counts, rows, now } = current;
-  const moreByDisplay = new Set<TaskDisplayGroup>(
-    displayGroupOrder.filter((display) =>
-      sourceGroupsForDisplay(display).some((source) =>
-        Boolean(sourceCursors[source]),
-      ),
-    ),
-  );
-  const stillWaitingOverflow =
-    waitingOverflow &&
-    Boolean(sourceCursors.waiting_on_people || sourceCursors.to_review);
-  const state = initialError
-    ? "error"
-    : paging?.kind === "offline"
-      ? "offline"
-      : "ready";
+  const { paging, cursors, counts, displayCounts, hasFailed, rows, now } =
+    current;
+  const loadingDisplay = paging?.kind === "loading" ? paging.group : undefined;
+  const failedDisplay = paging?.kind === "failed" ? paging.group : undefined;
+  const state = paging?.kind === "offline" ? "offline" : "ready";
   const personField: FilterField = {
     id: "sponsor",
     label: taskFilterLabel(t, "sponsor"),
@@ -409,7 +370,15 @@ export function TasksClient({
     options: chosen ? [chosen] : [],
     find: peopleFind(findSpacePeople(webBase, scene, chosen?.value, known)),
   };
-  const filtered = searchParams(query).size > 0;
+  const filtered = Boolean(
+    query.q ||
+    query.agent ||
+    query.person ||
+    query.goal ||
+    query.state ||
+    query.own ||
+    query.group,
+  );
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
@@ -445,14 +414,9 @@ export function TasksClient({
     !readOnly && serverPrompt?.kind === "copy"
       ? {
           kind: "copy" as const,
-          soleAgentName: serverPrompt.agent?.name,
-          label: serverPrompt.agent
-            ? t.markup("web.tasks.copyPromptFor", {
-                agent: serverPrompt.agent.name,
-                v: isolate,
-              })
-            : t("web.tasks.copyPrompt"),
+          label: serverPrompt.label,
           text: serverPrompt.text,
+          soleAgentName: serverPrompt.agent?.name,
         }
       : serverPrompt?.kind === "connect" && agents
         ? {
@@ -481,47 +445,41 @@ export function TasksClient({
       onFolds={noop}
       onDecision={noop}
       prompt={prompt}
-      tasks={tasks}
       urlViewOverride={urlViewOverride}
+      tasks={tasks}
       served={{
         counts,
-        waitingOverflow: stillWaitingOverflow,
+        displayCounts,
+        hasFailed,
         moreUnopened: inbox || undefined,
         more: new Set(
           taskGroupNames
-            .filter((group) => Boolean(sourceCursors[group]))
-            .map(viewGroup),
+            .map(viewGroup)
+            .filter(
+              (group) =>
+                taskGroupNames.some(
+                  (api) => viewGroup(api) === group && cursors[api],
+                ) &&
+                (!loadingDisplay || viewGroup(loadingDisplay) === group),
+            ),
         ),
-        moreByDisplay,
-        loadingDisplay:
-          paging?.kind === "loading" ? paging.displayGroup : undefined,
-        failedDisplay:
-          paging?.kind === "failed" ? paging.displayGroup : undefined,
-        onMoreDisplay,
+        moreByDisplay: new Set(
+          taskGroupNames.filter(
+            (group) =>
+              cursors[group] && (!loadingDisplay || loadingDisplay === group),
+          ),
+        ),
         filtered,
-        loading:
-          paging?.kind === "loading"
-            ? viewGroup(paging.sourceGroup)
-            : undefined,
-        failed:
-          paging?.kind === "failed" ? viewGroup(paging.sourceGroup) : undefined,
+        loading: loadingDisplay && viewGroup(loadingDisplay),
+        loadingDisplay,
+        failed: failedDisplay && viewGroup(failedDisplay),
+        failedDisplay,
         onMore: (group) => {
-          const apiGroup = taskGroupNames.find(
-            (value) => viewGroup(value) === group,
-          );
-          if (apiGroup) {
-            const target: TaskDisplayGroup =
-              apiGroup === "waiting_on_people" || apiGroup === "to_review"
-                ? "waiting_on_you"
-                : apiGroup === "failed_or_quiet" || apiGroup === "returned"
-                  ? "needs_a_look"
-                  : apiGroup === "planned"
-                    ? "planned"
-                    : apiGroup === "working"
-                      ? "working"
-                      : "done";
-            void fetchMoreSource(apiGroup, target);
-          }
+          const api = taskGroupNames.find((key) => viewGroup(key) === group);
+          if (api) void onMoreDisplay(api);
+        },
+        onMoreDisplay: (group) => {
+          void onMoreDisplay(group);
         },
       }}
       filterFields={taskFilters(t, rows, personField, optimistic, readerId)}

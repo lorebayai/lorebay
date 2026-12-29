@@ -53,7 +53,9 @@ export interface TasksBoardViewProps extends SceneNavigation {
   sort?: TaskDisplaySort;
   showGoal?: boolean;
   showDone?: boolean;
-  waitingOverflow?: boolean;
+  displayCounts?: Readonly<Partial<Record<TaskDisplayGroup, number>>>;
+  hasFailed?: boolean;
+  served?: boolean;
   selected?: string;
   unseen?: ReadonlySet<string>;
   currentReader: string;
@@ -233,7 +235,9 @@ export function TasksBoardView(props: TasksBoardViewProps) {
     sort = "longest_wait",
     showGoal = false,
     showDone = false,
-    waitingOverflow = false,
+    displayCounts,
+    hasFailed: serverHasFailed,
+    served = false,
     currentReaderId,
     onOpen,
     groupFooter,
@@ -257,27 +261,39 @@ export function TasksBoardView(props: TasksBoardViewProps) {
     done: [],
   };
   for (const task of tasks) {
-    byDisplay[taskDisplayGroup(task, currentReaderId)].push(task);
+    const bucket = served
+      ? (task.displayGroup ?? taskDisplayGroup(task, currentReaderId))
+      : taskDisplayGroup(task, currentReaderId);
+    byDisplay[bucket].push(task);
   }
-  for (const key of Object.keys(byDisplay) as TaskDisplayGroup[]) {
-    byDisplay[key] = sortTasksInDisplayGroup(
-      byDisplay[key],
-      key,
-      sort,
-      format.compare,
-    );
+  if (!served || sort !== "longest_wait") {
+    for (const key of Object.keys(byDisplay) as TaskDisplayGroup[]) {
+      byDisplay[key] = sortTasksInDisplayGroup(
+        byDisplay[key],
+        key,
+        sort,
+        format.compare,
+      );
+    }
   }
-  const hasFailed = byDisplay.needs_a_look.some(
-    (task) =>
-      task.status === "failed" ||
-      parseBlockerText(task.blocker)?.failed === true,
-  );
+  const hasFailed =
+    served && serverHasFailed !== undefined
+      ? serverHasFailed
+      : byDisplay.needs_a_look.some(
+          (task) =>
+            task.status === "failed" ||
+            parseBlockerText(task.blocker)?.failed === true,
+        );
+  const waitingTotal =
+    displayCounts?.waiting_on_you ?? byDisplay.waiting_on_you.length;
   const waitingBadge =
-    byDisplay.waiting_on_you.length > 0
-      ? `${format.number(byDisplay.waiting_on_you.length, { useGrouping: false })}${waitingOverflow ? "+" : ""}`
+    waitingTotal > 0
+      ? format.number(waitingTotal, { useGrouping: false })
       : undefined;
+  const plannedCount = displayCounts?.planned ?? byDisplay.planned.length;
+  const doneCount = displayCounts?.done ?? byDisplay.done.length;
   const hasUnopened = byDisplay.done.some((task) => task.unopened);
-  const showDoneLine = (showDone || hasUnopened) && byDisplay.done.length > 0;
+  const showDoneLine = (showDone || hasUnopened) && doneCount > 0;
 
   const columnTitle = (key: TaskDisplayGroup) => {
     switch (key) {
@@ -350,7 +366,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
           {groupFooter?.[phoneTab]}
         </div>
 
-        {(byDisplay.planned.length > 0 || groupFooter?.planned) && (
+        {(plannedCount > 0 || groupFooter?.planned) && (
           <div className={css.closedSection}>
             <button
               type="button"
@@ -362,7 +378,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
             >
               <span>{t("web.tasks.display.groupPlanned")}</span>
               <span className={css.closedCount}>
-                {format.number(byDisplay.planned.length, {
+                {format.number(plannedCount, {
                   useGrouping: false,
                 })}
               </span>
@@ -392,7 +408,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
             >
               <span>{t("web.tasks.display.groupDone")}</span>
               <span className={css.closedCount}>
-                {format.number(byDisplay.done.length, { useGrouping: false })}
+                {format.number(doneCount, { useGrouping: false })}
               </span>
               <Icon
                 icon={doneOpen ? ChevronDown : ChevronRight}

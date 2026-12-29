@@ -270,8 +270,8 @@ const FileDetail = lazy(() =>
   })),
 );
 const Files = lazy(() =>
-  import("./space-files-story").then(({ PinnedSpaceFilesStory }) => ({
-    default: PinnedSpaceFilesStory,
+  import("./files-list-story").then(({ FilesListStory }) => ({
+    default: FilesListStory,
   })),
 );
 const File = lazy(() =>
@@ -4563,11 +4563,6 @@ function SpaceStoryRouteBody({
         catalogue.some(
           ({ filename, task }) => fileHref(filename, task) === canonicalPath,
         );
-      const fileSelection = {
-        library: url.searchParams.get("view") === "all" ? "page" : undefined,
-        task: url.searchParams.get("task") ?? undefined,
-        query: url.searchParams.get("q") ?? undefined,
-      };
       const registeredLink = addressedPath
         ? session.fileSession.links[
             storyLinkHref(
@@ -4604,14 +4599,11 @@ function SpaceStoryRouteBody({
           <Files
             key={href}
             phone={phone}
-            recordAddress={
-              addressedPath
-                ? { href: canonicalAddress, onBack: back }
-                : undefined
+            state={noticeState === "offline" ? "search-failed" : "grid"}
+            initialTask={
+              new URL(href, "http://sample.invalid").searchParams.get("task") ??
+              undefined
             }
-            selection={fileSelection}
-            state={noticeState}
-            spaceContext={spaceContext}
           />
         );
     } else if (

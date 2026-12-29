@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { personLabel } from "@lorebay/ui/person-label";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -8,7 +9,7 @@ import {
   listTaskOutcomes,
   listTasks,
   readTask,
-  type TaskSummary,
+  type WebTaskSummary,
 } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -19,7 +20,6 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
-import { MAX_LIST_PAGE } from "../../web-settings";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -42,7 +42,6 @@ import {
 export const generateMetadata = pageTitleMetadata("tasks");
 
 type Params = { namespace: string; space: string };
-type WaitingSourceGroup = "waiting_on_people" | "to_review";
 
 // The list leaves out a task Done past seven days, so an unopened one is read by itself.
 async function readUnopened(
@@ -67,7 +66,7 @@ async function readUnopened(
     query.state ||
     query.own,
   );
-  const unopened: TaskSummary[] = [];
+  const unopened: WebTaskSummary[] = [];
   let cursor: string | undefined;
   do {
     const finished = await call(listInbox, {
@@ -81,8 +80,9 @@ async function readUnopened(
     const tasks = await Promise.all(
       (finished?.items ?? []).map(async ({ record_id }) => {
         if (!record_id) return undefined;
-        const task: TaskSummary | undefined =
-          listed.get(record_id) ??
+        const listedTask = listed.get(record_id);
+        const task =
+          listedTask ??
           (filtered
             ? undefined
             : await call(readTask, {
@@ -90,9 +90,9 @@ async function readUnopened(
                 space: spaceId,
                 task: record_id,
               }).catch(skip));
-        return task?.group === "done" || task?.group === null
-          ? task
-          : undefined;
+        if (task?.group === "done") return { ...task, group: "done" as const };
+        if (task?.group === null) return { ...task, group: null };
+        return undefined;
       }),
     );
     unopened.push(...tasks.filter((task) => task !== undefined));
@@ -104,34 +104,12 @@ async function readUnopened(
   };
 }
 
+// Only the lowercase, hyphenated form is an ID; another UUID form names nobody.
 const canonicalId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
 const idShaped =
   /^(?:urn:uuid:)?\{?[\da-f]{8}-?(?:[\da-f]{4}-?){3}[\da-f]{12}\}?$/iu;
 
-// Resolve legacy username addresses to an ID before paging so renames can't shift cursors.
-async function resolvePersonId(
-  namespaceId: string,
-  person: string | undefined,
-  address: string,
-): Promise<string | undefined> {
-  if (!person || canonicalId.test(person) || idShaped.test(person)) {
-    return person;
-  }
-  const found = await call(listPeople, {
-    namespace: namespaceId,
-    find: person,
-    former: true,
-    limit: 5,
-  }).catch((error: unknown) => {
-    endSessionOnRefusal(error, address);
-    return undefined;
-  });
-  const exact = found?.items.find(
-    (entry) => entry.username.toLowerCase() === person.toLowerCase(),
-  );
-  return exact?.id ?? person;
-}
-
+// Each row of a list filtered by a person names them, so only an empty one asks.
 async function readChosenPerson(
   namespace: string,
   value: string | undefined,
@@ -139,8 +117,14 @@ async function readChosenPerson(
   address: string,
 ) {
   if (!value) return undefined;
+  const t = await getTranslations();
   const [row] = items;
-  if (row) return { value: row.person_id, label: row.person };
+  if (row) {
+    return {
+      value: row.person_id,
+      label: personLabel(t, { name: row.person, former: row.person_former }),
+    };
+  }
   if (!idShaped.test(value)) return { value, label: value };
   const label = canonicalId.test(value)
     ? await call(listPeople, {
@@ -149,135 +133,41 @@ async function readChosenPerson(
         former: true,
         limit: 1,
       })
-        .then((people) => people.items[0]?.name)
+        .then((people) => {
+          const person = people.items[0];
+          return person
+            ? personLabel(t, {
+                name: person.name,
+                former: person.removed_at !== null,
+              })
+            : undefined;
+        })
         .catch((error: unknown) => {
           endSessionOnRefusal(error, address);
           return undefined;
         })
     : undefined;
-  const t = await getTranslations();
   return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 
-// Drain waiting_on_people and to_review up to `waitingPages` pages at MAX_LIST_PAGE each.
-async function drainWaitingGroups(
-  scope: { namespace: string; space: string },
-  query: TasksQuery,
-  first: TasksAnswer,
-  waitingPages: number,
-  address: string,
-): Promise<{ answer: TasksAnswer; waitingOverflow: boolean }> {
-  const groups = first.groups
-    ? first.groups.map((entry) => ({ ...entry }))
-    : [];
-  const items = [...first.items];
-  const seen = new Set(items.map((item) => item.task_id));
-  const sources: WaitingSourceGroup[] = ["waiting_on_people", "to_review"];
-  let waitingOverflow = false;
-
-  await Promise.all(
-    sources.map(async (groupName) => {
-      const entry = groups.find((g) => g.group === groupName);
-      if (!entry?.next_cursor) return;
-      let cursor: string | null = entry.next_cursor;
-      let pagesRead = 1;
-      while (cursor && pagesRead < waitingPages) {
-        const next: TasksAnswer | undefined = await call(listTasks, {
-          ...scope,
-          group: groupName,
-          cursor,
-          without_prompt: true,
-          ...apiInput(query, MAX_LIST_PAGE),
-        }).catch((error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return undefined;
-        });
-        if (!next) break;
-        for (const item of next.items) {
-          if (!seen.has(item.task_id)) {
-            seen.add(item.task_id);
-            items.push(item);
-          }
-        }
-        cursor = next.next_cursor;
-        pagesRead += 1;
-      }
-      entry.next_cursor = cursor;
-      if (cursor) waitingOverflow = true;
-    }),
-  );
-
-  return {
-    answer: {
-      ...first,
-      items,
-      groups: first.groups ? groups : undefined,
-    },
-    waitingOverflow,
-  };
-}
-
-function parseUrlViewOverride(
-  view: string | string[] | undefined,
+function urlViewOverride(
+  search: TasksSearch,
 ): "list" | "board" | "map" | undefined {
+  const view = typeof search.view === "string" ? search.view : undefined;
   if (view === "list" || view === "board" || view === "map") return view;
   return undefined;
 }
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
-  const config = getConfig().lists;
-  const rawQuery = tasksQuery(search);
-  const urlViewOverride = parseUrlViewOverride(search.view);
-  const [page, discovery] = await Promise.all([
+  const rows = getConfig().lists.rows;
+  const query = tasksQuery(search);
+  const [page, answer, discovery] = await Promise.all([
     readSpacePage(scope),
+    call(listTasks, { ...scope, ...apiInput(query, rows) }),
     host.slots.spaceBanner ? readDiscovery() : undefined,
   ]);
-  const resolvedPerson = await resolvePersonId(
-    page.namespace.id,
-    rawQuery.person,
-    address,
-  );
-  const query: TasksQuery = resolvedPerson
-    ? { ...rawQuery, person: resolvedPerson }
-    : rawQuery;
-  const idScope = {
-    namespace: page.namespace.id,
-    space: page.space.id,
-  };
-  const firstAnswer = await call(listTasks, {
-    ...idScope,
-    ...apiInput(query, config.rows),
-  }).catch((error: unknown) => {
-    endSessionOnRefusal(error, address);
-    return undefined;
-  });
-
-  if (!firstAnswer) {
-    return {
-      kind: "open",
-      ...page,
-      unopened: [],
-      moreUnopened: false,
-      query,
-      answer: undefined,
-      waitingOverflow: false,
-      chosenPerson: undefined,
-      urlViewOverride,
-      discovery,
-      readAt: Date.now(),
-      initialError: true,
-    } as const;
-  }
-
-  const { answer, waitingOverflow } = await drainWaitingGroups(
-    idScope,
-    query,
-    firstAnswer,
-    config.waitingPages,
-    address,
-  );
   const chosenPerson = await readChosenPerson(
-    page.namespace.id,
+    scope.namespace,
     query.person,
     answer,
     address,
@@ -288,23 +178,20 @@ async function readTasks(scope: Params, search: TasksSearch, address: string) {
         page.space.id,
         answer,
         query,
-        config.rows,
+        rows,
         address,
       )
     : { unopened: [], moreUnopened: false };
-
   return {
     kind: "open",
     ...page,
     ...finished,
     query,
+    urlViewOverride: urlViewOverride(search),
     answer,
-    waitingOverflow,
     chosenPerson,
-    urlViewOverride,
     discovery,
     readAt: Date.now(),
-    initialError: false,
   } as const;
 }
 
@@ -398,12 +285,10 @@ async function TasksPage({
     space,
     closed,
     query,
+    urlViewOverride: viewOverride,
     answer,
-    waitingOverflow,
     navigation,
     readAt,
-    initialError,
-    urlViewOverride,
   } = result.value;
   const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
   const locale = await getLocale();
@@ -422,10 +307,8 @@ async function TasksPage({
         reader={space.caller_person}
         readerId={namespace.person_id}
         query={query}
-        first={answer ?? { items: [], next_cursor: null, groups: [] }}
-        initialError={initialError}
-        waitingOverflow={waitingOverflow}
-        urlViewOverride={urlViewOverride}
+        urlViewOverride={viewOverride}
+        first={answer}
         readAt={readAt}
         unopened={unopened}
         moreUnopened={moreUnopened}

@@ -471,6 +471,8 @@ function Confirmation({
         cancelLabel={t("web.files.fileView.deleteCancel")}
         blockedLabel={t("web.files.fileView.deleteBlocked")}
         reasonFilled={Boolean(words.trim())}
+        keepOnOutsidePress={words.length > 0}
+        confirmLoading={pending}
         confirmDisabled={pending}
         reason={
           <form
@@ -591,19 +593,21 @@ function Confirmation({
             outcome?.blocked
           : pending || (!removing && !words.trim())
       }
-      confirmLoading={restoring ? outcome?.kind === "pending" : undefined}
+      confirmLoading={restoring ? outcome?.kind === "pending" : pending}
       dismissible={!restoring || outcome?.kind !== "pending"}
+      keepOnOutsidePress={words.length > 0}
       onConfirm={() => {
         if (restoring) void restore(onRestore);
         else onSubmit(words.trim());
       }}
       onOpenChange={(open, details) => {
         if (open) return;
-        if (restoring && details.returnValue === "confirm") details.cancel();
-        else
-          onClose(
-            restoring && (outcome?.kind === "failed" || outcome?.blocked),
-          );
+        if (restoring) {
+          if (details.returnValue === "confirm") details.cancel();
+          else onClose(outcome?.kind === "failed" || outcome?.blocked);
+        } else if (!pending && details.reason !== "action") {
+          onClose();
+        }
       }}
     >
       {restoring ? (

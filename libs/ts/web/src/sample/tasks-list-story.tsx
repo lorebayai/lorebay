@@ -1255,7 +1255,7 @@ function TasksListScenario({
                 const label =
                   task.status === "working"
                     ? `Ask ${sponsor} to stop ${task.agent}`
-                    : `Ask ${sponsor} to retry`;
+                    : `Ask ${sponsor} to start a new task`;
                 const topic = task.status === "working" ? "stop" : "retry";
                 const sent =
                   task.href &&

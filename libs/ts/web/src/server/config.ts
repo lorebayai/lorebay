@@ -137,11 +137,6 @@ const environment = z.object({
     MAX_LIST_PAGE,
     defaultWebSettings.lists.searchAfter,
   ),
-  WEB__LISTS__WAITING_PAGES: wholeNumber(
-    1,
-    20,
-    defaultWebSettings.lists.waitingPages,
-  ),
   WEB__LIVE__RECONNECT_FIRST: duration(
     100,
     3_600_000,
@@ -342,7 +337,6 @@ function buildConfig(values: z.output<typeof environment>): Config {
       auditRows: values.WEB__LISTS__AUDIT_ROWS,
       spacesAtOnce: values.WEB__LISTS__SPACES_AT_ONCE,
       searchAfter: values.WEB__LISTS__SEARCH_AFTER,
-      waitingPages: values.WEB__LISTS__WAITING_PAGES,
     }),
     live: Object.freeze({
       reconnectFirstMs: values.WEB__LIVE__RECONNECT_FIRST,

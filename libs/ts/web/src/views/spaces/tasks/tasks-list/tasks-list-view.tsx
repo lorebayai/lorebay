@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { personLabel } from "@lorebay/ui/person-label";
 import { Button } from "@lorebay/ui/button";
 import {
   DisplayMenu,
@@ -84,13 +85,13 @@ export interface TasksListAddress {
 
 export interface TasksServedState {
   counts: Readonly<Partial<Record<TaskGroup, number>>>;
+  displayCounts?: Readonly<Partial<Record<TaskDisplayGroup, number>>>;
+  hasFailed?: boolean;
   more: ReadonlySet<TaskGroup>;
-  /** True when either waiting_on_people or to_review hit the drain cap with cursors left. */
-  waitingOverflow?: boolean;
   filtered: boolean;
   loading?: TaskGroup;
   failed?: TaskGroup;
-  /** Which display group should offer "Show more" / inline retry from remaining source cursors. */
+  /** Which display group should offer "Show more" / inline retry from server cursors. */
   moreByDisplay?: ReadonlySet<TaskDisplayGroup>;
   loadingDisplay?: TaskDisplayGroup;
   failedDisplay?: TaskDisplayGroup;
@@ -194,7 +195,7 @@ function filterValue(task: Task, key: FilterKey) {
     case "agent":
       return task.agentId ?? taskActorKey(task);
     case "sponsor":
-      return task.personId ?? task.sponsor;
+      return task.sponsorId ?? task.sponsor;
     case "goal":
       return task.goalId ?? task.goal ?? "unfiled";
     case "review":
@@ -227,7 +228,10 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
     case "agent":
       return task.agent;
     case "sponsor":
-      return task.sponsor;
+      return personLabel(t, {
+        name: task.sponsor,
+        former: task.sponsorFormer,
+      });
     case "goal":
       return (
         task.goalLabel ??
@@ -624,7 +628,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         data-presentation={props.presentation ?? "page"}
         data-task-list=""
       >
-        {spaceBanner}
+        {!sidePanel && spaceBanner}
         <h1 className={css.visuallyHidden}>{t("web.tasks.list.title")}</h1>
         <div className={css.centeredState}>
           <PageListState
@@ -648,8 +652,8 @@ function ScopedTasksList(props: TasksListViewProps) {
         data-presentation={props.presentation ?? "page"}
         data-task-list=""
       >
-        {spaceBanner}
         <div className={css.column}>
+          {!sidePanel && spaceBanner}
           {!phone && !sidePanel && (
             <header className={css.header}>
               <h1 className={css.title}>{t("web.tasks.list.title")}</h1>
@@ -700,15 +704,20 @@ function ScopedTasksList(props: TasksListViewProps) {
     done: [],
   };
   for (const task of filteredTasks) {
-    byDisplay[taskDisplayGroup(task, readerId)].push(task);
+    const bucket = served
+      ? (task.displayGroup ?? taskDisplayGroup(task, readerId))
+      : taskDisplayGroup(task, readerId);
+    byDisplay[bucket].push(task);
   }
-  for (const key of displayGroupOrder) {
-    byDisplay[key] = sortTasksInDisplayGroup(
-      byDisplay[key],
-      key,
-      effectiveSort,
-      format.compare,
-    );
+  if (!served || effectiveSort !== "longest_wait") {
+    for (const key of displayGroupOrder) {
+      byDisplay[key] = sortTasksInDisplayGroup(
+        byDisplay[key],
+        key,
+        effectiveSort,
+        format.compare,
+      );
+    }
   }
 
   const hasUnopened = byDisplay.done.some((task) => task.unopened);
@@ -727,10 +736,19 @@ function ScopedTasksList(props: TasksListViewProps) {
     hasSearchQuery ||
     onlyFinished;
 
+  const totalDoneCount = served?.displayCounts?.done ?? byDisplay.done.length;
+  const totalPlannedCount =
+    served?.displayCounts?.planned ?? byDisplay.planned.length;
+  const hasServerRowsInClosed = totalPlannedCount > 0 || totalDoneCount > 0;
   const isEmptySpace =
-    !narrowed && !served?.filtered && filteredTasks.length === 0;
+    !narrowed &&
+    !served?.filtered &&
+    filteredTasks.length === 0 &&
+    !hasServerRowsInClosed;
   const isNoMatch =
-    (narrowed || Boolean(served?.filtered)) && filteredTasks.length === 0;
+    (narrowed || Boolean(served?.filtered)) &&
+    filteredTasks.length === 0 &&
+    !hasServerRowsInClosed;
 
   const displayChanged = phone
     ? effectiveSort !== "longest_wait" ||
@@ -1087,19 +1105,21 @@ function ScopedTasksList(props: TasksListViewProps) {
         ? { ...field, find: localizedPeopleFind(t, field.find) }
         : field,
     ) ??
-    (["agent", "sponsor", "goal", "group", "status"] as const)
-      .filter((key) => key !== "goal" || !goal)
-      .map((id) => ({
-        id,
-        label: taskFilterLabel(t, id),
-        options: Array.from(filterExamples(tasks, id), ([value, task]) => ({
-          value,
-          label: filterOptionLabel(t, id, task),
-          count: tasks.filter((item) => filterValue(item, id) === value).length,
-        })),
-      }));
+    (!served
+      ? filterKeys
+          .filter((key) => key !== "goal" || !goal)
+          .map((id) => ({
+            id,
+            label: taskFilterLabel(t, id),
+            options: Array.from(filterExamples(tasks, id), ([value, task]) => ({
+              value,
+              label: filterOptionLabel(t, id, task),
+              count: tasks.filter((item) => filterValue(item, id) === value)
+                .length,
+            })),
+          }))
+      : []);
 
-  // Ensure group breakdown & isolation stay available inside Filters (Review #10).
   const hasGroupField = baseFilterFields.some((field) => field.id === "group");
   const filterFields = hasGroupField
     ? baseFilterFields
@@ -1109,12 +1129,16 @@ function ScopedTasksList(props: TasksListViewProps) {
           id: "group",
           label: taskFilterLabel(t, "group"),
           single: true,
-          options: order.flatMap((key) => {
-            const count =
-              served?.counts[key] ??
-              tasks.filter((task) => task.group === key).length;
-            if (!count && key !== groupFilter) return [];
-            return [{ value: key, label: groupLabel(t, key), count }];
+          options: displayGroupOrder.flatMap((key) => {
+            const count = served?.displayCounts?.[key] ?? byDisplay[key].length;
+            const value: TaskGroup =
+              key === "waiting_on_you"
+                ? "waiting"
+                : key === "needs_a_look"
+                  ? "failed"
+                  : key;
+            if (!count && value !== groupFilter) return [];
+            return [{ value, label: displayGroupTitle(t, key), count }];
           }),
         },
       ];
@@ -1122,9 +1146,11 @@ function ScopedTasksList(props: TasksListViewProps) {
   const showToolbar =
     !sidePanel && !isEmptySpace && (long || wasLong || narrowed || wasNarrowed);
 
+  const waitingTotal =
+    served?.displayCounts?.waiting_on_you ?? byDisplay.waiting_on_you.length;
   const waitingBadge =
-    byDisplay.waiting_on_you.length > 0
-      ? `${format.number(byDisplay.waiting_on_you.length, { useGrouping: false })}${served?.waitingOverflow ? "+" : ""}`
+    waitingTotal > 0
+      ? format.number(waitingTotal, { useGrouping: false })
       : undefined;
 
   const groupedSheetGroups =
@@ -1193,7 +1219,9 @@ function ScopedTasksList(props: TasksListViewProps) {
               defaultOpen: !closed,
               collapsible: closed,
               badgeCount: key === "waiting_on_you" ? waitingBadge : undefined,
-              count: closed ? items.length : undefined,
+              count: closed
+                ? (served?.displayCounts?.[key] ?? items.length)
+                : undefined,
               rows: topRows.map(renderRow),
               footer,
               showWhenEmpty: Boolean(footer),
@@ -1213,7 +1241,6 @@ function ScopedTasksList(props: TasksListViewProps) {
       data-presentation={props.presentation ?? "page"}
       data-task-list=""
     >
-      {spaceBanner}
       {phoneMoreSheet}
       {phone && displayControl}
       {state === "offline" &&
@@ -1230,6 +1257,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       )}
       {isEmptySpace ? (
         <>
+          {!sidePanel && spaceBanner}
           <h1 className={css.visuallyHidden}>{t("web.tasks.list.title")}</h1>
           <div className={css.centeredState}>
             <PageListState
@@ -1251,6 +1279,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         </>
       ) : (
         <div className={css.column}>
+          {!sidePanel && spaceBanner}
           {!sidePanel &&
             (phone ? (
               <h1 className={css.visuallyHidden}>
@@ -1341,7 +1370,9 @@ function ScopedTasksList(props: TasksListViewProps) {
               sort={effectiveSort}
               showGoal={Boolean(choice.facts.goal)}
               showDone={showDoneGroup}
-              waitingOverflow={served?.waitingOverflow}
+              displayCounts={served?.displayCounts}
+              hasFailed={served?.hasFailed}
+              served={Boolean(served)}
               currentReader={reader}
               currentReaderId={readerId}
               groupFooter={boardFooters}

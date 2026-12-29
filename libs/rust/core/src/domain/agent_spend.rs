@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::done_lately::asked_spaces;
-use super::goals::{AMOUNT_PRECISION, SPEND_REPORT_COVERAGE, spend_amount};
+use super::goals::{AMOUNT_PRECISION, spend_amount};
 use super::live::readable_live_goals;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
@@ -141,7 +142,7 @@ pub async fn read_agent_spend(
             reports.retain(|row| names.contains_key(&row.agent_id));
             let series = aggregate(&goals, &days, &reports);
             let page = series_page(
-                (tx, caller),
+                (tx, state, caller),
                 &binding,
                 (after, page.page_size as usize),
                 series,
@@ -364,7 +365,7 @@ impl Series<'_> {
         (id, name): (Uuid, String),
         sponsor: PersonRef,
         goal: &goal::Model,
-        end: ApiTime,
+        (end, fresh): (ApiTime, Duration),
     ) -> anyhow::Result<AgentSpendItem> {
         let latest = self.latest;
         let unit = latest.unit.clone();
@@ -415,13 +416,13 @@ impl Series<'_> {
                 },
             },
             total,
-            reporting: end.0 - as_of.0 <= SPEND_REPORT_COVERAGE,
+            reporting: end.0 - as_of.0 < chrono::Duration::from_std(fresh)?,
         })
     }
 }
 
 async fn series_page(
-    (tx, caller): (&DatabaseTransaction, &Caller),
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     binding: &CursorBinding,
     (after, limit): (Option<SeriesKey>, usize),
     series: BTreeMap<SeriesKey, Series<'_>>,
@@ -466,7 +467,7 @@ async fn series_page(
                 (id, agents[&id].clone()),
                 sponsor,
                 &goals[&latest.goal_id],
-                end,
+                (end, state.settings().core.tasks.goal_spend_fresh_for),
             )
         })
         .collect::<anyhow::Result<_>>()?;

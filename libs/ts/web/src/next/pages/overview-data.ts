@@ -217,30 +217,33 @@ function atWork(
     headline: task.latest_checkpoint?.headline ?? task.title,
   };
   const waitingOn = task.waiting_request?.waits_on ?? undefined;
-  switch (task.group) {
-    case "waiting_on_people":
-      return { ...record, state: "waiting", waitingOn };
-    case "to_review":
-      return {
-        ...record,
-        state: "review",
-        waitingOn: task.review_request?.waits_on ?? undefined,
-      };
-    case "failed_or_quiet":
-      return { ...record, state: task.state === "failed" ? "failed" : "quiet" };
-    case "working":
-      return { ...record, state: "working", waitingOn };
-    default:
-      return undefined;
+  if (task.state === "waiting") {
+    return { ...record, state: "waiting", waitingOn };
   }
+  if (
+    task.state === "done" &&
+    task.review === "unreviewed" &&
+    task.review_request
+  ) {
+    return {
+      ...record,
+      state: "review",
+      waitingOn: task.review_request.waits_on ?? undefined,
+    };
+  }
+  if (task.state === "failed") {
+    return { ...record, state: "failed" };
+  }
+  if (isQuietTask(task)) {
+    return { ...record, state: "quiet" };
+  }
+  if (task.state === "working") {
+    return { ...record, state: "working", waitingOn };
+  }
+  return undefined;
 }
 
-const atWorkCounts = {
-  waiting_on_people: "waiting",
-  to_review: "review",
-  failed_or_quiet: "failed-or-quiet",
-  working: "working",
-} as const;
+const atWorkLiveGroups = new Set(["waiting_on_you", "needs_a_look", "working"]);
 
 async function readTasks(context: OverviewContext) {
   const { items, groups = [] } = await call(listTasks, {
@@ -249,16 +252,9 @@ async function readTasks(context: OverviewContext) {
     limit: 20,
     without_prompt: true,
   });
-  const live = groups.flatMap(({ group, count, next_cursor }) =>
-    group in atWorkCounts
-      ? [{ group: group as keyof typeof atWorkCounts, count, next_cursor }]
-      : [],
-  );
+  const live = groups.filter(({ group }) => atWorkLiveGroups.has(group));
   return {
     records: items.flatMap((task) => atWork(task, context) ?? []),
-    counts: Object.fromEntries(
-      live.map(({ group, count }) => [atWorkCounts[group], count]),
-    ),
     // With more live tasks than these, an agent without one here may have one.
     complete: live.every(({ next_cursor }) => !next_cursor),
     // Agents in any task, known only when no group has more.

@@ -4,7 +4,7 @@ use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -27,7 +27,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
-use super::knowledge_diff::proposal_difference;
+use super::knowledge_diff::{ProposalDifference, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::review_entry_links;
 use super::live::{readable_live_goals, readable_live_tasks};
@@ -123,6 +123,10 @@ pub struct ProposalWordItem {
     pub id: String,
     pub target: ProposalWordTarget,
     pub difference: Vec<String>,
+    /// Whether the Knowledge proposal deletes a Rule entry or removes its Rule mark.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removes_rule: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<Box<super::Goal>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -496,6 +500,36 @@ impl Serialize for ProposalEditState {
     }
 }
 
+/// Who erased a proposal's words and when; a restored backup may not retain that person.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeProposalErasure {
+    pub line: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<PersonRequestPerson>,
+    pub at: ApiTime,
+}
+
+impl KnowledgeProposalErasure {
+    /// A read's replacement for the erased words, including after a backup restore.
+    pub fn words(&self) -> Message {
+        let date = self.at.0.format("%b %-d").to_string();
+        match &self.by {
+            Some(by) => message!(
+                messages,
+                "knowledge-proposal-erased",
+                person = MessageValue::Text(by.name.clone()),
+                date = MessageValue::Text(date)
+            ),
+            None => message!(
+                messages,
+                "knowledge-proposal-erased-unknown",
+                date = MessageValue::Text(date)
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[expect(
@@ -503,6 +537,9 @@ impl Serialize for ProposalEditState {
     reason = "each flag is an independent field of the answer"
 )]
 pub struct KnowledgeProposal {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased: Option<KnowledgeProposalErasure>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back_by: Option<String>,
@@ -959,7 +996,7 @@ struct ProjectionData<'a> {
     approvals: &'a [space_agent_approval::Model],
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
-    differences: &'a HashMap<Uuid, Vec<String>>,
+    differences: &'a HashMap<Uuid, ProposalDifference>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     erase_targets: &'a HashMap<Uuid, entry::Model>,
@@ -1115,7 +1152,7 @@ async fn project_parents(
 type ComparedProposals = (
     Vec<(proposal::Model, Option<entry::Model>)>,
     Vec<version::Model>,
-    HashMap<Uuid, Vec<String>>,
+    HashMap<Uuid, ProposalDifference>,
 );
 
 /// The proposals and versions given, with what each proposal changes in its entry.
@@ -1135,7 +1172,7 @@ async fn compare_proposals(
             .iter()
             .filter_map(|(child, entry)| {
                 let compared = (versions.as_slice(), limits);
-                let (difference, _) = proposal_difference(child, entry.as_ref()?, compared);
+                let difference = proposal_difference(child, entry.as_ref()?, compared);
                 Some((child.id, difference))
             })
             .collect();
@@ -1603,7 +1640,12 @@ fn projection_people(
         people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
     }
     for (child, _) in children {
-        people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
+        people.extend([
+            Some(child.requested_by),
+            child.revised_by,
+            child.decided_by,
+            child.erased_by,
+        ]);
     }
     for assignment in assignments {
         people.extend([assignment.from_person_id, assignment.to_person_id]);
@@ -1634,7 +1676,7 @@ struct RequestProjection<'a> {
     vendor_marks: &'a HashMap<Uuid, AgentVendorMark>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
-    differences: &'a HashMap<Uuid, Vec<String>>,
+    differences: &'a HashMap<Uuid, ProposalDifference>,
     duplicates: &'a [entry::Model],
     linkable_entries: &'a HashSet<Uuid>,
     erase_targets: &'a HashMap<Uuid, entry::Model>,
@@ -1711,13 +1753,7 @@ impl RequestProjection<'_> {
             words: self.request_words(row)?,
             already_holds: None,
             resolution: self.resolution(row, &proposals)?,
-            receipts: Some(RequestReceipts {
-                picked_up_at: row
-                    .requester_agent_id
-                    .and(row.picked_up_at)
-                    .map(|at| ApiTime(at.with_timezone(&Utc))),
-                addressed: None,
-            }),
+            receipts: Some(request_receipts(row)),
             hold: self.hold(row)?,
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
@@ -2756,9 +2792,14 @@ impl RequestProjection<'_> {
                     && v.kind == "content"
             })
             .max_by_key(|v| v.version);
-        let hash = super::knowledge_hash::proposal_hash(child, entry, base_version)?;
-        let proposed_title =
-            super::knowledge_hash::resolved_proposal_title(child, entry, base_version);
+        let (hash, proposed_title) = if child.erased_at.is_some() {
+            (String::new(), String::new())
+        } else {
+            (
+                super::knowledge_hash::proposal_hash(child, entry, base_version)?,
+                super::knowledge_hash::resolved_proposal_title(child, entry, base_version),
+            )
+        };
         let reason = child
             .decline_reason
             .as_deref()
@@ -2801,6 +2842,20 @@ impl RequestProjection<'_> {
         person_name(self.names, relay.voided_by?).ok()
     }
 
+    fn erased_proposal(&self, child: &proposal::Model) -> Option<KnowledgeProposalErasure> {
+        child.erased_at.map(|at| {
+            let erased = KnowledgeProposalErasure {
+                line: String::new(),
+                by: child.erased_by.and_then(|id| self.marked_person(id).ok()),
+                at: ApiTime(at.to_utc()),
+            };
+            KnowledgeProposalErasure {
+                line: erased.words().english(),
+                ..erased
+            }
+        })
+    }
+
     /// The name and former flag of whoever decided a proposal.
     fn proposal_decider(
         &self,
@@ -2840,6 +2895,7 @@ impl RequestProjection<'_> {
         let (decided_by, decided_by_former) = self.proposal_decider(child, row)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
+            erased: self.erased_proposal(child),
             taken_back_by: self.proposal_taken_back_by(child),
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
@@ -2898,6 +2954,9 @@ impl RequestProjection<'_> {
         hash: &str,
         reverses: Option<Uuid>,
     ) -> Vec<RequestDecision> {
+        if child.erased_at.is_some() {
+            return Vec::new();
+        }
         let Some(caller) = self.caller else {
             return Vec::new();
         };
@@ -3008,6 +3067,7 @@ impl RequestProjection<'_> {
                     erased_at: None,
                     proposals: vec![ProposalWordItem {
                         id: goal.id.to_string(),
+                        removes_rule: None,
                         goal: None,
                         effects: None,
                         preview: None,
@@ -3133,8 +3193,13 @@ impl RequestProjection<'_> {
                 let entry = entry
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("Proposal target is missing"))?;
+                let difference = self
+                    .differences
+                    .get(&child.id)
+                    .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?;
                 Ok(ProposalWordItem {
                     id: child.id.to_string(),
+                    removes_rule: Some(difference.removes_rule),
                     goal: None,
                     effects: None,
                     preview: None,
@@ -3146,11 +3211,7 @@ impl RequestProjection<'_> {
                         key: format_key(KeyKind::Knowledge, entry.number),
                         short_link: self.entry_short_link(entry),
                     },
-                    difference: self
-                        .differences
-                        .get(&child.id)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("Proposal difference is missing"))?,
+                    difference: difference.rows.clone(),
                 })
             })
             .collect::<Result<Vec<_>, PersonRequestError>>()?;
@@ -3235,6 +3296,16 @@ pub(super) fn knowledge_decision_outcome(
         ("dismiss_knowledge", "Dismissed".into())
     } else {
         ("decline_knowledge", reason.unwrap_or("Declined").to_owned())
+    }
+}
+
+fn request_receipts(row: &space_person_request::Model) -> RequestReceipts {
+    RequestReceipts {
+        picked_up_at: row
+            .requester_agent_id
+            .and(row.picked_up_at)
+            .map(|at| ApiTime(at.with_timezone(&Utc))),
+        addressed: None,
     }
 }
 

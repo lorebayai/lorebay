@@ -55,7 +55,11 @@ export type Task = {
   agentId?: string;
   personId?: string;
   sponsor: string;
+  sponsorId?: string;
+  sponsorFormer?: boolean;
   group: TaskGroup;
+  /** Server-assigned five-group classification when read from the web task list endpoint. */
+  displayGroup?: TaskDisplayGroup;
   status: TaskStatus;
   goal?: string;
   goalId?: string;

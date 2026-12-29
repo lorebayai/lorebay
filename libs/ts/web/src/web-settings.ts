@@ -8,8 +8,6 @@ export interface WebSettings {
     readonly auditRows: number;
     readonly spacesAtOnce: number;
     readonly searchAfter: number;
-    /** Most pages (at MAX_LIST_PAGE each) read up front for reader-waiting task groups. */
-    readonly waitingPages: number;
   };
   readonly live: {
     readonly reconnectFirstMs: number;
@@ -45,7 +43,6 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     auditRows: 100,
     spacesAtOnce: 8,
     searchAfter: 20,
-    waitingPages: 5,
   }),
   live: Object.freeze({
     reconnectFirstMs: 1_000,

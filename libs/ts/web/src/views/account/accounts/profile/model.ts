@@ -221,7 +221,8 @@ export type ProfileViewProps = ProfileState & {
   compact: boolean;
 };
 
-export type DownloadRefusal = "expired" | "refused" | "voided";
+export type DownloadRefusal =
+  "expired" | "refused" | "voided" | "voided_space_deleted";
 
 export function profileInitial(name: string) {
   return personInitials(name, 2) || "?";
