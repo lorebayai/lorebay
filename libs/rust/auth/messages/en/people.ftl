@@ -74,3 +74,27 @@ setup-link-person-only = A setup link is printed only to a person's own CLI sign
 personal-token-invalid = Send a valid token { $field }.
 personal-token-name-taken = That token name is already in use.
 personal-token-viewer-read-only = You can only read here, so your token can only read.
+control-approval-label-target = Target
+control-approval-label-person = Person
+control-approval-person = { $name } (@{ $username })
+control-approval-label-name = Name
+control-approval-label-role = Role
+control-approval-role = { $role ->
+    [admin] admin
+   *[member] member
+    }
+control-approval-label-access = Access
+control-approval-label-agent = Agent { $name }
+control-approval-agent-effects = { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+control-approval-label-private-spaces = Private spaces
+control-approval-private-effects = { $spaces } spaces: { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+control-approval-label-org-requests = Organization requests
+control-approval-label-requests = Requests in { $space }
+control-approval-withdrawn = { $count } withdrawn.
+control-approval-unassigned = { $count } left unassigned.
+control-approval-passed = { $count } pass to { $name } (@{ $username }).
+control-approval-label-private-requests = Private requests
+control-approval-private-requests = { $count } pass on and { $unassigned } are left unassigned in { $spaces } private spaces.
+control-approval-label-cli = CLI sign-ins
+control-approval-ended = { $count } ended.
+control-approval-label-server = Server
