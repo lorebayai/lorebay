@@ -1,6 +1,6 @@
 use lorebay_core::{
     KnowledgeTakenBack, NotMeKnowledgeInput, RequestRead, not_me_knowledge,
-    read_knowledge_taken_back,
+    read_knowledge_mark_taken_back, read_knowledge_taken_back,
 };
 use lorebay_http::KeyedWrite;
 
@@ -12,7 +12,9 @@ use crate::person_requests::PersonRequestResponse;
 pub(crate) struct KnowledgeTakenBackResponse {
     outcome: WriteOutcome,
     entry: KnowledgeEntryResponse,
-    request: RequestRead<PersonRequestResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    request: Option<RequestRead<PersonRequestResponse>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -23,7 +25,10 @@ impl TryFrom<KnowledgeTakenBack> for KnowledgeTakenBackResponse {
         Ok(Self {
             outcome: WriteOutcome::Done,
             entry: result.entry.try_into()?,
-            request: result.request.try_map(TryInto::try_into)?,
+            request: result
+                .request
+                .map(|request| request.try_map(TryInto::try_into))
+                .transpose()?,
             removed: result.removed,
         })
     }
@@ -57,11 +62,7 @@ pub(crate) async fn not_me<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(input): ApiJson<NotMeKnowledgeInput>,
 ) -> Result<Json<KnowledgeTakenBackResponse>, ApiProblem> {
-    let space = if key.is_some() {
-        read_space(state.library(), &caller, &path.space).await?.id
-    } else {
-        path.space.clone()
-    };
+    let space = read_space(state.library(), &caller, &path.space).await?.id;
     let target = path.target()?;
     let entry_id = resolve_knowledge_target_id(
         state.library(),
@@ -72,6 +73,16 @@ pub(crate) async fn not_me<S: WebApiState>(
     )
     .await?
     .ok_or_else(ApiProblem::not_found)?;
+    let write_target = KnowledgeTarget::from_reference(entry_id.to_string())?;
+    let kind = if input.mark.is_some() && input.version.is_none() {
+        NotMeTargetKind::Mark
+    } else {
+        NotMeTargetKind::Approval
+    };
+    let mark_id = input
+        .mark
+        .as_deref()
+        .and_then(|raw| Uuid::parse_str(raw).ok());
     let keyed = not_me_key(&caller, key, &space, entry_id, &input)?;
     let call = WriteCall {
         caller: &caller,
@@ -80,37 +91,58 @@ pub(crate) async fn not_me<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let written = write_once(state.library(), call, async |write| {
-        let result = not_me_knowledge(write, &caller, &space, target, input).await?;
+        let result = not_me_knowledge(write, &caller, &space, write_target, input).await?;
+        let second_id = match &result.request {
+            Some(RequestRead::Full(request)) => {
+                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
+            }
+            Some(RequestRead::Waiting { .. }) => {
+                return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
+            }
+            None => mark_id.ok_or_else(ApiProblem::not_found)?,
+        };
         let outcome = RecordedOutcome::builder()
             .status(200_u16)
-            .result_ids(vec![
-                entry_id,
-                match &result.request {
-                    RequestRead::Full(request) => {
-                        Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?
-                    }
-                    RequestRead::Waiting { .. } => {
-                        return Err(ApiProblem::from(anyhow::anyhow!("Missing first request")));
-                    }
-                },
-            ])
+            .result_ids(vec![entry_id, second_id])
             .build();
         Ok::<_, ApiProblem>((result, outcome))
     })
     .await?;
-    let result = match written {
-        Written::First(result) => result,
-        Written::Repeated(outcome) => {
-            read_knowledge_taken_back(
+    let result = resolve_not_me_result(&state, &caller, written, kind).await?;
+    Ok(Json(result.try_into()?))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NotMeTargetKind {
+    Approval,
+    Mark,
+}
+
+async fn resolve_not_me_result<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    written: Written<KnowledgeTakenBack>,
+    kind: NotMeTargetKind,
+) -> Result<KnowledgeTakenBack, ApiProblem> {
+    match written {
+        Written::First(result) => Ok(result),
+        Written::Repeated(outcome) if kind == NotMeTargetKind::Mark => {
+            Ok(read_knowledge_mark_taken_back(
                 state.library(),
-                &caller,
+                caller,
                 &outcome.result_ids[0].to_string(),
                 &outcome.result_ids[1].to_string(),
             )
-            .await?
+            .await?)
         }
-    };
-    Ok(Json(result.try_into()?))
+        Written::Repeated(outcome) => Ok(read_knowledge_taken_back(
+            state.library(),
+            caller,
+            &outcome.result_ids[0].to_string(),
+            &outcome.result_ids[1].to_string(),
+        )
+        .await?),
+    }
 }
 
 fn not_me_key(

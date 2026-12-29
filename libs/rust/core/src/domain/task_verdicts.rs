@@ -1546,7 +1546,7 @@ async fn verdict_not_me(
     Ok(pairs
         .into_iter()
         .filter_map(|(id, target)| match states.remove(&target) {
-            Some(NotMeRead::State(state)) => Some((id, state)),
+            Some(NotMeRead::State(state)) => Some((id, *state)),
             _ => None,
         })
         .collect())

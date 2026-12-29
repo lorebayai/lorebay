@@ -540,7 +540,8 @@ async fn take_back_approval(
                 SPACE,
                 lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
                 lorebay_core::NotMeKnowledgeInput {
-                    version,
+                    version: Some(version),
+                    mark: None,
                     confirm: true,
                     quote: None,
                     preview: None,
@@ -905,7 +906,13 @@ async fn assert_taken_back_approval_notice(fixture: &Fixture) {
     relay_approval(&state, &agent, &pending, 0).await;
     let entry = &pending.details.proposals[0].target.id;
     let taken_back = take_back_approval(&state, &fixture.person, entry, 1).await;
-    let proposal = &taken_back.request.expect_full().details.proposals[0];
+    let proposal = &taken_back
+        .request
+        .as_ref()
+        .unwrap()
+        .expect_full()
+        .details
+        .proposals[0];
     assert_eq!(proposal.status, PersonRequestStatus::Pending);
     assert!(proposal.taken_back_by.is_some());
     let approved = |event: &Event| {
@@ -1002,7 +1009,8 @@ async fn approval_events(fixture: &Fixture) {
 
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
-    let request_id = &reversal.request.expect_full().details.id;
+    let reversal_request = reversal.request.as_ref().unwrap().expect_full();
+    let request_id = &reversal_request.details.id;
     let outsider = writes::person(fixture, "outsider").await.unwrap();
     let error = state
         .run_write(async |write| {
@@ -1018,7 +1026,7 @@ async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent:
                 write,
                 &fixture.person,
                 SPACE,
-                &reversal.request.expect_full().details.proposals[0].id,
+                &reversal_request.details.proposals[0].id,
             )
             .await
         })
@@ -1071,7 +1079,9 @@ fn assert_knowledge_states(
     .unwrap();
     let (entry_id, version) = match targets[0] {
         DecisionTarget::Knowledge { entry_id, version } => Some((entry_id, version)),
-        DecisionTarget::Request { .. } | DecisionTarget::Task { .. } => None,
+        DecisionTarget::Request { .. }
+        | DecisionTarget::KnowledgeMark { .. }
+        | DecisionTarget::Task { .. } => None,
     }
     .unwrap();
     assert_eq!(state.operation, "not_me_knowledge");
@@ -1329,7 +1339,8 @@ async fn take_back_restored_entry(fixture: &Fixture) {
     let pending = relayed_restore(fixture, &state, &agent).await;
     let entry = &pending.details.proposals[0].target.id;
     let input = NotMeKnowledgeInput {
-        version: 3,
+        version: Some(3),
+        mark: None,
         confirm: false,
         quote: None,
         preview: None,
@@ -1353,9 +1364,9 @@ async fn take_back_restored_entry(fixture: &Fixture) {
         "{preview:?}"
     );
     let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
+    let request = taken_back.request.as_ref().unwrap().expect_full();
     assert_eq!(taken_back.entry.version, Some(4));
     assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
-    let request = taken_back.request.expect_full();
     assert_eq!(request.details.status.as_str(), "pending");
     assert_eq!(
         request.details.waits_on.as_ref().unwrap().id,
@@ -1389,7 +1400,10 @@ async fn assert_take_back_readback(fixture: &Fixture, entry: &str, request_id: &
                 .await
                 .unwrap();
         assert_eq!(
-            matches!(read.request, lorebay_core::RequestRead::Waiting { .. }),
+            matches!(
+                read.request,
+                Some(lorebay_core::RequestRead::Waiting { .. })
+            ),
             concealed
         );
     }

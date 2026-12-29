@@ -49,6 +49,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::CreateStepUp
+        | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordStepUpOpener
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
