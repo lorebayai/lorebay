@@ -102,11 +102,7 @@ impl ServerHandler for McpServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tenant_kind = context
-            .extensions
-            .get::<Parts>()
-            .and_then(|parts| parts.extensions.get::<Caller>())
-            .map(|caller| caller.tenant_kind);
+        let tenant_kind = request_caller(&context).map(|caller| caller.tenant_kind);
         Ok(ListToolsResult::with_all_items(
             self.tools.listed(&self.released, tenant_kind),
         ))
@@ -137,10 +133,7 @@ impl ServerHandler for McpServer {
             .tools
             .find(&request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let mut caller = context
-            .extensions
-            .get::<Parts>()
-            .and_then(|parts| parts.extensions.get::<Caller>())
+        let mut caller = request_caller(&context)
             .cloned()
             .ok_or_else(|| ErrorData::internal_error("Request context unavailable", None))?;
         if let Some(surface) = tool.surface()
@@ -529,18 +522,10 @@ impl McpServer {
         let mut result = self
             .run_selected(tool, caller, request, (target, offer_hint, read_mode))
             .await;
-        if session.is_none()
-            && origin == ToolOrigin::ServerBuiltIn
-            && let Ok(result) = &mut result
-        {
-            edit_answer(result, |answer| {
-                omit_session(answer);
-                if let Some(Value::Object(start)) = answer.get_mut("session_start") {
-                    omit_session(start);
-                }
-            });
-        }
         if let Ok(result) = &mut result {
+            if session.is_none() && origin == ToolOrigin::ServerBuiltIn {
+                omit_answer_session(result);
+            }
             say_ids(result, &name, session.as_deref(), caller);
         }
         match result {
@@ -754,6 +739,11 @@ impl McpServer {
     }
 }
 
+fn request_caller(context: &RequestContext<RoleServer>) -> Option<&Caller> {
+    let parts = context.extensions.get::<Parts>()?;
+    parts.extensions.get::<Caller>()
+}
+
 fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolError {
     if choices.is_empty() {
         return ToolError::validation_field("space_id", "required", "`space_id` is required.");
@@ -912,6 +902,15 @@ fn attach_arrived(caller: &Caller, result: &mut CallToolResult, arrivals: &Arriv
     result
         .content
         .push(ContentBlock::text(format!("{ARRIVED_HEADER}\n{words}")));
+}
+
+fn omit_answer_session(result: &mut CallToolResult) {
+    edit_answer(result, |answer| {
+        omit_session(answer);
+        if let Some(Value::Object(start)) = answer.get_mut("session_start") {
+            omit_session(start);
+        }
+    });
 }
 
 /// Without a named session, the shared start uses the connection's ID as its session.
