@@ -145,12 +145,33 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     spaces: count,
   }),
   z.object({
+    kind: z.literal("goal"),
+    space_id: z.string(),
+    space_name: z.string(),
+    goal_id: z.string(),
+    key: z.string(),
+    title: z.string(),
+    recipient: z.object({
+      id: z.string(),
+      username: z.string(),
+      name: z.string(),
+    }),
+  }),
+  z.object({
+    kind: z.literal("private_goals"),
+    goals: count,
+    spaces: count,
+  }),
+  z.object({
     kind: z.literal("space_owners"),
     space_id: z.string(),
     space_name: z.string(),
     owners: z.array(
       z.object({ id: z.string(), username: z.string(), name: z.string() }),
     ),
+    private: z.boolean().optional(),
+    gains_access: z.boolean().optional(),
+    gaining_owner_ids: z.array(z.string()).optional(),
   }),
   z.object({
     kind: z.literal("private_space_owners"),

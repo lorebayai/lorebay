@@ -60,7 +60,12 @@ export interface RemovalImpact {
   tokens?: number;
   cliSignIns?: number;
   webhooks?: number;
-  goals?: readonly { id: string; name: string; recipient: string }[];
+  goals?: readonly {
+    id: string;
+    name: string;
+    spaceName?: string;
+    recipient: string;
+  }[];
   requests?: readonly {
     id: string;
     name: string;
@@ -85,6 +90,9 @@ export interface RemovalImpact {
     id: string;
     name: string;
     owners: readonly { id: string; name: string }[];
+    private?: boolean;
+    gainsAccess?: boolean;
+    gainingOwnerIds?: readonly string[];
   }[];
   privateSpaceOwners?: { spaces: number; yours: number };
   hostLines?: readonly string[];

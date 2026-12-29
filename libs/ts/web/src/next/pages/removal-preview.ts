@@ -24,6 +24,8 @@ function itemOrderKey(item: RemovalItem): string {
       return `withdrawn_requests:${item.space_id ?? ""}`;
     case "requests":
       return `requests:${item.space_id}:${item.recipient?.id ?? ""}`;
+    case "goal":
+      return `goal:${item.space_id}:${item.goal_id}:${item.recipient.id}`;
     case "space_owners":
       return `space_owners:${item.space_id}`;
     case "refusal":
@@ -39,7 +41,6 @@ function projectedItem(item: RemovalItem) {
       return {
         kind: item.kind,
         agent_id: item.agent_id,
-        agent_name: item.agent_name,
         tasks_canceled: item.tasks_canceled,
         planned_tasks_returned: item.planned_tasks_returned,
         requests_withdrawn: item.requests_withdrawn,
@@ -58,18 +59,14 @@ function projectedItem(item: RemovalItem) {
       return {
         kind: item.kind,
         space_id: item.space_id,
-        space_name: item.space_name,
         count: item.count,
       };
     case "requests":
       return {
         kind: item.kind,
         space_id: item.space_id,
-        space_name: item.space_name,
         count: item.count,
-        recipient: item.recipient
-          ? { id: item.recipient.id, name: item.recipient.name }
-          : null,
+        recipient_id: item.recipient?.id ?? null,
       };
     case "private_requests":
       return {
@@ -78,8 +75,29 @@ function projectedItem(item: RemovalItem) {
         unassigned: item.unassigned,
         spaces: item.spaces,
       };
+    case "goal":
+      return {
+        kind: item.kind,
+        space_id: item.space_id,
+        goal_id: item.goal_id,
+        recipient_id: item.recipient.id,
+      };
+    case "private_goals":
+      return {
+        kind: item.kind,
+        goals: item.goals,
+        spaces: item.spaces,
+      };
     case "space_owners":
-      return { ...item, owners: visibleOwners(item.owners) };
+      return {
+        kind: item.kind,
+        space_id: item.space_id,
+        private: item.private ?? false,
+        owner_ids: item.owners.map(({ id }) => id).sort(compareStrings),
+        gaining_owner_ids: [...(item.gaining_owner_ids ?? [])].sort(
+          compareStrings,
+        ),
+      };
     case "private_space_owners":
       return item;
     case "credentials":
@@ -94,7 +112,6 @@ function projectedItem(item: RemovalItem) {
         kind: item.kind,
         code: item.code,
         status: item.status,
-        sentence: item.sentence,
       };
   }
 }
@@ -122,12 +139,14 @@ export function removalImpactFromPreview(
   const withdrawnRequests: NonNullable<
     RemovalImpact["withdrawnRequests"]
   >[number][] = [];
+  const goals: NonNullable<RemovalImpact["goals"]>[number][] = [];
   const requests: NonNullable<RemovalImpact["requests"]>[number][] = [];
   const spaceOwners: NonNullable<RemovalImpact["spaceOwners"]>[number][] = [];
   let cliSignIns: number | undefined;
   let tokens: number | undefined;
   let webhooks: number | undefined;
   let privateTasks: RemovalImpact["privateTasks"];
+  let privateGoals: RemovalImpact["privateGoals"];
   let privateRequests: RemovalImpact["privateRequests"];
   let privateSpaceOwners: RemovalImpact["privateSpaceOwners"];
   let refusal: string | undefined;
@@ -190,11 +209,29 @@ export function removalImpactFromPreview(
           spaces: item.spaces,
         };
       }
+    } else if (item.kind === "goal") {
+      goals.push({
+        id: `${item.space_id}:${item.goal_id}`,
+        name: item.title,
+        spaceName: item.space_name,
+        recipient: item.recipient.name,
+      });
+    } else if (item.kind === "private_goals") {
+      if (item.spaces > 0 && item.goals > 0) {
+        privateGoals = { goals: item.goals, spaces: item.spaces };
+      }
     } else if (item.kind === "space_owners" && item.owners.length > 0) {
       spaceOwners.push({
         id: item.space_id,
         name: item.space_name,
         owners: visibleOwners(item.owners),
+        ...(item.private ? { private: true } : {}),
+        ...(item.gains_access ? { gainsAccess: true } : {}),
+        ...(item.gaining_owner_ids?.length
+          ? {
+              gainingOwnerIds: [...item.gaining_owner_ids].sort(compareStrings),
+            }
+          : {}),
       });
     } else if (item.kind === "private_space_owners") {
       privateSpaceOwners = { spaces: item.spaces, yours: item.yours };
@@ -214,6 +251,8 @@ export function removalImpactFromPreview(
     ...(tokens !== undefined && { tokens }),
     ...(webhooks !== undefined && { webhooks }),
     ...(privateTasks && { privateTasks }),
+    ...(goals.length > 0 && { goals }),
+    ...(privateGoals && { privateGoals }),
     ...(withdrawnRequests.length > 0 && { withdrawnRequests }),
     ...(requests.length > 0 && { requests }),
     ...(privateRequests && { privateRequests }),

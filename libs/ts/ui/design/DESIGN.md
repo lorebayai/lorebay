@@ -3275,6 +3275,7 @@ components:
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 20px}
+  confirm-dialog-reading: {width: 560px}
   confirm-dialog-counted-effects: {width: 600px}
   consequence-list:
     padding: 14px

@@ -2202,6 +2202,7 @@ export function OrgMembersStory({
             },
           ]
         : undefined,
+      privateGoals: transfersPriyaWork ? { goals: 1, spaces: 1 } : undefined,
       requests: transfersPriyaWork
         ? [
             {

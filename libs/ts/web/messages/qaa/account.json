@@ -23,7 +23,7 @@
       "unavailable": "[qaa] Account deletion isn’t available on this web host.",
       "storageUnavailable": "[qaa] Your browser blocked saving this action for sign-in. Allow site storage and try again.",
       "unknownOutcome": "[qaa] We don’t know yet whether your account was deleted. Try again in a moment.",
-      "freshSignInInterrupted": "[qaa] Sign in again didn’t go through. Choose Delete my account to try again."
+      "freshSignInInterrupted": "[qaa] Sign in again didn’t go through. Choose Delete account to try again."
     }
   }
 }

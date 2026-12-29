@@ -4,7 +4,13 @@ import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
-import { deletionSections, deletionConfirmation } from "./deletion-content";
+import {
+  deletionAlwaysVisible,
+  deletionConfirmation,
+  deletionPhoneSummary,
+  deletionSections,
+  deletionSummaryRows,
+} from "./deletion-content";
 
 export function ProfileDeleteDialog({
   deletion,
@@ -44,21 +50,31 @@ export function ProfileDeleteDialog({
     <ConfirmDialog
       {...presence}
       dismissible={!deleting}
-      presentation={compact ? "full" : "dialog"}
-      variant="counted-effects"
+      presentation={compact ? "sheet" : "dialog"}
+      variant="summary"
+      width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
       description={t("web.account.profile.delete.description")}
-      sections={deletionSections(
+      phoneSummary={deletionPhoneSummary(t, deletion)}
+      alwaysVisible={deletionAlwaysVisible(
         t,
         deletion,
-        includeWebhooks,
-        exportHref,
         onFollow,
         webBase,
         refusal,
         refusalOrgs,
       )}
+      summaryRows={deletionSummaryRows(t, deletion)}
+      disclosureLabel={t("web.account.profile.delete.seeWhatChanges")}
+      disclosureSections={deletionSections(
+        t,
+        deletion,
+        includeWebhooks,
+        exportHref,
+        onFollow,
+      )}
+      phoneBackLabel={t("web.account.profile.delete.back")}
       confirmation={
         readOnly
           ? undefined

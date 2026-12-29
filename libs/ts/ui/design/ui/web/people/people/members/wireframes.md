@@ -46,11 +46,22 @@ head.
 
 ## Remove a member
 
-Jordan opens Priya Shah's record and chooses Remove. The confirmation gives
-her loss of access, what stops and where eligible goals and requests go,
-with counts for the effects that apply. Her work stays in Rowanfield as a
-former member's. With access alone, the confirmation is short. Giving
-Priya a server's own role that caps her Space roles at Viewer keeps her
+Jordan opens Priya Nair's record and chooses Remove. The 460px confirmation
+asks "Remove Priya Nair?" with one sentence on access loss (and agent
+disconnection when present), at most three summary rows covering new space
+Owners, passing goals (visible goals named with their recipient, hidden
+private-space goals counted anonymously as "1 private goal" for "Its space's
+Owner"), canceled tasks, or passing requests, and one closed gray "See what
+changes" disclosure holding the full per-item breakdown. Required server lines
+and refusals stay visible outside the disclosure. Equal-width edge-to-edge
+"Cancel" and "Remove" buttons sit at the bottom. On a phone below 600px, the
+confirmation opens as a bottom sheet with a handle and no close ×, one short
+sentence, "Remove" (48px) above "Cancel", and a quiet "See what changes ›"
+trigger below the buttons that opens a second bottom sheet with "Back" and
+the full breakdown. With no work or handoffs, the summary rows and disclosure
+are omitted.
+
+Giving Priya a server's own role that caps her Space roles at Viewer keeps her
 read access and shows the effects of the change before Jordan confirms.
 Lifting that role says her higher Space roles apply again under Now and
 lists each restored space (and any agent lines the server sends) under

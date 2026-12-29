@@ -90,6 +90,22 @@ function parseDeletionPreview(
           spaceName: group.space_name,
           count: group.count,
         })),
+        passingGoals: entry.passing_goals?.map((goal) => ({
+          spaceId: goal.space_id,
+          spaceName: goal.space_name,
+          goalId: goal.goal_id,
+          key: goal.key,
+          title: goal.title,
+          recipient: goal.recipient,
+        })),
+        spaceOwners: entry.space_owners?.map((space) => ({
+          spaceId: space.space_id,
+          spaceName: space.space_name,
+          private: space.private ?? false,
+          gainsAccess: space.gains_access ?? false,
+          gainingOwnerIds: space.gaining_owner_ids ?? [],
+          owners: space.owners,
+        })),
         agents: entry.agents.map((agent) => ({
           id: agent.id,
           name: agent.name,

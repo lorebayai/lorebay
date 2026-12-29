@@ -42,6 +42,7 @@ export function AccountDeletionStepUpClient({
       deleting={deleting}
       webBase={webBase}
       exportHref={exportHref}
+      cancelHref={returnPath}
       onDelete={onDelete}
     />
   );

@@ -5,6 +5,7 @@ import { AgentFace } from "@lorebay/ui/at-work-now";
 import {
   ConfirmDialog,
   type ConfirmDialogSection,
+  type ConfirmDialogSummaryRow,
 } from "@lorebay/ui/confirm-dialog";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Notice } from "@lorebay/ui/notice";
@@ -307,33 +308,161 @@ export function MemberEffects({
         </p>
       ),
     });
+  const summaryRows: ConfirmDialogSummaryRow[] = [];
+  const namedOwners = impact.spaceOwners ?? [];
+  const privateOwnerCount = impact.privateSpaceOwners?.spaces ?? 0;
+  const totalOwnerSpaces = namedOwners.length + privateOwnerCount;
+  if (totalOwnerSpaces > 0) {
+    const firstSpace = namedOwners[0];
+    const onlyOwner = firstSpace?.owners[0];
+    if (
+      totalOwnerSpaces === 1 &&
+      firstSpace &&
+      firstSpace.owners.length === 1 &&
+      onlyOwner
+    ) {
+      summaryRows.push({
+        id: "summary-owner",
+        label: isolate(t, firstSpace.name),
+        value:
+          onlyOwner.id === viewerId
+            ? t("web.people.memberEffects.summaryOwnerYou")
+            : t("web.people.memberEffects.summaryOwnerPerson", {
+                name: isolate(t, onlyOwner.name),
+              }),
+      });
+    } else if (namedOwners.length === 0 && privateOwnerCount > 0) {
+      const yours = impact.privateSpaceOwners?.yours ?? 0;
+      summaryRows.push({
+        id: "summary-owner",
+        label: t("web.people.memberEffects.summaryPrivateSpaces", {
+          count: privateOwnerCount,
+        }),
+        value:
+          yours === privateOwnerCount
+            ? t("web.people.memberEffects.summaryOwnerYou")
+            : t("web.people.memberEffects.summaryOwnerMultiple"),
+      });
+    } else {
+      summaryRows.push({
+        id: "summary-owner",
+        label: t("web.people.memberEffects.summarySpaces", {
+          count: totalOwnerSpaces,
+        }),
+        value: t("web.people.memberEffects.summaryOwnerMultiple"),
+      });
+    }
+  }
+  const namedGoals = impact.goals ?? [];
+  const privateGoalCount = impact.privateGoals?.goals ?? 0;
+  const totalGoals = namedGoals.length + privateGoalCount;
+  if (totalGoals > 0) {
+    if (totalGoals === 1 && namedGoals[0]) {
+      summaryRows.push({
+        id: "summary-goals",
+        label: t("web.people.memberEffects.summaryGoal", {
+          name: isolate(t, namedGoals[0].name),
+        }),
+        value: t("web.people.memberEffects.summaryPassesTo", {
+          name: isolate(t, namedGoals[0].recipient),
+        }),
+      });
+    } else if (namedGoals.length === 0 && privateGoalCount > 0) {
+      summaryRows.push({
+        id: "summary-goals",
+        label: t("web.people.memberEffects.summaryPrivateGoal", {
+          count: privateGoalCount,
+        }),
+        value: t("web.people.memberEffects.summarySpaceOwner"),
+      });
+    } else {
+      const recipients = new Set(namedGoals.map((goal) => goal.recipient));
+      const onlyRecipient = [...recipients][0];
+      summaryRows.push({
+        id: "summary-goals",
+        label: t("web.people.memberEffects.summaryGoals", {
+          count: totalGoals,
+        }),
+        value:
+          recipients.size === 1 && privateGoalCount === 0 && onlyRecipient
+            ? t("web.people.memberEffects.summaryPassesTo", {
+                name: isolate(t, onlyRecipient),
+              })
+            : t("web.people.memberEffects.summaryMultipleRecipients"),
+      });
+    }
+  }
+  const canceledTasks =
+    (impact.agents ?? []).reduce((sum, agent) => sum + (agent.tasks ?? 0), 0) +
+    (impact.privateTasks?.tasks ?? 0);
+  if (canceledTasks > 0 && summaryRows.length < 3) {
+    summaryRows.push({
+      id: "summary-tasks",
+      label: t("web.people.memberEffects.summaryTasksCanceled", {
+        count: canceledTasks,
+      }),
+      value: t("web.people.memberEffects.summaryAgentsDisconnect"),
+    });
+  }
+  const requestCount =
+    (impact.requests ?? []).reduce(
+      (sum, request) => sum + (request.count ?? 1),
+      0,
+    ) +
+    (impact.privateRequests?.requests ?? 0) +
+    (impact.privateRequests?.unassigned ?? 0);
+  if (requestCount > 0 && summaryRows.length < 3) {
+    summaryRows.push({
+      id: "summary-requests",
+      label: t("web.people.memberEffects.summaryRequests", {
+        count: requestCount,
+      }),
+      value: t("web.people.memberEffects.summaryMultipleRecipients"),
+    });
+  }
+  const hasAgents = (impact.agents?.length ?? 0) > 0;
+  const hasDetails =
+    stops.length > 0 || handoffs.length > 0 || ownership.length > 0;
+  const description = hasDetails
+    ? hasAgents
+      ? t("web.people.memberEffects.descriptionWithAgents", names)
+      : t("web.people.memberEffects.losesAccess", names)
+    : t("web.people.memberEffects.descriptionNoWork", names);
+  const phoneSummary = hasDetails
+    ? t("web.people.memberEffects.phoneSummaryWork", names)
+    : description;
+  const alwaysVisible =
+    impact.hostLines && impact.hostLines.length > 0 ? (
+      <p className={styles.effectLines}>
+        {peopleText(t, impact.hostLines.join("\n"))}
+      </p>
+    ) : undefined;
+  const disclosureSections = sections.filter(
+    (section) =>
+      section.heading !== t("web.people.memberEffects.otherEffects") &&
+      section.heading !== t("web.people.memberEffects.access"),
+  );
   const showFooterNotice = Boolean(
     previewChanged ||
     (outcome && (outcome.kind !== "pending" || outcome.message)),
   );
   return (
     <ConfirmDialog
-      {...(sections.length > 1
-        ? { variant: "counted-effects", sections }
-        : { variant: "with-consequences" })}
-      description={
-        sections.length === 1
-          ? impact.access !== undefined
-            ? access
-            : impact.refusal
-              ? undefined
-              : t("web.people.memberEffects.consequence", names)
-          : undefined
-      }
+      variant="summary"
+      width="question"
+      description={description}
+      phoneSummary={phoneSummary}
+      alwaysVisible={alwaysVisible}
+      summaryRows={summaryRows}
+      disclosureLabel={t("web.people.memberEffects.seeWhatChanges")}
+      disclosureSections={disclosureSections}
+      phoneBackLabel={t("web.people.memberEffects.back")}
       open
-      presentation={phone ? "full" : "dialog"}
-      layout="sectioned"
+      presentation={phone ? "sheet" : "dialog"}
       tone="danger"
-      title={t("web.people.memberEffects.removeFrom", names)}
-      cancelLabel={t("web.people.memberEffects.keepName", { name: names.name })}
-      confirmLabel={t("web.people.memberEffects.removeName", {
-        name: names.name,
-      })}
+      title={t("web.people.memberEffects.removeTitle", names)}
+      cancelLabel={t("web.people.memberEffects.cancel")}
+      confirmLabel={t("web.people.memberEffects.remove")}
       confirmDisabled={outcome?.kind === "unknown" || Boolean(impact.refusal)}
       confirmLoading={outcome?.kind === "pending"}
       finalFocus={finalFocus}
