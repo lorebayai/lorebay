@@ -103,16 +103,17 @@ impl ServerDigestSections {
             .update
             .as_ref()
             .is_some_and(|update| update.at >= ask.window.start);
-        if !recent
-            || goal
-                .update
-                .as_ref()
-                .is_some_and(|update| goal.health.as_deref() != Some(&update.health))
+        if let Some(current) = goal.health.as_deref()
+            && (!recent
+                || goal
+                    .update
+                    .as_ref()
+                    .is_some_and(|update| current != update.health))
         {
             lines.push(message!(
                 messages,
                 "server-digest-goals-derived",
-                health = Value::Message(health(goal.health.as_deref()))
+                health = Value::Message(health(current))
             ));
         }
         let counts = activity_counts(goal, recent);
@@ -153,11 +154,11 @@ fn count(value: usize) -> Value {
     Value::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-fn health(value: Option<&str>) -> Message {
+fn health(value: &str) -> Message {
     message!(
         messages,
         "server-digest-goals-health",
-        health = Value::Text(value.unwrap_or_default().into())
+        health = Value::Text(value.into())
     )
 }
 
@@ -168,7 +169,7 @@ fn update_line(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
             "server-digest-goals-update",
             headline = Value::Quote(email_quote(&update.headline, limit).unwrap_or_default()),
             author = Value::Text(update.author.clone()),
-            health = Value::Message(health(Some(&update.health)))
+            health = Value::Message(health(&update.health))
         ),
         Some(update) => message!(
             messages,

@@ -38,6 +38,16 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
     let finding = format!("{goals}/G-1/checks/C-1/findings");
     let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
     json_call(internal, ("POST", &finding), &alice, fail, 201).await;
+    let finished = json!({"title":"Finished plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    json_call(internal, ("POST", &goals), &alice, finished, 201).await;
+    json_call(
+        internal,
+        ("POST", &format!("{goals}/G-2/drop")),
+        &alice,
+        json!({"reason":"No longer needed","confirm":true}),
+        200,
+    )
+    .await;
     seed_due_digest(&auth.database, account, &caller).await?;
     let mails = stub.wait_for_messages(1, Duration::from_secs(60)).await?;
     let mail = mails.first().context("Alice's goal digest")?;
@@ -48,6 +58,8 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
             text.contains("The rules say this goal is Off track."),
             "{text}"
         );
+        assert!(text.contains("Finished plan"), "{text}");
+        assert!(!text.contains("The rules say this goal is New."), "{text}");
     }
     serving.abort();
     let _ = serving.await;
