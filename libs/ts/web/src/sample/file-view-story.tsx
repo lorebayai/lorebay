@@ -146,8 +146,7 @@ function comparisonFiles(state: string): FileViewRecord[] {
       "compare-csv",
       "compare-large",
       "compare-deleted",
-      "compare-identical",
-      "compare-hidden-syntax",
+      "compare-hidden",
     ].includes(state)
   )
     return files;
@@ -159,15 +158,10 @@ function comparisonFiles(state: string): FileViewRecord[] {
       )
     : first;
   const versions = file.versions.length >= 2 ? file.versions : first.versions;
-  const identical = state === "compare-identical";
-  const hiddenSyntax = state === "compare-hidden-syntax";
+  const hidden = state === "compare-hidden";
   const difference = csv
     ? "  request,channel\r\n- Troubleshooting,phone\r\n+ Troubleshooting,email\r\n"
-    : identical
-      ? "  Requests from the help center\u200B reach the same queue.\n"
-      : hiddenSyntax
-        ? "  # Contact details\n  \n- [Message\u200B support](https://support.example.com/help)\n+ [Message\u200B support](https://support.example.com/contact)\n  \n+ ## \uFEFFBefore you write\n"
-        : "  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center\u200B reach the same queue.\n+ \n+ <!-- Confirm the help address with Support. -->\n";
+    : `  # Support for your crew\n- Reach us by **phone and email**.\n+ Reach us by **email**.\n+ \n+ Requests from the help center${hidden ? "\u200B" : ""} reach the same queue.\n`;
   const unavailable =
     state === "compare-large"
       ? "too_large"
@@ -195,14 +189,7 @@ function comparisonFiles(state: string): FileViewRecord[] {
       largest: unavailable === "too_large" ? "256 KB" : undefined,
       sides: [1, 2].map((number) => ({
         number,
-        hiddenRuns:
-          csv || unavailable
-            ? undefined
-            : hiddenSyntax
-              ? number
-              : identical || number === 2
-                ? 1
-                : undefined,
+        hiddenRuns: hidden && number === 2 ? 1 : undefined,
         download:
           unavailable === "too_large"
             ? `data:text/markdown,${encodeURIComponent(versions.find((copy) => copy.number === number)?.source ?? "")}`
@@ -910,7 +897,6 @@ function FileRecordStory({
         setNotice(`Version ${String(action.version)} deleted`);
         break;
       case "restore": {
-        if (state === "restore-unanswered") return { kind: "unknown" };
         if (state === "restore-refused")
           return {
             kind: "refused",

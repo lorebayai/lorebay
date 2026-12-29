@@ -341,20 +341,20 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBe(true);
+      await page.route("**/web/file-detail?*", (read) => read.abort(), {
+        times: 1,
+      });
       await route.abort();
     },
     { times: 1 },
   );
   await confirm.click();
-  await expect(dialog.getByText(/No answer came back/u)).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    dialog.getByText("Couldn’t check the version history."),
+  ).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog).toBeHidden();
-  await versions.getByRole("link", { name: /^File v1/u }).click();
-  await expect(page).toHaveURL(`${address.href}?v=1`);
-  await restore.click();
-  await confirm.click();
-  await expect(page).toHaveURL(address.href);
-  await page.reload();
   await expect(versions).toContainText(/Restored by .+ from v1/u);
   await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
   await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
@@ -363,7 +363,7 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
 }
 
 async function readPublishedComparison(reader: Page, address: URL) {
-  await reader.getByRole("button", { name: "Compare v2 and v3" }).click();
+  await reader.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
   await reader.goBack();
   await expect(reader).toHaveURL(address.href);
@@ -425,8 +425,11 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
     reader.getByRole("heading", { name: "Weekly reports archive" }),
   ).toBeVisible();
   await expect(reader.getByText(/reading v/u)).toHaveCount(0);
+  const previews = test.needs("surface.previews");
   await reader.goto(`${address.href}?compare=2..3`);
-  await expect(reader.getByText(/A version in .* isn’t kept/u)).toBeVisible();
+  if (previews) {
+    await expect(reader.getByText(/A version in .* isn’t kept/u)).toBeVisible();
+  }
   await expect(reader).toHaveURL(address.href);
   await restoreAfterLosingReply(owner.page, address);
   await reader.evaluate(() => {
@@ -438,7 +441,14 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await expect(
     reader.getByRole("combobox", { name: "To version" }),
   ).toHaveCount(0);
-  await readPublishedComparison(reader, address);
+  if (previews) await readPublishedComparison(reader, address);
+  else {
+    await reader.goto(`${address.href}?compare=1..2`);
+    await expect(reader).toHaveURL(address.href);
+    await expect(
+      reader.getByRole("button", { name: "Compare", exact: true }),
+    ).toHaveCount(0);
+  }
   if (test.needs("surface.short_links")) {
     if (!file.short_link) throw new Error("The upload returned no short link");
     await reader.goto(`${file.short_link}?compare=2..2&r=1`);
