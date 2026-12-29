@@ -579,6 +579,23 @@ async fn owner_edits_then_approves() {
         assert!(review.edit_hash.is_some());
         assert!(review.difference.iter().any(|l| l == "C-1 kind: judgment"), "{:?}", review.difference);
         assert!(review.difference.iter().any(|l| l.starts_with("C-1 decider:") && l.contains(f.person.person_id())), "{:?}", review.difference);
+        let budgeted_input: ProposedGoal = serde_json::from_value(json!({"title":"Budgeted plan","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31","budget":{"amount":400,"unit":"USD","words":{"parts":[{"quoted":"400 USD initial"}]}}})).unwrap();
+        let budgeted = f
+            .state
+            .run_write(async |w| propose_goal(w, &f.agent, SPACE, budgeted_input).await)
+            .await
+            .unwrap();
+        let budgeted_key = &budgeted.proposed.as_ref().unwrap().expect_full().request.key;
+        let unedited_budget: lorebay_core::GoalEditReviewInput = serde_json::from_value(json!({"request":budgeted_key,"version":1})).unwrap();
+        let unedited = lorebay_core::review_goal_edits(&f.state, &f.person, SPACE, &budgeted.key, unedited_budget).await.unwrap();
+        assert!(unedited.edit_hash.is_none());
+        assert!(unedited.difference.iter().any(|l| l == "Budget words: 400 USD initial"), "{:?}", unedited.difference);
+        let budget_words_edit: lorebay_core::GoalEditReviewInput = serde_json::from_value(json!({"request":budgeted_key,"version":1,"budget":{"amount":400,"unit":"USD","words":"400 USD for infra"}})).unwrap();
+        let edited = lorebay_core::review_goal_edits(&f.state, &f.person, SPACE, &budgeted.key, budget_words_edit).await.unwrap();
+        assert!(edited.edit_hash.is_some());
+        assert!(edited.difference.iter().any(|l| l == "Budget: 400 USD"), "{:?}", edited.difference);
+        assert!(edited.difference.iter().any(|l| l == "Budget words: 400 USD for infra"), "{:?}", edited.difference);
+        assert_ne!(edited.difference, unedited.difference);
         let mut approval: GoalApproval = serde_json::from_value(json!({"request":key,"version":1,"due":"2099-12-30"})).unwrap();
         let saved = f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap();
         let lorebay_core::ConfirmGoalOutcome::Done(saved) = saved else { panic!("unexpected wait") };

@@ -123,6 +123,10 @@ pub(super) fn lines(goal: &super::Goal) -> Vec<String> {
     lines.push(format!("Updates: {}", goal.terms.cadence));
     if let Some(budget) = &goal.terms.budget {
         lines.push(format!("Budget: {} {}", budget.amount, budget.unit));
+        let words = plain_text(&budget.words);
+        if !words.is_empty() {
+            lines.push(format!("Budget words: {words}"));
+        }
     }
     lines.extend(
         goal.terms
