@@ -10,6 +10,7 @@ use super::person_request_input::clean_rationale;
 use super::person_request_list::proposal_outdated;
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
+use super::space_access::{READ_ROLES, check_space_membership};
 use super::time::now_millis;
 use super::{
     KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRevision, SpaceAccessError,
@@ -105,12 +106,12 @@ async fn revise_in_space(
     item: ItemRef<'_>,
     revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
-    let (observed_space, _) =
-        super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    let observed_space =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
     let observed = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .read(&observed_space.id.to_string(), item)
+        .read(&observed_space.space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if matches!(observed.kind.as_str(), "goal_proposal" | "goal_change") {
