@@ -2085,11 +2085,14 @@ async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
     )
     .await?;
     let resolved = for_bob.resolved.unwrap_or_default();
-    let row = resolved
+    let Some(row) = resolved
         .iter()
         .find(|item| item.request.id == asked.request.details.id)
-        .expect("withdrawn request should stay under Resolved for bob");
+    else {
+        panic!("withdrawn request should stay under Resolved for bob");
+    };
     assert_eq!(row.request.status, PersonRequestStatus::Withdrawn);
+    assert!(row.decided_by.is_none());
     assert!(row.request.decisions.is_empty());
     assert!(row.request.reason.is_some());
     assert_eq!(for_bob.resolved_today_count, Some(0));

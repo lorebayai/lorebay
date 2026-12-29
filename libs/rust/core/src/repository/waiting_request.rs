@@ -597,7 +597,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Ok(ids)
     }
 
-    fn waited_on_person(&self, withdrawn: &[Uuid]) -> Condition {
+    fn waited_on_person(&self) -> Condition {
         let history = Query::select()
             .expr(Expr::val(1))
             .from(assignment::Entity)
@@ -611,14 +611,26 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .add(assignment::Column::ToPersonId.eq(stored_id(self.person))),
             )
             .to_owned();
-        let mut condition = Condition::any()
+        Condition::any()
             .add(Column::WaitsOn.eq(stored_id(self.person)))
             .add(Expr::exists(history))
-            .add(self.approval(false));
+            .add(self.approval(false))
+    }
+
+    fn visible_closed(&self, status: &SimpleExpr, withdrawn: &[Uuid]) -> Condition {
+        let mut closed = Condition::any().add(
+            Condition::all()
+                .add(Expr::expr(status.clone()).eq("resolved"))
+                .add(self.waited_on_person()),
+        );
         if !withdrawn.is_empty() {
-            condition = condition.add(Column::Id.is_in(withdrawn.iter().copied()));
+            closed = closed.add(
+                Condition::all()
+                    .add(Expr::expr(status.clone()).eq("withdrawn"))
+                    .add(Column::Id.is_in(withdrawn.iter().copied())),
+            );
         }
-        condition
+        closed
     }
 
     pub async fn resolved(
@@ -629,15 +641,17 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Result<(Vec<Model>, u64), DbErr> {
         let since = stored_time(Ord::min(preview_cutoff, today))?;
         let withdrawn = self.withdrawn_for_person(since).await?;
-        let query = self
-            .selected(selection)
-            .filter(self.waited_on_person(&withdrawn));
+        let mut scope = self.waited_on_person();
+        if !withdrawn.is_empty() {
+            scope = scope.add(Column::Id.is_in(withdrawn.iter().copied()));
+        }
+        let query = self.selected(selection).filter(scope);
         let picks = self.picks(&query).await?;
         let decided_at = effective_decided_at(self.now, &picks);
         let status = effective_request_status(self.now, &picks);
         let rows = query
             .clone()
-            .filter(status.clone().is_in(["resolved", "withdrawn"]))
+            .filter(self.visible_closed(&status, &withdrawn))
             .filter(Expr::expr(decided_at.clone()).gte(stored_time(preview_cutoff)?))
             .order_by_desc(decided_at.clone())
             .order_by_desc(Column::Id)
@@ -646,6 +660,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .await?;
         let count = query
             .filter(status.eq("resolved"))
+            .filter(self.waited_on_person())
             .filter(Expr::expr(decided_at).gte(stored_time(today)?))
             .count(self.connection)
             .await?;
@@ -667,17 +682,18 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Result<Vec<(Model, DateTimeWithTimeZone)>, DbErr> {
         let cutoff = as_of - resolved_shown_for;
         let withdrawn = self.withdrawn_for_person(cutoff.fixed_offset()).await?;
-        let waited_on = self.waited_on_person(&withdrawn);
+        let mut waited_on = self.waited_on_person();
+        if !withdrawn.is_empty() {
+            waited_on = waited_on.add(Column::Id.is_in(withdrawn.iter().copied()));
+        }
         let scope = self
             .selected(selection)
             .filter(Column::CreatedAt.lte(as_of));
         let picks = self
             .picks(
-                &scope.clone().filter(
-                    Condition::any()
-                        .add(self.waiting_scope())
-                        .add(waited_on.clone()),
-                ),
+                &scope
+                    .clone()
+                    .filter(Condition::any().add(self.waiting_scope()).add(waited_on)),
             )
             .await?;
         let status = effective_request_status(self.now, &picks);
@@ -700,9 +716,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 )
                 .add(
                     Condition::all()
-                        .add(Expr::expr(status).is_in(["resolved", "withdrawn"]))
-                        .add(Expr::expr(decided).gte(cutoff))
-                        .add(waited_on),
+                        .add(self.visible_closed(&status, &withdrawn))
+                        .add(Expr::expr(decided).gte(cutoff)),
                 ),
         );
         if let Some(after) = after {

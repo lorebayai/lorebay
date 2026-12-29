@@ -782,6 +782,9 @@ pub(crate) struct InboxItemResponse {
     #[serde(flatten)]
     request: PersonRequestListItemResponse,
     position: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    decided_at: Option<ApiTime>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1247,6 +1250,7 @@ impl TryFrom<InboxRequestsPage> for InboxResponse {
                     Ok(InboxItemResponse {
                         request: item.request.try_into()?,
                         position: item.position,
+                        decided_at: optional_time(item.decided_at)?,
                     })
                 })
                 .collect::<Result<_, ApiProblem>>()?,
