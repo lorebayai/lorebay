@@ -535,20 +535,9 @@ async fn existing_versions(
     let repository = crate::repository::KnowledgeVersionRepository::builder()
         .connection(c)
         .build();
-    for chunk in pairs.chunks(RESULT_BATCH) {
-        let mut pairs: Vec<_> = chunk
-            .iter()
-            .copied()
-            .chain(
-                chunk
-                    .iter()
-                    .filter(|(_, number)| *number > 1)
-                    .map(|(entry, number)| (*entry, number - 1)),
-            )
-            .collect();
-        pairs.sort_unstable();
-        pairs.dedup();
-        let rows = repository.by_pairs_with_predecessors(&pairs).await?;
+    let pairs: BTreeSet<_> = pairs.iter().copied().collect();
+    for chunk in pairs.into_iter().collect::<Vec<_>>().chunks(RESULT_BATCH) {
+        let rows = repository.by_pairs_with_predecessors(chunk).await?;
         versions.extend(
             rows.iter()
                 .filter(|row| chunk.contains(&(row.knowledge_id, row.version)))
