@@ -82,7 +82,7 @@ moon run root:crate-layers
 
 ## Checks and Rust rules
 
-`Cargo.toml` pins workspace edition `2024` and `rust-version` `1.100`,
+`Cargo.toml` pins workspace edition `2024` and `rust-version` `1.101`,
 matching `rust-toolchain.toml`, and forbids `unsafe_code`. Workspace Clippy
 lints deny warnings, `unwrap_used`, `expect_used`, `panic`, `todo`,
 `unimplemented`, `unreachable`, `dbg_macro`, `print_stdout`, `print_stderr`,

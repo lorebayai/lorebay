@@ -7,7 +7,7 @@ what erasure and account deletion remove in code. It makes no legal promise.
 
 | Store | Holds |
 | --- | --- |
-| Database (SQLite or Postgres) | Accounts, sign-ins, namespaces, people, spaces, goals, tasks, Knowledge, requests, file metadata, extracted text records, notifications, jobs, idempotency receipts, rate limits, erasure entries/tombstones/purge rows, scope keys and optional audit events |
+| Database (SQLite or Postgres) | Accounts, sign-ins, namespaces, people, spaces, goals, tasks, Knowledge, requests, file metadata, extracted text records, notifications, jobs, idempotency receipts, rate limits, erasure entries/tombstones/purge rows, scope keys, permanent `operator_act` records ([operator.md](operator.md)) and optional audit events |
 | Blob store (`local` or `s3`) | Sealed objects under `<root>/accounts/<id>/photos/` and `<root>/tenants/<id>/{exports,renditions,texts,versions}/` |
 | Key file (`storage.key_file`) | JSON (`version: 1`, `current` master UUIDv7, `masters` array of 32-byte keys); regular file, mode no wider than `0600` |
 | Erasure journal (`storage.s3.journal_bucket`) | Optional S3-only versioned journal of erasure entries under Object Lock compliance mode with at least 42 days of default retention |
@@ -123,4 +123,6 @@ tombstone, journals the erasure, ends its sign-ins and queues purge functions
 tenant rows and blobs.
 
 `audit_event` has no purge function in `lorebay-audit`; existing audit entries
-written before deletion expire with `history.audit_log` (`400d`).
+written before deletion expire with `history.audit_log` (`400d`). Records in
+`operator_act` are permanent; no retention rule or account deletion removes
+them (see [operator.md](operator.md)).
