@@ -39,12 +39,10 @@ export function SignedOutLanguagePicker({
 export async function SignedOutLanguage({
   show,
   holdsCode = false,
-  variant = "form",
   children,
 }: {
   show: boolean;
   holdsCode?: boolean;
-  variant?: "form" | "menu";
   children: ReactNode;
 }) {
   const offered = configuredLocales();
@@ -56,7 +54,6 @@ export async function SignedOutLanguage({
         options={[]}
         selected=""
         holdsCode={holdsCode}
-        variant={variant}
       >
         {children}
       </LanguageSwitch>
@@ -67,7 +64,6 @@ export async function SignedOutLanguage({
       options={languageOptions(offered)}
       selected={await selectedLanguage(offered)}
       holdsCode={holdsCode}
-      variant={variant}
     >
       {children}
     </LanguageSwitch>

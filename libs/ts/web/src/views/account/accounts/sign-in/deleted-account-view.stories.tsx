@@ -86,6 +86,11 @@ export const NoAccessPhone: Story = {
   name: "No access on a phone",
 };
 
+export const NoLanguage: Story = {
+  ...story("no-language"),
+  name: "Single language",
+};
+
 export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
 export const WorstCasePhone: Story = {
   ...story("worst-case", true),

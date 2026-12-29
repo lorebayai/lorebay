@@ -725,7 +725,11 @@
   box-shadow: none;
 }
 
-.page[data-bare] .trust {
+.page[data-bare] .card:not(:has(> .footer)) {
+  justify-content: center;
+}
+
+.page[data-bare] .card:has(> .footer) .trust {
   margin-block-start: auto;
 }
 

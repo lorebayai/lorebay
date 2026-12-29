@@ -410,7 +410,9 @@ export function DeletedStory({ state }: Args) {
       );
   }
   return (
-    <LanguageSlotContext.Provider value={languageSlot}>
+    <LanguageSlotContext.Provider
+      value={outcome === "no-language" ? null : languageSlot}
+    >
       {view}
     </LanguageSlotContext.Provider>
   );

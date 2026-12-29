@@ -22,6 +22,8 @@ export function LanguageMenu({
   pending = false,
   offline = false,
   refusal,
+  side = "top",
+  align = "center",
 }: {
   options: readonly LanguageOption[];
   selected: string;
@@ -29,6 +31,8 @@ export function LanguageMenu({
   pending?: boolean;
   offline?: boolean;
   refusal?: string;
+  side?: "top" | "bottom";
+  align?: "start" | "center" | "end";
 }) {
   const t = useTranslations();
   if (options.length < 2) return null;
@@ -56,7 +60,7 @@ export function LanguageMenu({
         >
           <span lang={active?.tag}>{currentLabel}</span>
         </MenuTrigger>
-        <MenuContent side="top" align="center" variant="compact">
+        <MenuContent side={side} align={align} variant="compact">
           <MenuRadioGroup
             value={active ? active.tag : ""}
             onValueChange={(value) => {

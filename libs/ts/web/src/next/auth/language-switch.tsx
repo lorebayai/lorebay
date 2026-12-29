@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useSyncExternalStore,
   useTransition,
   type ReactNode,
 } from "react";
@@ -21,13 +22,23 @@ import { LanguageSlotContext } from "../../views/account/accounts/language-slot"
 import { signedOutLanguageAction } from "../actions/sign-in-language";
 import { stripCodeFromAddress } from "./use-auth-submission";
 
+const noopSubscribe = () => () => {};
+const subscribeOnline = (onChange: () => void) => {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+};
+const isOnline = () => navigator.onLine;
+
 export function LanguageSwitch({
   show = true,
   options,
   selected,
   holdsCode = false,
   header = false,
-  variant = "form",
   children,
 }: {
   show?: boolean;
@@ -35,12 +46,17 @@ export function LanguageSwitch({
   selected: string;
   holdsCode?: boolean;
   header?: boolean;
-  variant?: "form" | "menu";
   children?: ReactNode;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const refresh = useAppRefresh();
+  const hydrated = useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+  const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
   const [transitionPending, startTransition] = useTransition();
   const [state, action, actionPending] = useActionState(
     signedOutLanguageAction,
@@ -68,13 +84,15 @@ export function LanguageSwitch({
         t("web.account.appearance.languageRefused"))
       : undefined;
   const picker = show ? (
-    variant === "menu" ? (
+    hydrated ? (
       <LanguageMenu
         options={options}
         selected={refusal?.submitted ?? selected}
         pending={pending}
-        offline={false}
+        offline={!online}
         refusal={refusalMessage}
+        side={header ? "bottom" : "top"}
+        align={header ? "end" : "center"}
         onSelect={(next) => {
           const form = new FormData();
           form.set("language", next);
@@ -90,7 +108,7 @@ export function LanguageSwitch({
         selected={refusal?.submitted ?? selected}
         action={action}
         pending={pending}
-        offline={false}
+        offline={!online}
         refusal={refusalMessage}
       />
     )
