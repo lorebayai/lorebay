@@ -350,6 +350,10 @@
 .held {
   margin-block-end: var(--space-sm);
 }
+/* The link's focus ring reaches 4px out, past the space before it. */
+.heldMessage {
+  margin-inline-end: var(--space-2xs);
+}
 
 .review[data-phone] .paneBody:not([data-pinned]) {
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
