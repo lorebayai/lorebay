@@ -2,17 +2,19 @@ use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use lorebay_messages::{Value as MsgValue, message};
 use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::agent_names;
 use super::export_build::exportable;
 use super::key::{KeyKind, format_key};
 use super::live_database_now;
 use super::people::people_names;
+use super::person_request_list::effective_requests;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{agent_silent_flag, task_episodes_since};
 use super::task_links::load_task_links;
@@ -24,17 +26,17 @@ use super::tasks::{
     named_checkpoint, named_task, parents_for,
 };
 use crate::entity::{
-    space_checkpoint as checkpoint, space_person_request as request, space_task as task,
-    space_task_result as result, space_task_verdict as verdict,
+    space_agent_file as file, space_checkpoint as checkpoint, space_person_request as request,
+    space_task as task, space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{
-    AgentActivityRepository, PersonRequestRepository, TaskRepository, TaskSnapshot,
-    TaskVerdictRepository,
+    AgentActivityRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    TaskSnapshot, TaskVerdictRepository, held_void_scope, visible_files_query,
 };
 use crate::{
     Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
     Task, TaskGoal, TaskResult, TaskResultVersion, TaskSettings, TaskState, TaskVerdict,
-    TombstoneDeliverableRole,
+    TombstoneDeliverableRole, messages,
 };
 
 pub(super) struct ExportTask {
@@ -44,8 +46,12 @@ pub(super) struct ExportTask {
     pub result_ids: Vec<Uuid>,
     pub deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     pub task: Task,
+    pub agent_sponsor: Option<String>,
+    pub planner_agent_sponsor: Option<String>,
     pub checkpoints: Vec<Checkpoint>,
     pub results: Vec<TaskResultVersion>,
+    pub open_questions: Vec<String>,
+    pub links: Vec<(String, String)>,
 }
 
 pub(super) async fn read_tasks(
@@ -79,6 +85,26 @@ pub(super) async fn read_tasks(
     project_tasks(handle, state, (tenant, space, db_now), rows, next).await
 }
 
+async fn load_agents(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, Uuid>)> {
+    let mut names = HashMap::new();
+    let mut sponsors = HashMap::new();
+    for row in MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .agents_in_spaces(&[space])
+        .await?
+    {
+        if let (Some(id), Some(name)) = (row.agent_id, row.agent_name) {
+            names.insert(id, name);
+            sponsors.insert(id, row.account_id);
+        }
+    }
+    Ok((names, sponsors))
+}
+
 async fn project_tasks(
     handle: OperationHandle<'_>,
     state: &LibraryState,
@@ -88,9 +114,9 @@ async fn project_tasks(
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
     let tx = handle.transaction();
     let now = state.now_millis()?;
-    let agents = agent_names(tx, &[space]).await?;
-    let mut results = TaskResults::load(tx, state, (tenant, space), &rows, &agents).await?;
-    let people = load_people(tx, tenant, &rows, &results).await?;
+    let (agents, agent_sponsors) = load_agents(tx, space).await?;
+    let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
+    let people = load_people(tx, tenant, &rows, &results, &agent_sponsors).await?;
     let mut names = people.clone();
     names.extend(
         agents
@@ -106,6 +132,7 @@ async fn project_tasks(
         .unwrap_or_default();
     let context = TaskContext {
         names,
+        agent_sponsors,
         parents,
         goals,
         now,
@@ -138,6 +165,7 @@ async fn load_people(
     tenant: Uuid,
     tasks: &[task::Model],
     results: &TaskResults,
+    agent_sponsors: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<String, String>> {
     let ids = tasks
         .iter()
@@ -149,7 +177,16 @@ async fn load_people(
             ]
         })
         .flatten()
-        .chain(results.requests.values().filter_map(|row| row.waits_on))
+        .chain(agent_sponsors.values().copied())
+        .chain(results.requests.values().filter_map(|r| r.waits_on))
+        .chain(
+            results
+                .open
+                .requests
+                .values()
+                .flatten()
+                .filter_map(|r| r.waits_on),
+        )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
         .map(|id| id.to_string())
         .collect::<Vec<_>>();
@@ -195,6 +232,7 @@ async fn load_checkpoints(
 
 struct TaskContext<'a> {
     names: HashMap<String, String>,
+    agent_sponsors: HashMap<Uuid, Uuid>,
     parents: HashMap<Uuid, ParentTask>,
     goals: HashMap<Uuid, TaskGoal>,
     now: i64,
@@ -210,6 +248,7 @@ struct TaskResults {
     verdicts: HashMap<Uuid, Vec<TaskVerdict>>,
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
+    open: OpenExtras,
 }
 
 async fn open_review_requests(
@@ -231,11 +270,77 @@ async fn open_review_requests(
         .collect())
 }
 
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct OpenExtras {
+    #[builder(default = HashMap::new())]
+    requests: HashMap<Uuid, Vec<request::Model>>,
+    #[builder(default = HashMap::new())]
+    links: HashMap<Uuid, Vec<(Uuid, String, String)>>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskExtras {
+    deliverable_scopes: Vec<(ScopeKind, Uuid)>,
+    open_questions: Vec<String>,
+    links: Vec<(String, String)>,
+}
+
+async fn load_open_extras(
+    tx: &DatabaseTransaction,
+    tasks: &[task::Model],
+    db_now: DateTime<Utc>,
+) -> Result<OpenExtras> {
+    let mut open = OpenExtras::default();
+    let open_ids: Vec<_> = tasks
+        .iter()
+        .filter(|r| r.state != "done")
+        .map(|r| r.id)
+        .collect();
+    if open_ids.is_empty() {
+        return Ok(open);
+    }
+    let candidates = request::Entity::find()
+        .filter(request::Column::FromTaskId.is_in(open_ids.clone()))
+        .filter(held_void_scope())
+        .filter(request::Column::Kind.is_in(["question", "approval"]))
+        .filter(exportable(
+            ScopeKind::Record,
+            Expr::col((request::Entity, request::Column::Id)),
+        ))
+        .order_by_asc(request::Column::CreatedAt)
+        .all(tx)
+        .await?;
+    effective_requests(tx, &candidates, db_now)
+        .await?
+        .into_iter()
+        .filter(|r| r.status == "pending")
+        .filter_map(|r| Some((r.from_task_id?, r)))
+        .for_each(|(id, r)| open.requests.entry(id).or_default().push(r));
+    let file_rows = visible_files_query()
+        .filter(file::Column::TaskId.is_in(open_ids))
+        .filter(file::Column::LinkAddress.is_not_null())
+        .order_by_asc(file::Column::CreatedAt)
+        .all(tx)
+        .await?;
+    for row in file_rows {
+        if let (Some(id), Some(url)) = (row.task_id, row.link_address) {
+            let label = row
+                .link_title
+                .or(row.file_name)
+                .unwrap_or_else(|| url.clone());
+            open.links.entry(id).or_default().push((row.id, label, url));
+        }
+    }
+    Ok(open)
+}
+
 impl TaskResults {
     async fn load(
         tx: &DatabaseTransaction,
         state: &LibraryState,
-        (tenant, space): (Uuid, Uuid),
+        (tenant, space, db_now): (Uuid, Uuid, DateTime<Utc>),
         tasks: &[task::Model],
         agents: &HashMap<Uuid, String>,
     ) -> Result<Self> {
@@ -273,6 +378,7 @@ impl TaskResults {
             grouped.entry(row.task_id).or_default().push(row);
         }
         let requests = open_review_requests(tx, tasks).await?;
+        let open = load_open_extras(tx, tasks, db_now).await?;
         Ok(Self {
             rows: grouped,
             hydrated,
@@ -280,6 +386,7 @@ impl TaskResults {
             verdicts,
             latest_verdicts,
             requests,
+            open,
         })
     }
 
@@ -315,7 +422,52 @@ impl TaskResults {
             true,
             (&context.parents, &context.goals),
         )?;
-        task.result = current_result_versions(&row)
+        self.apply_task_state(
+            &mut task,
+            (&row, &rows),
+            (open_result.as_ref(), last_accepted),
+            (last_call, context),
+        )?;
+        let version_context = ResultVersionContext {
+            names: people,
+            agents,
+            open_result: open_result.as_ref(),
+            last_accepted,
+        };
+        let sponsor_of = |id: Option<&str>| {
+            let id = Uuid::parse_str(id?).ok()?;
+            let person = context.agent_sponsors.get(&id)?;
+            people.get(&person.to_string()).cloned()
+        };
+        let agent_sponsor = sponsor_of(task.agent_id.as_deref());
+        let planner_agent_sponsor = sponsor_of(task.planner_agent_id.as_deref());
+        let extras = self.take_task_extras(row.id, &rows, people);
+        let result_ids = rows.iter().map(|row| row.id).collect();
+        let results = self.project_versions(&row, rows, &version_context)?;
+        Ok(ExportTask {
+            db_id: row.id,
+            id,
+            link_token,
+            result_ids,
+            deliverable_scopes: extras.deliverable_scopes,
+            task,
+            agent_sponsor,
+            planner_agent_sponsor,
+            checkpoints,
+            results,
+            open_questions: extras.open_questions,
+            links: extras.links,
+        })
+    }
+
+    fn apply_task_state(
+        &self,
+        task: &mut Task,
+        (row, rows): (&task::Model, &[result::Model]),
+        (open_result, last_accepted): (Option<&request::Model>, Option<i64>),
+        (last_call, context): (Option<DateTimeWithTimeZone>, &TaskContext<'_>),
+    ) -> Result<()> {
+        task.result = current_result_versions(row)
             .find_map(|version| rows.iter().find(|result| result.version == version))
             .and_then(|row| self.hydrated.get(&row.id).cloned());
         let silence = (context.now, context.timers.stalled_after);
@@ -324,32 +476,42 @@ impl TaskResults {
         {
             task.flags.push(flag);
         }
-        self.apply_review(
-            &mut task,
-            &rows,
-            context,
-            (open_result.as_ref(), last_accepted),
-        )?;
-        name_task_state_changer(&mut task, &context.names)?;
-        let version_context = ResultVersionContext {
-            names: people,
-            agents,
-            open_result: open_result.as_ref(),
-            last_accepted,
-        };
-        let result_ids = rows.iter().map(|row| row.id).collect();
-        let deliverable_scopes = self.take_deliverable_scopes(&rows);
-        let results = self.project_versions(&row, rows, &version_context)?;
-        Ok(ExportTask {
-            db_id: row.id,
-            id,
-            link_token,
-            result_ids,
-            deliverable_scopes,
-            task,
-            checkpoints,
-            results,
-        })
+        self.apply_review(task, rows, context, (open_result, last_accepted))?;
+        name_task_state_changer(task, &context.names)?;
+        Ok(())
+    }
+
+    fn take_task_extras(
+        &mut self,
+        task_id: Uuid,
+        rows: &[result::Model],
+        people: &HashMap<String, String>,
+    ) -> TaskExtras {
+        let mut deliverable_scopes = self.take_deliverable_scopes(rows);
+        let links: Vec<_> = self
+            .open
+            .links
+            .remove(&task_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(file_id, label, address)| {
+                deliverable_scopes.push((ScopeKind::File, file_id));
+                (label, address)
+            })
+            .collect();
+        let open_questions: Vec<_> = self
+            .open
+            .requests
+            .remove(&task_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|req| format_open_question(req, people))
+            .collect();
+        TaskExtras::builder()
+            .deliverable_scopes(deliverable_scopes)
+            .open_questions(open_questions)
+            .links(links)
+            .build()
     }
 
     fn take_deliverable_scopes(&mut self, rows: &[result::Model]) -> Vec<(ScopeKind, Uuid)> {
@@ -465,6 +627,29 @@ async fn load_export_verdicts(
         }
     }
     Ok((verdicts, latest))
+}
+
+fn format_open_question(row: request::Model, people: &HashMap<String, String>) -> String {
+    let key = row
+        .number
+        .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
+    let prompt = row.prompt.unwrap_or(row.kind);
+    match row.waits_on.and_then(|id| people.get(&id.to_string())) {
+        Some(name) => message!(
+            messages,
+            "export-task-open-question-waiting",
+            key = MsgValue::Text(key),
+            prompt = MsgValue::Text(prompt),
+            name = MsgValue::Text(name.clone())
+        ),
+        None => message!(
+            messages,
+            "export-task-open-question",
+            key = MsgValue::Text(key),
+            prompt = MsgValue::Text(prompt)
+        ),
+    }
+    .english()
 }
 
 fn name_deleted_links(hydrated: &mut HashMap<Uuid, TaskResult>) {
