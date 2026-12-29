@@ -22,19 +22,19 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
-`.request_kinds(kinds)` registers kinds distinct from Core's and each other; one may change people and show details to the request's parties alone.
+`.request_kinds(kinds)` registers kinds distinct from Core's and each other;
+one may change people, show details to the request's parties alone, or ask a
+fresh sign-in to approve.
 Auth registers disconnect and add/change/remove-person `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` overrides or skips `ServerWordPlace` words (missing
 uses Core's). `AccountJoinPrompt` turns on `org_join_prompt` (empty gives null);
 `entry_with_surface` gates it. `RouteAsk.space` is optional for org joins.
-Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
-`lorebay-database`. `OssMigrator` applies every numbered migration into
-`lorebay_migration`; the host's migrator uses its own prefixed history table.
-One lock and transaction cover both sets. `OSS_TABLES` protects its tables
-from Host column changes, drops and incoming foreign keys, using `ServerError`.
-Prior history tables, earlier schemas and unknown OSS versions refuse startup.
-`MigrationRefusal` stays in the error chain for Host recovery instructions.
+Host migrators (`.migrations(HostMigrations::of::<M>())` in `lorebay-database`)
+use a prefixed history table; `OssMigrator` uses `lorebay_migration`, sharing
+one lock and transaction. `OSS_TABLES` blocks Host DDL and foreign keys via
+`ServerError`. Prior tables, earlier schemas and unknown OSS versions refuse
+startup, leaving `MigrationRefusal` in the error chain.
 
 ## Usage
 
