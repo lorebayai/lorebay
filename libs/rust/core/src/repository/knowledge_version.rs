@@ -79,6 +79,33 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
         Entity::find().filter(condition).all(self.connection).await
     }
 
+    pub async fn by_pairs_with_predecessors(
+        &self,
+        pairs: &[(Uuid, i64)],
+    ) -> Result<Vec<Model>, DbErr> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut condition = Condition::any();
+        for (id, version) in pairs {
+            let previous = Query::select()
+                .expr(Expr::col(Column::Version).max())
+                .from(Entity)
+                .and_where(Expr::col(Column::KnowledgeId).eq(*id))
+                .and_where(Expr::col(Column::ErasedAt).is_null())
+                .and_where(Expr::col(Column::Version).lt(*version))
+                .to_owned();
+            condition = condition.add(
+                Condition::all().add(Column::KnowledgeId.eq(*id)).add(
+                    Column::Version
+                        .eq(*version)
+                        .or(Column::Version.in_subquery(previous)),
+                ),
+            );
+        }
+        Entity::find().filter(condition).all(self.connection).await
+    }
+
     pub async fn by_exact_pairs(
         &self,
         tenant_id: Uuid,

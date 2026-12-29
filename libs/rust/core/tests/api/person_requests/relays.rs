@@ -1247,6 +1247,44 @@ async fn not_me_knowledge_removes_relayed_restore_of_deleted_entry() {
 }
 
 #[tokio::test]
+async fn not_me_knowledge_offers_take_back_with_only_removal_predecessor() {
+    with_sqlite(async |fixture, _| removal_predecessor_keeps_not_me(fixture).await).await;
+    with_postgres(removal_predecessor_keeps_not_me).await;
+}
+
+async fn removal_predecessor_keeps_not_me(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let restored = relayed_restore(fixture, &state, &agent).await;
+    let entry = &restored.details.proposals[0].target.id;
+    let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::erase_knowledge(
+                write,
+                &fixture.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: target.clone(),
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Restored guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let history =
+        lorebay_core::list_knowledge_versions(&state, &fixture.person, SPACE, target, page())
+            .await
+            .unwrap();
+    let restored_version = history.items.iter().find(|row| row.version == 3).unwrap();
+    assert!(restored_version.not_me.is_some(), "{restored_version:?}");
+    let taken_back = take_back_approval(&state, &fixture.person, entry, 3).await;
+    assert_eq!(taken_back.entry.kind, Some(KnowledgeVersionKind::Deletion));
+}
+
+#[tokio::test]
 async fn reopened_create_returns_proposal_conflict_instead_of_deleted_error() {
     with_sqlite(async |fixture, _| assert_reopened_create_conflict(fixture).await).await;
     with_postgres(assert_reopened_create_conflict).await;

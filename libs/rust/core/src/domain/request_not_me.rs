@@ -548,7 +548,7 @@ async fn existing_versions(
             .collect();
         pairs.sort_unstable();
         pairs.dedup();
-        let rows = repository.by_pairs(&pairs).await?;
+        let rows = repository.by_pairs_with_predecessors(&pairs).await?;
         versions.extend(
             rows.iter()
                 .filter(|row| chunk.contains(&(row.knowledge_id, row.version)))
@@ -558,7 +558,6 @@ async fn existing_versions(
                         || rows.iter().any(|previous| {
                             previous.knowledge_id == row.knowledge_id
                                 && previous.version < row.version
-                                && previous.kind == "content"
                                 && previous.erased_at.is_none()
                         });
                     ((row.knowledge_id, row.version), has_previous)
