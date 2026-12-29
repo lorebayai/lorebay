@@ -353,7 +353,7 @@ async fn prepare_cleaned_input(
     input: NewPlanRevision,
 ) -> Result<CleanedPlanRevision, GoalError> {
     let tx = write.transaction();
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(tx)
         .build()

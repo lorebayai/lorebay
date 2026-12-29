@@ -29,6 +29,7 @@ use crate::{CallTarget, Caller, TargetKind, TextSanitizer, Write, WriteOperation
 pub struct RevisedPersonRequest {
     #[serde(flatten)]
     pub person_request: PersonRequest,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub proposal_id: String,
     pub was_outdated: bool,
     #[builder(default = Vec::new())]
@@ -104,7 +105,37 @@ async fn revise_in_space(
     item: ItemRef<'_>,
     revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
+    let authorized = super::space_access::check_space(
+        write.access(),
+        caller,
+        space,
+        super::space_access::READ_ROLES,
+    )
+    .await?;
+    let observed = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read(&authorized.space.id.to_string(), item)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if matches!(observed.kind.as_str(), "goal_proposal" | "goal_change") {
+        return super::goals::revise_goal_request(write, caller, space, &observed, revision).await;
+    }
+    if revision.goal.is_some() {
+        return Err(PersonRequestError::InvalidProposal);
+    }
+    revise_knowledge_request(write, caller, space, item, revision).await
+}
+
+async fn revise_knowledge_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+    revision: PersonRequestRevision,
+) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
     let PersonRequestRevision {
+        goal: _,
         proposal_id,
         changes,
         rationale,

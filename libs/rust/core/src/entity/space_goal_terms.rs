@@ -40,6 +40,7 @@ pub struct Model {
     pub reopened_from_achieved: bool,
     pub made_by_person_id: Uuid,
     pub decision_id: Option<Uuid>,
+    pub edited: bool,
     pub takes_back_decision_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub made_channel: String,

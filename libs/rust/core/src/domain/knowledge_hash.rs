@@ -88,8 +88,16 @@ pub(super) fn proposal_hash(
     ))
 }
 
-fn canonical_json(value: &Value) -> Result<String, serde_json::Error> {
+pub(super) fn canonical_json(value: &Value) -> Result<String, serde_json::Error> {
     match value {
+        Value::Array(items) => Ok(format!(
+            "[{}]",
+            items
+                .iter()
+                .map(canonical_json)
+                .collect::<Result<Vec<_>, _>>()?
+                .join(",")
+        )),
         Value::Object(object) => {
             let mut keys: Vec<_> = object.keys().collect();
             keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));

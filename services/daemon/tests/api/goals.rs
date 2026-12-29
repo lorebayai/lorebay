@@ -793,3 +793,50 @@ async fn goal_change_answers_the_same_through_web_api_and_mcp() {
     assert!(saved["terms"]["checks"][0]["evidence_needed"].is_null());
     server.stop().await;
 }
+
+#[tokio::test]
+async fn proposal_revision_and_edit_review_reach_web_and_mcp() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = call(&server, &agent, "propose_goal_change", json!({"goal_id":list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await["id"],"version":1,"title":"Small launch","rationale":"Keep the release focused"})).await;
+    let key = &goal["waiting"][0]["request"]["key"];
+    let path = format!(
+        "/v1/namespaces/team/spaces/team/requests/{}/revisions",
+        key.as_str().unwrap()
+    );
+    let revised = request(
+        &server,
+        &agent,
+        Method::POST,
+        &path,
+        json!({"title":"Partner launch"}),
+    )
+    .await;
+    let status = revised.status();
+    let revised: Value = revised.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{revised}");
+    let revised = call(
+        &server,
+        &agent,
+        "revise_request",
+        json!({"request_id":goal["waiting"][0]["request"]["id"],"due":"2099-12-30"}),
+    )
+    .await;
+    assert_eq!(&revised["key"], key);
+    let review = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/edit-review"),
+        json!({"request":key,"version":3,"due":"2099-12-29"}),
+    )
+    .await;
+    let status = review.status();
+    let review: Value = review.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(review["edit_hash"].is_string());
+    server.stop().await;
+}

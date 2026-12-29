@@ -51,6 +51,8 @@ pub(super) async fn open(
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
+    let draft = super::change::draft(write.transaction(), goal).await?;
+    super::revise::store(write, caller, (goal, &row), (Some(&draft), None, "")).await?;
     write.queue_arrival(
         row.tenant_id,
         NewArrival::request(
@@ -311,6 +313,7 @@ fn proposal_view(
     Ok(super::GoalProposed {
         words: format!("{} · {age}", proposal_reason(&by)),
         by,
+        versions: (2..=request.target_version).collect(),
         at: super::words::api_time(request.created_at),
         version: request.target_version,
         request: GoalRequest {

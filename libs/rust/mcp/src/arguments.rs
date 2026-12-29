@@ -54,6 +54,7 @@ impl Arguments {
         let mut values = self.values.clone();
         values.remove("space_id");
         values.remove("goal_id");
+        values.remove("request_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -85,6 +86,26 @@ impl Arguments {
             *by = json!(time.wire_value());
         }
         serde_json::from_value(Value::Object(values)).map_err(|error| {
+            ToolError::validation_field("arguments", "invalid", &error.to_string())
+        })
+    }
+
+    pub fn goal_revision_fields(&self) -> Result<lorebay_core::ProposedGoalFields, ToolError> {
+        let mut value = self.ask_input::<Value>()?;
+        if let Some(fields) = value.as_object_mut() {
+            for name in [
+                "rationale",
+                "proposal_id",
+                "path",
+                "name",
+                "summary",
+                "content",
+                "rule",
+            ] {
+                fields.remove(name);
+            }
+        }
+        serde_json::from_value(value).map_err(|error| {
             ToolError::validation_field("arguments", "invalid", &error.to_string())
         })
     }

@@ -99,6 +99,8 @@ pub enum PersonRequestSource<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestRevision {
+    #[builder(default = None)]
+    pub goal: Option<super::goals::ProposedGoalFields>,
     pub proposal_id: String,
     pub changes: Option<KnowledgeChanges>,
     pub rationale: Option<String>,

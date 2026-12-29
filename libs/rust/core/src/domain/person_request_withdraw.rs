@@ -436,15 +436,20 @@ pub(super) async fn withdrawn_error(
     parent: &request::Model,
     at: Option<DateTimeWithTimeZone>,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    withdrawn_error_in((write.handle(), write.state()), caller, parent, at).await
+}
+
+pub(super) async fn withdrawn_error_in(
+    (handle, state): (crate::OperationHandle<'_>, &crate::LibraryState),
+    caller: &Caller,
+    parent: &request::Model,
+    at: Option<DateTimeWithTimeZone>,
+) -> Result<PersonRequestError, PersonRequestError> {
     let space = parent.space_id.map(|id| id.to_string());
-    let tenant = write
-        .caller()
-        .map(|caller| caller.tenant_id.clone())
-        .unwrap_or_default();
     let request = person_request_result(
-        &tenant,
+        &caller.tenant_id,
         Some(caller),
-        (write.handle(), write.state()),
+        (handle, state),
         space.as_deref(),
         ItemRef::Id(&parent.id.to_string()),
     )
@@ -457,11 +462,7 @@ pub(super) async fn withdrawn_error(
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let mut read = parent.clone();
     withhold_change_words(&mut read, is_party(caller, parent));
-    let detail = withdrawn_receipt(
-        &read,
-        write.handle().catalogs(),
-        (actor, at.with_timezone(&Utc)),
-    );
+    let detail = withdrawn_receipt(&read, handle.catalogs(), (actor, at.with_timezone(&Utc)));
     Ok(PersonRequestError::Withdrawn(detail))
 }
 

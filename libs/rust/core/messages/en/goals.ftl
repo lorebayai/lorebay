@@ -369,3 +369,6 @@ goal-health-ended = { $state ->
     [proposed] Returned to proposed
    *[dropped] Dropped
 }
+
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving

@@ -203,15 +203,7 @@ pub(super) fn validate_terms(
     limits: &TextSettings,
     stored: &space_goal_terms::Model,
 ) -> Result<(), GoalError> {
-    if changes.title.is_none()
-        && changes.outcome.is_none()
-        && changes.constraints.is_none()
-        && changes.due.is_none()
-        && changes.cadence.is_none()
-        && changes.budget.is_none()
-        && changes.checks.is_empty()
-        && changes.remove.is_empty()
-    {
+    if !changes.has_changes() {
         return Err(invalid(
             "version",
             message!(messages, "core-validation-failed-goal-change-required"),

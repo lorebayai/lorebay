@@ -53,6 +53,9 @@ struct CreateStepUpRequest {
     #[schema(value_type = Option<i64>, minimum = 1)]
     version: Option<Value>,
     #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    edit_hash: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     password: Option<Secret<Value>>,
 }
@@ -99,8 +102,8 @@ struct StepUpResponse {
     ),
     extensions(("x-internal" = json!(true))),
 )]
-/// Records a step-up for approving a Rule change or confirming a goal achieved.
-/// Send `approve` with `request`, `proposal` and `hash`, or `confirm` with `request` or `goal` and `space`.
+/// Records a step-up for a Knowledge or goal change, or a goal confirmation.
+/// Goal changes take `request`, `version` and an optional `edit_hash`; Knowledge takes `proposal` and `hash`.
 ///
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
 /// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`,
@@ -160,6 +163,7 @@ fn parse_input(
             })
         })
         .transpose()?;
+    let edit_hash = edit_hash_field(&decision, request.is_some(), version, body)?;
     let (proposal, hash) = proposal_fields(&decision, request.is_some(), body, version)?;
     let password = match body.password.as_ref().map(Secret::expose) {
         None | Some(Value::Null) => None,
@@ -179,6 +183,7 @@ fn parse_input(
         .proposal(proposal)
         .hash(hash)
         .version(version)
+        .edit_hash(edit_hash)
         .password(password)
         .key(key)
         .build())
@@ -277,4 +282,26 @@ fn required_text_field(field: &str, value: Option<&Value>) -> Result<String, Aut
         }
         Some(_) => Err(malformed().into()),
     }
+}
+
+fn edit_hash_field(
+    decision: &str,
+    has_request: bool,
+    version: Option<i64>,
+    body: &CreateStepUpRequest,
+) -> Result<Option<String>, AuthProblem> {
+    let edit_hash = body
+        .edit_hash
+        .as_ref()
+        .map(|value| required_text_field("edit_hash", Some(value)))
+        .transpose()?;
+    if edit_hash.is_some() && (version.is_none() || decision != "approve" || !has_request) {
+        return Err(field_problem(
+            "edit_hash",
+            "invalid",
+            message!(messages, "auth-validation-failed-step-up-goal-field"),
+        )
+        .into());
+    }
+    Ok(edit_hash)
 }

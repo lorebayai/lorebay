@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeChanges, OutputMode, Page, PersonRequestCommand,
-    PersonRequestStatus,
+    ContentOptions, DeclineReason, GoalEditOptions, KnowledgeChanges, OutputMode, Page,
+    PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
@@ -63,6 +63,7 @@ pub(super) async fn run(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Answer {
@@ -72,6 +73,7 @@ pub(super) async fn run(
             option,
         } => answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
+            edit,
             space,
             person_request,
             no_wait,
@@ -80,9 +82,15 @@ pub(super) async fn run(
             approve(
                 store,
                 (space, person_request),
-                version.as_deref(),
-                no_wait,
-                mode,
+                (version.as_deref(), no_wait, mode),
+                (
+                    &edit,
+                    matches
+                        .subcommand_matches("request")
+                        .and_then(|m| m.subcommand())
+                        .map(|(_, m)| m)
+                        .ok_or_else(invalid_response)?,
+                ),
             )
             .await
         }
@@ -109,7 +117,7 @@ pub(super) async fn run(
             decision,
             yes,
         } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
-        other => run_rest(other, store, mode).await,
+        other => run_rest(other, store, mode, matches).await,
     }
 }
 
@@ -117,6 +125,7 @@ async fn run_rest(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Confirm {
@@ -161,11 +170,15 @@ async fn run_rest(
             space,
             person_request,
         } => withdraw(store, space.as_deref(), &person_request).await,
-        other => run_proposal_write(other, store).await,
+        other => run_proposal_write(other, store, matches).await,
     }
 }
 
-async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+async fn run_proposal_write(
+    command: PersonRequestCommand,
+    store: &Store,
+    matches: &clap::ArgMatches,
+) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Change {
             space,
@@ -198,6 +211,7 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             rationale,
         } => delete(store, (space, entry), version, rationale).await,
         PersonRequestCommand::Revise {
+            edit,
             space,
             person_request,
             proposal_id,
@@ -207,8 +221,16 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             revise(
                 store,
                 (space, person_request),
-                &proposal_id,
+                proposal_id.as_deref(),
                 (changes, rationale),
+                (
+                    &edit,
+                    matches
+                        .subcommand_matches("request")
+                        .and_then(|m| m.subcommand())
+                        .map(|(_, m)| m)
+                        .ok_or_else(invalid_response)?,
+                ),
             )
             .await
         }
@@ -320,6 +342,7 @@ async fn decline(
                 Some(reason),
                 None,
             ),
+            None,
         )
         .await;
     }
@@ -581,8 +604,9 @@ async fn delete(
 async fn revise(
     store: &Store,
     (supplied, person_request): (Option<String>, String),
-    proposal_id: &str,
+    proposal_id: Option<&str>,
     (changes, rationale): (KnowledgeChanges, Option<String>),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(
         store,
@@ -595,7 +619,16 @@ async fn revise(
     let (space, key) =
         Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
     let (text, digest) = content::read(changes.content)?;
-    let mut body = json!({"proposal_id": proposal_id});
+    let mut body = json!({});
+    if let Some(proposal_id) = proposal_id {
+        body["proposal_id"] = json!(proposal_id);
+    }
+    if let Some(mut edit) = goals::edit_body(&space, edit, matches).await? {
+        goals::mark_proposal(&mut edit);
+        body.as_object_mut()
+            .ok_or_else(invalid_response)?
+            .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+    }
     for (field, value) in [
         ("path", changes.path),
         ("name", changes.name),
@@ -1246,9 +1279,8 @@ fn withdrawn_while_waiting() -> Failure {
 async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
-    version: Option<&str>,
-    no_wait: bool,
-    mode: OutputMode,
+    (version, no_wait, mode): (Option<&str>, bool, OutputMode),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1271,8 +1303,14 @@ async fn approve(
             (&space, goal),
             current["id"].as_str(),
             ("approve", current["target"]["version"].as_i64(), None, None),
+            goals::edit_body(&space, edit, matches).await?,
         )
         .await;
+    }
+    if edit != &GoalEditOptions::default() {
+        return Err(Failure::Usage(
+            "Goal edit flags apply only to goal proposals.".into(),
+        ));
     }
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;

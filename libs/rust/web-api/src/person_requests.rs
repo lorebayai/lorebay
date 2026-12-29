@@ -300,9 +300,11 @@ pub(crate) struct DecisionRequest {
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
 pub(crate) struct ReviseRequest {
+    #[serde(default)]
     proposal_id: String,
+    #[serde(flatten)]
+    goal: lorebay_core::ProposedGoalFields,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     path: Option<String>,
@@ -318,9 +320,11 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     rule: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     rationale: Option<String>,
 }
 
@@ -564,6 +568,8 @@ pub(crate) struct ReadRequestResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<Box<lorebay_core::EditReview>>,
     outcome: WriteOutcome,
     waiting_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -602,6 +608,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
     fn from(wait: StepUpWait) -> Self {
         Self {
             outcome: WriteOutcome::Waiting,
+            review: wait.review,
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
             proposal_id: wait.proposal_id,
@@ -655,6 +662,7 @@ pub(crate) struct RevisedResponse {
     outcome: WriteOutcome,
     #[serde(flatten)]
     request: PersonRequestResponse,
+    #[serde(skip_serializing_if = "String::is_empty")]
     proposal_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -1592,6 +1600,7 @@ pub(crate) async fn revise<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ReviseRequest>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
+    let proposal_id = request.proposal_id.clone();
     let revision = request.clone().try_into()?;
     let operation = WriteOperation::RevisePersonRequest;
     let space = if key.is_some() {
@@ -1628,12 +1637,7 @@ pub(crate) async fn revise<S: WebApiState>(
     };
     let response = match write_once(state.library(), call, async |write| {
         let revised = revise_person_request(write, &caller, &space, &request_id, revision).await?;
-        let outcome = RecordedOutcome {
-            status: 201_u16,
-            result_ids: vec![Uuid::parse_str(&revised.proposal_id).map_err(anyhow::Error::from)?],
-            erasure_entry_id: None,
-        };
-        Ok::<_, ApiProblem>((revised, outcome))
+        revision_outcome(revised)
     })
     .await?
     {
@@ -1641,10 +1645,7 @@ pub(crate) async fn revise<S: WebApiState>(
             RevisedResponse::from_revised(state.library().settings(), revised)?
         }
         Written::Repeated(outcome) => {
-            let id = outcome.result_ids[0].to_string();
-            let (request, _) =
-                read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
-            RevisedResponse::replayed(state.library().settings(), request, id)?
+            replay_revision(&state, &caller, outcome, proposal_id).await?
         }
     };
     Ok((StatusCode::CREATED, Json(response)))
@@ -1844,7 +1845,7 @@ async fn finish_approve<S: WebApiState>(
                 && let Some(reference) = &wait.request_id
                 && let Ok(request_id) = Uuid::parse_str(reference)
             {
-                record_step_up_opener(state.library(), caller, request_id, None).await?;
+                record_step_up_opener(state.library(), caller, request_id, None, None).await?;
             }
             return Ok((
                 StatusCode::ACCEPTED,
@@ -1858,7 +1859,8 @@ async fn finish_approve<S: WebApiState>(
             tool_name,
             problem,
         }) => {
-            record_step_up_opener(state.library(), caller, request_id, Some(&tool_name)).await?;
+            record_step_up_opener(state.library(), caller, request_id, Some(&tool_name), None)
+                .await?;
             return Err(problem);
         }
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
@@ -2657,6 +2659,8 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
             )?)
         };
         Ok(Self {
+            goal: (request.proposal_id.is_empty() || !request.goal.is_empty())
+                .then_some(request.goal.clone()),
             proposal_id: request.proposal_id,
             changes,
             rationale: request.rationale,
@@ -2688,4 +2692,41 @@ impl RejectRequest {
             })
             .map_err(ApiProblem::from)
     }
+}
+
+fn revision_outcome(
+    revised: RevisedPersonRequest,
+) -> Result<(RevisedPersonRequest, RecordedOutcome), ApiProblem> {
+    let outcome = RecordedOutcome {
+        status: 201_u16,
+        result_ids: vec![
+            Uuid::parse_str(if revised.proposal_id.is_empty() {
+                &revised.person_request.details.id
+            } else {
+                &revised.proposal_id
+            })
+            .map_err(anyhow::Error::from)?,
+        ],
+        erasure_entry_id: None,
+    };
+    Ok::<_, ApiProblem>((revised, outcome))
+}
+
+async fn replay_revision<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    outcome: RecordedOutcome,
+    proposal_id: String,
+) -> Result<RevisedResponse, ApiProblem> {
+    let id = outcome.result_ids[0].to_string();
+    let request = if proposal_id.is_empty() {
+        lorebay_core::read_person_request_by_id(state.library(), caller, &id)
+            .await?
+            .0
+    } else {
+        read_person_request_by_proposal_id(state.library(), caller, &id)
+            .await?
+            .0
+    };
+    RevisedResponse::replayed(state.library().settings(), request, proposal_id)
 }

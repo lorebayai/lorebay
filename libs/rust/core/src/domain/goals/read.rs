@@ -45,7 +45,7 @@ use crate::{
     SpaceRole, TargetKind, person_by_username, short_link_address,
 };
 
-/// Reads one goal by its space-local key or ID, optionally at earlier terms.
+/// Reads a goal; the version selects a proposal while Proposed and terms otherwise.
 pub async fn get_goal(
     state: &LibraryState,
     caller: &Caller,
@@ -207,7 +207,33 @@ async fn read_record(
     version: Option<i64>,
 ) -> Result<GoalRead, GoalError> {
     let tx = handle.transaction();
-    let goal = render((tx, state, caller), row.clone(), authorized, version).await?;
+    let goal = if row.state == "proposed"
+        && let Some(version) = version
+    {
+        let request = super::proposal::requests(tx, &[row.id])
+            .await?
+            .into_iter()
+            .filter(|r| r.kind == "goal_proposal")
+            .max_by_key(|r| r.target_version)
+            .ok_or(GoalError::NotFound)?;
+        let saved = crate::repository::GoalProposalVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .at_version(request.id, version)
+            .await?
+            .ok_or(GoalError::NotFound)?;
+        let draft = serde_json::from_value(saved.draft.ok_or(GoalError::NotFound)?)
+            .map_err(anyhow::Error::from)?;
+        {
+            let mut goal = render_draft((tx, state, caller), &row, (authorized, &draft)).await?;
+            if let Some(proposed) = &mut goal.proposed {
+                proposed.version = version;
+            }
+            goal
+        }
+    } else {
+        render((tx, state, caller), row.clone(), authorized, version).await?
+    };
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
     let work = goal_work(handle, state, caller, &row).await?;
     let doing_now = doing_now(tx, state, &row, &goal).await?;
@@ -1098,16 +1124,7 @@ pub(super) async fn render_draft(
     (space, draft): (&AuthorizedSpace, &super::change::Draft),
 ) -> Result<Goal, GoalError> {
     let mut draft = draft.clone();
-    let mut identities = crate::repository::GoalCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goal(row.id)
-        .await?;
-    draft
-        .identities
-        .retain(|id| !identities.iter().any(|old| old.id == id.id));
-    identities.extend(draft.identities);
-    draft.identities = identities;
+    super::change::merge_identities(tx, row.id, &mut draft).await?;
     let mut goal = Box::pin(render(context, row.clone(), space, None)).await?;
     goal.health = draft_health(context, row, (&draft, &goal)).await?;
     for check in &mut draft.checks {

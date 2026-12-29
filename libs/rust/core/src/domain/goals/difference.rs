@@ -322,6 +322,7 @@ mod tests {
             reopened_from_achieved: false,
             made_by_person_id: Uuid::nil(),
             decision_id: None,
+            edited: false,
             takes_back_decision_id: None,
             made_channel: "cli".into(),
             made_at: now,

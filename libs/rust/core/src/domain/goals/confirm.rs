@@ -1,5 +1,6 @@
 //! The owner's two decisions on a finite goal: confirm it achieved, or answer Not yet.
 
+use crate::domain::person_request_withdraw::withdrawn_error_in;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
@@ -27,7 +28,7 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::people::people_names;
 use crate::domain::person_request_apply::{resolution_channel_and_tool, waiting_person_name};
-use crate::domain::person_request_withdraw::withdrawn_error;
+
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::{named_request, request_label};
 use crate::domain::request_relays::{
@@ -698,6 +699,15 @@ pub(super) async fn lock_decided_goal(
     write
         .begin_operation(caller, operation, target.into())
         .await??;
+    lock_goal_in(write, caller, target, operation).await
+}
+
+pub(super) async fn lock_goal_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: PursuitTarget<'_>,
+    operation: WriteOperation,
+) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
     if matches!(
         operation,
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal
@@ -739,7 +749,10 @@ pub(super) async fn lock_decided_goal(
         .lock_in_space(authorized.space.id, target.goal_id)
         .await?
         .ok_or(GoalError::NotFound)?;
-    if operation != WriteOperation::ProposeGoalChange {
+    if !matches!(
+        operation,
+        WriteOperation::ProposeGoalChange | WriteOperation::RevisePersonRequest
+    ) {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
     authorized.space = open_space(
@@ -751,7 +764,7 @@ pub(super) async fn lock_decided_goal(
     Ok((authorized, row))
 }
 
-async fn require_decider(
+pub(super) async fn require_decider(
     handle: OperationHandle<'_>,
     caller: &Caller,
     operation: WriteOperation,
@@ -900,6 +913,14 @@ pub(super) fn stale_request_error(
     label: &str,
     row: &space_person_request::Model,
 ) -> GoalError {
+    stale_request_error_in(write.state(), label, row)
+}
+
+pub(super) fn stale_request_error_in(
+    state: &crate::LibraryState,
+    label: &str,
+    row: &space_person_request::Model,
+) -> GoalError {
     let Some(reason) = crate::StoredReason::request(row) else {
         return GoalError::RequestStale(message!(
             messages,
@@ -911,7 +932,7 @@ pub(super) fn stale_request_error(
         messages,
         "core-request-already-stale-reason",
         request = MessageValue::Text(label.into()),
-        reason = MessageValue::Message(reason.message(write.handle().catalogs()))
+        reason = MessageValue::Message(reason.message(&state.settings().catalogs))
     ))
 }
 
@@ -920,7 +941,14 @@ pub(super) async fn withdrawn(
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<GoalError, GoalError> {
-    let refusal = withdrawn_error(write, caller, row, row.decided_at)
+    withdrawn_in((write.handle(), write.state(), caller), row).await
+}
+
+pub(super) async fn withdrawn_in(
+    (handle, state, caller): (OperationHandle<'_>, &crate::LibraryState, &Caller),
+    row: &space_person_request::Model,
+) -> Result<GoalError, GoalError> {
+    let refusal = withdrawn_error_in((handle, state), caller, row, row.decided_at)
         .await
         .map_err(anyhow::Error::from)?;
     Ok(match refusal {
@@ -932,6 +960,13 @@ pub(super) async fn withdrawn(
 pub(super) async fn decided(
     write: &Write<'_>,
     caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<GoalError, GoalError> {
+    decided_in((write.transaction(), write.state(), caller), row).await
+}
+
+pub(super) async fn decided_in(
+    (tx, _state, caller): (&sea_orm::DatabaseTransaction, &crate::LibraryState, &Caller),
     row: &space_person_request::Model,
 ) -> Result<GoalError, GoalError> {
     let answer = MessageValue::Text(
@@ -954,8 +989,7 @@ pub(super) async fn decided(
         ),
         Some(by) => {
             let id = by.to_string();
-            let names =
-                people_names(write.transaction(), &caller.tenant_id, slice::from_ref(&id)).await?;
+            let names = people_names(tx, &caller.tenant_id, slice::from_ref(&id)).await?;
             match names.get(&id) {
                 Some(name) => message!(
                     messages,
