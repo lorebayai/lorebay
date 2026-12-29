@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeChanges, KnowledgeCommand as Command, KnowledgeEdits,
-    OutputMode, Page,
+    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeCommand as Command,
+    KnowledgeEdits, OutputMode, Page,
 };
 use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
@@ -581,7 +581,7 @@ async fn approve_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
     (hash, no_wait): (String, bool),
-    changes: KnowledgeChanges,
+    changes: KnowledgeApprovalChanges,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
     let path = space.path(&["knowledge", "proposals", &key, "approve"])?;

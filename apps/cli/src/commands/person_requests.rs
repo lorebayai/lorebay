@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeChanges, OutputMode, Page, PersonRequestCommand,
-    PersonRequestStatus,
+    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeChanges, OutputMode, Page,
+    PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
@@ -1237,7 +1237,7 @@ async fn approve(
     (supplied, key): (Option<String>, String),
     review: (Option<&str>, Option<&str>),
     no_wait: bool,
-    (mode, changes): (OutputMode, KnowledgeChanges),
+    (mode, changes): (OutputMode, KnowledgeApprovalChanges),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;

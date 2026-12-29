@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::args::{ContentOptions, KnowledgeChanges};
+use crate::args::{ContentOptions, KnowledgeApprovalChanges, KnowledgeChanges};
 use crate::constants::CLI_USAGE;
 use crate::error::{Failure, Result};
 
@@ -18,8 +18,13 @@ pub(super) fn read(options: ContentOptions) -> Result<(Option<String>, Option<St
     Ok((Some(text), Some(hash)))
 }
 
-pub(super) fn approval_edit(changes: KnowledgeChanges) -> Result<(Value, Option<String>)> {
-    let (mut fields, digest) = knowledge_fields(changes)?;
+pub(super) fn approval_edit(changes: KnowledgeApprovalChanges) -> Result<(Value, Option<String>)> {
+    let KnowledgeApprovalChanges {
+        mut fields,
+        body_file,
+    } = changes;
+    fields.content.content_file = fields.content.content_file.or(body_file);
+    let (mut fields, digest) = knowledge_fields(fields)?;
     if fields.get("name").and_then(Value::as_str) == Some("") {
         fields.insert("name".into(), Value::Null);
     }

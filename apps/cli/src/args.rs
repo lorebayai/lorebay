@@ -956,7 +956,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "Proposal hash you read")]
         hash: String,
         #[command(flatten)]
-        changes: KnowledgeChanges,
+        changes: KnowledgeApprovalChanges,
         #[arg(
             long,
             help = "Print the destination and exit without waiting for a browser OK"
@@ -1310,7 +1310,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, conflicts_with = "version", help = "Proposal hash you read")]
         hash: Option<String>,
         #[command(flatten)]
-        changes: KnowledgeChanges,
+        changes: KnowledgeApprovalChanges,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -2243,7 +2243,6 @@ pub(crate) struct ContentOptions {
     pub content: Option<String>,
     #[arg(
         long,
-        alias = "body-file",
         value_name = "PATH|-",
         help = "Read UTF-8 content from a file, or '-' for standard input"
     )]
@@ -2262,6 +2261,14 @@ pub(crate) struct KnowledgeChanges {
     pub summary: Option<String>,
     #[command(flatten)]
     pub content: ContentOptions,
+}
+
+#[derive(Args, Clone, Debug)]
+pub(crate) struct KnowledgeApprovalChanges {
+    #[command(flatten)]
+    pub fields: KnowledgeChanges,
+    #[arg(long, value_name = "PATH|-", conflicts_with_all = ["content", "content_file"], help = "Read approval content from a file or standard input")]
+    pub body_file: Option<PathBuf>,
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]

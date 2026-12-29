@@ -248,6 +248,39 @@ async fn request_approve_requires_a_delivered_review() {
 }
 
 #[tokio::test]
+async fn request_approve_edits_the_reviewed_knowledge_proposal_from_a_file() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "First draft").await;
+    let key = proposal["key"].as_str().unwrap();
+    let reviewed = show_person_request(&server, &space, key).await;
+    let hash = reviewed["proposals"][0]["hash"].as_str().unwrap();
+    let file = server.home().join("approved-guide.md");
+    fs::write(&file, "Keep the release notes with the checklist.").unwrap();
+    let output = server
+        .run(&[
+            "request",
+            "approve",
+            key,
+            "--space",
+            &space,
+            "--hash",
+            hash,
+            "--body-file",
+            file.to_str().unwrap(),
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let approved = done_body(&output);
+    assert_eq!(approved["applied"]["edited_by"]["name"], server.username);
+    let entry = show_entry(&server, &space, "guide.md").await;
+    assert_eq!(
+        entry["content"],
+        "Keep the release notes with the checklist."
+    );
+}
+
+#[tokio::test]
 async fn person_request_approve_makes_agent_person_request_readable_as_knowledge() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
