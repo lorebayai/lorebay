@@ -50,11 +50,12 @@ impl<C: ConnectionTrait> GoalPlanRepository<'_, C> {
         &self,
         tenant: Uuid,
         goals: &[Uuid],
-    ) -> Result<Vec<(Uuid, i64)>, DbErr> {
+    ) -> Result<Vec<(Uuid, Uuid, i64)>, DbErr> {
         use crate::entity::space_goal_check as check;
         space_goal_plan_item_check::Entity::find()
             .select_only()
             .column(space_goal_plan_item_check::Column::TaskId)
+            .column(check::Column::GoalId)
             .column(check::Column::Number)
             .distinct()
             .join(

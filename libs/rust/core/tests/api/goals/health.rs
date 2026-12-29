@@ -564,8 +564,8 @@ async fn relayed_not_me_health(
     assert_rule(state, &f.person, ("G-1", "R-2 waiting"), true).await;
 }
 
-async fn failure_plan(f: &Fixture, state: &LibraryState) {
-    let items = (1..=2)
+async fn failure_plan(f: &Fixture, state: &LibraryState, attempts: usize) {
+    let items = (1..=attempts)
         .map(|i| lorebay_core::NewPlanItem {
             title: Some(format!("Release attempt {i}")),
             brief: Some("Try the rollout".into()),
@@ -655,6 +655,47 @@ async fn goal_health_counts_failed_tasks_across_revisions_and_refreshes_once() {
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn goal_health_keeps_serving_checks_on_original_goal_after_task_moves() {
+    databases(async |f| {
+        let (state, clock) = rules_goal(f, "2026-12-31", "daily").await;
+        let mut second = input();
+        second.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, second).await)
+            .await
+            .unwrap();
+        clock.advance(36 * 3600);
+        tick(&state).await;
+        failure_plan(f, &state, 3).await;
+        super::tasks::start(&state, &f.agent, SPACE, "Unassociated work", Some("G-1")).await;
+        for key in ["T-1", "T-2", "T-3", "T-4"] {
+            let task = lorebay_core::TaskTarget {
+                path_space: Some(SPACE),
+                task_id: key,
+            };
+            if key != "T-4" {
+                state
+                    .run_write(async |w| lorebay_core::claim_task(w, &f.agent, task).await)
+                    .await
+                    .unwrap();
+            }
+            let changes = lorebay_core::TaskChanges::builder()
+                .goal(lorebay_core::TaskGoalChange::Under("G-2".into()))
+                .build();
+            state
+                .run_write(async |w| lorebay_core::change_task(w, &f.person, task, changes).await)
+                .await
+                .unwrap();
+            if key != "T-4" {
+                fail_health_task(f, &state, key, None).await;
+            }
+            assert_rule(&state, &f.person, ("G-2", "tasks in a row failed"), false).await;
+        }
+    })
+    .await;
 }
 
 async fn assert_failure_events(f: &Fixture, lapse: bool) {
@@ -782,7 +823,7 @@ async fn failure_setup(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
     });
     set_rules_goal(f, &state, "2026-12-31", "daily").await;
     clock.advance(36 * 3600);
-    failure_plan(f, &state).await;
+    failure_plan(f, &state, 2).await;
     for key in ["T-1", "T-2"] {
         let target = lorebay_core::TaskTarget {
             path_space: Some(SPACE),

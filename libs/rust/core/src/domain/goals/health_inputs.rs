@@ -28,7 +28,7 @@ pub(super) struct RuleInputs {
     pub questions: Vec<space_person_request::Model>,
     waits: HashMap<Uuid, (f64, f64)>,
     hold_due: Vec<(Uuid, DateTime<Utc>)>,
-    serving: Vec<(Uuid, i64)>,
+    serving: Vec<(Uuid, Uuid, i64)>,
     records: HashMap<(Uuid, Uuid), DateTime<Utc>>,
 }
 
@@ -216,8 +216,8 @@ impl RuleInputs {
         let numbers: BTreeSet<_> = self
             .serving
             .iter()
-            .filter(|(id, _)| tasks.iter().any(|t| t.id == *id))
-            .map(|(_, n)| *n)
+            .filter(|(id, goal_id, _)| *goal_id == goal && tasks.iter().any(|t| t.id == *id))
+            .map(|(_, _, n)| *n)
             .collect();
         numbers
             .into_iter()
@@ -229,7 +229,7 @@ impl RuleInputs {
             .filter(|n| {
                 let recent: Vec<_> = tasks
                     .iter()
-                    .filter(|t| self.serving.contains(&(t.id, *n)))
+                    .filter(|t| self.serving.contains(&(t.id, goal, *n)))
                     .take(count)
                     .collect();
                 recent.len() == count && recent.iter().all(|t| t.state == "failed")
