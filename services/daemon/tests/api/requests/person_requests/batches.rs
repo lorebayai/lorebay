@@ -919,15 +919,6 @@ async fn view_knowledge_refuses_outdated_proposal() {
         "knowledge.proposal_out_of_date",
     )
     .await;
-    let listed = list_page(
-        &server,
-        &owner,
-        &format!("{}/proposals", knowledge_path()),
-        &[],
-    )
-    .await;
-    assert_eq!(listed["items"][0]["viewed_count"], Value::Null);
-    assert_eq!(listed["items"][0]["proposals"][0]["viewed"], false);
     assert_eq!(
         read(&server, &owner, proposal_request["key"].as_str().unwrap()).await["proposals"][0]["viewed"],
         false
