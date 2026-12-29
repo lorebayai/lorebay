@@ -73,40 +73,46 @@ async fn fail_new_task(fixture: &Fixture, agent: &Caller, name: &str) -> Created
     task
 }
 
+async fn assert_failed_task_prompt_slug(
+    fixture: &Fixture,
+    reader: &Caller,
+    agent: &Caller,
+    task: &CreatedTask,
+    slug: &str,
+) {
+    for kind in [PromptKind::FollowUp, PromptKind::Retry] {
+        let input = AgentPromptInput::builder()
+            .agent_id(agent.agent_id().unwrap())
+            .agent_name("Worker")
+            .kind(kind)
+            .task((kind == PromptKind::Retry).then(|| task.task_id.expose().to_owned()))
+            .new_name(None)
+            .name_taken(false)
+            .build();
+        let prompt = read_agent_prompt_transaction(&fixture.state, reader, async |_| {
+            Ok::<_, AgentPromptError>(input)
+        })
+        .await
+        .unwrap();
+        assert!(
+            prompt.contains(&format!(" in {slug} linked to {}", task.key)),
+            "{kind:?}: {prompt}"
+        );
+        if kind == PromptKind::Retry {
+            assert!(
+                prompt.starts_with(&format!("Retry {} in {slug}.", task.key)),
+                "{prompt}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn read_agent_prompt_uses_current_space_slug_for_failed_task() {
     databases(async |fixture| {
         let (bob, worker) = bob_and_worker(fixture).await;
         let task = fail_new_task(fixture, &worker, "Build index").await;
-        let check_prompts = async |slug: &str| {
-            for kind in [PromptKind::FollowUp, PromptKind::Retry] {
-                let input = AgentPromptInput::builder()
-                    .agent_id(worker.agent_id().unwrap())
-                    .agent_name("Worker")
-                    .kind(kind)
-                    .task((kind == PromptKind::Retry).then(|| task.task_id.expose().to_owned()))
-                    .new_name(None)
-                    .name_taken(false)
-                    .build();
-                let prompt = read_agent_prompt_transaction(&fixture.state, &bob, async |_| {
-                    Ok::<_, AgentPromptError>(input)
-                })
-                .await
-                .unwrap();
-                assert!(
-                    prompt.contains(&format!(" in {slug} linked to {}", task.key)),
-                    "{kind:?}: {prompt}"
-                );
-                if kind == PromptKind::Retry {
-                    assert!(
-                        prompt.starts_with(&format!("Retry {} in {slug}.", task.key)),
-                        "{prompt}"
-                    );
-                }
-            }
-        };
-
-        check_prompts(SPACE).await;
+        assert_failed_task_prompt_slug(fixture, &bob, &worker, &task, SPACE).await;
         let renamed = "research-ops";
         let changes = SpaceChanges::new(None, None, Some(renamed.to_owned()), None, None).unwrap();
         fixture
@@ -114,7 +120,7 @@ async fn read_agent_prompt_uses_current_space_slug_for_failed_task() {
             .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
             .await
             .unwrap();
-        check_prompts(renamed).await;
+        assert_failed_task_prompt_slug(fixture, &bob, &worker, &task, renamed).await;
     })
     .await;
 }
