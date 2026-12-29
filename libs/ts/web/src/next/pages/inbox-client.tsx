@@ -3039,6 +3039,7 @@ export function InboxClient({
         });
       }}
       relayed={windowState.matches ? relayedRows : []}
+      relayedTotal={windowState.matches ? current.relayed?.total : undefined}
       relayedOlder={
         windowState.matches &&
         query.resolvedFilter === "relayed" &&

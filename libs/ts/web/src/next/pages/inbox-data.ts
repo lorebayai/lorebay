@@ -281,6 +281,7 @@ async function readRelayedPage(
   namespaceId: string,
   filter: InboxFilters,
   cursor?: string,
+  allowCursorFallback = false,
 ): Promise<RelayedDecisionsPage> {
   const size = getConfig().lists.largeRows;
   let page: RelayedDecisionsPage;
@@ -296,6 +297,7 @@ async function readRelayedPage(
     });
   } catch (error) {
     if (
+      allowCursorFallback &&
       cursor &&
       error instanceof WebApiError &&
       error.status === 422 &&
@@ -373,7 +375,7 @@ export async function readInbox(
     counts,
     readNewWork(namespace, namespaceId),
     wantsRelayed
-      ? readRelayedPage(namespaceId, filter, relayedCursor)
+      ? readRelayedPage(namespaceId, filter, relayedCursor, true)
       : undefined,
   ]);
   if (

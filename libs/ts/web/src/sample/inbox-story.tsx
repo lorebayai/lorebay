@@ -853,8 +853,8 @@ export function InboxStory({
     }),
   ];
   const lark = world.agents.find(({ id }) => id === "lark") ?? world.agents[0];
-  const mossAgent =
-    world.agents.find(({ id }) => id === "moss") ?? world.agents[0];
+  const scoutAgent =
+    world.agents.find(({ id }) => id === "scout") ?? world.agents[0];
   const quill =
     world.agents.find(({ id }) => id === "quill") ?? world.agents[0];
   const sampleRelayed: Activity[] =
@@ -893,18 +893,18 @@ export function InboxStory({
                 },
               ]
             : []),
-          ...(mossAgent
+          ...(scoutAgent
             ? [
                 {
-                  id: "relayed-voided-moss",
-                  actor: mossAgent.name,
+                  id: "relayed-voided-scout",
+                  actor: scoutAgent.name,
                   actorType: "agent" as const,
-                  actorInitial: mossAgent.name[0],
-                  by: mossAgent.name,
+                  actorInitial: scoutAgent.name[0],
+                  by: scoutAgent.name,
                   text: "Hold the release until Friday.",
                   title: "Hold the release until Friday.",
                   object: "Release checklist",
-                  note: `in chat, relayed by ${mossAgent.name}`,
+                  note: `in chat, relayed by ${scoutAgent.name}`,
                   kind: "Question" as const,
                   group: "Requests" as const,
                   space: "launch",
@@ -915,7 +915,7 @@ export function InboxStory({
                     verb: "Taken back",
                     text: `by ${world.me.name} (Not me)`,
                     closingDecision: `Taken back by ${world.me.name} (Not me)`,
-                    channel: `in chat, relayed by ${mossAgent.name}`,
+                    channel: `in chat, relayed by ${scoutAgent.name}`,
                   },
                 },
               ]

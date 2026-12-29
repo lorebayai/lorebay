@@ -1724,7 +1724,15 @@ function InboxContent(projection: InboxViewProps) {
                   }}
                 />
               )}
-              {!problem && (view.count > onePage || hasFilters) && controls}
+              {!problem &&
+                (view.count > onePage ||
+                  hasFilters ||
+                  (view.resolvedFilter === "relayed" &&
+                    ((view.relayedTotal ?? 0) > onePage ||
+                      Boolean(
+                        view.relayedOlder && view.relayedOlder !== "done",
+                      )))) &&
+                controls}
               {problem ??
                 (loading ? (
                   skeleton

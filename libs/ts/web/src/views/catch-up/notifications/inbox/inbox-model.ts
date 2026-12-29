@@ -124,6 +124,7 @@ interface InboxContentProps {
   resolvedFilter?: "recent" | "relayed";
   onResolvedFilterChange?: (next: "recent" | "relayed") => void;
   relayed?: readonly Activity[];
+  relayedTotal?: number;
   relayedOlder?: OlderStatus;
   onLoadRelayed?: () => void;
   unread: ReadonlySet<string>;
