@@ -5,6 +5,11 @@ import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { Link } from "@lorebay/ui/link";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -820,20 +825,65 @@ export function RequestDetail({
       ))}
       {request.approval && (
         <>
-          {request.approval.values.length > 0 && (
-            <FactList
-              variant="sheet"
-              facts={request.approval.values.map(({ name, value }, index) => ({
-                id: String(index),
-                label: name,
-                value: (
-                  <span className={css.asWritten} dir="auto">
-                    {isolateValues(value, "", true)}
-                  </span>
-                ),
-              }))}
-            />
-          )}
+          {request.approval.values.length > 0 &&
+            (phone &&
+            request.target.section === "knowledge" &&
+            request.approval.values.length > 1 ? (
+              <>
+                <FactList
+                  variant="sheet"
+                  facts={request.approval.values
+                    .slice(-1)
+                    .map(({ name, value }, index) => ({
+                      id: String(index),
+                      label: name,
+                      value: (
+                        <span className={css.asWritten} dir="auto">
+                          {isolateValues(value, "", true)}
+                        </span>
+                      ),
+                    }))}
+                />
+                <Disclosure>
+                  <DisclosureTrigger variant="inline">
+                    {t("web.requests.requestDetail.approvalDetailsCount", {
+                      count: request.approval.values.length - 1,
+                    })}
+                  </DisclosureTrigger>
+                  <DisclosurePanel>
+                    <FactList
+                      variant="sheet"
+                      facts={request.approval.values
+                        .slice(0, -1)
+                        .map(({ name, value }, index) => ({
+                          id: String(index),
+                          label: name,
+                          value: (
+                            <span className={css.asWritten} dir="auto">
+                              {isolateValues(value, "", true)}
+                            </span>
+                          ),
+                        }))}
+                    />
+                  </DisclosurePanel>
+                </Disclosure>
+              </>
+            ) : (
+              <FactList
+                variant="sheet"
+                facts={request.approval.values.map(
+                  ({ name, value }, index) => ({
+                    id: String(index),
+                    label: name,
+                    value: (
+                      <span className={css.asWritten} dir="auto">
+                        {isolateValues(value, "", true)}
+                      </span>
+                    ),
+                  }),
+                )}
+              />
+            ))}
           {request.approval.gate && (
             <p className={css.subdued} dir="auto">
               {isolateValues(request.approval.gate, "", true)}
@@ -1091,12 +1141,7 @@ export function RequestReference({
         space?.label
       )}
       {hasTarget && (
-        <span>
-          {objectKey && (
-            <>
-              <LtrValue>{objectKey}</LtrValue>{" "}
-            </>
-          )}
+        <span className={css.referenceTarget}>
           {href ? (
             <Link
               href={href}
@@ -1104,10 +1149,26 @@ export function RequestReference({
                 followRouteLink(event, href, navigation.onNavigate);
               }}
             >
+              {objectKey && (
+                <>
+                  <LtrValue className={css.referenceKey}>
+                    {objectKey}
+                  </LtrValue>{" "}
+                </>
+              )}
               <bdi>{target.title}</bdi>
             </Link>
           ) : (
-            <bdi>{target.title}</bdi>
+            <>
+              {objectKey && (
+                <>
+                  <LtrValue className={css.referenceKey}>
+                    {objectKey}
+                  </LtrValue>{" "}
+                </>
+              )}
+              <bdi>{target.title}</bdi>
+            </>
           )}
         </span>
       )}

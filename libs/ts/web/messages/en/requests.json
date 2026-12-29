@@ -135,7 +135,8 @@
     "addressedLink": "Addressed ›",
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
-    "ifNoAnswerBy": "If no answer by {when}: <v></v>"
+    "ifNoAnswerBy": "If no answer by {when}: <v></v>",
+    "approvalDetailsCount": "{count, plural, one {# detail} other {# details}}"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

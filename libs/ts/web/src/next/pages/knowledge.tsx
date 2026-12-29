@@ -76,9 +76,7 @@ async function redirectFromEntryAddress(
   }
   const key = detail.key ?? detail.id;
   if (
-    (detail.kind === "approval" &&
-      (detail.target?.kind === "entry" ||
-        detail.target?.kind === "knowledge")) ||
+    detail.kind === "approval" ||
     (detail.proposals.length === 0 && detail.words?.erased_at)
   ) {
     const target = webAddress(
