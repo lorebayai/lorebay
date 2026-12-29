@@ -293,6 +293,7 @@ function SecondStepForm({
   return (
     <AccountFocused
       appearance="outcome"
+      align="center"
       title={t("web.account.secondStep.title")}
       titleSize="section"
       description={

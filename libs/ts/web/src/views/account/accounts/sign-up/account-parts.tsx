@@ -649,6 +649,7 @@ export function NewAccountNotice({ children }: { children?: ReactNode }) {
 export function AccountAuthPanel({
   title,
   description,
+  align,
   notice,
   noticeBeforeProviders = false,
   fieldAlert,
@@ -675,6 +676,7 @@ export function AccountAuthPanel({
 }: {
   title: string;
   description?: ReactNode;
+  align?: "top" | "center";
   notice?: AccountNotice;
   noticeBeforeProviders?: boolean;
   /** Alert placed directly below the form fields (for example wrong credentials). */
@@ -724,6 +726,7 @@ export function AccountAuthPanel({
   return (
     <AuthPanel
       fullScreen
+      align={align}
       title={title}
       description={description}
       footer={footer}
@@ -792,7 +795,7 @@ export function AccountFocused({
     <FocusedPage
       {...props}
       fullScreen
-      brand={<Logo />}
+      brand={<Logo size={props.bare ? "lg" : undefined} />}
       title={<h1>{title}</h1>}
       footer={footer}
       bottom={

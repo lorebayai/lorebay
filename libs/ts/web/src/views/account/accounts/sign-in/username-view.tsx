@@ -57,6 +57,7 @@ export function UsernameView({
   const rule = t(validation.usernameRule);
   return (
     <AccountFocused
+      align="center"
       title={t("web.account.username.title")}
       primaryAction={
         <Button

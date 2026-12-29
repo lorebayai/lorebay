@@ -51,6 +51,7 @@ export function ForgotPasswordView({
 
   return (
     <AccountAuthPanel
+      align="center"
       title={t("web.account.forgotPassword.title")}
       errors={error}
       focusKey={focusKey}

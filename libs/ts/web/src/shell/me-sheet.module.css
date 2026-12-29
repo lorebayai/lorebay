@@ -1,0 +1,31 @@
+.page[data-layout="full"][data-presentation="dialog"] {
+  border: 0;
+  background: var(--color-surface);
+  box-shadow: none;
+}
+
+.page[data-layout="full"][data-presentation="dialog"] > .header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-xs);
+  border-block-end: 0;
+  padding-block-end: var(--space-xs);
+}
+
+.back {
+  flex: none;
+  margin-inline-start: calc(-1 * var(--space-xs));
+  color: var(--color-on-surface);
+}
+
+.title {
+  padding-inline-end: 0;
+  font: var(--type-headline-md);
+  letter-spacing: var(--type-headline-md-tracking);
+}
+
+.body {
+  padding-block-start: var(--space-xs);
+  padding-block-end: var(--space-lg);
+}

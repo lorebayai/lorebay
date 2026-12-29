@@ -103,7 +103,7 @@ export function FocusedPage({
         "data-full-screen": fullScreen || undefined,
         "data-width": width,
         "data-appearance": appearance === "default" ? undefined : appearance,
-        "data-align": align === "center" ? "center" : undefined,
+        "data-align": align === "center" || bare ? "center" : undefined,
         "data-pin-phone-actions": pinPhoneActions || undefined,
         "data-bare": bare || undefined,
         children: (

@@ -1091,7 +1091,7 @@ here.
   In narrow containers stack the cards and place the icon beside the text.
   The 16px radio uses an `outline-strong` edge when unchecked, and a
   `primary` ring around an `on-primary` center when checked.
-- **Switches.** Use a 28 × 16 pill with a 12px thumb, `primary` when on
+- **Switches.** Use a 28 × 16 pill with a 12px thumb (40 × 24 with a 20px thumb on phones up to 640 px), `primary` when on
   and `outline-strong` when off. Settings rows put the label and optional
   description before the switch. On a phone or with a coarse pointer, tap
   anywhere in the row to change it. A managed setting shows its current
@@ -3270,6 +3270,7 @@ components:
   settings-layout: {height: 680px}
   settings-layout-sidebar: {width: 232px}
   settings-layout-page: {width: 640px}
+  settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}

@@ -2,6 +2,16 @@
 
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
+import { IconButton } from "@lorebay/ui/icon-button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
@@ -18,7 +28,7 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { usePageRoutes } from "./page-routes";
-import { SettingsSheet } from "./settings-sheet";
+import styles from "./me-sheet.module.css";
 
 const notificationSettingsSchema = z.object({
   waiting_on_you: z.enum(["on", "off"]),
@@ -489,41 +499,68 @@ export function MeSheet({
     }),
   );
 
+  const [present, setPresent] = useState(open);
+  if (open && !present) setPresent(true);
+  if (!open && !present) return null;
+
   return (
-    <SettingsSheet
-      title={t("web.shell.frame.me")}
+    <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      finalFocus={finalFocus}
+      onOpenChangeComplete={setPresent}
+      presentation="dialog"
     >
-      <UserMenuMe
-        name={displayName}
-        initials={initials}
-        email={viewer.email}
-        username={viewer.username}
-        labels={meLabels}
-        settingsIndex={{
-          current,
-          profileLabel: t("web.shell.pageNames.settings_profile"),
-          profileHref: personalLinks.profile ?? "",
-          appearanceHref: personalLinks.appearance,
-          entries: entries.length > 0 ? entries : undefined,
-          developer: developer.length > 0 ? developer : undefined,
-          onNavigate,
-        }}
-        summaries={{
-          agents: agentsSummary,
-          sessions: sessionsSummary,
-          notifications: notificationsSummary,
-        }}
-        actions={{
-          agents: { href: personalLinks.agents },
-          notifications: { href: personalLinks.notifications },
-          sessions: { href: personalLinks.sessions },
-          help: helpHasContent ? { onSelect: onHelp } : undefined,
-          signOut: { onSelect: onSignOut },
-        }}
-      />
-    </SettingsSheet>
+      <DialogBackdrop />
+      <DialogContent
+        layout="full"
+        initialFocus="content"
+        finalFocus={finalFocus}
+        className={styles.page}
+      >
+        <DialogHeader className={styles.header}>
+          <IconButton
+            icon={ArrowLeft}
+            label={t("web.shell.linkNotice.goBack")}
+            className={styles.back}
+            onClick={() => {
+              onOpenChange(false);
+            }}
+          />
+          <DialogTitle className={styles.title}>
+            {t("web.shell.frame.me")}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody className={styles.body}>
+          <UserMenuMe
+            name={displayName}
+            initials={initials}
+            email={viewer.email}
+            username={viewer.username}
+            labels={meLabels}
+            settingsIndex={{
+              current,
+              profileLabel: t("web.shell.pageNames.settings_profile"),
+              profileHref: personalLinks.profile ?? "",
+              appearanceHref: personalLinks.appearance,
+              entries: entries.length > 0 ? entries : undefined,
+              developer: developer.length > 0 ? developer : undefined,
+              onNavigate,
+            }}
+            summaries={{
+              agents: agentsSummary,
+              sessions: sessionsSummary,
+              notifications: notificationsSummary,
+            }}
+            actions={{
+              agents: { href: personalLinks.agents },
+              notifications: { href: personalLinks.notifications },
+              sessions: { href: personalLinks.sessions },
+              help: helpHasContent ? { onSelect: onHelp } : undefined,
+              signOut: { onSelect: onSignOut },
+            }}
+          />
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   );
 }
