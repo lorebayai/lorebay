@@ -1268,6 +1268,11 @@ async fn proposed_drop_takes_no_edits() {
         )
         .await;
         let key = request(&goal);
+        let denied =
+            super::proposing::revise(&f.state, &f.agent, &key, json!({"title":"Ignored title"}))
+                .await
+                .unwrap_err();
+        assert_eq!(denied.code(), "validation.failed");
         let input = lorebay_core::GoalEditReviewInput {
             request: key.clone(),
             version: 1,

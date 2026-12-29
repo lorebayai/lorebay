@@ -257,6 +257,18 @@ async fn revision_draft(
         return Err(no_fields());
     }
     let current = super::change_proposal::version(write.transaction(), request).await?;
+    if current.drop_reason.is_some() || fields.drop.is_some() {
+        let terms = super::ProposedGoalFields {
+            drop: None,
+            ..fields.clone()
+        };
+        if !terms.is_empty() {
+            return Err(super::input::invalid(
+                "drop",
+                lorebay_messages::message!(messages, "core-validation-failed-goal-drop-edit"),
+            ));
+        }
+    }
     if let Some(rationale) = &mut revision.rationale {
         super::input::clean(
             rationale,
