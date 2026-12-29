@@ -26,6 +26,7 @@ export type UseDisplayChoiceOptions = {
 };
 
 const changes = new EventTarget();
+const ALL_CHANGES = "lorebay.display:*";
 const memoryOverrides = new Map<string, string | null>();
 const parsedCache = new Map<
   string,
@@ -45,6 +46,7 @@ function bindStorageListener() {
     if (event.key === null) {
       memoryOverrides.clear();
       parsedCache.clear();
+      changes.dispatchEvent(new Event(ALL_CHANGES));
       return;
     }
     memoryOverrides.delete(event.key);
@@ -210,8 +212,10 @@ export function useDisplayChoice({
       if (!hasPerson) return () => {};
       bindStorageListener();
       changes.addEventListener(key, listener);
+      changes.addEventListener(ALL_CHANGES, listener);
       return () => {
         changes.removeEventListener(key, listener);
+        changes.removeEventListener(ALL_CHANGES, listener);
       };
     },
     [hasPerson, key],
