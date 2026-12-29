@@ -50,6 +50,8 @@ pub struct InboxRequestItem {
     pub request: PersonRequestListItem,
     pub position: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub decided_at: Option<i64>,
 }
 
@@ -192,6 +194,8 @@ pub async fn list_inbox_requests(
                         ),
                         row.id,
                     );
+                    let shown_at_ms =
+                        (row.status == "withdrawn").then_some(shown_at.timestamp_millis());
                     let decided_at = (row.status == "withdrawn")
                         .then_some(row.decided_at)
                         .flatten()
@@ -199,6 +203,7 @@ pub async fn list_inbox_requests(
                     InboxRequestItem {
                         request,
                         position,
+                        shown_at: shown_at_ms,
                         decided_at,
                     }
                 })
