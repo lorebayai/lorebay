@@ -932,9 +932,8 @@ pub(super) async fn replay_knowledge_submission(
     let child = KnowledgeProposalRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&id.to_string())
+        .in_tenant_by_id(tenant, id, None)
         .await?
-        .filter(|row| row.tenant_id == tenant)
         .ok_or(KnowledgeError::NotFound)?;
     let parent = PersonRequestRepository::builder()
         .connection(tx)

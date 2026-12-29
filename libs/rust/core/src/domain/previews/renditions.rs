@@ -14,6 +14,7 @@ use lorebay_storage::{
     ByteStream, Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish,
     record_bytes, take_bytes,
 };
+use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -308,7 +309,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(file) = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant_by_id((job.tenant_id, job.file_id), true)
+        .in_tenant_by_id((job.tenant_id, job.file_id), Some(LockType::Update))
         .await?
     else {
         return Ok(None);
@@ -316,7 +317,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(version) = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant_by_id((job.tenant_id, job.version_id), true)
+        .in_tenant_by_id((job.tenant_id, job.version_id), Some(LockType::Update))
         .await?
     else {
         return Ok(None);

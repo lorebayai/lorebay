@@ -28,7 +28,7 @@ use super::helpers::{
 use super::person_requests::writes::{member, person};
 
 mod erase;
-mod files;
+pub(crate) mod files;
 mod rules_limit;
 mod search;
 

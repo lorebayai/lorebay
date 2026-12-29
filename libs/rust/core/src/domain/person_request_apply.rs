@@ -184,13 +184,12 @@ async fn finish_approval_outcome(
     (parent, relay): (person_request::Model, Option<RelayContext>),
     (outcome, edit_removed): (BoundProposalApply, Vec<String>),
 ) -> Result<ApprovePersonRequestOutcome, PersonRequestError> {
-    let (model, entry, spent_step_up, before_rule) = match outcome {
+    let (model, entry, spent_step_up) = match outcome {
         BoundProposalApply::Applied {
             proposal,
             entry,
             spent_step_up,
-            before_rule,
-        } => (*proposal, *entry, spent_step_up, before_rule),
+        } => (*proposal, *entry, spent_step_up),
         BoundProposalApply::Waiting(wait) => {
             return Ok(ApprovePersonRequestOutcome::Waiting(*wait));
         }
@@ -199,7 +198,7 @@ async fn finish_approval_outcome(
         write,
         caller,
         (&parent, model),
-        (&entry, before_rule),
+        &entry,
         (relay.as_ref(), spent_step_up),
     ))
     .await?;
@@ -1414,11 +1413,18 @@ async fn apply_delete(
 enum BoundProposalApply {
     Applied {
         proposal: Box<proposal::Model>,
-        entry: Box<entry::Model>,
+        entry: Box<AppliedEntry>,
         spent_step_up: bool,
-        before_rule: bool,
     },
     Waiting(Box<StepUpWait>),
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AppliedEntry {
+    entry: entry::Model,
+    before_rule: bool,
+    published_attachment: bool,
 }
 
 pub(super) async fn waiting_person_name(
@@ -1527,7 +1533,7 @@ async fn apply_bound_proposal(
     } else {
         (stored, entry)
     };
-    let (entry, before_rule) = Box::pin(apply_target_and_effects(
+    let entry = Box::pin(apply_target_and_effects(
         write,
         caller,
         (parent, &target),
@@ -1538,7 +1544,6 @@ async fn apply_bound_proposal(
         proposal: Box::new(target),
         entry: Box::new(entry),
         spent_step_up,
-        before_rule,
     })
 }
 
@@ -1572,7 +1577,7 @@ async fn apply_target_and_effects(
     caller: &Caller,
     (parent, target): (&person_request::Model, &proposal::Model),
     entry: entry::Model,
-) -> Result<(entry::Model, bool), PersonRequestError> {
+) -> Result<AppliedEntry, PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
@@ -1593,16 +1598,11 @@ async fn apply_target_and_effects(
         before_rule,
     )
     .await?;
-    if published {
-        let version = latest(write.transaction(), &entry).await?;
-        record_entry_version(
-            write,
-            caller,
-            WriteOperation::AttachKnowledge,
-            (&entry, &version),
-        );
-    }
-    Ok((entry, before_rule))
+    Ok(AppliedEntry::builder()
+        .entry(entry)
+        .before_rule(before_rule)
+        .published_attachment(published)
+        .build())
 }
 
 fn entry_matches_base(entry: &entry::Model, stored: &proposal::Model) -> bool {
@@ -2093,7 +2093,7 @@ async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
-    (entry, before_rule): (&entry::Model, bool),
+    applied_entry: &AppliedEntry,
     (relay, spent_step_up): (Option<&RelayContext>, bool),
 ) -> Result<
     (
@@ -2103,7 +2103,16 @@ async fn persist_approval(
     ),
     PersonRequestError,
 > {
+    let entry = &applied_entry.entry;
     let version = latest(write.transaction(), entry).await?;
+    if applied_entry.published_attachment {
+        record_entry_version(
+            write,
+            caller,
+            WriteOperation::AttachKnowledge,
+            (entry, &version),
+        );
+    }
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
     let action = model.action.clone();
     let edited = model.edited;
@@ -2139,7 +2148,7 @@ async fn persist_approval(
         write,
         caller,
         parent,
-        (entry, version.id, before_rule),
+        (entry, version.id, applied_entry.before_rule),
         (
             decision.0,
             action,

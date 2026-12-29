@@ -70,13 +70,14 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn by_id(&self, id: Uuid, lock: bool) -> Result<Option<Model>, DbErr> {
-        self.one_version(Entity::find_by_id(id), lock).await
+        self.one_version(Entity::find_by_id(id), lock.then_some(LockType::Update))
+            .await
     }
 
     pub(crate) async fn in_tenant_by_id(
         &self,
         (tenant, id): (Uuid, Uuid),
-        lock: bool,
+        lock: Option<LockType>,
     ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
@@ -87,10 +88,12 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     async fn one_version(
         &self,
         mut query: Select<Entity>,
-        lock: bool,
+        lock: Option<LockType>,
     ) -> Result<Option<Model>, DbErr> {
-        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
         }
         query.one(self.connection).await
     }
@@ -599,7 +602,19 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     }
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
-        let condition = Column::Id.is_in(ids);
+        self.delete_rows(Column::Id.is_in(ids)).await
+    }
+
+    pub(crate) async fn delete_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<(), DbErr> {
+        self.delete_rows(Column::TenantId.eq(tenant).and(Column::Id.is_in(ids)))
+            .await
+    }
+
+    async fn delete_rows(&self, condition: Expr) -> Result<(), DbErr> {
         self.delete_indexed_text(condition.clone()).await?;
         Entity::delete_many()
             .filter(condition)

@@ -3,7 +3,11 @@ use lorebay_core::{
     erase_knowledge, list_knowledge, list_knowledge_rules, list_knowledge_versions, list_pins,
     read_knowledge_entry,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use uuid::Uuid;
 
+use super::files::attach;
 use super::{create, mark_rule, target};
 use crate::helpers::{Fixture, SPACE, page, with_postgres, with_sqlite};
 use crate::person_requests::writes::{member, person};
@@ -16,15 +20,33 @@ async fn erase_knowledge_removes_entry_history_rules_and_pins() {
 
 async fn removes_entry(f: &Fixture) {
     f.space().await;
-    create(&f.state, &f.person, "Guide", "Summary", "Private text")
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Private text")
         .await
         .unwrap();
-    mark_rule(&f.state, &f.person, "K-1").await.unwrap();
+    let rule = mark_rule(&f.state, &f.person, "K-1").await.unwrap();
+    let attachment = attach(
+        f,
+        f.person.clone(),
+        (&entry.id, rule.entry.version.unwrap()),
+    )
+    .await;
     f.state
         .run_write(async |w| add_pin(w, &f.person, SPACE, ("K-1", None), None).await)
         .await
         .unwrap();
     erase(f, &f.person, true, Some("Guide")).await.unwrap();
+    let file_id = attachment.file.id.parse::<Uuid>().unwrap();
+    for (table, column) in [
+        ("space_agent_file", "id"),
+        ("space_agent_file_version", "file_id"),
+    ] {
+        let row = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new(column)).eq(file_id))
+            .to_owned();
+        assert!(f.database.query_one(&row).await.unwrap().is_none());
+    }
     assert!(matches!(
         read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap()).await,
         Err(KnowledgeError::NotFound)

@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use lorebay_http::ApiTime;
 use lorebay_storage::{PurgeClass, StorageError};
+use sea_orm::sea_query::{ExprTrait, LockType};
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ use super::space_files::{
 };
 use super::stored::require_stored_id;
 use crate::entity::space_agent_file::Column as FileColumn;
+use crate::entity::space_pin::Column as PinColumn;
 use crate::entity::{
     space_agent_file as file, space_agent_file_version as stored, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_knowledge_version as version,
@@ -223,11 +225,16 @@ pub(super) async fn complete_knowledge_file(
     let target = KnowledgeTarget::from_reference(id.to_string()).map_err(KnowledgeError::from)?;
     let access = knowledge_write_entry(write, caller, &space, &target, SpaceWriteLock::Share).await;
     let tx = write.transaction();
-    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), true).await?;
+    let parent = file_parent(
+        tx,
+        (candidate.tenant_id, candidate.file_id),
+        Some(LockType::Update),
+    )
+    .await?;
     let row = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant_by_id((candidate.tenant_id, candidate.id), true)
+        .in_tenant_by_id((candidate.tenant_id, candidate.id), Some(LockType::Update))
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_store_owner_pub(caller, &row)?;
@@ -313,10 +320,10 @@ async fn land_knowledge_file(
             removed: Vec::new(),
         })
     };
-    let file = file_parent(write.transaction(), (file.tenant_id, file.id), false).await?;
-    super::previews::create_jobs(
+    let file = file_parent(write.transaction(), (file.tenant_id, file.id), None).await?;
+    super::previews::create_jobs_for_version(
         write.transaction(),
-        (file.id, row.version_number.ok_or(AgentFileError::NotFound)?),
+        (file.file_name.as_deref(), &row),
         (
             &write.state().settings().preview_kinds,
             write.state().settings().core.files.largest_preview,
@@ -342,18 +349,10 @@ pub(super) async fn replay_knowledge_upload(
             replay_knowledge_submission((state, handle), caller, proposal).await?,
         ))
     } else {
-        let id = file
-            .knowledge_id
-            .ok_or(AgentFileError::NotFound)?
-            .to_string();
-        let target = KnowledgeTarget::from_reference(id).map_err(KnowledgeError::from)?;
-        let entry = KnowledgeRepository::builder()
-            .connection(tx)
-            .build()
-            .target(&file.space_id.to_string(), &target, false)
-            .await?
-            .filter(|entry| entry.tenant_id == file.tenant_id && entry.deleted_at.is_none())
-            .ok_or(AgentFileError::NotFound)?;
+        let entry = attachment_entry_row(tx, file).await?;
+        if entry.deleted_at.is_some() {
+            return Err(AgentFileError::NotFound.into());
+        }
         let number = attachment_base(row)?
             .checked_add(1)
             .ok_or(AgentFileError::StoreEnded)?;
@@ -468,18 +467,7 @@ pub(super) async fn load_knowledge_attachment(
     file: &file::Model,
     version: Option<&stored::Model>,
 ) -> Result<(FileAttachment, HashMap<String, String>), AgentFileError> {
-    let id = file
-        .knowledge_id
-        .ok_or(AgentFileError::NotFound)?
-        .to_string();
-    let target = KnowledgeTarget::from_reference(id).map_err(anyhow::Error::from)?;
-    let entry = KnowledgeRepository::builder()
-        .connection(tx)
-        .build()
-        .target(&file.space_id.to_string(), &target, false)
-        .await?
-        .filter(|entry| entry.tenant_id == file.tenant_id)
-        .ok_or(AgentFileError::NotFound)?;
+    let entry = attachment_entry_row(tx, file).await?;
     let name = resolved_display_name(&entry);
     let proposal = load_attachment_proposal(tx, file, entry.id).await?;
     let version = version.ok_or(AgentFileError::NotFound)?;
@@ -517,6 +505,19 @@ pub(super) async fn load_knowledge_attachment(
     ))
 }
 
+async fn attachment_entry_row(
+    tx: &DatabaseTransaction,
+    file: &file::Model,
+) -> Result<entry::Model, AgentFileError> {
+    let id = file.knowledge_id.ok_or(AgentFileError::NotFound)?;
+    KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .in_space_by_id((file.tenant_id, file.space_id), id)
+        .await?
+        .ok_or(AgentFileError::NotFound)
+}
+
 async fn load_attachment_proposal(
     tx: &DatabaseTransaction,
     file: &file::Model,
@@ -529,9 +530,8 @@ async fn load_attachment_proposal(
     let row = KnowledgeProposalRepository::builder()
         .connection(tx)
         .build()
-        .in_space(file.space_id, &id.to_string())
+        .in_tenant_by_id(file.tenant_id, id, Some((file.space_id, entry)))
         .await?
-        .filter(|proposal| proposal.tenant_id == file.tenant_id && proposal.knowledge_id == entry)
         .ok_or(AgentFileError::NotFound)?;
     Ok(Some(AttachmentProposal {
         id,
@@ -720,7 +720,13 @@ pub(super) async fn unpublish_proposal_files(
         .filter(|file| file.proposal_id == Some(proposal.id) && file.knowledge_name.is_some())
     {
         PinRepository(tx)
-            .delete_for_file(row.space_id, row.id)
+            .delete_matching(
+                row.space_id,
+                PinColumn::TenantId
+                    .eq(row.tenant_id)
+                    .and(PinColumn::TargetId.eq(row.id))
+                    .and(PinColumn::TargetKind.eq("file")),
+            )
             .await?;
         let mut model = row.into_active_model();
         model.knowledge_name = Set(None);

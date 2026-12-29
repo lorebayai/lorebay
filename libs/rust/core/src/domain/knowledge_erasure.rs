@@ -146,30 +146,26 @@ impl KnowledgeErasure {
         entitlements: &dyn Entitlements,
     ) -> anyhow::Result<()> {
         let files = AgentFileRepository::builder().connection(tx).build();
-        let ids = files
-            .knowledge_files(self.tenant, &[self.entry])
-            .await?
-            .into_iter()
-            .map(|file| file.id)
-            .collect::<Vec<_>>();
         if let Some(space) = self.space {
             PinRepository(tx)
                 .delete_for_outer(space, self.entry)
                 .await?;
         }
+        let ids = files
+            .lock_knowledge_file_ids(self.tenant, self.entry)
+            .await?;
         if ids.is_empty() {
             return Ok(());
         }
-        files.lock_by_ids_asc(&ids).await?;
         let versions = AgentFileVersionRepository::builder().connection(tx).build();
         let rows = versions
             .lock_knowledge_versions(self.tenant, self.entry)
             .await?;
         cleanup_file_versions(tx, entitlements, &rows, PurgeClass::Hour, SystemTime::now()).await?;
         versions
-            .delete_ids(rows.into_iter().map(|row| row.id).collect())
+            .delete_ids_in_tenant(self.tenant, rows.into_iter().map(|row| row.id).collect())
             .await?;
-        files.delete_ids(ids).await?;
+        files.delete_ids_in_tenant(self.tenant, ids).await?;
         Ok(())
     }
 

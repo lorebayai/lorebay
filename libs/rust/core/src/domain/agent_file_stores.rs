@@ -21,7 +21,7 @@ use lorebay_storage::{
     sealed_len, take_bytes, write as write_blob,
 };
 use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
-use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::sea_query::{Alias, Expr, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -438,7 +438,7 @@ pub async fn read_started_agent_file(
             async |handle| {
                 let row = authorized_started_store(handle, caller, file_id).await?;
                 let parent =
-                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), false).await?;
+                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), None).await?;
                 if !is_scrubbed_removed_goal_file(&parent, &row) {
                     check_store_owner(caller, &row)?;
                     check_scopes(handle.transaction(), &row).await?;
@@ -719,7 +719,7 @@ async fn settle_knowledge_report_refusal(
         write.finish_without_record();
         return Ok(None);
     }
-    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), false).await?;
+    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), None).await?;
     if let Some(at) = &report.at {
         check_store_path(tx, caller, at, &parent).await?;
     }
@@ -2088,7 +2088,7 @@ pub async fn resolve_upload_report_target(
                 }
                 check_store_owner(caller, &row)?;
                 let parent =
-                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), false).await?;
+                    file_parent(handle.transaction(), (row.tenant_id, row.file_id), None).await?;
                 check_store_path(handle.transaction(), caller, &at, &parent).await?;
                 Ok((row.space_id.to_string(), row.file_id.to_string()))
             },
@@ -3124,7 +3124,7 @@ async fn checked_store(
         .await
         .map_err(SpaceAccessError::from)?;
     let candidate = store_row(tx, caller, store).await?;
-    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), false).await?;
+    let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), None).await?;
     if let Some(at) = at {
         check_store_path(tx, caller, at, &parent).await?;
     }
@@ -3218,7 +3218,7 @@ async fn lock_store(
     let tx = handle.transaction();
     let lock = matches!(handle, OperationHandle::Write(..));
     let parent = if lock {
-        file_parent(tx, (candidate.tenant_id, parent.id), true).await?
+        file_parent(tx, (candidate.tenant_id, parent.id), Some(LockType::Update)).await?
     } else {
         parent
     };
@@ -3231,7 +3231,10 @@ async fn lock_store(
         versions.lock_for_completion(&candidate, previous).await?
     } else {
         versions
-            .in_tenant_by_id((candidate.tenant_id, candidate.id), lock)
+            .in_tenant_by_id(
+                (candidate.tenant_id, candidate.id),
+                lock.then_some(LockType::Update),
+            )
             .await?
     }
     .ok_or(AgentFileError::NotFound)?;
@@ -3309,7 +3312,7 @@ async fn store_row(
     AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant_by_id((tenant, id), false)
+        .in_tenant_by_id((tenant, id), None)
         .await?
         .filter(|row| row.restored_from.is_none())
         .ok_or(AgentFileError::NotFound)
@@ -3318,7 +3321,7 @@ async fn store_row(
 pub(super) async fn file_parent(
     tx: &DatabaseTransaction,
     (tenant, id): (Uuid, Uuid),
-    lock: bool,
+    lock: Option<LockType>,
 ) -> Result<file::Model, AgentFileError> {
     AgentFileRepository::builder()
         .connection(tx)
@@ -4211,13 +4214,13 @@ async fn reserve_extracted_text(
     file_parent(
         write.transaction(),
         (candidate.tenant_id, candidate.file_id),
-        true,
+        Some(LockType::Update),
     )
     .await?;
     let row = AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build()
-        .in_tenant_by_id((candidate.tenant_id, candidate.id), true)
+        .in_tenant_by_id((candidate.tenant_id, candidate.id), Some(LockType::Update))
         .await?
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(write.transaction(), &row).await?;

@@ -57,6 +57,23 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
+    pub(crate) async fn lock_knowledge_file_ids(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.into_tuple().all(self.connection).await
+    }
+
     pub(crate) async fn attachment_readable(
         &self,
         file: &Model,
@@ -238,6 +255,16 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
         self.delete_returning(Column::Id.is_in(ids)).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn delete_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<(), DbErr> {
+        self.delete_returning(Column::TenantId.eq(tenant).and(Column::Id.is_in(ids)))
+            .await?;
         Ok(())
     }
 
@@ -439,13 +466,15 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub(crate) async fn in_tenant_by_id(
         &self,
         (tenant, id): (Uuid, Uuid),
-        lock: bool,
+        lock: Option<LockType>,
     ) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Id.eq(id));
-        if lock && self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
         }
         query.one(self.connection).await
     }

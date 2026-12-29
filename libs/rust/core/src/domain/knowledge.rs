@@ -1572,8 +1572,9 @@ pub(super) async fn latest(
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(
-            &entry.id.to_string(),
+        .in_tenant_by_number(
+            entry.tenant_id,
+            entry.id,
             entry.latest_version.ok_or(KnowledgeError::NotFound)?,
         )
         .await?)

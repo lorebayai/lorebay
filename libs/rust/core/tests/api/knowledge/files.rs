@@ -3,14 +3,15 @@ use std::time::SystemTime;
 
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
-    AgentFileError, AgentFileName, AttachKnowledgeInput, AttachmentKind, CallTarget, Caller,
-    CompletedUpload, DisplayNameChange, FileAt, FileDetailBody, KnowledgeChanges,
-    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, PersonRequestContent,
-    PersonRequestError, PersonRequestRejection, PersonRequestSource, RequestWords, SpaceRole,
-    StorePart, StoreReport, VersionedKnowledgeTarget, WriteCall, WriteOperation, Written,
-    change_knowledge_entry, complete_upload, prepare_agent_file_report, put_agent_file_part,
-    read_knowledge_entry, read_person_request, read_space_file_detail, reject_person_request,
-    start_knowledge_file, submit_person_request, write_once,
+    AgentFileError, AgentFileName, ApprovePersonRequestOutcome, AttachKnowledgeInput,
+    AttachmentKind, CallTarget, Caller, CompletedUpload, DisplayNameChange, FileAt, FileDetailBody,
+    FileStreams, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
+    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestSource,
+    RequestWords, SpaceRole, StorePart, StoreReport, VersionedKnowledgeTarget, WriteCall,
+    WriteOperation, Written, approve_person_request, change_knowledge_entry, complete_upload,
+    prepare_agent_file_report, put_agent_file_part, read_knowledge_entry, read_person_request,
+    read_space_file_detail, reject_person_request, start_knowledge_file, submit_person_request,
+    write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
@@ -95,18 +96,31 @@ async fn waiting_file_visibility(fixture: &Fixture) {
         panic!("expected a proposal");
     };
     let child = &request.person_request.details.proposals[0];
-    approve(
-        &fixture.state,
-        &fixture.person,
-        &child.id,
-        child.hash.clone(),
-    )
-    .await
-    .unwrap();
-    assert_attachment_event(fixture, &entry.id).await;
+    let outcome = fixture
+        .state
+        .run_write(async |write| {
+            approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &child.id,
+                (child.hash.clone(), None),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let ApprovePersonRequestOutcome::Done {
+        applied: Some(applied),
+        ..
+    } = outcome
+    else {
+        panic!("expected an applied version");
+    };
+    assert_attachment_event(fixture, (&entry.id, &applied.version_id)).await;
 }
 
-async fn assert_attachment_event(fixture: &Fixture, entry_id: &str) {
+async fn assert_attachment_event(fixture: &Fixture, (entry_id, version_id): (&str, &str)) {
     let events = wait_for_events(&fixture.database, 1, |event| {
         event.kind == "knowledge.file_attached"
     })
@@ -120,8 +134,7 @@ async fn assert_attachment_event(fixture: &Fixture, entry_id: &str) {
     assert_eq!(record.kind, "knowledge");
     assert_eq!(record.id.to_string(), entry_id);
     assert_eq!(event.refs.version, Some(2));
-    let version_id = event.metadata["version_id"].as_str().unwrap();
-    assert!(version_id.parse::<Uuid>().is_ok());
+    assert_eq!(event.metadata["version_id"].as_str(), Some(version_id));
 }
 
 #[tokio::test]
@@ -383,13 +396,21 @@ fn retain_no_files() -> Result<KnowledgeChanges, lorebay_core::KnowledgeInputErr
     KnowledgeChanges::edit_with_files(DisplayNameChange::Keep, None, None, Some(Vec::new()))
 }
 
-async fn attach(
+pub(super) async fn attach(
     fixture: &Fixture,
+    caller: Caller,
+    at: (&str, i64),
+) -> lorebay_core::KnowledgeUpload {
+    attach_using_streams(fixture, &fixture.streams, caller, at).await
+}
+
+pub(crate) async fn attach_using_streams(
+    fixture: &Fixture,
+    streams: &FileStreams,
     mut caller: Caller,
     (entry, version): (&str, i64),
 ) -> lorebay_core::KnowledgeUpload {
     caller.person_sign_in_id = Some(Uuid::now_v7().to_string());
-    let streams = &fixture.streams;
     let target = KnowledgeTarget::from_reference(entry.to_owned()).unwrap();
     let input = AttachKnowledgeInput {
         target: VersionedKnowledgeTarget::new(target, version).unwrap(),
