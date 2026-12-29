@@ -328,6 +328,11 @@ pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
     version: 1,
 };
+/// The decided proposal keeps its decision and loses its words.
+pub const KNOWLEDGE_PROPOSAL_ERASED: EventKind = EventKind {
+    name: "knowledge.proposal_erased",
+    version: 1,
+};
 /// An open Knowledge proposal ended when its entry was removed.
 pub const KNOWLEDGE_PROPOSAL_ENDED: EventKind = EventKind {
     name: "knowledge.proposal_ended",
@@ -654,6 +659,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_PROPOSAL_ERASED,
     KNOWLEDGE_MOVED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,

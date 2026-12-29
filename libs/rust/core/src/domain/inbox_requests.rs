@@ -73,7 +73,9 @@ impl InboxRequestFilters {
     }
 }
 
-async fn inbox_now(handle: OperationHandle<'_>) -> Result<DateTime<Utc>, PersonRequestError> {
+pub(super) async fn inbox_now(
+    handle: OperationHandle<'_>,
+) -> Result<DateTime<Utc>, PersonRequestError> {
     if handle.transaction().get_database_backend() != DbBackend::Sqlite {
         return Ok(live_database_now(handle.transaction()).await?);
     }

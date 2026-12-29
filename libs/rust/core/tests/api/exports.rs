@@ -10,19 +10,19 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DeclineReason, DeclineTaskInput, Export, ExportError, ExportRead,
-    ExportScope, ExportState, FreshAsk, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole,
-    PersonDetails, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskTitle, TenantKind, TokenGrant, TokenIdentity, VerifiedAgentOutcome,
-    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person, add_space_member,
-    answer_request, approve_person_request, ask_question, change_lapsed_claims, claim_task,
-    create_export_in, create_knowledge_entry, decline_task, decode_task_id, delete_knowledge_entry,
-    export_location_owners, export_purge_functions, finish_task, get_export, link_agent_file,
-    plan_task, read_export_content, read_task, reject_person_request, savable_exports_in,
-    submit_person_requests,
+    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
+    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
+    NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
+    RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, TokenGrant,
+    TokenIdentity, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task,
+    add_person, add_space_member, answer_request, approve_person_request, ask_question,
+    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, decline_task,
+    decode_task_id, delete_knowledge_entry, export_location_owners, export_purge_functions,
+    finish_task, get_export, link_agent_file, plan_task, read_export_content, read_task,
+    reject_person_request, remove_person, savable_exports_in, submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -127,8 +127,93 @@ async fn space_export_names_who_asked_and_answered_a_question() {
             resolution.resolved_at.0.fixed_offset()
         )));
         check_working_task_export(store, &state, &owner).await;
+        check_former_member_export(store, &state, &owner).await;
     })
     .await;
+}
+
+async fn check_former_member_export(store: &StoreFixture, state: &LibraryState, owner: &Caller) {
+    let (bob_id, request_id) = seed_former_member_answer(store, state, owner).await;
+    let export = build_export(store, state, owner, ExportScope::Space(SPACE)).await;
+    let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let mut md = String::new();
+    zip.by_name(&format!("requests/{request_id}.md"))
+        .unwrap()
+        .read_to_string(&mut md)
+        .unwrap();
+    assert!(md.contains("Decided by Bob · former member at "));
+    assert!(!md.contains(&bob_id));
+    let data: Value =
+        serde_json::from_reader(zip.by_name(&format!("requests/{request_id}.json")).unwrap())
+            .unwrap();
+    let people = data["people"].as_array().unwrap();
+    assert!(
+        people
+            .iter()
+            .any(|p| p["id"] == bob_id && p["name"] == "Bob · former member")
+    );
+    assert!(
+        people
+            .iter()
+            .all(|p| !p["name"].as_str().unwrap().contains('@'))
+    );
+}
+
+async fn seed_former_member_answer(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+) -> (String, String) {
+    let bob_id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &owner.tenant_id,
+                TenantKind::Org,
+                &bob_id,
+                PersonDetails::new("bob".into(), "Bob".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let bob = Caller {
+        person_id: bob_id.clone(),
+        ..owner.clone()
+    };
+    let question = AskQuestion::builder()
+        .to(bob_id.clone())
+        .question("Former member check?")
+        .options(vec![AskQuestionOption::builder().label("Yes").build()])
+        .build();
+    let asked = state
+        .run_write(async |w| ask_question(w, &store.fixture.agent, SPACE, question).await)
+        .await
+        .unwrap()
+        .request
+        .details;
+    let Some(RequestWords::Question(words)) = &asked.words else {
+        panic!("expected question options");
+    };
+    let answer = RequestAnswer::builder()
+        .option(Some(words.options[0].id.clone()))
+        .build();
+    state
+        .run_write(async |w| answer_request(w, &bob, SPACE, &asked.id, answer).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| remove_person(w, &owner.tenant_id, &bob_id).await)
+        .await
+        .unwrap();
+    (bob_id, asked.id)
 }
 
 #[tokio::test]
@@ -234,6 +319,7 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
             claimed_task.key
         )));
         assert!(declined_md.contains("  - Decided at "));
+        assert_decision_markdown(&declined_md);
 
         let failed_md = export_task_markdown(
             store,
@@ -257,6 +343,13 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
     .await;
 }
 
+fn assert_decision_markdown(md: &str) {
+    assert!(md.contains("- Decision: Use SQLite\n"));
+    assert!(md.contains("  - Reason: Zero setup\n    for local runs\n"));
+    assert!(md.contains("  - Alternatives ruled out: External DB\n"));
+    assert!(md.contains("  - Dead ends: In-memory cache\n"));
+}
+
 async fn seed_declined_claim_task(
     state: &LibraryState,
     fixture: &Fixture,
@@ -276,6 +369,14 @@ async fn seed_declined_claim_task(
         .unwrap();
     let draft = TaskResultDraft::builder()
         .headline(Some("Checked".to_owned()))
+        .decisions(vec![
+            DecisionInput::builder()
+                .choice("Use SQLite")
+                .reason(Some("Zero setup\nfor local runs".to_owned()))
+                .alternatives_ruled_out(Some("External DB".to_owned()))
+                .dead_ends(Some("In-memory cache".to_owned()))
+                .build(),
+        ])
         .verified(vec![
             VerifiedItemInput::builder()
                 .what("Ran lint")
@@ -618,8 +719,99 @@ async fn space_export_includes_knowledge_request_decisions() {
             [declined, approved],
             (&owner.person_id, note),
         );
+        assert_knowledge_provenance(&mut zip, &approved.target.id, &owner.person_id);
+        check_direct_knowledge_export(store, &state, &owner).await;
     })
     .await;
+}
+
+async fn check_direct_knowledge_export(store: &StoreFixture, state: &LibraryState, owner: &Caller) {
+    let entry = NewKnowledgeEntry::new(
+        "Direct note".to_owned(),
+        None,
+        "Direct summary".to_owned(),
+        "Body".to_owned(),
+    )
+    .unwrap();
+    let KnowledgeWriteOutcome::Direct(written) = state
+        .run_write(async |write| create_knowledge_entry(write, owner, SPACE, entry).await)
+        .await
+        .unwrap()
+    else {
+        panic!("expected direct knowledge creation");
+    };
+    let direct_id = written.entry.id;
+    let direct_export = build_export(store, state, owner, ExportScope::Space(SPACE)).await;
+    let direct_content = read_export_content(
+        state,
+        &store.streams,
+        owner,
+        &direct_export.id.to_string(),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut direct_zip = ZipArchive::new(Cursor::new(bytes(direct_content).await)).unwrap();
+    assert_direct_knowledge_provenance(&mut direct_zip, &direct_id, &owner.person_id);
+}
+
+fn assert_knowledge_provenance(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    entry_id: &str,
+    owner_id: &str,
+) {
+    let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+    let item = manifest["spaces"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == entry_id)
+        .unwrap();
+    assert_eq!(item["version"], 1);
+    assert_eq!(item["author"]["id"], owner_id);
+    assert_eq!(item["author"]["agent"], "research");
+    assert_eq!(item["approver"]["id"], owner_id);
+    assert!(DateTime::parse_from_rfc3339(item["version_at"].as_str().unwrap()).is_ok());
+    let mut md = String::new();
+    zip.by_name(item["path"].as_str().unwrap())
+        .unwrap()
+        .read_to_string(&mut md)
+        .unwrap();
+    assert!(md.starts_with("Version: v1\nAuthor: research (for alice)\nApprover: alice\nDate: "));
+    assert!(md.contains("\n---\n\n"));
+    let people = manifest["people"].as_array().unwrap();
+    assert!(
+        people
+            .iter()
+            .any(|p| p["id"] == owner_id && p["name"] == "alice")
+    );
+}
+
+fn assert_direct_knowledge_provenance(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    entry_id: &str,
+    owner_id: &str,
+) {
+    let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+    let item = manifest["spaces"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == entry_id)
+        .unwrap();
+    assert_eq!(item["version"], 1);
+    assert_eq!(item["author"]["id"], owner_id);
+    assert!(item["author"].get("agent").is_none());
+    assert!(item.get("approver").is_none());
+    assert!(DateTime::parse_from_rfc3339(item["version_at"].as_str().unwrap()).is_ok());
+    let mut md = String::new();
+    zip.by_name(item["path"].as_str().unwrap())
+        .unwrap()
+        .read_to_string(&mut md)
+        .unwrap();
+    assert!(md.starts_with("Version: v1\nAuthor: alice\nDate: "));
+    assert!(!md.contains("Approver:"));
+    assert!(md.contains("\n---\n\nBody"));
 }
 
 #[tokio::test]
@@ -867,17 +1059,13 @@ async fn space_and_tenant_purge_remove_export_bytes() {
         .await;
 
         let purge = run_jobs(store, &state, vec![purge_job(store, export_registry())]).await;
-        erase_scope(
+        erase_and_check_space(
             store,
-            (ScopeKind::Space, space_id),
-            tenant_id,
-            Some(space_id),
+            &state,
+            (&admin, tenant_id, space_id),
+            (space_export.id, ns_export.id, ns_zip),
         )
         .await;
-        wait_until(|| async { listing(store, "").await == vec![ns_zip.clone()] }).await;
-        let space_export = space_export.id.to_string();
-        let gone = get_export(&state, &admin, ExportRead::Id(&space_export)).await;
-        assert!(matches!(gone, Err(ExportError::NotFound)));
         let ns = get_export(&state, &admin, ExportRead::Id(&ns_export.id.to_string()))
             .await
             .unwrap();
@@ -885,12 +1073,125 @@ async fn space_and_tenant_purge_remove_export_bytes() {
 
         erase_scope(store, (ScopeKind::Tenant, tenant_id), tenant_id, None).await;
         wait_until(|| async { listing(store, "").await.is_empty() }).await;
-        let ns_export = ns_export.id.to_string();
-        let gone = get_export(&state, &admin, ExportRead::Id(&ns_export)).await;
-        assert!(matches!(gone, Err(ExportError::NotFound)));
+        for id in [ns_export.id, space_export.id] {
+            let gone = get_export(&state, &admin, ExportRead::Id(&id.to_string())).await;
+            assert!(matches!(gone, Err(ExportError::NotFound)));
+        }
         purge.stop().await;
     })
     .await;
+}
+
+async fn erase_and_check_space(
+    store: &StoreFixture,
+    state: &LibraryState,
+    (admin, tenant_id, space_id): (&Caller, Uuid, Uuid),
+    (space_export_id, ns_export_id, ns_zip): (Uuid, Uuid, String),
+) {
+    let member = add_test_member(state, admin).await;
+    let stranger = other_tenant(&store.fixture).await;
+    erase_scope(
+        store,
+        (ScopeKind::Space, space_id),
+        tenant_id,
+        Some(space_id),
+    )
+    .await;
+    assert_deleted_space_export(
+        store,
+        state,
+        (admin, &member, &stranger),
+        (space_export_id, ns_export_id),
+    )
+    .await;
+    wait_until(|| async { listing(store, "").await == vec![ns_zip.clone()] }).await;
+    assert_deleted_space_export(
+        store,
+        state,
+        (admin, &member, &stranger),
+        (space_export_id, ns_export_id),
+    )
+    .await;
+}
+
+async fn add_test_member(state: &LibraryState, admin: &Caller) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &admin.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new("carol".into(), "Carol".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, admin, SPACE, "carol", SpaceRole::Viewer)
+        .await
+        .unwrap();
+    Caller {
+        person_id: id,
+        org_role: Some(OrgRole::Member),
+        ..admin.clone()
+    }
+}
+
+async fn assert_deleted_space_export(
+    store: &StoreFixture,
+    state: &LibraryState,
+    (admin, member, stranger): (&Caller, &Caller, &Caller),
+    (space_id, ns_id): (Uuid, Uuid),
+) {
+    let id_text = space_id.to_string();
+    let seen = get_export(state, admin, ExportRead::Id(&id_text))
+        .await
+        .unwrap();
+    assert!(matches!(seen.state, ExportState::Voided));
+    assert!(matches!(seen.scope, ExportScopeKind::Space));
+    assert!(seen.space.is_none());
+    assert!(seen.name.is_empty());
+    let err = read_export_content(state, &store.streams, admin, &id_text, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ExportError::VoidedSpaceDeleted));
+    let problem = err.problem().unwrap();
+    assert_eq!(problem.code.status, 409);
+    assert_eq!(problem.code.code, "export.voided");
+    assert_eq!(
+        problem
+            .members
+            .as_map()
+            .get("cause")
+            .and_then(Value::as_str),
+        Some("space_deleted")
+    );
+    for other in [member, stranger] {
+        assert!(matches!(
+            get_export(state, other, ExportRead::Id(&id_text)).await,
+            Err(ExportError::NotFound)
+        ));
+        assert!(matches!(
+            read_export_content(state, &store.streams, other, &id_text, None).await,
+            Err(ExportError::NotFound)
+        ));
+    }
+    {
+        let tx = store.fixture.database.begin().await.unwrap();
+        let asked = (&AllowAll as &dyn CallerPolicy, &Catalogs::new(&[]));
+        assert!(
+            savable_exports_in(&tx, asked, admin, &[space_id])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let newest = get_export(state, admin, ExportRead::Scope(ExportScope::Namespace))
+        .await
+        .unwrap();
+    assert_eq!(newest.id, ns_id);
 }
 
 #[tokio::test]

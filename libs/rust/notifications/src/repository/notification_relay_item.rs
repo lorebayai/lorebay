@@ -145,6 +145,19 @@ impl<'a, C: ConnectionTrait> RelayItemRows<'a, C> {
             .await
     }
 
+    pub(crate) async fn drop_before(
+        &self,
+        partition: RelayPartition,
+        released_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(partition.unassigned())
+            .filter(Column::DecidedAt.lte(released_at))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn first_unassigned(
         &self,
         partition: RelayPartition,

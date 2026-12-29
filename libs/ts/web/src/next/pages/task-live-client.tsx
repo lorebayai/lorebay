@@ -397,13 +397,27 @@ export function TaskLiveClient({
         )
         .map(({ id }) => id)
     : [];
+  const openDeclineIds = canAct
+    ? own
+        .filter(
+          (entry) =>
+            entry.kind === "approval" &&
+            entry.status === "pending" &&
+            entry.decisions.some(
+              ({ operation }) => operation === "decline_request",
+            ),
+        )
+        .map(({ id }) => id)
+    : [];
   useForgetOnLeave(
     Object.entries(requestDrafts[0]).flatMap(([id, draft]) =>
       draft.text.trim() &&
-      (draft.kind === "answer" || draft.wasReadOnly) &&
+      (draft.kind === "answer" ||
+        draft.wasReadOnly ||
+        !openDeclineIds.includes(id)) &&
       !(draft.kind === "answer"
         ? openAnswerIds.includes(id) || decision.lostReplies.has(id)
-        : waits.some(({ id: waitId }) => waitId === id))
+        : openDeclineIds.includes(id))
         ? [id]
         : [],
     ),
@@ -621,6 +635,7 @@ export function TaskLiveClient({
         answerNote={decision.answerNote}
         lostReplies={decision.lostReplies}
         openRequestIds={openAnswerIds}
+        openDeclineIds={openDeclineIds}
         requestPager={
           position >= 0 && own.length > 1
             ? {

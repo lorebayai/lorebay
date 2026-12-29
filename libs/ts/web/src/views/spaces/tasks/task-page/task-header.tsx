@@ -5,23 +5,16 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
-import { ArrowLeft, Info, X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
+import { VersionSwitcher } from "./version-switcher";
 import { routePath } from "../../../../routes";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { TaskAvailability } from "./edges";
 import { Mark, Name, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
-import {
-  hasDetails,
-  isResultPage,
-  showsReviewBar,
-  showsReviewDock,
-  showsTested,
-} from "./review-bar";
+import { showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
-import { ChecksSummary } from "./tested-popover";
 import { TitleTools } from "./title-tools";
-import { VersionSwitcher } from "./version-switcher";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -54,16 +47,6 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
       )}
       {!view.versionPage?.unavailable && (
         <span className={css.phoneHeaderActions}>
-          {hasDetails(view) && (
-            <IconButton
-              icon={Info}
-              label={t("web.tasks.taskPage.detailsTab")}
-              size="touch"
-              onClick={() => {
-                view.setDetailsOpen(true);
-              }}
-            />
-          )}
           <TitleTools view={view} phoneHeader />
         </span>
       )}
@@ -155,8 +138,22 @@ function HeaderStatus({ view }: { view: TaskView }) {
     !showsReviewDock(view) &&
     scene.ask?.kind === "verdict" &&
     scene.ask.title === scene.headline;
+  const hasResultBody =
+    view.documents.length > 0 ||
+    view.files.some(({ group }) => group === "review") ||
+    Boolean(
+      view.content.delivered?.markdown ||
+      view.content.delivered?.document ||
+      view.content.delivered?.notices?.length,
+    );
+  const inlineDecision =
+    view.decisionAsk?.kind === "verdict" &&
+    view.canDecideResult &&
+    !view.compareOpen;
   const showHeadline =
-    scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
+    scene.kind === "delivered" &&
+    !view.historyRequest &&
+    (!hasResultBody || !askQuotesHeadline || inlineDecision);
   const showReturnContext =
     !view.historyRequest &&
     (scene.status === "working" || scene.status === "waiting") &&
@@ -198,15 +195,6 @@ function HeaderStatus({ view }: { view: TaskView }) {
           </span>
         </p>
       )}
-      {!phone &&
-        isResultPage(view) &&
-        !view.historyRequest &&
-        !showsReviewBar(view) &&
-        showsTested(view) && (
-          <div className={css.checksLine}>
-            <ChecksSummary view={view} />
-          </div>
-        )}
       {(view.verdictConflict?.kind === "already_decided" ||
         (view.verdictConflict?.kind === "version_changed" &&
           !view.verdictDialog &&
@@ -259,7 +247,9 @@ export function Header({
       <div className={css.titleRow}>
         {view.onCloseFocus ? (
           <>
-            <Title>{scene.title}</Title>
+            <Title data-task-heading="" tabIndex={-1}>
+              {scene.title}
+            </Title>
             <IconButton
               icon={X}
               label={t("web.tasks.taskPage.closeAction")}
@@ -268,7 +258,9 @@ export function Header({
             />
           </>
         ) : (
-          <Title>{scene.title}</Title>
+          <Title data-task-heading="" tabIndex={-1}>
+            {scene.title}
+          </Title>
         )}
         {!phone &&
           (unavailable ? (
@@ -278,18 +270,9 @@ export function Header({
           ))}
       </div>
       {!unavailable && closeFocusVerdicts && <TitleTools view={view} />}
-      {phone && !view.onCloseFocus && (
+      {phone && !view.onCloseFocus && unavailable && (
         <div className={css.phoneFactsLine}>
-          {!unavailable && isResultPage(view) && (
-            <span className={css.phoneAgent}>
-              <Mark name={scene.agent} />
-              <Name name={scene.agent} harness={scene.harness} />
-            </span>
-          )}
           <VersionSwitcher view={view} />
-          {!unavailable && isResultPage(view) && !showsReviewDock(view) && (
-            <ChecksSummary view={view} />
-          )}
         </div>
       )}
       {!unavailable && <HeaderStatus view={view} />}

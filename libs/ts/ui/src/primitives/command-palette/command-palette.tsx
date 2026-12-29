@@ -113,7 +113,7 @@ export type CommandPaletteProps = {
   keyHint?: string;
   /** Set while a search has failed: offers to repeat it. */
   onRetry?: () => void;
-  sectionSearch?: { label: string; onSelect: () => void };
+  sectionSearch?: { label: string; onSelect: (query: string) => void };
   onSelect?: (item: CommandPaletteItem) => void;
   /** Replaces the built-in English controls, counts and key hints. */
   labels?: Partial<CommandPaletteLabels>;
@@ -447,8 +447,9 @@ function PaletteBody({
                   size="sm"
                   className={styles.action}
                   onClick={() => {
+                    const words = query.trim();
                     close();
-                    sectionSearch.onSelect();
+                    sectionSearch.onSelect(words);
                   }}
                 >
                   {sectionSearch.label}

@@ -117,6 +117,18 @@ impl TaskSnapshot {
         .await
     }
 
+    pub async fn for_goals<C: ConnectionTrait>(
+        conn: &C,
+        (tenant, goals): (Uuid, &[Uuid]),
+        db_now: DateTime<Utc>,
+        lease: Duration,
+    ) -> Result<Self, DbErr> {
+        let scope = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)));
+        Self::from_scope(conn, scope, db_now, lease).await
+    }
+
     pub async fn for_spaces<C: ConnectionTrait>(
         conn: &C,
         spaces: &[Uuid],
@@ -517,6 +529,14 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         self.query()
             .filter(Column::Id.eq(id))
             .one(self.connection)
+            .await
+    }
+
+    pub async fn under_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .all(self.connection)
             .await
     }
 

@@ -1,5 +1,7 @@
-use crate::accounts::personal_tokens;
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+
+use crate::accounts::personal_tokens;
 
 use std::slice::from_ref;
 
@@ -160,6 +162,7 @@ async fn assert_namespace_request_in_zip(
         .find(|space| space["slug"] == SPACE)
         .unwrap();
     assert_eq!(exported_space["entries"][0]["summary"], "Release notes");
+    assert_archived_space(&mut zip, exported_space, "team/space.md");
     let json_path = format!("requests/{id}.json");
     let markdown_path = format!("requests/{id}.md");
     assert_eq!(
@@ -501,20 +504,16 @@ fn assert_zip(
     let space = &manifest["spaces"][0];
     assert_eq!(space["slug"], SPACE);
     assert!(space.get("comments").is_none());
-    assert!(
-        ["state", "archived_by", "archived_at"]
-            .iter()
-            .all(|field| space.get(field).is_none())
-    );
+    assert_archived_space(&mut zip, space, "space.md");
     let entries = space["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], knowledge["id"]);
     assert_eq!(entries[0]["summary"], "Release notes");
     assert_eq!(entries[0]["path"], "knowledge/handbook/_/release.md");
-    assert_eq!(
-        entry(&mut zip, entries[0]["path"].as_str().unwrap()),
-        KNOWLEDGE.as_bytes()
-    );
+    let knowledge_md =
+        String::from_utf8(entry(&mut zip, entries[0]["path"].as_str().unwrap())).unwrap();
+    assert!(knowledge_md.starts_with("Version: v1\nAuthor: "));
+    assert!(knowledge_md.ends_with(&format!("\n---\n\n{KNOWLEDGE}")));
     assert_zip_timestamps(&mut zip, &manifest);
 
     let token = task_token(task);
@@ -1104,6 +1103,7 @@ fn assert_export_comments(
             .find(|space| space["slug"] == "quiet")
             .unwrap();
         assert!(quiet.get("comments").is_none());
+        assert_active_space(&mut zip, quiet, "quiet/space.md");
     }
     assert_eq!(
         zip.file_names()
@@ -1131,27 +1131,86 @@ fn assert_export_comments(
         );
         let mut record = comments[0]["record"].clone();
         record["key"] = json!(key);
-        let comments: Vec<_> = comments
-            .iter()
-            .cloned()
-            .map(|mut comment| {
-                comment.as_object_mut().unwrap().remove("mentions");
-                for field in ["removed_by", "removed_at"] {
-                    if comment[field] == Value::Null {
-                        comment.as_object_mut().unwrap().remove(field);
-                    }
-                }
-                comment["version"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("is_latest");
-                comment["record"] = record.clone();
-                comment
-            })
-            .collect();
+        let people = expected_comment_people(comments);
+        let comments = normalize_expected_comments(comments, &record);
         let document: Value = serde_json::from_slice(&entry(&mut zip, &path)).unwrap();
-        assert_eq!(document, json!({"record":record,"comments":comments}));
+        assert_eq!(document["record"], record);
+        assert_eq!(document["comments"], json!(comments));
+        assert_eq!(document["people"], json!(people));
     }
+}
+
+fn assert_archived_space(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, path: &str) {
+    assert_eq!(space["state"], "archived");
+    assert!(space["archived_at"].is_string());
+    assert!(space["archived_by"].is_string());
+    assert_eq!(space["markdown_path"], path);
+    let md = String::from_utf8(entry(zip, path)).unwrap();
+    assert!(md.contains("State: archived\n"));
+    assert!(md.contains("Archived: "));
+}
+
+fn assert_active_space(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, path: &str) {
+    assert_eq!(space["state"], "active");
+    assert!(space.get("archived_at").is_none());
+    assert!(space.get("archived_by").is_none());
+    assert_eq!(space["markdown_path"], path);
+    let md = String::from_utf8(entry(zip, path)).unwrap();
+    assert!(md.contains("State: active\n"));
+    assert!(!md.contains("Archived: "));
+}
+
+fn expected_comment_people(comments: &[Value]) -> Vec<Value> {
+    let mut expected = BTreeMap::new();
+    for comment in comments {
+        for person in [Some(&comment["author"]), comment.get("removed_by")]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_null())
+        {
+            if let (Some(id), Some(name)) = (person["id"].as_str(), person["name"].as_str()) {
+                expected
+                    .entry(id.to_owned())
+                    .or_insert_with(|| name.to_owned());
+            }
+        }
+        if comment["state"] == "live"
+            && let Some(mentions) = comment.get("mentions").and_then(Value::as_array)
+        {
+            for mention in mentions {
+                if let (Some(id), Some(name)) = (mention["id"].as_str(), mention["name"].as_str()) {
+                    expected
+                        .entry(id.to_owned())
+                        .or_insert_with(|| name.to_owned());
+                }
+            }
+        }
+    }
+    expected
+        .into_iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect()
+}
+
+fn normalize_expected_comments(comments: &[Value], record: &Value) -> Vec<Value> {
+    comments
+        .iter()
+        .cloned()
+        .map(|mut comment| {
+            comment.as_object_mut().unwrap().remove("mentions");
+            for field in ["removed_by", "removed_at"] {
+                if comment[field] == Value::Null {
+                    comment.as_object_mut().unwrap().remove(field);
+                }
+            }
+            comment["version"]
+                .as_object_mut()
+                .unwrap()
+                .remove("is_latest");
+            comment["record"] = record.clone();
+            comment
+        })
+        .collect()
 }
 
 fn assert_removed_comment_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>, mention: &str) {

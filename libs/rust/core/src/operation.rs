@@ -607,9 +607,6 @@ pub const RICH_PREVIEWS_SURFACE: Surface = Surface("rich_previews");
 pub const UPLOADS_SURFACE: Surface = Surface("uploads");
 pub const ACHIEVEMENT_REQUESTS_SURFACE: Surface = Surface("achievement_requests");
 
-// Searches that may run at once: SQLite serves every read and write on one connection.
-const SEARCH_SLOTS: usize = 2;
-
 /// The pages this server shows on which a person approves an Approval.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -800,7 +797,7 @@ impl LibraryState {
             person_time_zones: interfaces.person_time_zones,
             rate_limits,
             hash_key,
-            search_slots: Arc::new(Semaphore::new(SEARCH_SLOTS)),
+            search_slots: Arc::new(Semaphore::new(settings.core.searches_at_once.get())),
             departures: Departures::Deliver,
             settings: Arc::new(settings),
             caller: interfaces.caller,
@@ -987,6 +984,15 @@ impl LibraryState {
 
     pub(crate) fn read_time(&self) -> DateTime<Utc> {
         self.clock.now().into()
+    }
+
+    pub(crate) async fn restore_window(&self) -> InterfaceResult<lorebay_storage::RestoreWindow> {
+        let tx = self.database.begin_read().await?;
+        let window = lorebay_storage::restore_window(&tx).await;
+        let ended = self.database.end_read(tx).await;
+        let window = window?;
+        ended?;
+        Ok(window)
     }
 
     pub(crate) fn display_accounts(&self) -> &dyn CallerResolver {

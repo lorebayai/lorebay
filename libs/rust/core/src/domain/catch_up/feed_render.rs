@@ -19,7 +19,7 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::agent_names::qualified_token_name;
+use crate::domain::agent_names::{former_person_name, qualified_token_name};
 use crate::domain::goals::{
     GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
     summaries_with_updates,
@@ -449,6 +449,7 @@ impl Records {
             access,
             rows.clone()
                 .filter_map(|row| row.actor_agent_id)
+                .chain(rows.clone().filter_map(|row| value_id(row, "agent_id")))
                 .chain(findings.values().filter_map(|finding| finding.agent_id)),
         )
         .await?;
@@ -697,24 +698,7 @@ impl Records {
                 )
                 .english()
             }
-            "goal_update" => {
-                let stated = row.values.get("stated_health")?.as_str()?;
-                let derived = row
-                    .values
-                    .get("health")
-                    .and_then(Value::as_str)
-                    .unwrap_or("new");
-                message!(
-                    messages,
-                    "core-feed-goal-update",
-                    headline = MessageValue::Text(row.values.get("headline")?.as_str()?.to_owned()),
-                    stated = MessageValue::Text(stated.to_owned()),
-                    derived = MessageValue::Text(
-                        if stated == derived { "same" } else { derived }.to_owned()
-                    )
-                )
-                .english()
-            }
+            "goal_update" => return self.goal_update_words(row),
             "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
@@ -742,6 +726,26 @@ impl Records {
             .english(),
             _ => return None,
         })
+    }
+
+    fn goal_update_words(&self, row: &change::Model) -> Option<String> {
+        let stated = row.values.get("stated_health")?.as_str()?;
+        let derived = row
+            .values
+            .get("health")
+            .and_then(Value::as_str)
+            .unwrap_or("new");
+        Some(
+            message!(
+                messages,
+                "core-feed-goal-update",
+                headline = MessageValue::Text(row.values.get("headline")?.as_str()?.to_owned()),
+                stated = MessageValue::Text(stated.to_owned()),
+                derived =
+                    MessageValue::Text(if stated == derived { "same" } else { derived }.to_owned())
+            )
+            .english(),
+        )
     }
 
     fn plan_words(&self, row: &change::Model) -> Option<String> {
@@ -1208,19 +1212,39 @@ impl Records {
         })
     }
 
+    fn agent_actor(
+        &self,
+        row: &change::Model,
+        id: Uuid,
+        sponsor: Option<Uuid>,
+    ) -> Option<FeedActor> {
+        Some(FeedActor {
+            kind: "agent",
+            id,
+            name: self.agent_name(row.tenant_id, row.space_id, id)?,
+            former: false,
+            sponsor: sponsor.and_then(|id| self.person(id)),
+            vendor: self
+                .vendor_marks
+                .get(&id)
+                .map(KnowledgeProposalVendor::from),
+        })
+    }
+
     fn actor(&self, row: &change::Model, credit_person: bool) -> Option<FeedActor> {
+        if row.record_kind == "goal"
+            && row.subkind == "goal_ended"
+            && let Some(id) = value_id(row, "agent_id")
+            && Some(id) != row.actor_agent_id
+        {
+            let sponsor = self
+                .agents
+                .get(&(row.space_id, id))
+                .map(|member| member.account_id);
+            return self.agent_actor(row, id, sponsor);
+        }
         if let Some(id) = row.actor_agent_id.filter(|_| !credit_person) {
-            return Some(FeedActor {
-                kind: "agent",
-                id,
-                name: self.agent_name(row.tenant_id, row.space_id, id)?,
-                former: false,
-                sponsor: row.actor_person_id.and_then(|id| self.person(id)),
-                vendor: self
-                    .vendor_marks
-                    .get(&id)
-                    .map(KnowledgeProposalVendor::from),
-            });
+            return self.agent_actor(row, id, row.actor_person_id);
         }
         let person = self.person(row.actor_person_id?)?;
         Some(FeedActor {
@@ -1233,6 +1257,15 @@ impl Records {
         })
     }
 
+    fn is_member_cancel(&self, row: &change::Model) -> bool {
+        row.record_kind == "task"
+            && row.subkind == "task_canceled"
+            && self
+                .tasks
+                .get(&row.record_id)
+                .is_some_and(|task| self.member_cancel_reason(task).is_some())
+    }
+
     fn line_attribution(
         &self,
         row: &change::Model,
@@ -1240,7 +1273,7 @@ impl Records {
         removed: bool,
         voider: Option<Uuid>,
     ) -> (Option<FeedActor>, String) {
-        if removed {
+        if removed || self.is_member_cancel(row) {
             return (None, text);
         }
         let approval = row.subkind == "knowledge_approved"
@@ -1292,8 +1325,36 @@ impl Records {
     }
 
     fn qualified(&self, agent: &str, person: Option<&FeedPerson>) -> String {
-        let person = person.filter(|person| Some(person.id) != self.reader);
-        qualified_agent_name(agent, person.map(|person| person.name.as_str()))
+        let person = person
+            .filter(|person| Some(person.id) != self.reader)
+            .map(|person| former_person_name(&person.name, person.former));
+        qualified_agent_name(agent, person.as_deref())
+    }
+
+    fn member_cancel_reason(&self, task: &task::Model) -> Option<String> {
+        if self.reader_kind == ReaderKind::SharedAgent || task.state != "canceled" {
+            return None;
+        }
+        if task
+            .cancel_words
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
+            return None;
+        }
+        if !task
+            .state_reason_code
+            .as_deref()
+            .is_some_and(|code| code.starts_with("work_end.member_"))
+        {
+            return None;
+        }
+        let settings = self.settings.as_ref()?;
+        Some(
+            StoredReason::task(task)?
+                .message(&settings.catalogs)
+                .english(),
+        )
     }
 
     fn person(&self, id: Uuid) -> Option<FeedPerson> {
@@ -1425,10 +1486,12 @@ impl Records {
         if removed {
             return Some(removed_member_sentence(&row.subkind).into());
         }
-        let name = self.person(row.record_id)?.name;
+        let person = self.person(row.record_id)?;
+        let name = former_person_name(&person.name, person.former);
+        let left = row.values.get("left").and_then(Value::as_bool) == Some(true);
         let self_actor = row.actor_agent_id.is_none() && row.actor_person_id == Some(row.record_id);
         let shown = (!self_actor).then_some(name.as_str());
-        Some(member_sentence(&row.subkind, shown, !self_actor))
+        Some(member_sentence(&row.subkind, shown, !self_actor && !left))
     }
 
     fn task_words(
@@ -1490,11 +1553,18 @@ impl Records {
                     },
                 ),
             "task_canceled" if self.reader_kind == ReaderKind::SharedAgent => "Canceled".into(),
-            "task_canceled" => task
-                .cancel_words
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map_or_else(|| "Canceled".into(), |words| format!("Canceled · {words}")),
+            "task_canceled" => self
+                .member_cancel_reason(task)
+                .or_else(|| {
+                    task.cancel_words
+                        .as_deref()
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .map_or_else(
+                    || "Canceled".into(),
+                    |reason| format!("Canceled · {reason}"),
+                ),
             _ => task.title.clone(),
         }
     }

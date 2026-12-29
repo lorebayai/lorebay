@@ -1478,8 +1478,10 @@ async fn lock_ask_task_and_goal(
         GoalRepository::builder()
             .connection(tx)
             .build()
-            .share_by_id(goal_id)
+            .lock_by_ids(&[goal_id])
             .await?
+            .into_iter()
+            .next()
     } else {
         None
     };
@@ -1788,6 +1790,9 @@ async fn persist_ask(
         &mut request,
     )
     .await?;
+    if row.from_task_id.is_some() {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+    }
     Ok(AskedRequest {
         request,
         say,

@@ -258,6 +258,7 @@ struct NotMeReadContext {
     requests: HashMap<Uuid, request::Model>,
     relays: HashMap<(Uuid, Uuid), relay::Model>,
     decisions: HashSet<(Uuid, Uuid)>,
+    erased_proposals: HashSet<Uuid>,
 }
 
 /// Reads exact decisions under the reader's current request access, without substituting a later decision.
@@ -496,7 +497,8 @@ async fn not_me_read_context(
             .map(|(id, _)| *id)
             .chain(knowledge_relays.iter().filter_map(|row| row.request_id)),
     );
-    let (requests, decisions) = not_me_requests(c, tenant, reader.id, &ids).await?;
+    let (requests, decisions, erased_proposals) =
+        not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
         .token_space(token_space)
@@ -534,6 +536,7 @@ async fn not_me_read_context(
         requests,
         relays,
         decisions,
+        erased_proposals,
     })
 }
 
@@ -567,7 +570,11 @@ async fn not_me_holds(
         .collect())
 }
 
-type ExactRequestDecisions = (HashMap<Uuid, request::Model>, HashSet<(Uuid, Uuid)>);
+type ExactRequestDecisions = (
+    HashMap<Uuid, request::Model>,
+    HashSet<(Uuid, Uuid)>,
+    HashSet<Uuid>,
+);
 
 async fn not_me_requests(
     c: &impl ConnectionTrait,
@@ -577,6 +584,7 @@ async fn not_me_requests(
 ) -> Result<ExactRequestDecisions, PersonRequestError> {
     let mut requests = Vec::new();
     let mut decisions = HashSet::new();
+    let mut erased_proposals = HashSet::new();
     for chunk in ids.chunks(RESULT_BATCH) {
         requests.extend(
             PersonRequestRepository::builder()
@@ -585,14 +593,21 @@ async fn not_me_requests(
                 .by_ids(chunk)
                 .await?,
         );
+        let children = KnowledgeProposalRepository::builder()
+            .connection(c)
+            .build()
+            .children(chunk)
+            .await?;
         decisions.extend(
-            KnowledgeProposalRepository::builder()
-                .connection(c)
-                .build()
-                .children(chunk)
-                .await?
-                .into_iter()
+            children
+                .iter()
                 .filter_map(|(child, _)| child.decision_id.map(|id| (child.request_id, id))),
+        );
+        erased_proposals.extend(
+            children
+                .iter()
+                .filter(|(child, _)| child.erased_at.is_some())
+                .map(|(child, _)| child.id),
         );
     }
     let spaces: Vec<_> = requests
@@ -610,7 +625,7 @@ async fn not_me_requests(
         })
         .map(|row| (row.id, row))
         .collect();
-    Ok((requests, decisions))
+    Ok((requests, decisions, erased_proposals))
 }
 
 async fn not_me_read_spaces(
@@ -706,7 +721,10 @@ impl NotMeReadContext {
             Ok(pair) => pair,
             Err(early) => return Ok(early),
         };
-        if relay.person_id != self.reader.id
+        if relay
+            .proposal_id
+            .is_some_and(|id| self.erased_proposals.contains(&id))
+            || relay.person_id != self.reader.id
             || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
@@ -1106,7 +1124,8 @@ async fn not_me_proposal(
             message!(messages, "core-validation-failed-not-me-knowledge"),
         ));
     }
-    if locked.proposal.status != "rejected"
+    if locked.proposal.erased_at.is_some()
+        || locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
     {
@@ -1173,6 +1192,7 @@ async fn hold_not_me(
     insert_hold(write, caller, row, HoldKind::NotMe { decision }).await?;
     let holder = require_stored_id(caller.person_id())?;
     record_hold(write, row, (holder, decision), crate::REQUEST_HELD).await?;
+    super::goals::refresh_request_goals(write, from_ref(row)).await?;
     not_me_result(write, caller, row, Vec::new()).await
 }
 
@@ -1284,10 +1304,9 @@ async fn not_me_decision(
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let (mut row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
-    let before_status = row.status.clone();
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
-        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
@@ -1317,12 +1336,12 @@ async fn not_me_decision(
     } else {
         reopen_request(write, row, relay.person_id, at).await?
     };
-    super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     super::goals::record_reopened_stale(write, &parent, require_stored_id(caller.person_id())?)?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     not_me_result(write, caller, &parent, removed).await
 }
 
@@ -1358,6 +1377,7 @@ async fn not_me_offer(
     record_void(write, caller, (&before, &parent), (prep.relay, at)).await?;
     queue_offer_void_withdrawal(write, &parent, at)?;
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
+    super::goals::refresh_request_goals(write, from_ref(&parent)).await?;
     not_me_result(write, caller, &parent, removed).await
 }
 

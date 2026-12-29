@@ -146,6 +146,15 @@ goal-health-ended = [qaa] { $state ->
    *[dropped] Dropped
 }
 
+goal-health-spend-ahead = [qaa] { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = [qaa] No check passed at { $share }% of time
+goal-health-failed-in-row = [qaa] { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = [qaa] { $agent } has written nothing for { $days } d
+goal-health-question-shared = [qaa] A question waiting { $days } d
+goal-health-question-waiter = [qaa] { " " }on { $person }
+goal-health-question-waiting = [qaa] { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = [qaa] { $total } · spend partly reported
+goal-spend-reports-stopped = [qaa] reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = [qaa] { $goal } is { $state ->
     [achieved] achieved
