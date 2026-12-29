@@ -71,10 +71,7 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     Ok(Err(collided))
 }
 
-struct PersonName {
-    spelling: String,
-    key: String,
-}
+type PersonName = (String, String);
 
 async fn person_names<C: ConnectionTrait>(
     connection: &C,
@@ -84,11 +81,11 @@ async fn person_names<C: ConnectionTrait>(
         .await?
         .into_iter()
         .flat_map(|(name, username)| [name, username])
-        .map(|spelling| PersonName {
-            key: compare_key(&spelling),
-            spelling,
+        .map(|spelling| {
+            let key = compare_key(&spelling);
+            (spelling, key)
         })
-        .filter(|name| !name.key.is_empty())
+        .filter(|(_, key)| !key.is_empty())
         .collect())
 }
 
@@ -117,7 +114,7 @@ fn usable_default_name(name: &str, people: &[PersonName]) -> bool {
 }
 
 fn is_reserved(key: &str, people: &[PersonName]) -> bool {
-    key == PRODUCT_KEY || people.iter().any(|person| person.key == key)
+    key == PRODUCT_KEY || people.iter().any(|(_, person_key)| person_key == key)
 }
 
 fn looks_like_person(name: &str, key: &str, people: &[PersonName]) -> bool {
@@ -126,9 +123,12 @@ fn looks_like_person(name: &str, key: &str, people: &[PersonName]) -> bool {
     }
     let folded_first: String = skeleton(key).collect();
     let mapped_first = folded_skeleton(name);
-    people.iter().any(|person| {
-        skeleton(&person.key).eq(folded_first.chars())
-            || (!mapped_first.is_empty() && folded_skeleton(&person.spelling) == mapped_first)
+    let uppercase_first = folded_skeleton(&name.to_uppercase());
+    people.iter().any(|(spelling, person_key)| {
+        skeleton(person_key).eq(folded_first.chars())
+            || (!mapped_first.is_empty() && folded_skeleton(spelling) == mapped_first)
+            || (!uppercase_first.is_empty()
+                && folded_skeleton(&spelling.to_uppercase()) == uppercase_first)
     })
 }
 

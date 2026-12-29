@@ -101,15 +101,13 @@ async fn first_join_refuses_name_that_looks_like_org_person() -> Result<()> {
         let alice = cli_sign_in(&auth, "alice").await?;
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        let refused = join(
-            &auth,
-            token(&tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "\u{039d} i n a",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-        assert_eq!(refused["code"], "validation.failed");
+        let bearer = token(&tool)?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let expected = StatusCode::UNPROCESSABLE_ENTITY;
+        for name in ["\u{039d} i n a", "\u{039d}INA"] {
+            let refused = join(&auth, bearer, target, name, expected).await?;
+            assert_eq!(refused["code"], "validation.failed");
+        }
         Ok(())
     })
     .await
