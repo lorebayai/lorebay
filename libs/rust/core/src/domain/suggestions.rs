@@ -437,7 +437,7 @@ fn require_suggestions_surface(state: &LibraryState) -> Result<(), SuggestionErr
     Ok(())
 }
 
-pub(super) fn require_suggestion_author(
+fn require_suggestion_author(
     caller: &Caller,
     row: &suggestion::Model,
 ) -> Result<(), SuggestionError> {
