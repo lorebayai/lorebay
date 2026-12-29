@@ -150,10 +150,6 @@ export const CompareDeleted: Story = {
   ...story("compare-deleted"),
   name: "Comparison with a deleted version",
 };
-export const RestoredVersionList: Story = {
-  ...story("restored-list"),
-  name: "Version list with a restored copy",
-};
 export const RestoredVersionListPhone: Story = {
   ...story("restored-list", true),
   name: "Version history on a phone",
