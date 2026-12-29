@@ -673,6 +673,7 @@ async fn record_claimed_passes(
             },
             round_id: None,
             evidence_agent_id: Some(finding.source.by.id),
+            evidence_version_id: check.evidence_version_id,
             evidence_file_id: None,
             has_file: false,
         });
@@ -742,6 +743,7 @@ pub(super) async fn lock_decided_goal(
     if operation != WriteOperation::ProposeGoalChange {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
+    super::periods::hold_after_close(write, &[row.id]).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,

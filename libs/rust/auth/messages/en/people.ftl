@@ -36,6 +36,16 @@ person-membership-changed = This membership changed since you checked it. Check 
     .title = Membership changed
 person-remove-preview-other = { $name } loses access to { $org } now; their work stays as a former member's.
 person-remove-preview-self = You lose access to { $org } now; your work stays as a former member's.
+person-remove-space-owners-label = New owners in { $space }
+person-remove-private-owners-label = Private space owners
+person-remove-private-owner-self = You become the owner of { $count ->
+    [one] 1 private space
+   *[other] { $count } private spaces
+    }
+person-remove-private-owner-other = { $count ->
+    [one] 1 private space gets a new owner
+   *[other] { $count } private spaces get new owners
+    }
 person-setup-link-changed = This link changed since you opened it. Check it again.
     .title = Setup link changed
 person-username-required = { $name } is new to { $org }, so add them with --username.

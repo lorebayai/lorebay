@@ -58,6 +58,7 @@ mod refusals;
 mod release_gate;
 mod release_gates;
 mod repository;
+mod restore;
 mod router;
 mod server_admins;
 mod server_setting;

@@ -123,7 +123,6 @@ pub(super) enum TaskAction {
     CompletePersonFile,
     Decline,
     Delete,
-    DeleteAgentFile,
     File,
     PlanChild,
     RegisterAgentFile,
@@ -185,7 +184,12 @@ pub(super) async fn check_task_spend(
     spend: Option<&crate::SpendInput>,
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
     if spend.is_some() {
-        check_task_with_goal(access, caller, check, &[]).await
+        let (task, goal) = check_task_with_goal(access, caller, check, &[]).await?;
+        if let OperationAccess::Write(write) = access {
+            super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+                .await?;
+        }
+        Ok((task, goal))
     } else {
         Ok((check_task(access, caller, check).await?, None))
     }
@@ -595,7 +599,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile | TaskAction::File
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::File
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
@@ -986,8 +990,7 @@ async fn lock_task(
         _ => LockType::Update,
     };
     match (handle, action) {
-        (OperationHandle::Write(..), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
+        (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
         (OperationHandle::Write(..), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()
