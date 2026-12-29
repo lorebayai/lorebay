@@ -2,6 +2,7 @@ use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::previews::ready_state;
 use crate::requests::person_requests::helpers as request_helpers;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -52,7 +53,7 @@ async fn waiting_knowledge_file_preview_stays_out_of_shared_audit() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let uploaded: Value = response.json().await.unwrap();
     let file = &uploaded["file"]["id"];
-    let preview = crate::previews::ready_state(&server, &owner, file.as_str().unwrap()).await;
+    let preview = ready_state(&server, &owner, file.as_str().unwrap()).await;
     assert_eq!(preview["state"], "ready");
     let later = seed(&server, &owner, "Later guide").await;
     let audit = audit_page_after(&server, &owner, &later["id"]).await;

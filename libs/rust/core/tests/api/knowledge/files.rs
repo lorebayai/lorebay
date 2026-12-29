@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::{Fixture, SPACE, create, member, person, with_postgres, with_sqlite};
 use crate::helpers::JournalingBlobStore;
+use crate::person_requests::approve;
 
 #[tokio::test]
 async fn lead_attachment_is_on_the_new_knowledge_version() {
@@ -180,7 +181,7 @@ async fn assert_direct_proposal_removal(fixture: &Fixture) {
         .await
         .unwrap();
     let proposal = &request.person_request.details.proposals[0];
-    crate::person_requests::approve(
+    approve(
         &fixture.state,
         owner,
         &request.proposal_ids[0],
