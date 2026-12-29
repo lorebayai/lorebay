@@ -4,15 +4,17 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, HeldJoin,
     HostRequestKind, WriteOperation,
 };
+use lorebay_database::{Database, DatabaseOptions};
 use lorebay_messages::message;
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
@@ -203,6 +205,44 @@ async fn waiting_token_departure_notice_names_the_space() {
     .await
     .expect("stopped token notice did not reach the Inbox");
     assert_eq!(notice["text"], "Your token ops-bot stopped: you left Ops");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn expired_waiting_token_stays_expired_when_request_is_declined() {
+    let policy = Arc::new(TokenPolicy {
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, internal, alice) = start(policy).await;
+    let input = json!({"name":"expired-bot"});
+    let created = make(internal, &alice, (&input, &Uuid::now_v7().to_string()), 202).await;
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = Database::connect(&options).await.unwrap();
+    let query = Query::update()
+        .table(Alias::new("personal_token"))
+        .value(
+            Alias::new("expires_at"),
+            (Utc::now() - chrono::Duration::days(1)).fixed_offset(),
+        )
+        .and_where(
+            Expr::col(Alias::new("id"))
+                .eq(Uuid::parse_str(created["id"].as_str().unwrap()).unwrap()),
+        )
+        .to_owned();
+    database
+        .write(async |tx| tx.execute(&query).await)
+        .await
+        .unwrap();
+    let requests = read(internal, &alice, "/requests", 200).await;
+    let request = requests["items"][0]["id"].as_str().unwrap();
+    let path = format!("/v1/namespaces/team/requests/{request}/decline");
+    json_call(internal, ("POST", &path), &alice, json!({}), 200).await;
+    let refused = read(internal, created["secret"].as_str().unwrap(), "", 401).await;
+    assert_eq!(refused["code"], "token.expired");
+    database.connection().clone().close().await.unwrap();
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

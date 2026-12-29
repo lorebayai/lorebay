@@ -21,11 +21,13 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
         &self,
         tenant: Uuid,
         request: Uuid,
+        now: DateTimeWithTimeZone,
     ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::RequestId.eq(request))
-            .filter(Column::EndedAt.is_null());
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::ExpiresAt.gt(now));
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock(LockType::NoKeyUpdate)
         } else {

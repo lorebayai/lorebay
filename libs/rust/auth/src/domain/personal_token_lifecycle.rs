@@ -163,7 +163,10 @@ async fn resolve_token_request(
         return Ok(());
     };
     let repo = PersonalTokenRepository::builder().connection(tx).build();
-    let Some(row) = repo.waiting_for_request(tenant, request.id).await? else {
+    let Some(row) = repo
+        .waiting_for_request(tenant, request.id, stored_time(now)?)
+        .await?
+    else {
         return Ok(());
     };
     let requests = token_requests_in(tx, &tenant.to_string(), &[request.id]).await?;
