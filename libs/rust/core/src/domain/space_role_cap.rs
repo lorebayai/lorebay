@@ -7,7 +7,7 @@ use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::agent_departure::end_sponsored_work_in_spaces;
+use super::agent_departure::{agent_removal_previews, end_sponsored_work_in_spaces};
 use super::preview_passing_goals;
 use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
 use super::space_state::{SpaceEntry, open_locked_space};
@@ -248,10 +248,6 @@ impl ChangedSpace {
         self.roles.authorized().rank() < self.from.rank()
     }
 
-    fn raised(&self) -> bool {
-        self.roles.authorized().rank() > self.from.rank()
-    }
-
     fn capped_role(self) -> Option<CappedSpaceRole> {
         let role = self.roles.own();
         let capped = self.roles.authorized();
@@ -407,7 +403,6 @@ async fn preview_change(
             )
             .await?
         } else {
-            debug_assert!(space.raised());
             preview_raised_space(write, person.id, space).await?
         };
         spaces.push(preview);
@@ -486,19 +481,7 @@ async fn preview_raised_space(
             .build()
             .active_agents_for_sponsor(space_id, person)
             .await?;
-        let mut agents: Vec<_> = rows
-            .into_iter()
-            .filter_map(|row| {
-                Some(AgentRemovalPreview {
-                    agent_id: row.agent_id?.to_string(),
-                    agent_name: row.agent_name?,
-                    tasks_canceled: 0,
-                    planned_tasks_returned: 0,
-                    requests_withdrawn: 0,
-                    goals_released: 0,
-                })
-            })
-            .collect();
+        let mut agents: Vec<_> = agent_removal_previews(&rows).into_values().collect();
         agents.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
         agents
     } else {

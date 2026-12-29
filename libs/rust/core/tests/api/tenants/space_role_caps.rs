@@ -410,13 +410,13 @@ async fn change_space_role_cap_updates_archived_memberships() {
 }
 
 #[tokio::test]
-async fn lifting_cap_preview_lists_restored_roles_and_active_agents() {
+async fn change_space_role_cap_preview_lists_restored_roles_and_agents_when_lifted() {
     with_postgres(async |fixture| preview_lift_restores(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| preview_lift_restores(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
-async fn lifting_cap_from_contributor_lists_no_agents() {
+async fn change_space_role_cap_preview_lists_no_agents_when_lifted_from_contributor() {
     with_postgres(async |fixture| preview_lift_from_contributor(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| preview_lift_from_contributor(fixture).await.unwrap()).await;
 }
