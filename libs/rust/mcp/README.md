@@ -6,21 +6,19 @@ host's own tool registered through the server builder.
 
 ## Usage
 
-Enable Core's database feature. `state(&Parts)` reads Core state, file streams,
-`RequestSizes`, the database, bases, released surfaces and Host tools; it
-refuses missing state, invalid public URLs or duplicate/unprefixed tool names.
-At the MCP base, wrap `transport_routes()` in `lorebay_http::apply_body_limit`
-with `RequestSizes.mcp`; share `LargeBodies` in `ProblemSettings` with Web API.
-Mount `slug_routes()` beside it and `metadata_routes()` under
-`/.well-known/oauth-protected-resource` plus the MCP base, into a router
-whose state supplies `McpState` via `FromRef`. Wrap all three routers and any
-path returning `verify_call` refusals with `lorebay_http::apply_problems`, using
-`ProblemSettings` (Host name, `ExitCodes::Include`), so `404`/`500`/`503`
-refusals render as `application/problem+json` with `exit_code`, and `503`
-carries `Retry-After`. `transport_routes()` and `metadata_routes()` serve
-`/{namespace}/{id}`; `slug_routes()` serves `/{namespace}` (browser GET
-redirects; else 404). `verify_call` checks every call first and takes an agent
-token only at its namespace address.
+Enable Core's database feature. `state(&Parts)` loads Core state, file
+streams, `RequestSizes`, DB, bases, surfaces and Host tools; it refuses
+missing state, bad public URLs or duplicate/unprefixed tool names. Wrap
+`transport_routes()` in `lorebay_http::apply_body_limit` (`RequestSizes.mcp`),
+sharing `LargeBodies` in `ProblemSettings` with Web API. Mount `slug_routes()`
+beside it and `metadata_routes()` under `/.well-known/oauth-protected-resource`
+plus the MCP base in a router providing `McpState` via `FromRef`. Wrap all
+three routers and `verify_call` refusals with `lorebay_http::apply_problems`
+and `ProblemSettings` (Host name, `ExitCodes::Include`), rendering `404`/`500`/
+`503` as `application/problem+json` (`exit_code`; `503` sets `Retry-After`).
+`transport_routes()` and `metadata_routes()` serve `/{namespace}/{id}`;
+`slug_routes()` serves `/{namespace}` (browser GET redirects, else 404).
+`verify_call` checks calls first; agent tokens work only at namespace addresses.
 The request card uses `Lorebay` as its display name. Request tools and the
 card distinguish the parent request from its children. `propose_knowledge`
 returns the child IDs submitted by that call; task calls append to their
