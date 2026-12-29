@@ -434,8 +434,8 @@ export function SettingsFrame({
             typeof children === "function" ? children({ compact }) : children;
           return (
             <>
-              {controller?.pageBanner}
-              <div hidden={inlineMe}>
+              <div className={styles.pageHost} hidden={inlineMe}>
+                {controller?.pageBanner}
                 {unavailable ? (
                   page
                 ) : (

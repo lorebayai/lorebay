@@ -164,10 +164,6 @@
   max-inline-size: 100%;
 }
 
-.bare > .trust {
-  margin-block-end: 14px;
-}
-
 .trust > img,
 .trust > img[data-size="moment"] {
   inline-size: min(var(--focused-page-seal-width), 100%);

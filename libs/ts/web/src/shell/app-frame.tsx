@@ -1748,6 +1748,7 @@ export function AppFrame({
                   <FrameInboxKey.Provider value={registerInboxKey}>
                     {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
                     <div
+                      className={css.pageHost}
                       hidden={
                         compact && showMe && !settingsNavigation && meOpen
                       }

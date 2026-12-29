@@ -90,7 +90,12 @@ export const readSettingsLayout = cache(
       settingsNamespace: namespace,
       settingsNavItems:
         host.slots.settingsNavItems?.(
-          slotContext(discovery, namespace, null, await getLocale()),
+          slotContext(
+            discovery,
+            scope === "namespace" ? namespace : null,
+            null,
+            await getLocale(),
+          ),
         ) ?? [],
     };
   },
