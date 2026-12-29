@@ -34,7 +34,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_page, page_options};
-use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests::ControlWaitingResponse;
 use crate::person_requests_actions::ask_for_change;
 use crate::problems::{ApiProblem, text_problem};
 use crate::space_members::{SpaceMemberResponse, member_outcome, repeat_member};
@@ -754,7 +754,7 @@ async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<St
         .map_err(|error| ApiProblem::internal(error.as_ref()))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>),(status=202,description="An agent's call raises an Approval for its person",body=WaitingApprovalResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=WriteResult<JoinPromptResponse>),(status=202,description="An agent's call raises an Approval for its person",body=ControlWaitingResponse)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
@@ -1122,7 +1122,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = ControlWaitingResponse),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.name_changed; space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1231,7 +1231,7 @@ async fn ask_space_change(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/archive", operation_id = "archive_space",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = ArchiveSpaceRequest,
     responses((status = 200, body = WriteResult<SpaceResponse>),
-        (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = WaitingApprovalResponse),
+        (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = ControlWaitingResponse),
         (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
         (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),

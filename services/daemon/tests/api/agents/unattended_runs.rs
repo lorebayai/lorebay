@@ -300,6 +300,18 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
             "{words}"
         );
     }
+    let start = call(
+        server,
+        &tokens,
+        "get_session_start",
+        json!({"session_id":"key-address"}),
+    )
+    .await;
+    assert!(
+        start
+            .to_string()
+            .contains(&format!("/requests/{}", waiting["key"].as_str().unwrap()))
+    );
     let space = waiting["space"]["id"].clone();
     let arguments = json!({"space_id": space, "proposal_id": waiting["proposals"][0]["id"],
         "hash": waiting["proposals"][0]["hash"], "quote": "Decline it, please."});
@@ -504,7 +516,7 @@ async fn unattended_request_reads_keep_own_question_and_answer() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
     let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
-    let question = run_question(server, &tokens, None).await;
+    let question = repeated_run_question(server, &tokens).await;
     let id = question["id"].as_str().unwrap();
     let path = format!("{}/requests/{id}", namespace_space_path("team"));
     let args = json!({"space_id":server.space_id()});
@@ -552,9 +564,15 @@ async fn unattended_task_reads_keep_own_waiting_request() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
     let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
-    let task = create_task(server, &tokens, "team", "Route planning").await;
+    let task = run_goal_task(&sponsor, &tokens).await;
     let question = run_question(server, &tokens, Some(&task)).await;
+    let goal_id = &task["goal"]["id"];
+    let goal = call(server, &tokens, "get_goal", json!({"goal_id":goal_id})).await;
+    assert_eq!(goal["work"]["questions"][0]["key"], question["key"]);
     let args = json!({"task_id":task["task_id"]});
+    let outline = call(server, &tokens, "get_task_outline", args.clone()).await;
+    let suffix = format!("/requests/{}", question["key"].as_str().unwrap());
+    assert!(outline["text"].as_str().unwrap().contains(&suffix));
     let read = call(server, &tokens, "get_task", args).await;
     assert_eq!(read["waiting_requests"][0]["key"], question["key"]);
     let path = format!(
@@ -634,6 +652,7 @@ async fn unattended_audience_waiting_list_conceals_sponsors_requests() {
             .contains("A request is waiting"),
         "{listed}"
     );
+    assert!(listed["text"].as_str().unwrap().contains("/requests/R-"));
     let filtered = request(
         &sponsor.server,
         &tokens,
@@ -662,7 +681,7 @@ async fn unattended_audience_arrivals_conceal_request_details() {
     )
     .await;
     let other = authorize_for(&sponsor.server, &sponsor.alice, "Other helper").await;
-    audience_proposal(&sponsor, &other).await;
+    let proposal = audience_proposal(&sponsor, &other).await;
     let arrived = call(
         &sponsor.server,
         &tokens,
@@ -671,6 +690,12 @@ async fn unattended_audience_arrivals_conceal_request_details() {
     )
     .await;
     let item = &arrived["items"][0];
+    assert!(
+        item["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/requests/{}", proposal["key"].as_str().unwrap()))
+    );
     assert!(
         item["words"]
             .as_str()
@@ -798,4 +823,35 @@ async fn unattended_audience_question_words_stay_concealed_on_full_read() {
     assert_eq!(read["words"]["question"], "Which lane?", "{read}");
     assert!(read.get("say").is_none(), "{read}");
     sponsor.server.stop().await;
+}
+
+async fn repeated_run_question(server: &Server, tokens: &Value) -> Value {
+    let to = person_id(server, tokens, TEST_USERNAME).await;
+    let args = json!({"space_id":server.space_id(),"to":to,"question":"Which lane?","wait":false,"idempotency_key":Uuid::now_v7()});
+    let first = call(server, tokens, "ask_question", args.clone()).await;
+    let repeated = call(server, tokens, "ask_question", args).await;
+    assert_eq!(repeated["key"], first["key"]);
+    let link = call(
+        server,
+        tokens,
+        "get_link",
+        json!({"link":first["short_link"]}),
+    )
+    .await;
+    assert_eq!(link["key"], first["key"]);
+    first
+}
+
+async fn run_goal_task(sponsor: &Sponsor, tokens: &Value) -> Value {
+    let server = &sponsor.server;
+    let goal = request(server, &sponsor.alice, Method::POST, &namespace_space_path("team/goals"),
+        json!({"title":"Routes","outcome":"A route is chosen","checks":[{"wording":"The route works"}],"due":"2099-12-31"}))
+        .await.error_for_status().unwrap().json::<Value>().await.unwrap();
+    call(
+        server,
+        tokens,
+        "start_task",
+        json!({"space_id":server.space_id(),"title":"Route planning","goal_id":goal["id"]}),
+    )
+    .await
 }

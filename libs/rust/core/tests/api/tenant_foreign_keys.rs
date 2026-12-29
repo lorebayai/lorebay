@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::env;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -4961,6 +4962,7 @@ async fn verify_goal_change_version_links(fixture: &Fixture, refs: &TaskFileRefs
     let request = goal
         .waiting
         .iter()
+        .map(RequestReadExt::expect_full)
         .find(|r| r.kind == "proposal")
         .unwrap()
         .request
