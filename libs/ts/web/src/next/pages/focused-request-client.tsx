@@ -246,9 +246,6 @@ export function FocusedRequestClient({
     failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
-  const [wasPendingId, setWasPendingId] = useState<string | undefined>(() =>
-    model?.status === "pending" ? model.id : undefined,
-  );
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<
     Readonly<Record<string, SettledProposal>>
@@ -257,7 +254,6 @@ export function FocusedRequestClient({
   if (tracked !== model) {
     setTracked(model);
     if (tracked?.id !== model?.id) {
-      setWasPendingId(model?.status === "pending" ? model.id : undefined);
       setError(undefined);
       setErrorCode(undefined);
       setAcceptedSend(undefined);
@@ -265,18 +261,8 @@ export function FocusedRequestClient({
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
-    } else {
-      if (model?.status === "pending") setWasPendingId(model.id);
-      if (model?.status !== "pending") {
-        if (!failedDecline) setFailedWrite(undefined);
-        if (
-          errorCode === "request.already_withdrawn" ||
-          errorCode === "request.already_stale"
-        ) {
-          setError(undefined);
-          setErrorCode(undefined);
-        }
-      }
+    } else if (model?.status !== "pending" && !failedDecline) {
+      setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
     setNotMeHold(clientNotMeHold(model?.notMeHold));
@@ -876,16 +862,7 @@ export function FocusedRequestClient({
       provenance={currentModel.provenance}
       outcome={outcome}
       receipt={receipt}
-      notice={
-        currentModel.status === "withdrawn" &&
-        wasPendingId === currentModel.id &&
-        currentModel.withdrawnLine
-          ? {
-              words: currentModel.withdrawnLine,
-              when: currentModel.notice?.when ?? "",
-            }
-          : currentModel.notice
-      }
+      notice={currentModel.notice}
       held={activeHold ? { until: activeHold.until } : undefined}
       onUndo={!closed && activeHold ? handleUndo : undefined}
       onDecision={handleDecision}

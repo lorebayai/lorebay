@@ -948,7 +948,6 @@ export function useTaskDecision(
   /** Changes with each read the server answers. */
   read?: unknown,
   pendingIds: readonly string[] = [],
-  onWithdrawn?: (id: string, detail: string) => void,
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1152,19 +1151,12 @@ export function useTaskDecision(
       }
       if (!result.ok) {
         if (result.code !== "unavailable") onDone();
-        const message =
-          refusalText(t, result) ??
-          t("web.tasks.taskPage.saveAnswerFailed", { brand });
-        if (result.code === "request.already_withdrawn") {
-          onWithdrawn?.(ask.id, message);
-        }
         return {
           ok: false,
           code: result.code,
           error:
-            result.code === "request.already_withdrawn" && onWithdrawn
-              ? ""
-              : message,
+            refusalText(t, result) ??
+            t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         };
       }
       const hold = result.value.hold;

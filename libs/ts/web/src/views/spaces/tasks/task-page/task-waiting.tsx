@@ -470,9 +470,8 @@ export function currentAction(
             ? t("web.tasks.taskReview.waitingForReviewer")
             : undefined))
         : undefined;
-  const heading = ask.withdrawnLine
-    ? t("web.tasks.taskPage.alreadyUpdated")
-    : view.answerRecord && !view.undoable
+  const heading =
+    view.answerRecord && !view.undoable
       ? t(
           ask.kind === "approval"
             ? "web.tasks.taskPage.decisionRecorded"

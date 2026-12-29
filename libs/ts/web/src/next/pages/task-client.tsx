@@ -6,14 +6,7 @@ import { agentName } from "../../agent-name";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type {
   TaskDetail,
@@ -23,11 +16,7 @@ import type {
 import { isReleased } from "../../capabilities";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import type { Translate } from "@lorebay/ui/messages";
-import {
-  notMeRequestAction,
-  readTaskRequestStatusAction,
-} from "../actions/request";
-import { questionWithdrawnLine } from "./request-projection";
+import { notMeRequestAction } from "../actions/request";
 import { markTaskOpenedAction } from "../actions/task";
 import {
   TakeBackDialog,
@@ -346,15 +335,7 @@ export function TaskClient({
       ),
     [task.waiting_requests, reader, waitingRequests],
   );
-  const [heldQuestion, setHeldQuestion] = useState<{
-    taskId: string;
-    detail: TaskRequestDetail;
-    askedAt: string;
-    blocking: boolean;
-    key?: string | null;
-    closed?: { state: "withdrawn"; line: string };
-  }>();
-  const liveWaitingRequest =
+  const activeWaitingRequest =
     readerHolds.length > 0
       ? ((selectedRequestId &&
         readerHolds.some(({ id }) => id === selectedRequestId)
@@ -366,55 +347,34 @@ export function TaskClient({
           : undefined) ??
         readerHolds.map(({ id }) => waitingRequests?.[id]).find(Boolean))
       : waitingRequest;
-  const heldForTask =
-    heldQuestion?.taskId === task.task_id ? heldQuestion : undefined;
-  const heldWaitingItem = heldForTask
-    ? task.waiting_requests.find(({ id }) => id === heldForTask.detail.id)
-    : undefined;
-  const heldStillWaiting = Boolean(heldWaitingItem);
-  const pinnedQuestion =
-    !completed &&
-    heldForTask &&
-    (!heldStillWaiting || heldForTask.closed?.state === "withdrawn")
-      ? heldForTask
-      : undefined;
-  const activeWaitingRequest = pinnedQuestion
-    ? pinnedQuestion.detail
-    : liveWaitingRequest;
-  const pagerIds =
-    pinnedQuestion?.closed?.state === "withdrawn" &&
-    !readerHolds.some(({ id }) => id === pinnedQuestion.detail.id)
-      ? [pinnedQuestion.detail.id, ...readerHolds.map(({ id }) => id)]
-      : readerHolds.map(({ id }) => id);
   const activeHoldIndex =
-    pagerIds.length > 1
+    readerHolds.length > 1
       ? Math.max(
           0,
-          pagerIds.findIndex((id) => id === activeWaitingRequest?.id),
+          readerHolds.findIndex(({ id }) => id === activeWaitingRequest?.id),
         )
       : 0;
   const requestPager =
-    !completed && pagerIds.length > 1
+    !completed && readerHolds.length > 1
       ? {
           position: activeHoldIndex + 1,
-          total: pagerIds.length,
+          total: readerHolds.length,
           onPrevious: () => {
             const previous =
-              pagerIds[
-                (activeHoldIndex + pagerIds.length - 1) % pagerIds.length
+              readerHolds[
+                (activeHoldIndex + readerHolds.length - 1) % readerHolds.length
               ];
             if (previous) {
-              setHeldQuestion(undefined);
-              setSelectedRequestId(previous);
-              setSyncedAskKey(previous);
+              setSelectedRequestId(previous.id);
+              setSyncedAskKey(previous.id);
             }
           },
           onNext: () => {
-            const next = pagerIds[(activeHoldIndex + 1) % pagerIds.length];
+            const next =
+              readerHolds[(activeHoldIndex + 1) % readerHolds.length];
             if (next) {
-              setHeldQuestion(undefined);
-              setSelectedRequestId(next);
-              setSyncedAskKey(next);
+              setSelectedRequestId(next.id);
+              setSyncedAskKey(next.id);
             }
           },
         }
@@ -464,24 +424,6 @@ export function TaskClient({
     Object.values(waitingRequests ?? {}).flatMap(({ id, status }) =>
       status === "pending" ? [id] : [],
     ),
-    (id, detail) => {
-      setHeldQuestion((current) => {
-        if (current?.detail.id === id) {
-          return { ...current, closed: { state: "withdrawn", line: detail } };
-        }
-        const entry = waitingRequests?.[id];
-        const waiting = task.waiting_requests.find((item) => item.id === id);
-        if (!entry || !waiting) return current;
-        return {
-          taskId: task.task_id,
-          detail: entry,
-          askedAt: waiting.asked_at,
-          blocking: waiting.blocking,
-          key: waiting.key,
-          closed: { state: "withdrawn", line: detail },
-        };
-      });
-    },
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -549,14 +491,6 @@ export function TaskClient({
     historyRows,
     files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
-    heldWaiting: pinnedQuestion
-      ? {
-          id: pinnedQuestion.detail.id,
-          asked_at: pinnedQuestion.askedAt,
-          blocking: pinnedQuestion.blocking,
-          key: pinnedQuestion.key,
-        }
-      : undefined,
     offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
     requestHref,
@@ -639,107 +573,6 @@ export function TaskClient({
       ? `${projected.scene.ask.id}:${String(projected.scene.ask.version ?? "")}`
       : projected.scene.ask.id
     : undefined;
-  const liveWaitingItem = liveWaitingRequest
-    ? task.waiting_requests.find(({ id }) => id === liveWaitingRequest.id)
-    : undefined;
-  const liveQuestion =
-    !completed && liveWaitingRequest?.kind === "question" && liveWaitingItem
-      ? liveWaitingRequest
-      : undefined;
-  if (heldQuestion && heldQuestion.taskId !== task.task_id) {
-    setHeldQuestion(undefined);
-  } else if (
-    liveQuestion &&
-    liveWaitingItem &&
-    !pinnedQuestion &&
-    (!heldForTask ||
-      (selectedRequestId === liveQuestion.id &&
-        heldForTask.detail.id !== liveQuestion.id) ||
-      (heldForTask.detail.id === liveQuestion.id &&
-        heldForTask.detail !== liveQuestion))
-  ) {
-    setHeldQuestion({
-      taskId: task.task_id,
-      detail: liveQuestion,
-      askedAt: liveWaitingItem.asked_at,
-      blocking: liveWaitingItem.blocking,
-      key: liveWaitingItem.key,
-      closed:
-        heldForTask?.detail.id === liveQuestion.id
-          ? heldForTask.closed
-          : undefined,
-    });
-  }
-  const missingQuestionId =
-    !completed &&
-    heldForTask &&
-    !heldStillWaiting &&
-    heldForTask.closed?.state !== "withdrawn"
-      ? heldForTask.detail.id
-      : undefined;
-  const resolveMissingQuestion = useEffectEvent(
-    (
-      id: string,
-      status: string,
-      record: Parameters<typeof questionWithdrawnLine>[1],
-    ) => {
-      if (status === "withdrawn") {
-        const line = questionWithdrawnLine(t, record);
-        setHeldQuestion((current) =>
-          current?.detail.id === id
-            ? {
-                ...current,
-                closed: {
-                  state: "withdrawn",
-                  line: line ?? current.closed?.line ?? "",
-                },
-              }
-            : current,
-        );
-      } else {
-        setHeldQuestion((current) =>
-          current?.detail.id === id ? undefined : current,
-        );
-      }
-    },
-  );
-  useEffect(() => {
-    if (!missingQuestionId) return;
-    let active = true;
-    void readTaskRequestStatusAction({
-      namespace: source.namespace,
-      space: source.space,
-      request: missingQuestionId,
-    }).then((result) => {
-      if (!active || !result.ok) return;
-      resolveMissingQuestion(
-        result.value.id,
-        result.value.status,
-        result.value,
-      );
-    });
-    return () => {
-      active = false;
-    };
-  }, [missingQuestionId, first, source.namespace, source.space]);
-  const shownProjected =
-    pinnedQuestion?.closed?.state === "withdrawn" &&
-    projected.scene.ask?.id === pinnedQuestion.detail.id
-      ? {
-          ...projected,
-          scene: {
-            ...projected.scene,
-            ask: {
-              ...projected.scene.ask,
-              canDecide: false,
-              withdrawnLine: pinnedQuestion.closed.line,
-              onDismissWithdrawn: () => {
-                setHeldQuestion(undefined);
-              },
-            },
-          },
-        }
-      : projected;
   if (activeAskKey !== syncedAskKey) {
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
@@ -985,7 +818,7 @@ export function TaskClient({
       <TaskPageView
         resultParts={shownResult ?? undefined}
         {...scene}
-        {...shownProjected}
+        {...projected}
         adding={adding}
         navigation={navigation}
         webBase={webBase}
@@ -1149,11 +982,8 @@ export function TaskClient({
         lostReplies={decision.lostReplies}
         openRequestIds={
           canAct
-            ? [
-                ...waitingRequestsForReader(
-                  task.waiting_requests,
-                  reader,
-                ).flatMap(({ id }) => {
+            ? waitingRequestsForReader(task.waiting_requests, reader).flatMap(
+                ({ id }) => {
                   const req = waitingRequests?.[id];
                   if (!req) return [id];
                   return req.kind === "question" &&
@@ -1163,9 +993,8 @@ export function TaskClient({
                     )
                     ? [req.id]
                     : [];
-                }),
-                ...(pinnedQuestion ? [pinnedQuestion.detail.id] : []),
-              ]
+                },
+              )
             : []
         }
         requestPager={requestPager}

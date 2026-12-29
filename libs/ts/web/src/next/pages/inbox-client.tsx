@@ -117,7 +117,6 @@ import {
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
 import { refreshErrorCodes } from "./request-decision";
-import { questionWithdrawnLine } from "./request-projection";
 import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
@@ -667,9 +666,6 @@ export function InboxClient({
     detail: ClientText;
     missing?: boolean;
   }>();
-  const [closedRecords, setClosedRecords] = useState<
-    Readonly<Record<string, { state: "withdrawn" | "stale"; message?: string }>>
-  >({});
   const [focusAttempt, setFocusAttempt] = useState(0);
   const [holds, setHolds] = useState<HoldMap>(() =>
     syncHolds({}, data, Date.now(), true),
@@ -784,52 +780,20 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
-  function retireDecisionWrites(id: string, includeLost = false) {
-    for (const accepted of acceptedWrites.current) {
-      if (
-        (includeLost || !accepted.lost) &&
-        accepted.row === id &&
-        accepted.intent.kind === "decision"
-      ) {
-        acceptedWrites.current.delete(accepted);
-      }
-    }
-    setFailedWrites((before) =>
-      before.filter(
-        ({ accepted }) =>
-          (!includeLost && accepted.lost) ||
-          accepted.row !== id ||
-          accepted.intent.kind !== "decision",
-      ),
-    );
-  }
-
   // A row past the first page is not in the read, which then says nothing about its answer.
   function settleAnswers(rows: readonly InboxRequest[]) {
     const covered = new Set(rows.map(({ id }) => id));
-    const confirmedUnrecorded = new Set(
-      rows.flatMap((row) => (row.state === "withdrawn" ? [row.id] : [])),
-    );
     const unanswered = new Set(
       rows.flatMap((row) =>
-        (row.state === "open" && row.hold?.state !== "held") ||
-        confirmedUnrecorded.has(row.id)
-          ? [row.id]
-          : [],
+        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
       ),
     );
-    for (const row of rows) {
-      if (row.state === "withdrawn") {
-        retireDecisionWrites(row.id, confirmedUnrecorded.has(row.id));
-      }
-    }
     setFailedWrites((previous) =>
       previous.filter(
         ({ accepted }) =>
-          !(accepted.lost && confirmedUnrecorded.has(accepted.row)) &&
-          (!accepted.lost ||
-            !covered.has(accepted.row) ||
-            unanswered.has(accepted.row)),
+          !accepted.lost ||
+          !covered.has(accepted.row) ||
+          unanswered.has(accepted.row),
       ),
     );
     heldNotes.read(
@@ -844,11 +808,7 @@ export function InboxClient({
     const listed = requestRowsOf(latest.current.data).some(
       ({ id }) => id === row.id,
     );
-    if (
-      !listed &&
-      (heldNotes.notes[row.id] === "unknown" || row.state === "withdrawn")
-    )
-      settleAnswers([row]);
+    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
   });
 
   const evictRecord = useEffectEvent((id: string) => {
@@ -871,59 +831,6 @@ export function InboxClient({
     select((before) => (before?.position.id === id ? undefined : before));
     if (windowRead.current === "refresh") void refresh(window.filters);
   });
-
-  const defaultOpenItem =
-    !selection && windowState.matches
-      ? query.tab === "waiting"
-        ? rows.find((item) => "row" in item && item.row.state === "open")
-        : rows[0] && "row" in rows[0] && rows[0].row.state === "open"
-          ? rows[0]
-          : undefined
-      : undefined;
-  if (!phone && defaultOpenItem) {
-    select({
-      source: defaultOpenItem,
-      position: {
-        id: itemId(defaultOpenItem),
-        section: query.tab === "all" ? "all" : "queue",
-      },
-    });
-  }
-
-  function applyClosed(
-    id: string,
-    state: "withdrawn" | "stale",
-    message?: string,
-  ) {
-    setClosedRecords((before) => {
-      const prior = before[id];
-      return prior && prior.state === state && prior.message === message
-        ? before
-        : { ...before, [id]: { state, message } };
-    });
-    retireDecisionWrites(id);
-    recordError(id);
-    setReceipt((before) => (before?.row === id ? undefined : before));
-  }
-
-  const markClosed = useEffectEvent(applyClosed);
-  const isKnownClosed = useEffectEvent((id: string) =>
-    Boolean(closedRecords[id]),
-  );
-  const wasSelectedOpen = useEffectEvent(
-    (id: string) =>
-      selection?.source !== undefined &&
-      "row" in selection.source &&
-      selection.source.row.id === id &&
-      selection.source.row.state === "open",
-  );
-  const staleLine = useEffectEvent(
-    (detail?: string) => detail ?? t("web.catchUp.inbox.requestClosed"),
-  );
-
-  const withdrawnLine = useEffectEvent((row: InboxRequest) =>
-    questionWithdrawnLine(t, row),
-  );
 
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
@@ -953,20 +860,6 @@ export function InboxClient({
         if (result.ok) {
           setFocusError(undefined);
           const now = Date.now();
-          const wasOpen =
-            ("row" in selected && selected.row.state === "open") ||
-            wasSelectedOpen(itemId(selected));
-          if (
-            result.value.kind === "request" &&
-            result.value.row.state === "withdrawn" &&
-            wasOpen
-          ) {
-            markClosed(
-              result.value.row.id,
-              "withdrawn",
-              withdrawnLine(result.value.row),
-            );
-          }
           setFocus({ source: selected, detail: result.value, receivedAt: now });
           const rec = detailHold(result.value, readFocus(selected), now);
           if (rec)
@@ -985,40 +878,6 @@ export function InboxClient({
             settleFocused(result.value.row);
           }
         } else {
-          if (
-            "row" in selected &&
-            (result.code === "request.already_withdrawn" ||
-              result.code === "request.already_stale")
-          ) {
-            if (
-              selected.row.decisions.some(
-                ({ operation }) => operation === "decline_knowledge",
-              )
-            ) {
-              setFocus(undefined);
-              closeRequest(selected.row.id);
-              return;
-            }
-            setFocusError(undefined);
-            const state =
-              result.code === "request.already_withdrawn"
-                ? "withdrawn"
-                : "stale";
-            const line =
-              state === "withdrawn"
-                ? withdrawnLine(selected.row)
-                : staleLine(result.detail);
-            markClosed(selected.row.id, state, line);
-            return;
-          }
-          if (
-            "row" in selected &&
-            (selected.row.state === "withdrawn" ||
-              isKnownClosed(selected.row.id))
-          ) {
-            setFocusError(undefined);
-            return;
-          }
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
@@ -1029,6 +888,18 @@ export function InboxClient({
             selected.update.kind === "comment"
           ) {
             evictRecord(selected.update.id);
+            return;
+          }
+          // Other reasons live only in their record, which closing would take with it.
+          if (
+            "row" in selected &&
+            selected.row.decisions.some(
+              ({ operation }) => operation === "decline_knowledge",
+            ) &&
+            (result.code === "request.already_withdrawn" ||
+              result.code === "request.already_stale")
+          ) {
+            closeRequest(selected.row.id);
             return;
           }
           setFocusError({
@@ -1082,15 +953,7 @@ export function InboxClient({
     const now = Date.now();
     setListReadAt(now);
     setHolds((before) => syncHolds(before, read, now, true, gen));
-    const listRows = requestRowsOf(read);
-    const active = selectedRef.current;
-    if (active && "row" in active && active.row.state === "open") {
-      const listed = listRows.find(({ id }) => id === active.row.id);
-      if (listed?.state === "withdrawn") {
-        applyClosed(listed.id, "withdrawn", questionWithdrawnLine(t, listed));
-      }
-    }
-    settleAnswers(listRows);
+    settleAnswers(requestRowsOf(read));
   }
 
   async function refresh(
@@ -1189,8 +1052,7 @@ export function InboxClient({
         : undefined,
     [detail, settledProposals],
   );
-  const canDecide =
-    focusedRequest?.canDecide && !closedRecords[focusedRequest.row.id];
+  const canDecide = focusedRequest?.canDecide;
   const joinWaitsOn =
     focusedRequest?.row.state === "open" &&
     !focusedRequest.row.decisions.length &&
@@ -1555,26 +1417,6 @@ export function InboxClient({
                 )
               : [...previous, failure],
           );
-          return false;
-        }
-        if (
-          response.code === "request.already_withdrawn" ||
-          response.code === "request.already_stale"
-        ) {
-          const state =
-            response.code === "request.already_withdrawn"
-              ? "withdrawn"
-              : "stale";
-          applyClosed(
-            row,
-            state,
-            response.detail ?? t("web.catchUp.inbox.requestClosed"),
-          );
-          acceptedWrites.current.delete(accepted);
-          setFailedWrites((previous) =>
-            previous.filter((item) => item.accepted !== accepted),
-          );
-          void refresh(latest.current.filters);
           return false;
         }
         const problem: ClientText = {
@@ -2248,8 +2090,6 @@ export function InboxClient({
       : decisionPolicy;
   }
   for (const id of recordedRows) decisions[id] = { inline: {}, changes: {} };
-  for (const id of Object.keys(closedRecords))
-    decisions[id] = { inline: {}, changes: {} };
 
   const spaces = Object.fromEntries(
     frame.spaces.map(({ id, name, href }) => [id, { name, href }]),
@@ -2503,7 +2343,6 @@ export function InboxClient({
   const editorRow =
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
   const editor = editorRow?.state === "open" &&
-    !closedRecords[editorRow.id] &&
     windowState.matches &&
     !lostSelectedSpace &&
     !(focusError?.source === selected && focusError?.missing) &&
@@ -2528,42 +2367,14 @@ export function InboxClient({
         .join(""),
       ready: focusedRow,
     };
-  const selectedClosed = selectedId ? closedRecords[selectedId] : undefined;
-  const selectedClosedMessage = selectedClosed?.message;
-  if (selectedId && selectedClosed && selectedClosedMessage) {
-    outcomes[selectedId] = {
-      verb: selectedClosed.state === "withdrawn" ? "Withdrawn" : "Resolved",
-      answer: "",
-      message: selectedClosedMessage,
-      channel: "",
-    };
-  } else if (
-    focusedRequest?.row.state === "resolved" ||
-    focusedRequest?.row.state === "withdrawn"
-  ) {
-    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
-  }
   const focusedActivity =
-    (!matched || selectedClosed) &&
+    !matched &&
     !lostSelectedSpace &&
     selection &&
     selected &&
     !(focusError?.source === selected && focusError.missing)
       ? "row" in selected
-        ? selectedClosed && selectedClosedMessage
-          ? {
-              ...showRequest(selected.row),
-              waiting: undefined,
-              receipt: {
-                verb:
-                  selectedClosed.state === "withdrawn"
-                    ? "Withdrawn"
-                    : "Resolved",
-                text: selectedClosedMessage,
-                channel: "",
-              },
-            }
-          : showRequest(selected.row)
+        ? showRequest(selected.row)
         : showUpdate(selected.update)
       : undefined;
   if (
@@ -2571,6 +2382,11 @@ export function InboxClient({
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
+  if (
+    focusedRequest?.row.state === "resolved" ||
+    focusedRequest?.row.state === "withdrawn"
+  )
+    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
@@ -2725,19 +2541,10 @@ export function InboxClient({
           ),
         }
       : undefined;
-  const withdrawnIds = new Set(
-    rowRequests.filter((row) => row.state === "withdrawn").map(({ id }) => id),
-  );
   const writeRetries = failedWrites
     .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived, and never once closed.
-    .filter(
-      ({ accepted }) =>
-        heldNotes.notes[accepted.row] !== "unknown" &&
-        (accepted.lost ||
-          accepted.intent.kind !== "decision" ||
-          (!closedRecords[accepted.row] && !withdrawnIds.has(accepted.row))),
-    )
+    // No retry until a read says whether the answer arrived.
+    .filter(({ accepted }) => heldNotes.notes[accepted.row] !== "unknown")
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
@@ -2989,14 +2796,6 @@ export function InboxClient({
       initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
       older={older}
       onTabChange={(tab) => {
-        if (selectedId) {
-          setClosedRecords((before) => {
-            const prior = before[selectedId];
-            return !prior || prior.message === undefined
-              ? before
-              : { ...before, [selectedId]: { ...prior, message: undefined } };
-          });
-        }
         changeFilters({
           tab,
           order: "default",
@@ -3022,13 +2821,7 @@ export function InboxClient({
         select({ position: next, source });
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
-        if (selectedId && selectedId !== next.id) {
-          setClosedRecords((before) => {
-            const prior = before[selectedId];
-            return !prior || prior.message === undefined
-              ? before
-              : { ...before, [selectedId]: { ...prior, message: undefined } };
-          });
+        if (selectedId !== next.id) {
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);

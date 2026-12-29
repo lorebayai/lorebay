@@ -6,7 +6,6 @@ import {
   requestWrites,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
-import { getTaskRequest } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -62,54 +61,6 @@ export type NotMeRequestAnswer =
   | { kind: "write"; value: RequestWriteResult }
   | { kind: "preview"; items: unknown[] }
   | { kind: "preview-changed"; items: unknown[] | undefined };
-
-const statusSchema = z.strictObject({
-  namespace: liveSlug,
-  space: liveSlug,
-  request: requestRef,
-});
-
-/** Reads a task request's withdrawal state and metadata by ID. */
-export async function readTaskRequestStatusAction(
-  input: z.input<typeof statusSchema>,
-): Promise<
-  ActionResult<{
-    id: string;
-    status: string;
-    kind: string;
-    cause: string | null;
-    reason: string | null;
-    requester_agent_name: string | null;
-    asker?: { kind: string; name?: string | null };
-  }>
-> {
-  const checked = statusSchema.safeParse(input);
-  if (!checked.success) return { ok: false, code: "rejected" };
-  const { namespace, space, request } = checked.data;
-  return answerAction(
-    async () => {
-      const value = await call(getTaskRequest, { namespace, space, request });
-      return {
-        id: value.id,
-        status: value.status,
-        kind: value.kind,
-        cause: value.cause,
-        reason: value.reason,
-        requester_agent_name: value.requester_agent_name,
-        asker: value.asker
-          ? {
-              kind: value.asker.kind,
-              name: "name" in value.asker ? value.asker.name : null,
-            }
-          : undefined,
-      };
-    },
-    {
-      detail: "Lorebay couldn’t load this request. Try again.",
-      messageKey: "web.requests.read.unavailable",
-    },
-  );
-}
 
 /** Previews, takes back, holds, or undoes Not me on a decided request. */
 export async function notMeRequestAction(

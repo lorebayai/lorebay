@@ -1008,17 +1008,9 @@ function waitingAsk(
   clock: TaskClock,
   request: TaskRequestDetail | undefined,
   requestHref?: (key: string) => string | undefined,
-  heldItem?: {
-    id: string;
-    asked_at: string;
-    blocking: boolean;
-    key?: string | null;
-  },
 ): Ask | undefined {
   if (!request || !request.words) return undefined;
-  const waitingItem =
-    task.waiting_requests.find(({ id }) => id === request.id) ??
-    (heldItem?.id === request.id ? heldItem : undefined);
+  const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
@@ -1235,7 +1227,6 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     waitingRequest,
-    heldWaiting,
     offerFact,
     taskHref,
     requestHref,
@@ -1258,12 +1249,6 @@ export function projectTask(
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
     waitingRequest?: TaskRequestDetail;
-    heldWaiting?: {
-      id: string;
-      asked_at: string;
-      blocking: boolean;
-      key?: string | null;
-    };
     offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
@@ -1455,15 +1440,8 @@ export function projectTask(
   const { name, harness, sponsor } = taskPageAgent(task);
   const agent = name ? agentName(t, name, sponsor, reader) : task.person;
   const ask =
-    waitingAsk(
-      t,
-      task,
-      reader,
-      clock,
-      waitingRequest,
-      requestHref,
-      heldWaiting,
-    ) ?? failedRetryAsk(t, task, isSponsor, clock, taskHref);
+    waitingAsk(t, task, reader, clock, waitingRequest, requestHref) ??
+    failedRetryAsk(t, task, isSponsor, clock, taskHref);
   const claimLapsed = task.flags.some(({ kind }) => kind === "claim_lapsed");
   const scene: Scene = {
     id: task.task_id,

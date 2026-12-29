@@ -775,9 +775,7 @@ export function useTask(
     request?.kind !== "verdict";
   const decisionAsk =
     canAct &&
-    (canAnswer ||
-      request?.kind === "prompt" ||
-      Boolean(request?.withdrawnLine)) &&
+    (canAnswer || request?.kind === "prompt") &&
     (request?.kind !== "verdict" || canDecideResult)
       ? request
       : undefined;
