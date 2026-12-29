@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_messages::{Value, message};
@@ -69,8 +69,14 @@ pub(super) async fn anchor_records_for_tasks(
             )
         })
         .collect();
+    let space_ids: Vec<Uuid> = tasks
+        .iter()
+        .map(|task| task.space_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let task_ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
-    add_file_records(tx, &task_ids, &mut records).await?;
+    add_file_records(tx, tenant_id, (&space_ids, &task_ids), &mut records).await?;
     add_checkpoint_records(tx, tenant_id, &task_ids, &mut records).await?;
     let requests = PersonRequestRepository::builder()
         .connection(tx)
@@ -98,13 +104,14 @@ pub(super) async fn anchor_records_for_tasks(
 
 async fn add_file_records(
     tx: &impl ConnectionTrait,
-    task_ids: &[Uuid],
+    tenant_id: Uuid,
+    (space_ids, task_ids): (&[Uuid], &[Uuid]),
     records: &mut HashMap<Uuid, Vec<AnchorRecord>>,
 ) -> Result<(), DbErr> {
     let files = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .completed_for_tasks_across_spaces(task_ids)
+        .completed_for_tasks_across_spaces(tenant_id, space_ids, task_ids)
         .await?;
     if files.is_empty() {
         return Ok(());

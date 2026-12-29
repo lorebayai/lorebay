@@ -238,12 +238,16 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn completed_for_tasks_across_spaces(
         &self,
+        tenant_id: Uuid,
+        spaces: &[Uuid],
         tasks: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        if tasks.is_empty() {
+        if spaces.is_empty() || tasks.is_empty() {
             return Ok(Vec::new());
         }
         let mut files = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
             .filter(Column::CompletedAt.is_not_null())
             .all(self.connection)
