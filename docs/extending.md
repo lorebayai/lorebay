@@ -25,8 +25,9 @@ Each `ServerBuilder` port keeps its crate's default until replaced:
 Blob storage (`local` or `s3`), bot checks (`none`, `turnstile`, `hcaptcha`),
 email notifier (configured under `notifier`), preview renderer, live bus
 (`in_process`, `postgres`) and job leases (`in_process`, `postgres`) are
-configured through `ServerConfig` sections. `default_rate_limit_store()` is
-wired by `Server::builder`.
+configured through `ServerConfig` sections. `Server::builder` selects the
+rate-limit store from the database backend (`DatabaseRateLimitStore` on
+Postgres, `MemoryRateLimitStore` on SQLite).
 
 ## Registries and hooks
 
