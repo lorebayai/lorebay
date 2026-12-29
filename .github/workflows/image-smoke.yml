@@ -15,6 +15,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
+
 jobs:
   image-smoke:
     timeout-minutes: 90

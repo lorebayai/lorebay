@@ -2146,7 +2146,9 @@ fn request_moment_facts(
 ) -> anyhow::Result<(Value, Vec<Uuid>)> {
     let mut expected = json!({});
     let mut recipients = Vec::new();
-    if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
+    if event.kind == "request.withdrawn" {
+        expected = json!({ "waits_on_before": waiter });
+    } else if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
         let created = event.kind == "request.created";
         expected = json!({
             "kind": "proposal", "blocking": blocking, "task_id": task_id,

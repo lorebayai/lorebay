@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { isolateValues } from "@lorebay/ui/ltr-value";
 import {
   Popover,
   PopoverContent,
@@ -65,10 +66,15 @@ export function QuestionDetails({
             </span>
           )}
           {ask.fallback && (
-            <span>
-              {t.rich("web.tasks.taskPage.ifNoAnswerQuote", {
-                q: () => <q>{ask.fallback}</q>,
-              })}
+            <span dir="auto">
+              {ask.fallbackBy
+                ? t.rich("web.tasks.taskPage.ifNoAnswerBy", {
+                    when: ask.fallbackBy,
+                    v: () => <bdi>{isolateValues(ask.fallback ?? "")}</bdi>,
+                  })
+                : t.rich("web.tasks.taskPage.ifNoAnswerQuote", {
+                    q: () => <q>{ask.fallback}</q>,
+                  })}
             </span>
           )}
         </div>
