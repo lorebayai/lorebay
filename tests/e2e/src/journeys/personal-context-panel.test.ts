@@ -260,7 +260,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
 
   const viewerText = "Keep replies short and warm.";
   await saveText(viewer.cli, space.slug, viewerText);
-  const viewerMember = cliRecord<{ name: string }>(
+  const viewerMember = cliRecord<{ person_id: string; name: string }>(
     await owner.cli.run(
       "member",
       "change",
@@ -329,7 +329,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
   await test.step("the owner's member-removal preview mentions no Personal context", async () => {
     const members = new SpaceMembersPage(owner.page, web);
     await members.open(org.slug, space.slug);
-    await members.openMember(viewerPerson.username, viewerMember.name);
+    await members.openMember(viewerMember.person_id, viewerMember.name);
     await members.startRemove(viewerMember.name, spaceName);
     const dialog = owner.page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
