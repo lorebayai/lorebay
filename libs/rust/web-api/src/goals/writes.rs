@@ -1090,11 +1090,21 @@ pub(crate) async fn propose_change<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review", operation_id = "review_goal_edits",
     params(("namespace" = String, Path), ("space" = String, Path), ("goal" = String, Path)),
     request_body = lorebay_core::GoalEditReviewInput,
-    responses((status = 200, body = lorebay_core::EditReview),
-        (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument),
-        (status = 404, description = "not_found.generic", body = ProblemDocument),
-        (status = 409, description = "goal.version_changed; goal.change_stale; request.already_decided; request.already_withdrawn; request.already_stale", body = ProblemDocument),
-        (status = 422, description = "validation.failed", body = ProblemDocument))) ]
+    responses(
+        (status = 200, body = lorebay_core::EditReview),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.version_changed; goal.change_stale; goal.decider_not_allowed; request.already_decided; request.already_withdrawn; request.already_stale", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
 pub(crate) async fn edit_review<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
