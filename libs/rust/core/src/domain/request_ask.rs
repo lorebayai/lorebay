@@ -45,6 +45,7 @@ use super::{PersonRequest, PersonRequestError, PersonRequestStatus, StepUpWait, 
 use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::operation::OperationAccess;
+use crate::repository::PinLockRepository;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository,
@@ -561,6 +562,9 @@ pub async fn ask_control_operation(
         .await??;
     if let Some(space) = space {
         control.refuse_asker(write, caller, space).await?;
+        if control.operation() == WriteOperation::DeleteFile {
+            lock_delete_file_ask(write, caller, space).await?;
+        }
     }
     let authorized = match space {
         Some(space) => Some(lock_request_space(write, caller, space, WRITE_ROLES).await?),
@@ -583,6 +587,21 @@ pub async fn ask_control_operation(
     )
     .await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+async fn lock_delete_file_ask(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), PersonRequestError> {
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (space, _) = tenant_space(write.transaction(), caller, space).await?;
+    PinLockRepository(write.transaction())
+        .lock(space.tenant_id, space.id)
+        .await?;
+    Ok(())
 }
 
 /// Judges the space first: an archived one gives its own refusal.

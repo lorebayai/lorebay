@@ -71,45 +71,67 @@ function SpaceEffect({
   );
 }
 
-export function RoleChangeEffects({ change }: { change: RoleChange }) {
+export function RoleChangeEffects({
+  change,
+  part = "all",
+}: {
+  change: RoleChange;
+  part?: "all" | "spaces" | "host";
+}) {
   const t = useTranslations();
-  const groups = change.preview.flatMap((effect) => {
-    if (effect.kind === "space")
-      return <SpaceEffect key={effect.space.id} effect={effect} />;
+  const groups =
+    part === "host"
+      ? []
+      : change.preview.flatMap((effect) => {
+          if (effect.kind === "space") {
+            return <SpaceEffect key={effect.space.id} effect={effect} />;
+          }
 
-    const { goals, requests, spaces, lines } = effect;
-    if (goals === 0 && requests === 0 && lines.length === 0) return [];
-    return (
-      <li key="private_spaces">
-        {goals > 0 && requests > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateGoalsAndRequests", {
-              goals,
-              requests,
-              spaces,
-            })}
-          </div>
-        ) : goals > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateGoals", { goals, spaces })}
-          </div>
-        ) : requests > 0 ? (
-          <div>
-            {t("web.people.roleChange.privateRequests", { requests, spaces })}
-          </div>
-        ) : null}
-        {handoffLines(t, effect)}
-      </li>
-    );
-  });
-  if (!groups.length && !change.hostLines.length)
+          const { goals, requests, spaces, lines } = effect;
+          if (
+            goals === 0 &&
+            requests === 0 &&
+            spaces === 0 &&
+            lines.length === 0
+          )
+            return [];
+          return (
+            <li key="private_spaces">
+              {goals > 0 && requests > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateGoalsAndRequests", {
+                    goals,
+                    requests,
+                    spaces,
+                  })}
+                </div>
+              ) : goals > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateGoals", { goals, spaces })}
+                </div>
+              ) : requests > 0 ? (
+                <div>
+                  {t("web.people.roleChange.privateRequests", {
+                    requests,
+                    spaces,
+                  })}
+                </div>
+              ) : spaces > 0 ? (
+                <div className={styles.roleEffectHeading}>
+                  {t("web.people.roleChange.privateSpaces", { spaces })}
+                </div>
+              ) : null}
+              {handoffLines(t, effect)}
+            </li>
+          );
+        });
+  const hostLines = part === "spaces" ? [] : change.hostLines;
+  if (!groups.length && !hostLines.length)
     return t("web.people.roleChange.nothing");
   return (
     <ul className={styles.roleEffects} role="list">
       {groups}
-      {change.hostLines.length > 0 && (
-        <li>{effectLines(t, change.hostLines)}</li>
-      )}
+      {hostLines.length > 0 && <li>{effectLines(t, hostLines)}</li>}
     </ul>
   );
 }

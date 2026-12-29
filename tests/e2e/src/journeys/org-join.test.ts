@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  cliItems,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -23,6 +24,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
       { discovery, page, org },
       ...signInNeeds,
       ...agentNeeds,
+      "surface.web_api",
       "surface.my_agents",
     ))
   )
@@ -32,6 +34,10 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   const address = new URL("/agents", org.web ?? discovery.bases.web);
   address.searchParams.set("namespace", org.slug);
   await session.page.goto(address.href);
+  const spaces = cliItems<{ readonly role?: string }>(
+    await session.cli.run("space", "list"),
+  );
+  if (spaces.some(({ role }) => role !== undefined)) return;
   if (!test.needs("org_join_prompt")) {
     await expect(offer(session.page)).toHaveCount(0);
     const agent = await connect(org, person, "Codex");

@@ -25,6 +25,30 @@ pub(crate) struct TaskResultDeliverableRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
+    pub async fn results_at_version(
+        &self,
+        tenant: Uuid,
+        file: Uuid,
+        number: i64,
+    ) -> Result<Vec<(i64, i64)>, DbErr> {
+        use crate::entity::space_task as task;
+        Entity::find()
+            .select_only()
+            .column(task::Column::Number)
+            .column(task_result::Column::Version)
+            .join(JoinType::InnerJoin, Relation::SpaceTaskResult.def())
+            .join(JoinType::InnerJoin, task_result::Relation::SpaceTask.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FileId.eq(file))
+            .filter(Column::FileVersionNumber.eq(number))
+            .distinct()
+            .order_by_asc(task::Column::Number)
+            .order_by_asc(task_result::Column::Version)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
         insert_batched::<Entity, _>(self.connection, models).await
     }
@@ -77,37 +101,6 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
             .filter(Column::FileNumber.eq(file_number))
             .one(self.connection)
             .await
-    }
-
-    pub async fn tombstone_for_file(
-        &self,
-        tenant_id: Uuid,
-        file_id: Uuid,
-        tombstone: &DeliverableTombstone<'_>,
-    ) -> Result<(), DbErr> {
-        tombstone_update(tombstone)
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::FileId.eq(file_id))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn tombstone_for_file_versions(
-        &self,
-        (tenant_id, file_id): (Uuid, Uuid),
-        versions: &[i64],
-        tombstone: &DeliverableTombstone<'_>,
-    ) -> Result<(), DbErr> {
-        for chunk in versions.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone)
-                .filter(Column::TenantId.eq(tenant_id))
-                .filter(Column::FileId.eq(file_id))
-                .filter(Column::FileVersionNumber.is_in(chunk.iter().copied()))
-                .exec(self.connection)
-                .await?;
-        }
-        Ok(())
     }
 
     pub async fn tombstone_ids(

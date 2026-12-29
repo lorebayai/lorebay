@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
@@ -129,6 +130,7 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         start(f, &t, vec![pass_fail("Ready")]).await;
         record(&t, &t.dana, "C-1", pass()).await;
         let waiting = read(&t.state, &f.person, "G-1").await.waiting[0]
+            .expect_full()
             .request
             .key
             .clone();
