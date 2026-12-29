@@ -35,6 +35,9 @@ mod agents;
 mod history;
 mod sign_in;
 
+/// Default rows read per previous-email clean-up step (`capacity.advanced.batches.previous_email_clean_up`).
+pub const DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH: u64 = 250;
+
 /// The server config's `identity` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -353,9 +356,6 @@ impl Default for Config {
         Self::builder().build()
     }
 }
-
-/// Default rows read per previous-email clean-up step (`capacity.advanced.batches.previous_email_clean_up`).
-pub const DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH: u64 = 250;
 
 const DEFAULT_IPV6_GROUP: u8 = 64;
 const DEFAULT_ACCOUNT_CHANGES_AT_ONCE: usize = 8;

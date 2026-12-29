@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
@@ -182,10 +182,11 @@ impl DrainPace {
             return;
         };
         let batch = self.batch;
+        let every = self.every;
         // A started claim owns the pace through commit and handoff even if its caller is cancelled.
         tokio::spawn(async move {
             *guard = Some(Instant::now());
-            let outcome = claim_page(&database, cutoff, batch).await;
+            let outcome = claim_page(&database, cutoff, batch, every).await;
             for request in requests {
                 request.finish(&outcome);
             }
@@ -277,16 +278,25 @@ async fn claim_page(
     database: &Database,
     cutoff: DateTime<Utc>,
     batch: u64,
+    every: Duration,
 ) -> Result<Option<DateTime<Utc>>, WriteError<DbErr>> {
     database
         .write(async |transaction| {
             let hints = take_rows(transaction, cutoff, batch).await?;
-            if !hints.is_empty() {
+            // SKIP LOCKED can miss a row that a concurrent transaction later rolls back.
+            let oldest = oldest_row(transaction, cutoff).await?;
+            let late_next = oldest.is_some_and(|at| {
+                Utc::now() + TimeDelta::from_std(every).unwrap_or(TimeDelta::MAX)
+                    >= at + TimeDelta::seconds(3)
+            });
+            if late_next {
+                // Send one covering resync inside the 3 s recovery window when paced batches cannot finish in time.
+                notify(transaction, r#"{"resync":"all"}"#).await?;
+            } else if !hints.is_empty() {
                 // NOTIFY is delivered at commit, so a rolled-back drain publishes nothing and a row is published once.
                 notify(transaction, &pack(hints)).await?;
             }
-            // SKIP LOCKED can miss a row that a concurrent transaction later rolls back.
-            oldest_row(transaction, cutoff).await
+            Ok(oldest)
         })
         .await
 }

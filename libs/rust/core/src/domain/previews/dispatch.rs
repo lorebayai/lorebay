@@ -24,7 +24,7 @@ use super::csv_table;
 use super::extract;
 use super::image_process;
 use super::kinds::{PreviewFileKind, Reason, renderer_pairs, rendition_name, renditions};
-use super::outage::Outage;
+use super::outage::{Outage, Probe};
 use super::page_text;
 use super::plain_text;
 use super::renditions::{
@@ -127,8 +127,8 @@ struct Attempt {
     location: Location,
     grant: Secret<String>,
     outage: Arc<Mutex<Outage>>,
-    /// The outage's epoch, when this is the one try a passed pause let through.
-    probe: Option<u64>,
+    /// The probe token, when this is the one try a passed pause let through.
+    probe: Option<Probe>,
     /// Whether the renderer was asked, without which the attempt says nothing about it.
     called: AtomicBool,
 }
@@ -262,19 +262,19 @@ impl Attempt {
     /// Tells the outage what the attempt found out about the renderer.
     async fn report(&self, failure: Option<&AttemptFailure>) {
         if let Some(AttemptFailure::Unreached(error)) = failure {
-            if self.outage.lock().await.down(Instant::now()) {
+            if self.outage.lock().await.down(Instant::now(), self.probe) {
                 tracing::warn!(
                     key = "previews.renderer_url",
                     %error,
                     "the preview renderer is down; its files wait"
                 );
             }
-        } else if let Some(epoch) = self.probe {
+        } else if let Some(probe) = self.probe {
             let mut outage = self.outage.lock().await;
             if self.called.load(Ordering::Relaxed) {
-                outage.answered(epoch);
+                outage.answered(probe);
             } else {
-                outage.probe_ended(epoch);
+                outage.probe_ended(probe);
             }
         }
     }
@@ -621,7 +621,7 @@ fn spawn_attempt(
         &Arc<Mutex<Outage>>,
     ),
     (job, id, location, grant): (render_job::Model, Uuid, Location, Secret<String>),
-    probe: Option<u64>,
+    probe: Option<Probe>,
 ) {
     attempts.spawn(
         Attempt {

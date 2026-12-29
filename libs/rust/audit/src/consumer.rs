@@ -11,10 +11,10 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     APPLY_FAILED, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, HandlerFailure,
     HandlerVersion, Hint, LiveBus, LogHandler, MOMENT_HOLD, OWNER_AUTHORIZED, RESYNC_KIND,
-    RecordRef, Scope, Start, hold_moment_facts,
+    RecordRef, Scope, Start, drain_in_steps, hold_moment_facts,
 };
 use lorebay_database::{Database, WriteError};
-use lorebay_jobs::LeaseKey;
+use lorebay_jobs::{JobContext, LeaseKey};
 use lorebay_storage::{
     ErasureCause, Scope as ErasureScope, ScopeKind, StorageError, covering_tombstones,
 };
@@ -257,6 +257,32 @@ impl LogHandler for AuditConsumer {
         })
     }
 
+    fn committed_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            if let Some(bus) = &self.bus
+                && self.pending_drain.swap(false, Ordering::AcqRel)
+            {
+                let cutoff = Utc::now();
+                match drain_in_steps(&**bus, context, cutoff).await {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {
+                        self.pending_drain.store(true, Ordering::Release);
+                        return Ok(false);
+                    }
+                    Err(error) => {
+                        self.pending_drain.store(true, Ordering::Release);
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(true)
+        })
+    }
+
     fn resync<'a>(
         &'a self,
         database: &'a Database,
@@ -266,37 +292,64 @@ impl LogHandler for AuditConsumer {
             let Some(bus) = &self.bus else {
                 return Ok(());
             };
-            if events.is_empty() {
-                return Ok(());
-            }
-            let queued = database
-                .write(async |tx| {
-                    let hints: Vec<_> = entry_tenants(tx, events)
-                        .await?
-                        .into_iter()
-                        .map(|tenant_id| audit_hint(tenant_id, RESYNC_KIND))
-                        .collect();
-                    if hints.is_empty() {
-                        return Ok(false);
-                    }
-                    bus.publish(tx, &hints)
-                        .await
-                        .map_err(ResyncFailure::Publish)?;
-                    Ok::<_, ResyncFailure>(true)
-                })
-                .await
-                .map_err(|error| match error {
-                    WriteError::Database(error) => error.into(),
-                    WriteError::Operation(ResyncFailure::Publish(error)) => error,
-                    WriteError::Operation(ResyncFailure::Query(error)) => error.into(),
-                    WriteError::Timeout(error) => error.into(),
-                })?;
-            if queued {
+            if publish_audit_resync(&**bus, database, events).await? {
                 bus.drain(database, Duration::ZERO).await?;
             }
             Ok(())
         })
     }
+
+    fn resync_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            let Some(bus) = &self.bus else {
+                return Ok(true);
+            };
+            if !context
+                .step(publish_audit_resync(&**bus, context.database(), events))
+                .await?
+            {
+                return Ok(true);
+            }
+            let cutoff = Utc::now();
+            drain_in_steps(&**bus, context, cutoff).await
+        })
+    }
+}
+
+async fn publish_audit_resync(
+    bus: &dyn LiveBus,
+    database: &Database,
+    events: &[Event],
+) -> Result<bool> {
+    if events.is_empty() {
+        return Ok(false);
+    }
+    database
+        .write(async |tx| {
+            let hints: Vec<_> = entry_tenants(tx, events)
+                .await?
+                .into_iter()
+                .map(|tenant_id| audit_hint(tenant_id, RESYNC_KIND))
+                .collect();
+            if hints.is_empty() {
+                return Ok(false);
+            }
+            bus.publish(tx, &hints)
+                .await
+                .map_err(ResyncFailure::Publish)?;
+            Ok::<_, ResyncFailure>(true)
+        })
+        .await
+        .map_err(|error| match error {
+            WriteError::Database(error) => error.into(),
+            WriteError::Operation(ResyncFailure::Publish(error)) => error,
+            WriteError::Operation(ResyncFailure::Query(error)) => error.into(),
+            WriteError::Timeout(error) => error.into(),
+        })
 }
 
 const AUDIT_FAILURE: HandlerFailure = HandlerFailure {

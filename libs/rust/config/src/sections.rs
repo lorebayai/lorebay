@@ -182,7 +182,61 @@ fn read_json(path: &Path) -> Result<String, SectionsError> {
             column: error.column(),
         }
     })?;
-    Ok(text)
+    Ok(quote_overflowing_json_integers(&text))
+}
+
+// `config` converts JSON integers past `u64::MAX` to floats; quoting them preserves their exact digits for range checks.
+fn quote_overflowing_json_integers(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push_str(&text[start..i.min(bytes.len())]);
+        } else if bytes[i] == b'-' || bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && is_number_char(bytes[i]) {
+                i += 1;
+            }
+            let token = &text[start..i];
+            if is_overflowing_integer(token) {
+                out.push('"');
+                out.push_str(token);
+                out.push('"');
+            } else {
+                out.push_str(token);
+            }
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn is_number_char(byte: u8) -> bool {
+    byte.is_ascii_digit() || matches!(byte, b'-' | b'+' | b'.' | b'e' | b'E')
+}
+
+fn is_overflowing_integer(token: &str) -> bool {
+    let digits = token.strip_prefix('-').unwrap_or(token);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && token.parse::<i64>().is_err()
+        && token.parse::<u64>().is_err()
 }
 
 fn read_dotenv(

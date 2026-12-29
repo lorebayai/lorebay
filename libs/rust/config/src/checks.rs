@@ -173,6 +173,7 @@ impl Group<'_> {
     }
 
     /// Checks a written count text against `allowed`, preserving overflowing integers for the report.
+    /// Non-numeric text gets a value-free refusal so misplaced secrets are never printed.
     pub fn count_text<T: Count + FromStr>(
         &mut self,
         key: &str,
@@ -180,17 +181,39 @@ impl Group<'_> {
         default: T,
         allowed: impl RangeBounds<T>,
     ) -> Checked<T> {
-        let written = written.map(|text| {
-            let raw = text.as_str();
-            let digits = raw.strip_prefix('-').unwrap_or(raw);
-            let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-            Written {
-                value: numeric.then(|| raw.parse::<T>().ok()).flatten(),
+        let path = self.child_path(key);
+        let Some(text) = written else {
+            return Checked {
+                value: default,
+                path,
+                text: default.to_string(),
+                quoted: false,
+                failed: false,
+            };
+        };
+        let raw = text.as_str();
+        let digits = raw.strip_prefix('-').unwrap_or(raw);
+        let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        if !numeric {
+            self.refuse(key, format!("a whole number in {}", format_range(&allowed)));
+            return Checked {
+                value: default,
+                path,
+                text: String::new(),
+                quoted: false,
+                failed: true,
+            };
+        }
+        self.number(
+            key,
+            Some(Written {
+                value: raw.parse::<T>().ok(),
                 text: raw.to_owned(),
-                quoted: !numeric,
-            }
-        });
-        self.number(key, written, default, allowed)
+                quoted: false,
+            }),
+            default,
+            allowed,
+        )
     }
 
     /// Refuses `number` not above `limit`, naming both; does nothing if either already failed.

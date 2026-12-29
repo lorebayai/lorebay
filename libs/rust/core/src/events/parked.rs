@@ -320,13 +320,14 @@ async fn publish_replay(
     was_published: bool,
 ) -> Result<()> {
     let context = run.context;
-    if let Err(error) = context
-        .step(run.handler.committed(context.database(), from_ref(event)))
-        .await
-    {
-        error!(consumer = taken.consumer, event_id = %event.id, %error, "replay publication failed");
-    } else if was_published && !context.is_stopping() {
-        acknowledge(run, taken, row).await?;
+    match run.handler.committed_in_job(context, from_ref(event)).await {
+        Ok(true) if was_published && !context.is_stopping() => {
+            acknowledge(run, taken, row).await?;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            error!(consumer = taken.consumer, event_id = %event.id, %error, "replay publication failed");
+        }
     }
     Ok(())
 }

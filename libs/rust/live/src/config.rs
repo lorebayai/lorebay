@@ -285,12 +285,11 @@ impl CapacityConfig {
             settings.outbox_check,
             OUTBOX_CHECK_RANGE,
         );
-        // Leave 500 ms inside the 3 s live recovery guarantee for draining and delivery.
-        let default_age = crate::OUTBOX_AGE.min(MAX_OUTBOX_WAIT.saturating_sub(check.value));
+        // Keep the 1 s default for existing configurations; stay within the 3 s live recovery bound.
         let age = paces.duration(
             "outbox_age",
             self.outbox_age.as_ref(),
-            default_age,
+            settings.outbox_age,
             OUTBOX_AGE_RANGE,
         );
         if age.value.saturating_add(check.value) > MAX_OUTBOX_WAIT {
@@ -333,7 +332,7 @@ impl CapacityConfig {
 }
 
 const DEFAULT_RELOAD_AFTER: Duration = Duration::from_secs(10);
-const MAX_OUTBOX_WAIT: Duration = Duration::from_millis(2_500);
+const MAX_OUTBOX_WAIT: Duration = Duration::from_secs(3);
 const OUTBOX_AGE_RANGE: RangeInclusive<Duration> =
     Duration::from_millis(100)..=Duration::from_secs(2);
 const OUTBOX_CHECK_RANGE: RangeInclusive<Duration> =

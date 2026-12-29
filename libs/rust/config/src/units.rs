@@ -73,6 +73,11 @@ impl<'de> Deserialize<'de> for CountText {
             fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
                 Ok(CountText(value.to_owned()))
             }
+
+            fn visit_f64<E: DeError>(self, _value: f64) -> Result<Self::Value, E> {
+                // Keep floats invalid (even `1.0` formats without a decimal point) without aborting combined checks.
+                Ok(CountText(".".to_owned()))
+            }
         }
 
         deserializer.deserialize_any(CountVisitor)

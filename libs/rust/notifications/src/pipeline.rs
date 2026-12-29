@@ -10,9 +10,10 @@ use jiff::tz::TimeZone;
 use lorebay_core::{
     Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENT_REMOVED, COMMENTS_SURFACE, ChangeConsumer,
     Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
+    drain_in_steps,
 };
 use lorebay_database::{Database, WriteError};
-use lorebay_jobs::LeaseKey;
+use lorebay_jobs::{JobContext, LeaseKey};
 use lorebay_storage::Scope as ErasureScope;
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -288,6 +289,15 @@ impl LogHandler for NotificationConsumer {
         self.settings.bus.drain(database, Duration::ZERO)
     }
 
+    fn committed_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        let cutoff = Utc::now();
+        Box::pin(async move { drain_in_steps(&*self.settings.bus, context, cutoff).await })
+    }
+
     fn resync<'a>(
         &'a self,
         database: &'a Database,
@@ -324,6 +334,37 @@ impl LogHandler for NotificationConsumer {
                 self.resync_comment(database, comment).await?;
             }
             Ok(())
+        })
+    }
+
+    fn resync_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            let event_ids: Vec<_> = events
+                .iter()
+                .map(|event| event.id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if event_ids.is_empty() || !context.step(self.serves_inbox(context.database())).await? {
+                return Ok(true);
+            }
+            if !self.resync_events_in_job(context, &event_ids).await? {
+                return Ok(false);
+            }
+            for comment in events
+                .iter()
+                .filter_map(changed_comment)
+                .collect::<BTreeSet<_>>()
+            {
+                if !self.resync_comment_in_job(context, comment).await? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })
     }
 }
@@ -445,6 +486,58 @@ impl NotificationConsumer {
             after = Some(last_account);
             resync_page(database, &*self.settings.bus, accounts).await?;
         }
+    }
+
+    async fn resync_events_in_job(&self, context: &JobContext, event_ids: &[Uuid]) -> Result<bool> {
+        let database = context.database();
+        let mut after = None;
+        while !context.is_stopping() {
+            let accounts = context
+                .step(
+                    NotificationRows::new(database.connection()).recovery_accounts(
+                        event_ids,
+                        after,
+                        self.settings.emails.fan_out,
+                    ),
+                )
+                .await?;
+            let Some(&last_account) = accounts.last() else {
+                return Ok(true);
+            };
+            after = Some(last_account);
+            if !resync_page_in_job(context, &*self.settings.bus, accounts).await? {
+                return Ok(false);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn resync_comment_in_job(
+        &self,
+        context: &JobContext,
+        comment: (Uuid, Uuid, Uuid),
+    ) -> Result<bool> {
+        let database = context.database();
+        let mut after = None;
+        while !context.is_stopping() {
+            let accounts = context
+                .step(
+                    NotificationRows::new(database.connection()).mention_accounts(
+                        comment,
+                        after,
+                        self.settings.emails.fan_out,
+                    ),
+                )
+                .await?;
+            let Some(&last_account) = accounts.last() else {
+                return Ok(true);
+            };
+            after = Some(last_account);
+            if !resync_page_in_job(context, &*self.settings.bus, accounts).await? {
+                return Ok(false);
+            }
+        }
+        Ok(false)
     }
 
     async fn publish_comment_change(
@@ -788,6 +881,27 @@ fn partition(
 }
 
 async fn resync_page(database: &Database, bus: &dyn LiveBus, accounts: Vec<Uuid>) -> Result<()> {
+    publish_resync_page(database, bus, accounts).await?;
+    bus.drain(database, Duration::ZERO).await
+}
+
+async fn resync_page_in_job(
+    context: &JobContext,
+    bus: &dyn LiveBus,
+    accounts: Vec<Uuid>,
+) -> Result<bool> {
+    context
+        .step(publish_resync_page(context.database(), bus, accounts))
+        .await?;
+    let cutoff = Utc::now();
+    drain_in_steps(bus, context, cutoff).await
+}
+
+async fn publish_resync_page(
+    database: &Database,
+    bus: &dyn LiveBus,
+    accounts: Vec<Uuid>,
+) -> Result<()> {
     database
         .write(async |tx| {
             publish(bus, tx, accounts, RESYNC_KIND)
@@ -799,8 +913,7 @@ async fn resync_page(database: &Database, bus: &dyn LiveBus, accounts: Vec<Uuid>
             WriteError::Database(error) => error.into(),
             WriteError::Operation(BusPublish(error)) => error,
             WriteError::Timeout(error) => error.into(),
-        })?;
-    bus.drain(database, Duration::ZERO).await
+        })
 }
 
 const fn sorted_unique(labels: &[&str]) -> bool {

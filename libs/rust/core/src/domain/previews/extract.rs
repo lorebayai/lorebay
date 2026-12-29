@@ -73,7 +73,7 @@ pub(super) async fn run_attempt(
         return Ok(());
     };
     if let Err(AttemptFailure::Unreached(error)) = &result
-        && outage.lock().await.down(Instant::now())
+        && outage.lock().await.down(Instant::now(), None)
     {
         tracing::warn!(
             key = "previews.renderer_url",

@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 use futures_util::future::BoxFuture;
 use lorebay_database::Database;
-use lorebay_jobs::LeaseKey;
+use lorebay_jobs::{JobContext, LeaseKey};
 use lorebay_storage::{ErasureCause, Tombstone, covering_tombstones};
 use lorebay_types::Parts;
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
@@ -18,7 +19,7 @@ use uuid::Uuid;
 use crate::entity::{change_index_instance as instance, indexed_change as change};
 use crate::{
     Applied, ChangeConsumer, Event, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope,
-    Start,
+    Start, drain_in_steps,
 };
 
 use super::grouping::{Anchor, LIVE_INSTANCE, assign, lock_anchors, remove_empty_cards};
@@ -150,21 +151,49 @@ impl LogHandler for ChangeIndexConsumer {
         self.bus.drain(database, Duration::ZERO)
     }
 
+    fn committed_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        let cutoff = Utc::now();
+        Box::pin(async move { drain_in_steps(&*self.bus, context, cutoff).await })
+    }
+
     fn resync<'a>(
         &'a self,
         database: &'a Database,
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let hints = hints(indexed_scopes(database, events).await?, RESYNC_KIND);
-            if !hints.is_empty() {
-                database
-                    .write(async |tx| self.bus.publish(tx, &hints).await.map_err(PublishFailure))
-                    .await?;
-            }
+            publish_resync(&*self.bus, database, events).await?;
             self.bus.drain(database, Duration::ZERO).await
         })
     }
+
+    fn resync_in_job<'a>(
+        &'a self,
+        context: &'a JobContext,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            context
+                .step(publish_resync(&*self.bus, context.database(), events))
+                .await?;
+            let cutoff = Utc::now();
+            drain_in_steps(&*self.bus, context, cutoff).await
+        })
+    }
+}
+
+async fn publish_resync(bus: &dyn LiveBus, database: &Database, events: &[Event]) -> Result<()> {
+    let hints = hints(indexed_scopes(database, events).await?, RESYNC_KIND);
+    if !hints.is_empty() {
+        database
+            .write(async |tx| bus.publish(tx, &hints).await.map_err(PublishFailure))
+            .await?;
+    }
+    Ok(())
 }
 
 fn is_hidden_tombstone(tombstone: &Tombstone) -> bool {

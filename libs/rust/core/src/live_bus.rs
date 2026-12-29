@@ -30,7 +30,8 @@ pub trait LiveBus: Send + Sync {
     fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>>;
 
     /// Hands at most one paced batch of outbox rows at or before `cutoff` to every process;
-    /// returns `true` when more rows at or before `cutoff` remain to drain.
+    /// returns `true` when callers should call again (may include after the last batch on in-process).
+    /// Implementations without per-batch draining fall back to a full `drain` and return `Ok(false)`.
     fn drain_step<'a>(
         &'a self,
         database: &'a Database,
@@ -54,24 +55,6 @@ pub trait LiveBus: Send + Sync {
 
     /// Yields every message the bus carries from now on, from any process.
     fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>>;
-}
-
-/// Drains outbox rows at or before `cutoff` with one bounded `context.step` per paced claim.
-/// Returns `true` when drained, or `false` if the job began stopping before finishing.
-pub async fn drain_in_steps(
-    bus: &dyn LiveBus,
-    context: &JobContext,
-    cutoff: DateTime<Utc>,
-) -> Result<bool> {
-    while !context.is_stopping() {
-        if !context
-            .step(bus.drain_step(context.database(), cutoff))
-            .await?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// Says what kinds of thing changed in one scope; never an ID, key, text or count reaches a page.
@@ -167,4 +150,22 @@ pub enum Scope {
     Tenant {
         tenant_id: Uuid,
     },
+}
+
+/// Drains outbox rows at or before `cutoff` with one bounded `context.step` per paced claim.
+/// Returns `true` when drained, or `false` if the job began stopping before finishing.
+pub async fn drain_in_steps(
+    bus: &dyn LiveBus,
+    context: &JobContext,
+    cutoff: DateTime<Utc>,
+) -> Result<bool> {
+    while !context.is_stopping() {
+        if !context
+            .step(bus.drain_step(context.database(), cutoff))
+            .await?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
