@@ -668,16 +668,57 @@ export function RemoveSomeoneView({
     });
   }
 
+  const showOfferWithdrawal = Boolean(leaving && recipients.requests);
   const consequences =
-    hasServerLines && serverLines ? (
+    (hasServerLines && serverLines) || showOfferWithdrawal ? (
       <div className={css.serverLines}>
-        {serverLines.map((line, index) => (
-          <p key={`${String(index)}:${line}`}>{line}</p>
-        ))}
+        {hasServerLines &&
+          serverLines?.map((line, index) => (
+            <p key={`${String(index)}:${line}`}>{line}</p>
+          ))}
+        {showOfferWithdrawal && (
+          <p>{t("web.spaceManage.removeSomeone.offerWithdrawalWarning")}</p>
+        )}
       </div>
     ) : undefined;
 
   const previewBlocked = Boolean(leaving && (previewPending || previewError));
+  const previewNotice =
+    leaving && previewPending ? (
+      <Notice role="status" tone="info">
+        {t("web.spaceManage.removeSomeone.previewChecking")}
+      </Notice>
+    ) : leaving && previewError ? (
+      <Notice role="alert" tone="warning" variant="tinted">
+        <span>{previewError}</span>{" "}
+        {onRetryPreview && (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            onClick={onRetryPreview}
+          >
+            {t("web.spaceManage.removeSomeone.previewRetry")}
+          </Button>
+        )}
+        {onRestorePreview && (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            onClick={onRestorePreview}
+          >
+            {t("web.spaceManage.removeSomeone.previewKeepPrevious")}
+          </Button>
+        )}
+      </Notice>
+    ) : undefined;
+  const errorNotice =
+    confirmError && !confirmPending ? (
+      <Notice role="alert" tone="danger" variant="tinted">
+        {confirmError}
+      </Notice>
+    ) : undefined;
 
   return (
     <ConfirmDialog
@@ -688,38 +729,11 @@ export function RemoveSomeoneView({
       details={details}
       consequences={consequences}
       notice={
-        confirmError && !confirmPending ? (
-          <Notice role="alert" tone="danger" variant="tinted">
-            {confirmError}
-          </Notice>
-        ) : leaving && previewPending ? (
-          <Notice role="status" tone="info">
-            {t("web.spaceManage.removeSomeone.previewChecking")}
-          </Notice>
-        ) : leaving && previewError ? (
-          <Notice role="alert" tone="warning" variant="tinted">
-            <span>{previewError}</span>{" "}
-            {onRetryPreview && (
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                onClick={onRetryPreview}
-              >
-                {t("web.spaceManage.removeSomeone.previewRetry")}
-              </Button>
-            )}
-            {onRestorePreview && (
-              <Button
-                size="sm"
-                variant="ghost"
-                type="button"
-                onClick={onRestorePreview}
-              >
-                {t("web.spaceManage.removeSomeone.previewKeepPrevious")}
-              </Button>
-            )}
-          </Notice>
+        errorNotice || previewNotice ? (
+          <>
+            {previewNotice}
+            {errorNotice}
+          </>
         ) : undefined
       }
       presentation={questionPhone ? "sheet" : "dialog"}

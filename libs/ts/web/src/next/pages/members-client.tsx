@@ -875,6 +875,12 @@ export function MembersClient({
       url.searchParams.set("person", latest.personId);
       window.location.assign(url.href);
     };
+    const dismissPreview = () => {
+      dropResume(entry.key);
+      stripResumeParam();
+      removeKey.current = undefined;
+      setResumed(undefined);
+    };
     let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
     try {
       previewResult = await removePersonAction({
@@ -902,6 +908,7 @@ export function MembersClient({
               "web.people.personRecordView.couldntCheckWhatThisRemoval",
           },
           retry: retryPreview,
+          dismiss: dismissPreview,
         },
       });
       return;

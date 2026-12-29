@@ -166,6 +166,7 @@ export function SpaceMembersClient({
     | undefined
   >(undefined);
   const pendingRecipientsRef = useRef<Readonly<Record<string, string>>>({});
+  const writeUnresolvedRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -188,6 +189,7 @@ export function SpaceMembersClient({
     confirmKeyRef.current = undefined;
     lastReviewedRef.current = undefined;
     pendingRecipientsRef.current = {};
+    writeUnresolvedRef.current = false;
     setPreviewPending(false);
     setPreviewError(undefined);
     setPreviewReset(undefined);
@@ -218,6 +220,9 @@ export function SpaceMembersClient({
   ) {
     const seq = ++leavePreviewSeqRef.current;
     pendingRecipientsRef.current = recipients;
+    if (!writeUnresolvedRef.current) {
+      setConfirmError(undefined);
+    }
     setPreviewPending(true);
     setPreviewError(undefined);
     const goals: Record<string, string> = {};
@@ -702,12 +707,14 @@ export function SpaceMembersClient({
           return;
         }
         if (answer.code === "unavailable") {
+          writeUnresolvedRef.current = true;
           setConfirmError(
             refusalText(t, answer) ??
               t("web.spaceManage.leave.unavailable", { brand: t("brand") }),
           );
           return;
         }
+        writeUnresolvedRef.current = false;
         confirmKeyRef.current = undefined;
         setConfirmError(
           memberActionRefusal(
@@ -725,6 +732,7 @@ export function SpaceMembersClient({
           redirecting = true;
           return;
         }
+        writeUnresolvedRef.current = true;
         setConfirmError(
           t("web.spaceManage.leave.unavailable", { brand: t("brand") }),
         );

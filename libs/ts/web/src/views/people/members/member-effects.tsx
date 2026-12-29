@@ -674,6 +674,14 @@ export function MemberEffects({
       );
     }
   }
+  const credentialTotal = totals.tokens + totals.cliSignIns + totals.webhooks;
+  if (!refusedWithoutPreview && credentialTotal > 0) {
+    summaryParts.push(
+      t("web.people.memberEffects.summaryCredentialsEnd", {
+        count: credentialTotal,
+      }),
+    );
+  }
   const handoffRowVisible = Boolean(handoffRow && facts.includes(handoffRow));
   if (!refusedWithoutPreview && handoffTotal > 0 && !handoffRowVisible) {
     summaryParts.push(

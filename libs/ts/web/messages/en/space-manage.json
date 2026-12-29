@@ -152,7 +152,8 @@
     "previewChecking": "Checking where work goes…",
     "previewRefreshFailed": "Couldn’t check where work goes.",
     "previewRetry": "Try again",
-    "previewKeepPrevious": "Keep previous"
+    "previewKeepPrevious": "Keep previous",
+    "offerWithdrawalWarning": "Offers that go back to their maker are withdrawn."
   },
   "members": {
     "roleActionsRead": "Read everything in the space",

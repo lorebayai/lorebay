@@ -137,6 +137,7 @@ export type MemberOperation = (
       outcome: MemberOutcome;
       sent?: boolean;
       retry?: () => void;
+      dismiss?: () => void;
     }
 ) & { option?: MemberRoleOption };
 
@@ -451,7 +452,11 @@ function Record({
   const removalPending =
     active?.kind === "removal" && active.outcome?.kind === "pending";
   const hasOtherRole = roleOptions.some(({ id }) => id !== currentRole);
-  const canPick = canStart && (hasOtherRole || locked || roleRunning);
+  const waitingSelfRefresh = Boolean(
+    self && roleReceipt && roleReceipt.readyRole === undefined,
+  );
+  const canPick =
+    canStart && !waitingSelfRefresh && (hasOtherRole || locked || roleRunning);
   if (!canPick && pickerOpen) setPickerOpen(false);
   const back = peopleHref("members", { namespace: namespace.slug }, navigation);
   const registry =
@@ -1186,6 +1191,7 @@ function Record({
             }}
             onOpenChange={(open, details) => {
               if (!open && details.reason !== "action") {
+                if (active.dismiss) active.dismiss();
                 replace(active, undefined);
               }
             }}

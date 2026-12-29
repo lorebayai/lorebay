@@ -597,11 +597,15 @@ export function RoleImpactDialog({
   const phoneSummaryParts: ReactNode[] = [baseDescription];
   if (isSheet) {
     if (showStops && totalAgents > 0) {
+      const named = singleAgent?.name.trim();
       phoneSummaryParts.push(
-        t("ui.people.rolePicker.agentReadsOnlyToo", {
-          count: totalAgents,
-          name: singleAgent ? `\u2068${singleAgent.name}\u2069` : "",
-        }),
+        named
+          ? t("ui.people.rolePicker.namedAgentReadsOnlyToo", {
+              name: `\u2068${named}\u2069`,
+            })
+          : t("ui.people.rolePicker.agentReadsOnlyToo", {
+              count: totalAgents,
+            }),
       );
     }
     if (passSummary) {

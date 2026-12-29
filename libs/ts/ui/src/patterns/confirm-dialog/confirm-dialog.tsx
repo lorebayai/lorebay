@@ -780,7 +780,7 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
-      {notice != null && !showDetailsView && (
+      {notice != null && (
         <div className={styles.notice} data-drawer-no-drag="">
           {notice}
         </div>
