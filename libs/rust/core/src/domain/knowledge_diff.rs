@@ -21,7 +21,8 @@ pub struct KnowledgeProposalBefore {
     pub rule: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct ProposalDifference {
     pub rows: Vec<String>,
     pub text_changed: bool,
@@ -42,6 +43,8 @@ impl<'a> DiffOp<'a> {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DifferenceDraft<'a> {
     rows: Vec<String>,
     body_diff: Option<(&'a str, &'a str, bool)>,
