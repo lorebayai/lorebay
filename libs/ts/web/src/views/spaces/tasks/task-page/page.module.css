@@ -566,6 +566,13 @@
   flex-wrap: wrap;
   gap: var(--space-xs);
   align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
+}
+
+.sheetContextLead {
+  flex: 1 1 auto;
+  min-inline-size: 0;
 }
 
 .titleFocus:focus {
@@ -666,15 +673,6 @@
 
 .backToSummary {
   justify-self: start;
-}
-
-@media (height >= 640px) {
-  .page[data-phone]:has(
-      [data-phone-review]:not([data-expanded]):not([data-checks-open])
-    ) {
-    max-block-size: 100dvh;
-    overflow: hidden;
-  }
 }
 
 .page[data-phone] .bodyGrid {

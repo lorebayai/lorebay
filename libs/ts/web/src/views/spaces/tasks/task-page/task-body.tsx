@@ -46,17 +46,32 @@ export function TaskBody({
   retry?: ReactNode;
 }): ReactNode {
   const t = useTranslations();
-  const [returnedResultOpen, setReturnedResultOpen] = useState(false);
-  const [initialCommentJump] = useState(() => view.commentJump);
-  const [initialFileToken] = useState(
-    () => view.readingFileRequest?.token ?? 0,
+  const fileToken = view.readingFileRequest?.token ?? 0;
+  const resultPreviewFile =
+    view.previewFile && view.onResultPage(view.previewFile)
+      ? view.previewFile
+      : null;
+  const [returnedResultOpen, setReturnedResultOpen] = useState(
+    Boolean(resultPreviewFile),
   );
+  const [seenCommentJump, setSeenCommentJump] = useState(view.commentJump);
+  const [seenFileToken, setSeenFileToken] = useState(fileToken);
+  const [seenPreviewFile, setSeenPreviewFile] = useState(resultPreviewFile);
+  if (view.commentJump !== seenCommentJump) {
+    setSeenCommentJump(view.commentJump);
+    setReturnedResultOpen(true);
+  }
+  if (fileToken !== seenFileToken) {
+    setSeenFileToken(fileToken);
+    setReturnedResultOpen(true);
+  }
+  if (resultPreviewFile !== seenPreviewFile) {
+    setSeenPreviewFile(resultPreviewFile);
+    if (resultPreviewFile) setReturnedResultOpen(true);
+  }
   const { kind } = view.scene;
   const revealedReturned =
-    returnedResultOpen ||
-    view.version !== view.latestVersion ||
-    view.commentJump > initialCommentJump ||
-    (view.readingFileRequest?.token ?? 0) > initialFileToken;
+    returnedResultOpen || view.version !== view.latestVersion;
   if (kind === "result" || kind === "delivered") {
     if (
       phoneFull &&
@@ -90,6 +105,7 @@ export function TaskBody({
               className={css.backToSummary}
               onClick={() => {
                 setReturnedResultOpen(false);
+                if (resultPreviewFile) view.closeFilePreview();
               }}
             >
               {t("web.tasks.taskPage.backToSummary")}

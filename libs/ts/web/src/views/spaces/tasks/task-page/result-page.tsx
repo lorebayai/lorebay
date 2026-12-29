@@ -936,7 +936,7 @@ export function ResultPage({
           {noticesAndContent}
           {checksNode}
           {decisionBarNode}
-          {afterBar}
+          {!clipPhone && afterBar}
         </>
       )}
     </div>

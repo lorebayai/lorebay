@@ -876,8 +876,10 @@ export function PhoneDecisionSheet({
   const showContext = Boolean(pager || action?.lead);
   const context = showContext ? (
     <span className={css.sheetContext}>
+      {action?.lead && (
+        <span className={css.sheetContextLead}>{action.lead}</span>
+      )}
       {pager}
-      {action?.lead && <span>{action.lead}</span>}
     </span>
   ) : undefined;
   const showDetail = Boolean(action?.detail);

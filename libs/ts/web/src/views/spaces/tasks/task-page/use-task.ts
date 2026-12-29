@@ -1213,6 +1213,7 @@ export function useTask(
   function openReview(chosen: Verdict | null = null) {
     if (!canDecideResult) return;
     props.onClearDecisionError?.();
+    setDetailsOpen(false);
     setMode("ask");
     setCompareOpen(false);
     setReviewOpen(true);
