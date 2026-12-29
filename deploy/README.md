@@ -52,14 +52,14 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
    Do this even if you restored the entire data directory. Keep the services
    stopped until the command prints a hold ID.
 
-   Native:
+   **Native installation**
 
    ```bash
    cd /opt/lorebay
    runuser -u lorebay -- /opt/lorebay/lorebayd restore hold --config /etc/lorebay/lorebayd.json
    ```
 
-   Compose:
+   **Docker Compose installation**
 
    ```bash
    docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml run --rm --no-deps lorebayd \
