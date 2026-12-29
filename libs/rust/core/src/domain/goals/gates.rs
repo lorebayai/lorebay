@@ -151,8 +151,14 @@ pub(super) async fn stale_gate_approvals(
     settle_held_voids(write, &mut rows, |_, _| HoldAction::Keep)
         .await
         .map_err(anyhow::Error::from)?;
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(goal.id, goal.terms_version)
+        .await?
+        .ok_or(GoalError::NotFound)?;
     for mut row in rows.into_iter().filter(|row| row.status == "pending") {
-        if let Some(reason) = changed_gate_reason(write.transaction(), goal, &row).await? {
+        if let Some(reason) = changed_gate_reason(&terms.gates, &row) {
             row.waits_on = None;
             row.status = "stale".into();
             row.decided_at = Some(health::now(write)?.fixed_offset());
@@ -178,10 +184,13 @@ pub(in crate::domain) async fn stale_reopened_gate(
         .by_id(&row.goal_id.ok_or(PersonRequestError::NotFound)?.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if let Some(reason) = changed_gate_reason(write.transaction(), &goal, row)
-        .await
-        .map_err(anyhow::Error::from)?
-    {
+    let terms = GoalTermsRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .at_version(goal.id, goal.terms_version)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if let Some(reason) = changed_gate_reason(&terms.gates, row) {
         row.status = "stale".into();
         row.waits_on = None;
         row.decided_at = Some(
@@ -281,22 +290,12 @@ fn request_identity(row: &space_person_request::Model) -> GoalRequest {
         key: format_key(KeyKind::Request, row.number.unwrap_or_default()),
     }
 }
-async fn changed_gate_reason(
-    tx: &DatabaseTransaction,
-    goal: &space_goal::Model,
+fn changed_gate_reason(
+    gates: &Value,
     row: &space_person_request::Model,
-) -> Result<Option<StoredReason>, GoalError> {
-    let Some(snapshot) = &row.gate else {
-        return Ok(None);
-    };
-    let terms = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(goal.id, goal.terms_version)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    let current = terms
-        .gates
+) -> Option<StoredReason> {
+    let snapshot = row.gate.as_ref()?;
+    let current = gates
         .as_array()
         .and_then(|gates| gates.iter().find(|gate| gate["id"] == snapshot["id"]));
     let (code, message) = match current {
@@ -308,7 +307,7 @@ async fn changed_gate_reason(
             "request_stale.goal_gate_changed",
             message!(messages, "request-stale-goal-gate-changed"),
         ),
-        Some(_) => return Ok(None),
+        Some(_) => return None,
     };
-    Ok(Some(StoredReason::coded(code, message)))
+    Some(StoredReason::coded(code, message))
 }
