@@ -4,11 +4,13 @@ use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
     AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
-    FileVersionAuthor, KnowledgeProposalVendor, Limit, PersonRef, SpaceFileFilters,
-    SpaceFileStorage, SpaceFileSummary, TaskFileGroup, get_file_storage, list_space_files,
+    FileVersionAuthor, KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile,
+    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, TaskFileGroup,
+    get_file_storage, list_space_file_tasks, list_space_files, list_space_files_ranked,
     read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::parse_file_version;
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,7 @@ use super::search::{FileSearchResponse, search};
 use super::upload::FilePath;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
+use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -30,13 +33,16 @@ use crate::times::api_time;
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FileFilters {
+    /// File name selector: `<task-key-or-id>/<name>`, file UUID, or file key.
     pub(super) name: Option<String>,
+    /// Task key or random ID.
     pub(super) task: Option<String>,
     /// Search the task files and links the reader can open.
     pub(super) q: Option<String>,
     /// For search, `best` (the default) or `newest`.
     pub(super) sort: Option<String>,
-    /// Search groups by task.
+    /// Without `q`, `task` (default) returns task groups and `none` returns a ranked flat list
+    /// (`to_review` first, then newest, then stable ID). Search supports `task`.
     pub(super) group: Option<String>,
     #[param(ignore)]
     #[serde(flatten)]
@@ -170,10 +176,31 @@ pub(crate) struct FileGroupResponse {
     files: Vec<SpaceFileResponse>,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RankedSpaceFileResponse {
+    task: FileTaskResponse,
+    to_review: bool,
+    #[serde(flatten)]
+    file: SpaceFileResponse,
+}
+
+impl TryFrom<RankedSpaceFile> for RankedSpaceFileResponse {
+    type Error = ApiProblem;
+    fn try_from(item: RankedSpaceFile) -> Result<Self, Self::Error> {
+        Ok(Self {
+            task: item.task.into(),
+            to_review: item.to_review,
+            file: item.file.try_into()?,
+        })
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(untagged)]
 pub(crate) enum FileListResponse {
     List(Page<FileGroupResponse>),
+    Ranked(Page<RankedSpaceFileResponse>),
     Search(FileSearchResponse),
 }
 
@@ -428,6 +455,9 @@ impl From<Limit> for LimitResponse {
     }
 }
 
+/// Lists a space's files. Without `q`, `group=task` (default) groups files by task and
+/// `group=none` returns a ranked flat list (`to_review` first, then newest, then stable ID).
+/// With `q`, searches readable files and links and returns task-grouped matches.
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/files",
@@ -470,18 +500,39 @@ pub(crate) async fn list<S: WebApiState>(
         .await?;
         return Ok(Json(FileListResponse::Search(found)));
     }
-    let page = list_space_files(
-        state.library(),
-        &caller,
-        &path.space,
-        page_options(&page),
-        SpaceFileFilters {
-            name: filters.name,
-            task: filters.task,
-        },
-    )
-    .await?;
-    Ok(Json(FileListResponse::List(api_page(page)?)))
+    let space_filters = SpaceFileFilters {
+        name: filters.name,
+        task: filters.task,
+    };
+    match filters.group.as_deref() {
+        Some("none") => {
+            let page = list_space_files_ranked(
+                state.library(),
+                &caller,
+                &path.space,
+                page_options(&page),
+                space_filters,
+            )
+            .await?;
+            Ok(Json(FileListResponse::Ranked(api_page(page)?)))
+        }
+        None | Some("task") => {
+            let page = list_space_files(
+                state.library(),
+                &caller,
+                &path.space,
+                page_options(&page),
+                space_filters,
+            )
+            .await?;
+            Ok(Json(FileListResponse::List(api_page(page)?)))
+        }
+        Some(_) => Err(ApiProblem::invalid(
+            "group",
+            "invalid",
+            message!(messages, "web-api-file-list-group"),
+        )),
+    }
 }
 
 #[utoipa::path(
@@ -528,6 +579,77 @@ pub(crate) async fn read<S: WebApiState>(
         .await?
         .try_into()?,
     ))
+}
+
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FileTasksQuery {
+    /// Optional chosen task key or random ID to resolve even when outside the newest page.
+    pub(super) task: Option<String>,
+    /// Maximum number of readable tasks to return (defaults to the server's list page size).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<u16>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub(crate) struct FileTasksResponse {
+    items: Vec<FileTaskResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<FileTaskResponse>,
+}
+
+impl From<SpaceFileTasks> for FileTasksResponse {
+    fn from(tasks: SpaceFileTasks) -> Self {
+        Self {
+            items: tasks.items.into_iter().map(Into::into).collect(),
+            selected: tasks.selected.map(Into::into),
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+    operation_id = "list_space_file_tasks",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        FileTasksQuery,
+    ),
+    responses(
+        (status = 200, body = FileTasksResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "A refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn tasks<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    ApiQuery(query): ApiQuery<FileTasksQuery>,
+) -> Result<Json<FileTasksResponse>, ApiProblem> {
+    let pages = state.library().settings().core.pages;
+    let limit = u64::from(query.limit.unwrap_or(pages.list));
+    let options = PageOptions::builder().page_size(limit).cursor(None).build();
+    let found = list_space_file_tasks(
+        state.library(),
+        &caller,
+        &path.space,
+        options,
+        query.task.as_deref(),
+    )
+    .await?;
+    Ok(Json(found.into()))
 }
 
 #[utoipa::path(
