@@ -195,9 +195,6 @@ pub(super) async fn read_short(
     kind: &str,
     api: &str,
 ) -> Result<(Store, Value)> {
-    if !matches!(kind, "file" | "knowledge") && query_value(&short.query, COMPARE).is_some() {
-        return Err(Failure::not_found());
-    }
     let query = match kind {
         "space" => None,
         "file" => match compare_query(&short.query)? {
@@ -442,7 +439,7 @@ pub(super) fn compare_query(query: &[(String, String)]) -> Result<Option<(i64, i
 
 pub(super) fn version_query(query: &[(String, String)]) -> Result<Option<i64>> {
     if query_value(query, COMPARE).is_some() {
-        return Err(Failure::not_found());
+        return Err(unsupported(&[COMPARE.to_owned()]));
     }
     let mut values = query.iter().filter(|(key, _)| key == VERSION_QUERY);
     let Some((_, value)) = values.next() else {

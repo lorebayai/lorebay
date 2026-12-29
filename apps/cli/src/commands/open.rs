@@ -108,7 +108,12 @@ fn address_versions(target: &Target, address: &Address) -> Result<VersionSelecti
             Some(range) => Ok((None, Some(range))),
             None => version_query(&address.query).map(|version| (version, None)),
         },
-        Target::Goal(_) => version_query(&address.query).map(|version| (version, None)),
+        Target::Goal(_) => {
+            if address.query.iter().any(|(key, _)| key == "compare") {
+                return Err(Failure::not_found());
+            }
+            version_query(&address.query).map(|version| (version, None))
+        }
         Target::Knowledge(_) => knowledge_versions(&address.query).map(|()| (None, None)),
         _ => refuse_versions(&address.query).map(|()| (None, None)),
     }
