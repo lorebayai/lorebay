@@ -104,7 +104,7 @@ async fn failed_finish_accepts_eight_full_escaped_notes_and_refuses_oversized_bo
     let post = |body| {
         server
             .client
-            .post(format!("http://{}{path}", server.address))
+            .post(format!("{}{path}", server.api_base()))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .header("content-type", "application/json")
             .body(body)
@@ -143,7 +143,7 @@ async fn list_filter_uses_configured_search_length() {
     let get = |query: String| {
         server
             .client
-            .get(format!("http://{}{path}?q={query}", server.address))
+            .get(format!("{}{path}?q={query}", server.api_base()))
             .bearer_auth(person["access_token"].as_str().unwrap())
     };
     assert_eq!(

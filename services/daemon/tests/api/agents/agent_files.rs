@@ -593,7 +593,7 @@ async fn inline_upload(
     let (path, body) = if index < 4 {
         (
             format!(
-                "{}/tasks/{}/upload",
+                "/api{}/tasks/{}/upload",
                 namespace_space_path(SPACE),
                 task["task_id"].as_str().unwrap()
             ),
