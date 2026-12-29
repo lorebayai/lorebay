@@ -76,8 +76,9 @@ Imported by `.github/AGENTS.md`.
 - A job is named for its suite, short and lowercase (`unit`); a part is `suite
   (part)`, such as `integration (daemon-agents)`.
 - `.moon/ci-jobs.toml` lists the parts, each crates or one or more product
-  area folders. Parts take about the same time: when one is over 8.5 minutes, move
-  one area into a folder and give it a line, and join parts that take seconds.
+  area folders. Parts take about the same time: when one is over 13 minutes on
+  a warm cache, move one area into a folder and give it a line, and join parts
+  that take seconds.
 - A job with nothing to do ends before it installs a toolchain or restores a
   cache.
 - Only `ci` gathers results; no job exists to plan for another.
