@@ -170,6 +170,17 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(header.requests.is_empty());
         assert!(header.goal.goal.waiting.is_empty());
         assert_eq!(header.request_links, vec![waiting]);
+        let text = lorebay_core::read_goal_outline_text(
+            &shared,
+            &owners_agent,
+            at("G-1"),
+            lorebay_core::GoalOutlineTextInput::default(),
+        )
+        .await
+        .unwrap()
+        .text;
+        assert!(text.contains("A request is waiting · open in Lorebay:"));
+        assert!(!text.contains("  Confirm achievement:"));
     })
     .await;
 }

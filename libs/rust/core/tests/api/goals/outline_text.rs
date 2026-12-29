@@ -1,0 +1,271 @@
+use lorebay_core::PageArgument::{Json, Text};
+use lorebay_core::{
+    AskQuestion, DecisionInput, GoalError, GoalHealthValue, GoalOutlineTextInput as Input,
+    NewPlanItem, NewPlanRevision, RequestAnswer, answer_request, ask_question, get_goal_bearings,
+    read_goal_outline_text as outline,
+};
+use serde_json::json;
+
+use super::databases;
+use super::findings::{pass, pass_fail, record, start, team};
+use super::plans::revise;
+use super::pursuit::{at, drop_key, release};
+use super::rounds::{goal_parent, round_input, send_round};
+use super::updates::{report, send};
+use crate::helpers::{Gates, SPACE};
+
+#[tokio::test]
+async fn text_has_two_chapters_and_identical_words_for_every_reader() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        record(&t, &t.quill, "C-1", pass()).await;
+        send_round(
+            &t.state,
+            &t.quill,
+            "G-1",
+            round_input("Drafted launch email"),
+        )
+        .await
+        .unwrap();
+        send(&t.state, &t.quill, report(GoalHealthValue::OffTrack))
+            .await
+            .unwrap();
+        let agent = outline(&t.state, &t.quill, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert_eq!(agent.chapters.len(), 2);
+        assert!(agent.text.contains("off track"), "{}", agent.text);
+        assert!(agent.text.contains("Terms v1"));
+        assert!(agent.text.contains("Chapter 1") && agent.text.contains("Chapter 2"));
+        for caller in [&f.person, &t.ana] {
+            let human = outline(&t.state, caller, at("G-1"), Input::default())
+                .await
+                .unwrap();
+            assert_eq!(agent.revision, human.revision);
+            assert_eq!(
+                agent
+                    .text
+                    .replace(" (you)", "")
+                    .replace(" · you say it passes", ""),
+                human.text
+            );
+        }
+        assert!(agent.text.contains(" (you)"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        send(&t.state, &t.quill, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        send_round(&t.state, &t.quill, "G-1", round_input("Next chapter"))
+            .await
+            .unwrap();
+        release(&t.state, &t.quill, "G-1", "Budget reached")
+            .await
+            .unwrap();
+        drop_key(&t.state, &f.person, "G-1").await;
+        let input = Input::builder().order(Some(Text("newest".into()))).build();
+        let value = outline(&t.state, &t.ana, at("G-1"), input).await.unwrap();
+        assert!(value.text.contains("newest first"));
+        assert_eq!(
+            value.chapters.iter().map(|c| c.number).collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        assert!(value.text.contains("Budget reached"));
+        assert!(value.text.contains("Dropped"), "{}", value.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        revise(
+            &t.state,
+            &t.quill,
+            "G-1",
+            NewPlanRevision::builder()
+                .base(0)
+                .reason("Plan delivery")
+                .items(vec![NewPlanItem {
+                    title: Some("Draft email".into()),
+                    ..NewPlanItem::default()
+                }])
+                .build(),
+        )
+        .await
+        .unwrap();
+        let mut round = round_input("Long account");
+        round.decisions = vec![DecisionInput::builder().choice("界".repeat(10_000)).build()];
+        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let mut update = report(GoalHealthValue::OnTrack);
+        update.spend = Some(
+            serde_json::from_value(json!({"amount":12,"unit":"USD","basis":"metered"})).unwrap(),
+        );
+        send(&t.state, &t.quill, update).await.unwrap();
+        let input = Input::builder().chapter(Some(Json(json!(1)))).build();
+        let first = outline(&t.state, &t.ana, at("G-1"), input.clone())
+            .await
+            .unwrap();
+        assert!(first.parts > 1 && !first.chapters[0].dates.is_empty());
+        assert!(first.text.contains("Spend:") && first.text.contains("+1"));
+        let later = Input::builder()
+            .chapter(Some(Json(json!(1))))
+            .part(Some(Json(json!(2))))
+            .revision(Some(Text(first.revision.clone())))
+            .build();
+        let before = outline(&t.state, &t.ana, at("G-1"), later.clone())
+            .await
+            .unwrap();
+        send_round(&t.state, &t.quill, "G-1", round_input("New work"))
+            .await
+            .unwrap();
+        t.clock.advance(24 * 3600);
+        let after = outline(&t.state, &t.ana, at("G-1"), later).await.unwrap();
+        assert_eq!(before.text, after.text);
+        assert_eq!(
+            first.text,
+            outline(&t.state, &t.ana, at("G-1"), input)
+                .await
+                .unwrap()
+                .text
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn bearings_fetch_the_round_and_round_parts_remain_readable() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let choice = "界".repeat(10_000);
+        let mut round = round_input("Keep the whole decision");
+        round.decisions = vec![DecisionInput::builder().choice(choice.clone()).build()];
+        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let bearings = get_goal_bearings(&t.state, &t.quill, at("G-1"))
+            .await
+            .unwrap();
+        assert!(
+            bearings
+                .text
+                .contains("ask for round 1 for the whole decision")
+        );
+        let first = outline(
+            &t.state,
+            &t.ana,
+            at("G-1"),
+            Input::builder().round(Some(Json(json!(1)))).build(),
+        )
+        .await
+        .unwrap();
+        assert!(first.parts > 1 && first.text.contains("ask for round 1, part 2"));
+        send_round(&t.state, &t.quill, "G-1", round_input("Later"))
+            .await
+            .unwrap();
+        let second = outline(
+            &t.state,
+            &t.ana,
+            at("G-1"),
+            Input::builder()
+                .round(Some(Json(json!(1))))
+                .part(Some(Json(json!(2))))
+                .revision(Some(Text(first.revision.clone())))
+                .build(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.revision, first.revision);
+        assert_eq!(
+            format!("{}{}", first.text, second.text)
+                .chars()
+                .filter(|c| *c == '界')
+                .count(),
+            choice.chars().count()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn waiting_parts_preserve_questions_and_refuse_an_answered_revision() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        let mut request_id = String::new();
+        for n in 0..5 {
+            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "界".repeat(1_980))})).unwrap();
+            request_id = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request.details.id.clone();
+        }
+        let first = outline(&t.state, &t.sam, at("G-1"), Input::default()).await.unwrap();
+        assert_eq!(first.parts, 2);
+        let later = Input::builder().part(Some(Json(json!(2)))).revision(Some(Text(first.revision.clone()))).build();
+        let before = outline(&t.state, &t.sam, at("G-1"), later.clone()).await.unwrap();
+        assert!(first.text.chars().count() <= 8_000 && before.text.chars().count() <= 8_000);
+        assert_eq!(format!("{}{}", first.text, before.text).chars().filter(|c| *c == '界').count(), 5 * 1_980);
+        send_round(&t.state, &t.quill, "G-1", round_input("Unrelated work")).await.unwrap();
+        let after = outline(&t.state, &t.sam, at("G-1"), later.clone()).await.unwrap();
+        assert_eq!(before.text, after.text);
+        assert_eq!(after.revision, first.revision);
+        let reversed = Input { order: Some(Text("newest".into())), ..later.clone() };
+        assert!(matches!(outline(&t.state, &t.sam, at("G-1"), reversed).await, Err(GoalError::Validation { field, .. }) if field == "revision"));
+        t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &request_id, RequestAnswer::builder().text(Some("Europe".into())).build()).await).await.unwrap();
+        assert!(matches!(outline(&t.state, &t.sam, at("G-1"), later).await, Err(GoalError::Validation { field, .. }) if field == "revision"));
+    }).await;
+}
+
+#[tokio::test]
+async fn large_outline_lists_ten_unclaimed_tasks_inside_the_cap() {
+    databases(async |f| {
+        let mut t = team(f).await;
+        let mut texts = t.state.settings().core.texts.clone();
+        texts.title = 1_000;
+        t.state = f.state_with(Gates { texts: Some(texts), clock: Some(t.clock.clone()), ..Gates::default() });
+        start(f, &t, vec![pass_fail(&"Check wording ".repeat(140))]).await;
+        for n in 0..30 {
+            send_round(&t.state, &t.quill, "G-1", round_input(&format!("Round {n}"))).await.unwrap();
+            send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
+            t.clock.advance(7 * 24 * 3600);
+        }
+        let items = (0..200).map(|n| NewPlanItem { title: Some(format!("Item {n} {}", "長".repeat(980))), ..NewPlanItem::default() }).collect::<Vec<_>>();
+        revise(&t.state, &t.quill, "G-1", NewPlanRevision::builder().base(0).reason("Deliver the plan").items(items).build()).await.unwrap();
+        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
+        for n in 0..4 {
+            let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "界".repeat(1_680))})).unwrap();
+            t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
+        }
+        let first = outline(&t.state, &t.sam, at("G-1"), Input::default()).await.unwrap();
+        assert!(first.text.chars().count() <= 8_000, "{}", first.text.chars().count());
+        assert_eq!(first.text.matches("· unclaimed · planned").count(), 10);
+        assert!(first.text.contains("ask for chapter"));
+        assert!(first.text.contains("more checks at"));
+    }).await;
+}
+
+#[tokio::test]
+async fn text_arguments_refuse_unknown_records_and_unpinned_parts() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        for (field, input) in [
+            ("chapter", Input { chapter: Some(Json(json!(99))), ..Input::default() }),
+            ("round", Input { round: Some(Json(json!(99))), ..Input::default() }),
+            ("round", Input { chapter: Some(Json(json!(1))), round: Some(Json(json!(1))), ..Input::default() }),
+            ("order", Input { order: Some(Text("other".into())), ..Input::default() }),
+            ("revision", Input { part: Some(Json(json!(2))), ..Input::default() }),
+            ("part", Input { part: Some(Json(json!(0))), ..Input::default() }),
+        ] {
+            assert!(matches!(outline(&t.state, &t.sam, at("G-1"), input).await, Err(GoalError::Validation { field: actual, .. }) if actual == field), "{field}");
+        }
+    }).await;
+}

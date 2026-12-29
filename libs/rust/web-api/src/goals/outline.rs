@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 
+use crate::messages;
 use axum::{Json, extract::State};
 use lorebay_core::{
     GoalChapterEvent, GoalFinding, GoalOutline, GoalOutlineChapter, GoalOutlineContent,
     GoalOutlineHeader, GoalOutlineInput, GoalOutlineObject, GoalOutlineRound, GoalPlan, GoalRead,
     NewGoalUpdate, NewRoundFound, PlanRevisionDiff, PursuitTarget, TaskResult, TaskVerdict,
 };
+use lorebay_core::{GoalOutlineText, GoalOutlineTextInput};
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -22,8 +25,16 @@ use crate::problems::ApiProblem;
 use crate::task_outline::OutlineOrderParam;
 use crate::tasks::{
     DecisionResponse, SpaceTaskSummaryResponse, TaskResultResponse, TaskVerdictResponse,
+    outline_form,
 };
 use crate::times::api_time;
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum GoalOutlineAnswer {
+    Text(GoalOutlineText),
+    Typed(Box<GoalOutlineResponse>),
+}
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -278,12 +289,16 @@ fn result_record(
 #[utoipa::path(get, path="/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline", operation_id="get_goal_outline",
     params(("namespace"=String,Path),("space"=String,Path),("goal"=String,Path),
     ("chapter"=Option<i64>,Query,description="Read one chapter; cannot be combined with since"),
+    ("text"=Option<bool>,Query,description="true gives bounded text without since, limit or cursor"),
+    ("round"=Option<i64>,Query,description="With text=true, read one uncut round, without chapter"),
+    ("part"=Option<i64>,Query,description="With text=true, read a part; later parts require revision"),
+    ("revision"=Option<String>,Query,description="Text content revision, distinct from since. Waiting-only parts survive new rounds; closed chapter and round parts survive unrelated writes. Read every part before acting."),
     ("order"=Option<OutlineOrderParam>,Query,description="oldest by default; newest reverses chapters and records within each kind"),
     ("since"=Option<String>,Query,description="Return only changes after this opaque typed event position"),
     ("limit"=Option<u64>,Query,description="Records and headings per page; defaults to the configured list size"),
     ("cursor"=Option<String>,Query,description="Continue with the first page's revision; concurrent inserts can wait until the next since read")),
     responses(
-        (status=200,body=GoalOutlineResponse),
+        (status=200,body=GoalOutlineAnswer),
         (status=400,description="validation.malformed",body=ProblemDocument,content_type="application/problem+json"),
         (status=401,description="auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended; agent_sign_in.ended",body=ProblemDocument,content_type="application/problem+json",headers(("WWW-Authenticate"=String,description="Bearer"))),
         (status=402,description="A refusal's own code for a limit",body=ProblemDocument,content_type="application/problem+json"),
@@ -299,7 +314,44 @@ pub(crate) async fn outline<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     ApiQuery(query): ApiQuery<Vec<(String, String)>>,
-) -> Result<Json<GoalOutlineResponse>, ApiProblem> {
+) -> Result<Json<GoalOutlineAnswer>, ApiProblem> {
+    let target = PursuitTarget {
+        path_space: Some(&path.space),
+        goal_id: &path.goal,
+    };
+    let as_text = match outline_form(&query, &["round", "part", "revision"]) {
+        Ok(value) => value,
+        Err(field) => {
+            lorebay_core::get_goal_outline(
+                state.library(),
+                &caller,
+                target,
+                GoalOutlineInput::builder().build(),
+            )
+            .await?;
+            return Err(ApiProblem::invalid(
+                field,
+                "invalid",
+                message!(
+                    messages,
+                    "web-api-validation-failed-outline-argument",
+                    field = lorebay_messages::Value::Text(field.into())
+                ),
+            ));
+        }
+    };
+    if as_text {
+        let input = GoalOutlineTextInput::builder()
+            .chapter(page_argument(&query, "chapter"))
+            .round(page_argument(&query, "round"))
+            .part(page_argument(&query, "part"))
+            .revision(page_argument(&query, "revision"))
+            .order(page_argument(&query, "order"))
+            .build();
+        return Ok(Json(GoalOutlineAnswer::Text(
+            lorebay_core::read_goal_outline_text(state.library(), &caller, target, input).await?,
+        )));
+    }
     let input = GoalOutlineInput::builder()
         .chapter(page_argument(&query, "chapter"))
         .order(page_argument(&query, "order"))
@@ -317,5 +369,7 @@ pub(crate) async fn outline<S: WebApiState>(
         input,
     )
     .await?;
-    Ok(Json(outline.try_into()?))
+    Ok(Json(GoalOutlineAnswer::Typed(Box::new(
+        outline.try_into()?,
+    ))))
 }

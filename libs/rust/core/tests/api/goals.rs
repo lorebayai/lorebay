@@ -10,6 +10,7 @@ mod findings;
 mod health;
 mod history;
 mod outline;
+mod outline_text;
 mod plans;
 mod proposed_changes;
 mod proposing;

@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use super::records::push;
 use super::{Chapter, GoalOutlineContent as Content, GoalOutlineHeader, Objects, Read, from_task};
-use crate::domain::agent_names::agent_names_for_caller;
+use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
+use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::goals::{GoalChapterEvent, GoalError};
 use crate::domain::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, project_requests_at,
@@ -14,6 +15,7 @@ use crate::domain::person_request_list::{
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
 use crate::domain::space_access::read_operation_allowed;
+use crate::domain::spaces::space_namespace;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::Target;
@@ -147,14 +149,22 @@ impl Results {
             .into_iter()
             .filter(|r| r.version > 0)
             .collect::<Vec<_>>();
-        let agents = agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?;
+        let agents = if read.text {
+            stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?
+        } else {
+            agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?
+        };
         let numbers = tasks
             .iter()
             .map(|t| (t.id, t.number))
             .collect::<HashMap<_, _>>();
         let hydrated = hydrate_results_for_tasks(
             tx,
-            (&c.caller.tenant_id, read.goal.space_id, Some(c.caller)),
+            (
+                &c.caller.tenant_id,
+                read.goal.space_id,
+                (!read.text).then_some(c.caller),
+            ),
             (&numbers, &agents, c.state.settings()),
             &rows,
             |_, _, _| {},
@@ -298,25 +308,31 @@ async fn requests(
     }
     let rows = request_rows(read, tasks).await?;
     let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
-    let now = live_database_now(tx).await?;
-    let details = project_requests_at(
-        (c.handle, c.state),
-        &c.caller.tenant_id,
-        Some(c.caller),
-        &rows,
-        (RequestProjectionMode::Full, now),
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
+    let details = project_goal_requests(read, &rows).await?;
     let readable = rows
         .iter()
         .zip(&details)
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
     redact_header_requests(header.as_deref_mut(), &readable);
+    let namespace = if shared && read.text {
+        Some(
+            space_namespace(tx, &c.caller.tenant_id)
+                .await
+                .map_err(anyhow::Error::from)?,
+        )
+    } else {
+        None
+    };
     let task_refs = task_refs(tasks);
     for (row, details) in rows.into_iter().zip(details) {
-        let request = projected_request(&row, details, &task_refs);
+        let mut request = projected_request(&row, details, &task_refs);
+        shared_notice(
+            read,
+            namespace.as_ref().map(|n| n.slug.as_str()),
+            &row,
+            &mut request,
+        );
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
         {
@@ -325,6 +341,9 @@ async fn requests(
             } else {
                 h.requests.push(request.clone());
             }
+        }
+        if read.text && row.from_task_id.is_some() {
+            continue;
         }
         for chapter in chapters {
             request_objects(objects, chapter, &row, &request, (shared, read.goal.number));
@@ -579,4 +598,42 @@ async fn update_results(
         }
     }
     Ok(())
+}
+
+fn shared_notice(
+    read: &Read<'_>,
+    namespace: Option<&str>,
+    row: &space_person_request::Model,
+    request: &mut PersonRequest,
+) {
+    if let Some(namespace) = namespace
+        && let Some(key) = &request.details.key
+    {
+        let (_, notice) = generic_waiting_sentence(
+            &read.cursor.state.settings().web_base,
+            (namespace, &read.cursor.caller.tenant_id),
+            Some(&read.space.slug),
+            &row.id.to_string(),
+            Some(key),
+        );
+        request.details.key = Some(notice);
+    }
+}
+
+async fn project_goal_requests(
+    read: &Read<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<PersonRequestListItem>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let now = live_database_now(tx).await?;
+    project_requests_at(
+        (c.handle, c.state),
+        &c.caller.tenant_id,
+        Some(c.caller),
+        rows,
+        (RequestProjectionMode::Full, now),
+    )
+    .await
+    .map_err(|error| anyhow::Error::from(error).into())
 }

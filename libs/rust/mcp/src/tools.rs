@@ -51,6 +51,7 @@ pub(super) async fn call(
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
         ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalOutline => Box::pin(goals::outline(state, caller, &arguments)).await,
         ToolName::GetGoalHistory => Box::pin(goals::history(state, caller, &arguments)).await,
         ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
         ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,

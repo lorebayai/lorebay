@@ -1,18 +1,19 @@
+use crate::domain::person_request_list::RequestWords;
+use crate::domain::stored::stored_id;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::DateTime;
-use jiff::tz::TimeZone;
-use lorebay_messages::{TimeStyle, agent_time};
 use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
-use super::fit::{ChapterItem, OUTLINE_TEXT_MAX_CHARS, Section, WaitingMeta, WholeChapter};
-use super::marked::Marked;
 use super::{LoadedOutline, Records, TextQuery};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::format_count;
-use crate::domain::person_request_list::RequestWords;
-use crate::domain::stored::stored_id;
+use crate::domain::outline_text::fit::{
+    ChapterItem, OUTLINE_TEXT_MAX_CHARS, Section, WaitingMeta, WholeChapter,
+};
+use crate::domain::outline_text::marked::Marked;
+pub(super) use crate::domain::outline_text::render::AgentForms;
+use crate::domain::outline_text::render::*;
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
 use crate::{
@@ -21,36 +22,8 @@ use crate::{
     TaskSummary, TaskVerdict, VerifiedActorKind, VerifiedItem, VerifiedOutcome, encode_task_id,
 };
 
-const BOUNDED_NAME_CHARS: usize = 100;
-const BOUNDED_TITLE_CHARS: usize = 200;
 // Every server must cut and shorten identically so shared revision numbers stay valid.
 const WHOLE_DECISION_MAX_CHARS: usize = 2_000;
-
-#[derive(Clone, Copy)]
-pub(super) struct AgentForms<'a> {
-    pub names: &'a HashMap<Uuid, String>,
-    pub viewer: Option<&'a str>,
-    pub zone: &'a TimeZone,
-}
-
-impl AgentForms<'_> {
-    /// The shared form of an agent's name; a person keeps the name its record holds.
-    fn name<'a>(&'a self, id: Option<&str>, recorded: &'a str) -> &'a str {
-        id.and_then(stored_id)
-            .and_then(|id| self.names.get(&id))
-            .map_or(recorded, String::as_str)
-    }
-
-    fn is_viewer(&self, id: &str) -> bool {
-        self.viewer == Some(id)
-    }
-
-    fn time(&self, prefix: &str, millis: i64) -> Marked {
-        let at = DateTime::from_timestamp_millis(millis).unwrap_or_default();
-        let clock = agent_time(at, self.zone, TimeStyle::Offset);
-        Marked::from(prefix).then(Marked::mark(clock, "", false))
-    }
-}
 
 pub(super) struct RenderedChapter {
     pub number: i64,
@@ -685,118 +658,6 @@ fn format_waiting_or_failed_child(child: &TaskSummary, agents: AgentForms<'_>) -
     .then(detail)
 }
 
-fn format_waiting_request_whole(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
-    let key = req.details.key.as_deref().unwrap_or(&req.details.id);
-    let author = format_requester(
-        req.details.requester_agent_name.as_deref(),
-        req.details.requester_agent_id.as_deref(),
-        &req.details.requested_by,
-        agents,
-    );
-    let waits_on = truncate_chars(
-        req.details
-            .waits_on
-            .as_ref()
-            .map_or("unassigned", |p| p.name.as_str()),
-        BOUNDED_NAME_CHARS,
-    );
-    let head = Marked::from(format!("- {key} · waiting on {waits_on} · asked by "))
-        .then(author)
-        .then(agents.time(" · ", req.details.created_at));
-    let mut lines = Vec::new();
-    let mut deadline = Marked::default();
-    match req.details.words.as_ref() {
-        Some(RequestWords::Question(q)) => {
-            lines.push(format!("  Question: {}", q.question));
-            lines.extend(q.options.iter().map(|opt| {
-                let rec = if opt.recommended {
-                    " (recommended)"
-                } else {
-                    ""
-                };
-                format!("  - {}{rec}", opt.label)
-            }));
-            lines.extend(q.why.as_ref().map(|w| format!("  Why: {w}")));
-            lines.extend(q.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
-            if let Some(f) = &q.if_no_answer {
-                deadline = agents
-                    .time("\n  If no answer by ", f.by.0.timestamp_millis())
-                    .then(format!(": {}", f.text));
-            }
-        }
-        Some(RequestWords::Approval(a)) => {
-            lines.push(format!("  Approval: {}", a.action));
-            lines.extend(
-                a.values
-                    .iter()
-                    .map(|v| format!("  - {}: {}", v.name, v.value)),
-            );
-            lines.extend(a.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
-        }
-        Some(RequestWords::Result(r)) => {
-            lines.push(format!("  Result review v{}: {}", r.version, r.headline))
-        }
-        _ => {}
-    }
-    lines
-        .into_iter()
-        .fold(head, |all, line| all.then("\n").then(line))
-        .then(deadline)
-}
-
-fn format_asked_request_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
-    let key = req.details.key.as_deref().unwrap_or(&req.details.id);
-    let author = format_requester(
-        req.details.requester_agent_name.as_deref(),
-        req.details.requester_agent_id.as_deref(),
-        &req.details.requested_by,
-        agents,
-    );
-    let summary = match req.details.words.as_ref() {
-        Some(RequestWords::Question(q)) => format!("Question: {}", q.question),
-        Some(RequestWords::Approval(a)) => format!("Approval: {}", a.action),
-        Some(RequestWords::Result(r)) => format!("Result review v{}: {}", r.version, r.headline),
-        _ => req.details.kind.clone(),
-    };
-    Marked::from(format!("- {key} · {summary} · asked by "))
-        .then(author)
-        .then(agents.time(" · ", req.details.created_at))
-}
-
-fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
-    let key = req.details.key.as_deref().unwrap_or(&req.details.id);
-    let time = req
-        .decided_at
-        .map(|at| agents.time("", at))
-        .unwrap_or_default();
-    if let Some(res) = &req.details.resolution {
-        let decider = match (&res.by, &res.relay) {
-            (Some(by), Some(relay)) => Marked::from(format!("{} (relayed by ", by.name))
-                .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
-                .then(")"),
-            (Some(by), None) => by.name.as_str().into(),
-            (None, Some(relay)) => Marked::from("system (relayed by ")
-                .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
-                .then(")"),
-            (None, None) => "system".into(),
-        };
-        return Marked::from(format!("- {key} resolved by "))
-            .then(decider)
-            .then(format!(": {} · ", res.outcome))
-            .then(time);
-    }
-    let status = match req.details.status {
-        PersonRequestStatus::Withdrawn => "withdrawn",
-        PersonRequestStatus::Stale => "stale",
-        PersonRequestStatus::Rejected => "declined",
-        PersonRequestStatus::Dismissed => "dismissed",
-        PersonRequestStatus::Approved => "approved",
-        _ => "decided",
-    };
-    let decider = req.decided_by.as_deref().unwrap_or("system");
-    Marked::from(format!("- {key} {status} by {decider} · ")).then(time)
-}
-
 fn format_proposal_line(
     req: &PersonRequest,
     p: &KnowledgeProposal,
@@ -1153,30 +1014,6 @@ fn format_holder(summary: &TaskSummary, agents: AgentForms<'_>, truncate: bool) 
     Some(marked_name(&name, id, agents))
 }
 
-fn format_requester(
-    agent_name: Option<&str>,
-    agent_id: Option<&str>,
-    person: &str,
-    agents: AgentForms<'_>,
-) -> Marked {
-    match agent_name {
-        Some(agent) => mark_agent(agent, agent_id, agents),
-        None => person.into(),
-    }
-}
-
-fn mark_agent(recorded: &str, agent_id: Option<&str>, agents: AgentForms<'_>) -> Marked {
-    marked_name(agents.name(agent_id, recorded), agent_id, agents)
-}
-
-fn marked_name(name: &str, agent_id: Option<&str>, agents: AgentForms<'_>) -> Marked {
-    let name = Marked::from(name);
-    match agent_id {
-        Some(id) => name.then(Marked::mark("", " (you)", agents.is_viewer(id))),
-        None => name,
-    }
-}
-
 fn chapter_base_name(ch: &Chapter, agents: AgentForms<'_>) -> String {
     if ch.heading.number == 1 {
         agents.time("Starting · since ", ch.heading.at).written()
@@ -1217,14 +1054,4 @@ fn task_state_word(state: TaskState) -> &'static str {
         TaskState::Waiting => "Waiting",
         TaskState::Working => "Working",
     }
-}
-
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    format!(
-        "{}…",
-        text.chars().take(max.saturating_sub(1)).collect::<String>()
-    )
 }

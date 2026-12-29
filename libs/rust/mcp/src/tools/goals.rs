@@ -716,3 +716,19 @@ pub(super) async fn history(
         .await?,
     )
 }
+
+pub(super) async fn outline(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id,
+    };
+    value(
+        lorebay_core::read_goal_outline_text(state, caller, target, args.goal_outline_text())
+            .await?,
+    )
+}

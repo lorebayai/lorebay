@@ -43,6 +43,7 @@ pub const TOOLS: &[&str] = &[
     "get_goal",
     "get_goal_bearings",
     "get_goal_history",
+    "get_goal_outline",
     "get_goal_dead_ends",
     "get_goal_done_condition",
     "get_knowledge",
@@ -270,6 +271,7 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
     Some(match name {
         "get_goal"
         | "get_goal_bearings"
+        | "get_goal_outline"
         | "get_goal_history"
         | "get_goal_dead_ends"
         | "get_goal_done_condition"

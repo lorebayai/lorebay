@@ -11,7 +11,8 @@ use uuid::Uuid;
 use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalPropose,
-    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutputMode, Page,
+    GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions, OutlineOptions,
+    OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -72,6 +73,11 @@ pub(super) async fn run(
             limit,
             cursor,
         } => history(store, &target, (chapter, limit, cursor)).await,
+        GoalCommand::Outline {
+            target,
+            round,
+            options,
+        } => outline(store, &target, round, options).await,
         GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
         GoalCommand::DoneCondition(target) => {
             context_read(store, &target, "done-condition", None).await
@@ -94,6 +100,7 @@ async fn run_existing(
         GoalCommand::Propose(_)
         | GoalCommand::Approve { .. }
         | GoalCommand::Decline { .. }
+        | GoalCommand::Outline { .. }
         | GoalCommand::History { .. }
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
@@ -2163,4 +2170,40 @@ async fn history(
     let mut outcome = Outcome::text(body, lines.join("\n"));
     outcome.next = next;
     Ok(outcome)
+}
+
+async fn outline(
+    store: &Store,
+    target: &GoalReference,
+    round: Option<u64>,
+    options: OutlineOptions,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("text", "true");
+    for (name, value) in [
+        ("chapter", options.chapter.map(|n| n.to_string())),
+        ("round", round.map(|n| n.to_string())),
+        ("part", options.part.map(|n| n.to_string())),
+        ("revision", options.revision),
+        ("order", options.order.map(|o| o.as_str().to_owned())),
+    ] {
+        if let Some(value) = value {
+            query.append_pair(name, &value);
+        }
+    }
+    let path = space.path(&[GOALS, &goal, "outline"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?{}", query.finish()),
+            None,
+        )
+        .await?;
+    let text = body["text"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    Ok(Outcome::text(body, text))
 }

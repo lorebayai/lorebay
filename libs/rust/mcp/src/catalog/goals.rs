@@ -18,6 +18,13 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
             &["goal_id"],
             true,
         ),
+        tool(
+            ToolName::GetGoalOutline,
+            "Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.",
+            json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer","minimum":1}, "round":{"type":"integer","minimum":1}, "part":{"type":"integer","minimum":1}, "revision":{"type":"string"}, "order":{"type":"string","enum":["oldest","newest"]}}),
+            &["goal_id"],
+            true,
+        ),
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",

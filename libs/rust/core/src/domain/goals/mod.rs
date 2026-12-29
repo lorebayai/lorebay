@@ -85,7 +85,8 @@ mod change;
 mod outline;
 pub use outline::{
     GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
-    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, GoalOutlineText, GoalOutlineTextChapter,
+    GoalOutlineTextInput, get_goal_outline, read_goal_outline_text,
 };
 mod chapters;
 mod history;

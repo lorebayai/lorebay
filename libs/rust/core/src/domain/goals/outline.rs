@@ -24,8 +24,14 @@ use crate::{
 };
 
 mod changes;
+mod fit;
 mod records;
+mod render;
+mod text;
 mod work;
+pub use text::{
+    GoalOutlineText, GoalOutlineTextChapter, GoalOutlineTextInput, read_goal_outline_text,
+};
 
 pub type GoalOutlineInput = TaskOutlineInput;
 
@@ -192,6 +198,7 @@ pub async fn get_goal_outline(
             page(
                 &Read {
                     cursor,
+                    text: false,
                     goal: &goal,
                     space: &space,
                 },
@@ -203,6 +210,7 @@ pub async fn get_goal_outline(
 }
 
 struct Read<'a> {
+    text: bool,
     cursor: CursorRead<'a>,
     goal: &'a space_goal::Model,
     space: &'a AuthorizedSpace,

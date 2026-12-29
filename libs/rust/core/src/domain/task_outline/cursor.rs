@@ -291,7 +291,7 @@ fn seal(
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-pub(super) fn text<'a>(
+pub(in crate::domain) fn text<'a>(
     argument: &'a Option<PageArgument>,
     field: &'static str,
 ) -> Result<Option<&'a str>, TaskError> {
@@ -306,7 +306,7 @@ pub(super) fn text<'a>(
         .ok_or_else(|| invalid(field))
 }
 
-pub(super) fn number(
+pub(in crate::domain) fn number(
     argument: Option<&PageArgument>,
     field: &'static str,
     max: u64,

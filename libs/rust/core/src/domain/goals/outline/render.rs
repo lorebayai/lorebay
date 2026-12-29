@@ -1,0 +1,814 @@
+use crate::domain::outline_text::fit::omitted_line;
+use crate::domain::task_outline::cursor::invalid;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use typed_builder::TypedBuilder;
+
+use super::super::{GoalError, bearings, spend_words};
+use super::text::{Loaded, Query};
+use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
+use crate::TaskState;
+use crate::domain::notification_reads::format_month_day;
+use crate::domain::outline_text::marked::Marked;
+use crate::domain::outline_text::render::{
+    AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, format_asked_request_line,
+    format_outcome_line, format_waiting_request_whole, truncate_chars,
+};
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct Cuts {
+    pub tasks: bool,
+    pub rounds: usize,
+    pub objects: usize,
+    pub dead_ends: usize,
+    pub checks: usize,
+    pub check_words: bool,
+    pub free: Option<usize>,
+    pub fold: bool,
+}
+
+fn cap(text: &str, max: usize) -> String {
+    truncate_chars(text, max)
+}
+fn bounded(text: &str, ordinary: usize, cuts: &Cuts) -> String {
+    cap(text, cuts.free.unwrap_or(ordinary).min(ordinary))
+}
+
+fn health_words(text: &str, data: &Loaded, cuts: &Cuts) -> String {
+    let mut fields = data.agents.values().map(String::as_str).collect::<Vec<_>>();
+    fields.push(&data.header.goal.goal.owner.name);
+    fields.extend(data.records.updates.iter().map(|u| u.headline.as_str()));
+    fields.extend(data.records.terms.iter().map(|t| t.title.as_str()));
+    fields.extend(
+        data.periods
+            .iter()
+            .flat_map(|c| c.periods.iter())
+            .filter_map(|p| p.finish_reason.as_deref()),
+    );
+    fields.sort_by_key(|s| Reverse(s.len()));
+    fields.dedup();
+    fields
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .fold(text.to_owned(), |line, field| {
+            line.replace(field, &bounded(field, 200, cuts))
+        })
+}
+
+fn health_name(value: &impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
+        .unwrap_or_else(|| "New".into())
+}
+
+pub(super) fn goal_line(data: &Loaded, forms: AgentForms<'_>, cuts: &Cuts) -> Marked {
+    let goal = &data.header.goal.goal;
+    let pursued = goal
+        .pursuer
+        .as_ref()
+        .map(|p| {
+            Marked::from(" · pursued by ")
+                .then(bounded(&p.agent.name, BOUNDED_NAME_CHARS, cuts))
+                .then(Marked::mark(
+                    "",
+                    " (you)",
+                    forms.is_viewer(&p.agent.id.to_string()),
+                ))
+        })
+        .unwrap_or_default();
+    Marked::from(format!(
+        "{}: {} · {:?}",
+        goal.key,
+        bounded(&goal.title, BOUNDED_TITLE_CHARS, cuts),
+        goal.state
+    ))
+    .then(pursued)
+    .then(format!(
+        " · owner {}",
+        bounded(&goal.owner.name, BOUNDED_NAME_CHARS, cuts)
+    ))
+    .truncated(498)
+}
+
+pub(super) fn waiting(data: &Loaded, forms: AgentForms<'_>, newest: bool) -> Vec<Marked> {
+    let mut requests = data.header.requests.iter().collect::<Vec<_>>();
+    requests.sort_by_key(|r| (r.details.created_at, &r.details.id));
+    if newest {
+        requests.reverse();
+    }
+    let mut lines = requests
+        .into_iter()
+        .map(|r| {
+            let prefix = r
+                .from_task_key
+                .as_ref()
+                .map(|key| format!("On {key}:\n"))
+                .unwrap_or_default();
+            Marked::from(prefix).then(format_waiting_request_whole(r, forms))
+        })
+        .collect::<Vec<_>>();
+    let mut notices = data
+        .header
+        .request_links
+        .iter()
+        .map(|s| Marked::from(s.as_str()))
+        .collect::<Vec<_>>();
+    if newest {
+        notices.reverse();
+    }
+    lines.extend(notices);
+    lines
+}
+
+pub(super) fn chapter_name(ch: &GoalOutlineChapter, max: usize) -> String {
+    format!(
+        "{}: {} objects, {} done, {} failed, {} open",
+        cap(&ch.heading.name, max),
+        ch.count,
+        ch.tasks.done,
+        ch.tasks.failed,
+        ch.tasks.open
+    )
+}
+
+pub(super) fn chapter_heading(ch: &GoalOutlineChapter, max: usize) -> String {
+    format!(
+        "Chapter {} · {} · {}",
+        ch.heading.number,
+        ch.heading.dates,
+        chapter_name(ch, max)
+    )
+}
+
+fn checks(ch: &GoalOutlineChapter) -> Vec<Marked> {
+    ch.checks
+        .iter()
+        .map(|c| {
+            let source = c
+                .findings
+                .first()
+                .map(|f| {
+                    format!(
+                        " · {} · {}",
+                        f.source.by.name,
+                        format_month_day(f.recorded_at.0.fixed_offset())
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "{} {} · {}{source}",
+                c.key,
+                bearings::plain(&c.wording),
+                c.state
+            )
+            .into()
+        })
+        .collect()
+}
+
+pub(super) fn selected(
+    data: &Loaded,
+    query: &Query,
+    forms: AgentForms<'_>,
+) -> Result<Vec<Marked>, GoalError> {
+    if let Some(number) = query.round {
+        return selected_round(data, number, forms);
+    }
+    let Some(number) = query.chapter else {
+        return Ok(Vec::new());
+    };
+    let ch = data
+        .chapters
+        .get(&number)
+        .ok_or_else(|| super::from_task(invalid("chapter")))?;
+    let mut lines = chapter(data, ch, forms, query, &Cuts::default());
+    if ch.heading.state == "live" {
+        if let Some(plan) = &data.header.plan {
+            lines.push(format!("Plan rev {}:", plan.number).into());
+            lines.extend(plan.items.iter().map(|i| {
+                format!(
+                    "- {}: {} · {:?} · serves {} · {}",
+                    i.key,
+                    cap(&i.title, 200),
+                    i.state,
+                    i.serves
+                        .iter()
+                        .map(|c| c.key.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    task_date(data, &i.key)
+                )
+                .into()
+            }));
+        }
+        lines.extend(data.objects.values().filter_map(|o| {
+            match o {
+                Content::Task(t)
+                    if data
+                        .header
+                        .plan
+                        .as_ref()
+                        .is_none_or(|p| !p.items.iter().any(|i| i.key == t.key)) =>
+                {
+                    Some(format!("- {}: {} · {:?}", t.key, cap(&t.title, 200), t.state).into())
+                }
+                _ => None,
+            }
+        }));
+    }
+    Ok(lines)
+}
+
+pub(super) fn object(content: &Content, forms: AgentForms<'_>, round_cap: Option<usize>) -> Marked {
+    match content {
+        Content::Round(r) => round_excerpt(r, forms, round_cap),
+        Content::Event(e) => format!(
+            "{} · {} · {}",
+            e.words,
+            cap(&e.by, 100),
+            format_month_day(e.at.0.fixed_offset())
+        )
+        .into(),
+        Content::Finding(f) => format!(
+            "{} · {} · {}",
+            f.verdict,
+            cap(&f.source.by.name, 100),
+            format_month_day(f.recorded_at.0.fixed_offset())
+        )
+        .into(),
+        Content::Request(r) => format_asked_request_line(r, forms),
+        Content::Outcome(r) => format_outcome_line(r, forms),
+        Content::RequestLink(line) => line.as_str().into(),
+        Content::PlanRevision {
+            number,
+            diff,
+            reason,
+            ..
+        } => format!("Plan rev {number} · {} · {reason}", diff.words).into(),
+        Content::Result {
+            task_key,
+            by,
+            version,
+            result,
+            verdicts,
+            used_at,
+            ..
+        } => result_line(
+            (task_key, by, *version),
+            result.headline.as_deref(),
+            !verdicts.is_empty(),
+            *used_at,
+        ),
+        Content::Task(t) => format!("{}: {} · {:?}", t.key, cap(&t.title, 200), t.state).into(),
+        Content::Update {
+            report,
+            by,
+            added_after_close,
+            ..
+        } => format!(
+            "Update: {} · {}{}",
+            cap(report.headline.as_deref().unwrap_or(""), 200),
+            cap(by, 100),
+            if *added_after_close {
+                " · added after the close"
+            } else {
+                ""
+            }
+        )
+        .into(),
+    }
+}
+
+fn round(r: &GoalOutlineRound, _forms: AgentForms<'_>) -> Marked {
+    let mut lines = vec![format!(
+        "Round {}: {} · {}",
+        r.number,
+        cap(&r.headline, 200),
+        cap(&r.by, 100)
+    )];
+    lines.extend(r.plan_read_back.iter().cloned());
+    for (key, d) in &r.decisions {
+        lines.push(format!("{key}: {}", d.choice));
+        lines.extend(d.reason.iter().map(|s| format!("Reason: {s}")));
+        lines.extend(
+            d.alternatives_ruled_out
+                .iter()
+                .map(|s| format!("Ruled out: {s}")),
+        );
+        lines.extend(d.dead_ends.iter().map(|s| format!("Dead ends: {s}")));
+    }
+    lines.extend(r.found.iter().map(|f| {
+        format!(
+            "Found: {}{}",
+            f.words,
+            f.evidence_link
+                .as_ref()
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default()
+        )
+    }));
+    lines.join("\n").into()
+}
+
+fn chapter(
+    data: &Loaded,
+    ch: &GoalOutlineChapter,
+    forms: AgentForms<'_>,
+    query: &Query,
+    cuts: &Cuts,
+) -> Vec<Marked> {
+    let mut lines = chapter_preface(data, ch);
+    let mut rows = data
+        .objects
+        .iter()
+        .skip(if query.chapter.is_some() {
+            0
+        } else {
+            cuts.objects
+        })
+        .filter(|(k, _)| k.0 == ch.heading.number)
+        .collect::<Vec<_>>();
+    if query.newest {
+        rows.sort_by(|(a, _), (b, _)| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(b.3.cmp(&a.3)));
+    }
+    let oldest_full = data
+        .records
+        .rounds
+        .iter()
+        .filter(|r| {
+            data.periods
+                .iter()
+                .any(|c| c.number == ch.heading.number && c.contains(r.created_at))
+        })
+        .map(|r| r.number)
+        .rev()
+        .take(3)
+        .min();
+    for (label, kind) in [
+        ("Asked and decided:", 0),
+        ("Checked and found:", 1),
+        ("Results:", 2),
+    ] {
+        let mut group = chapter_group(ch, (&rows, oldest_full), (forms, query, cuts), kind);
+        if kind == 1 {
+            group.extend(checks(ch));
+        }
+        if !group.is_empty() {
+            lines.push(label.into());
+            lines.extend(group);
+        }
+    }
+    lines.extend(
+        rows.iter()
+            .filter(|(_, o)| section(o) == 3 && !matches!(o, Content::Task(_)))
+            .map(|(_, o)| object(o, forms, None)),
+    );
+    lines.push(
+        format!(
+            "Tasks: {} done · {} failed · {} open",
+            ch.tasks.done, ch.tasks.failed, ch.tasks.open
+        )
+        .into(),
+    );
+    lines
+}
+
+fn chapter_preface(data: &Loaded, ch: &GoalOutlineChapter) -> Vec<Marked> {
+    let mut lines = Vec::new();
+    if !ch.heading.plan_change.is_empty() {
+        lines.push(ch.heading.plan_change.as_str().into());
+    }
+    if !ch.heading.spend.is_empty() {
+        lines.push(
+            format!(
+                "Spend: {}",
+                ch.heading
+                    .spend
+                    .iter()
+                    .map(|a| spend_words::amount(a.amount, &a.unit))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            )
+            .into(),
+        );
+    }
+    if let Some(periods) = data.periods.iter().find(|p| p.number == ch.heading.number) {
+        lines.extend(
+            periods
+                .periods
+                .iter()
+                .filter(|p| p.outcome.as_deref() == Some("skipped"))
+                .map(|p| {
+                    format!(
+                        "Week break · {}",
+                        super::super::update_reads::period_dates(p, p)
+                    )
+                    .into()
+                }),
+        );
+    }
+    lines
+}
+
+fn section(content: &Content) -> u8 {
+    match content {
+        Content::Round(_) | Content::Request(_) | Content::Outcome(_) | Content::RequestLink(_) => {
+            0
+        }
+        Content::Event(e) if matches!(e.kind.as_str(), "request" | "outcome") => 0,
+        Content::Finding(_) => 1,
+        Content::Result { .. } => 2,
+        Content::Event(_)
+        | Content::PlanRevision { .. }
+        | Content::Task(_)
+        | Content::Update { .. } => 3,
+    }
+}
+
+fn cap_decision(choice: &str, number: i64) -> String {
+    let line = choice.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > 200 {
+        format!("{} · ask for round {number}", cap(&line, 200))
+    } else {
+        line
+    }
+}
+
+pub(super) fn whole(
+    (read, data): (&Read<'_>, &Loaded),
+    query: &Query,
+    forms: AgentForms<'_>,
+    cuts: &Cuts,
+    waiting: &Marked,
+) -> Marked {
+    let goal = &data.header.goal.goal;
+    let mut out = vec![goal_line(data, forms, cuts)];
+    out.push(health_line(data, cuts));
+    out.push(goal.checks_passed.as_str().into());
+    if waiting.chars() > 0 {
+        out.push(waiting.clone());
+    }
+    let due = goal
+        .next_update_due
+        .map(|d| d.0.to_rfc3339())
+        .unwrap_or_else(|| "none".into());
+    out.push(format!("Terms v{} · next update due {due}", goal.terms.version).into());
+    out.push(spend_line(data, cuts));
+    out.extend(header_checks(data, cuts, forms));
+    if let Some(plan) = &data.header.plan {
+        out.push(
+            format!(
+                "Plan rev {} · {} of {} items done",
+                plan.number, plan.done_count, plan.total_count
+            )
+            .into(),
+        );
+    }
+    out.extend(unclaimed_tasks(read, data, cuts));
+    out.extend(history_tail(data, query, forms, cuts));
+    Marked::join(out, "\n")
+}
+
+fn health_line(data: &Loaded, cuts: &Cuts) -> Marked {
+    let goal = &data.header.goal.goal;
+    let health = &goal.health;
+    let mut health_lines = vec![format!(
+        "Health: {} · {}",
+        health_name(&health.health),
+        health_words(&health.reason, data, cuts)
+    )];
+    let count = if cuts.fold {
+        health.fired.len().min(1)
+    } else {
+        health.fired.len()
+    };
+    health_lines.extend(health.fired[..count].iter().map(|r| {
+        format!(
+            "{}: {}",
+            health_name(&r.health),
+            health_words(&r.reason, data, cuts)
+        )
+    }));
+    if count < health.fired.len() {
+        health_lines.push(format!(
+            "+ {} more rules · ask for {}",
+            health.fired.len() - count,
+            goal.key
+        ));
+    }
+    health_lines.join(" · ").into()
+}
+
+fn spend_line(data: &Loaded, cuts: &Cuts) -> Marked {
+    let goal = &data.header.goal.goal;
+    let mut units = BTreeMap::new();
+    for figure in &goal.spend.figures {
+        let total = units
+            .entry(figure.unit.to_lowercase())
+            .or_insert((0.0, figure.as_of.0));
+        total.0 += figure.amount;
+        total.1 = total.1.max(figure.as_of.0);
+    }
+    let limit = if cuts.fold { 1 } else { usize::MAX };
+    let mut spend = units
+        .iter()
+        .take(limit)
+        .map(|(unit, (amount, at))| {
+            format!(
+                "{} · {}",
+                spend_words::amount(*amount, unit),
+                format_month_day(at.fixed_offset())
+            )
+        })
+        .collect::<Vec<_>>();
+    if cuts.fold && units.len() > 1 {
+        spend.push(format!(
+            "+ {} more units · ask for {}",
+            units.len() - 1,
+            goal.key
+        ));
+    }
+    spend.extend(
+        goal.spend
+            .stopped
+            .iter()
+            .take(limit)
+            .map(|s| format!("{} reports stopped", bounded(&s.agent.name, 100, cuts))),
+    );
+    if cuts.fold && goal.spend.stopped.len() > 1 {
+        spend.push(format!(
+            "+ {} more stopped · ask for {}",
+            goal.spend.stopped.len() - 1,
+            goal.key
+        ));
+    }
+    format!("Spend: {}", spend.join(" · ")).into()
+}
+
+fn header_checks(data: &Loaded, cuts: &Cuts, forms: AgentForms<'_>) -> Vec<Marked> {
+    let goal = &data.header.goal.goal;
+    let mut out = Vec::new();
+    let checks = &data.header.goal.checks;
+    let kept = checks.len().saturating_sub(cuts.checks);
+    out.extend(checks[..kept].iter().map(|c| {
+        let line: Marked = if cuts.check_words {
+            format!(
+                "{} {} · {}",
+                c.key,
+                cap(&bearings::plain(&c.wording), 200),
+                c.state
+            )
+            .into()
+        } else {
+            bearings::bearing_check(
+                c,
+                c.findings
+                    .first()
+                    .map(|f| format_month_day(f.recorded_at.0.fixed_offset())),
+            )
+            .into()
+        };
+        let mine = c
+            .findings
+            .first()
+            .is_some_and(|f| f.verdict == "pass" && forms.is_viewer(&f.source.by.id.to_string()));
+        line.then(Marked::mark("", " · you say it passes", mine))
+    }));
+    if kept < checks.len() {
+        out.push(format!("{} more checks at {}", checks.len() - kept, goal.short_link).into());
+    }
+    out
+}
+
+fn unclaimed_tasks(read: &Read<'_>, data: &Loaded, cuts: &Cuts) -> Vec<Marked> {
+    let mut out = Vec::new();
+    let tasks = data
+        .objects
+        .values()
+        .filter_map(|o| match o {
+            Content::Task(t) if t.state == TaskState::Planned => Some(t),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let keep = if cuts.tasks {
+        tasks.len().min(10)
+    } else {
+        tasks.len()
+    };
+    out.extend(tasks[..keep].iter().map(|t| {
+        let at = data
+            .tasks
+            .iter()
+            .find(|row| row.number.to_string() == t.key.trim_start_matches("T-"))
+            .map(|row| row.state_changed_at);
+        let age = at
+            .map(|at| super::super::read::doing_now_age(read.cursor.state.read_time(), at))
+            .unwrap_or_default();
+        format!(
+            "- {}: {} · unclaimed · planned {age}",
+            t.key,
+            bounded(&t.title, 200, cuts)
+        )
+        .into()
+    }));
+    let live = data.chapters.values().find(|c| c.heading.state == "live");
+    if keep < tasks.len() {
+        out.push(
+            format!(
+                "+ {} unclaimed · ask for chapter {}",
+                tasks.len() - keep,
+                live.map_or(1, |c| c.heading.number)
+            )
+            .into(),
+        );
+    }
+    out
+}
+
+fn history_tail(data: &Loaded, query: &Query, forms: AgentForms<'_>, cuts: &Cuts) -> Vec<Marked> {
+    let goal = &data.header.goal.goal;
+    let mut out = Vec::new();
+    let kept = data.dead_ends.len().saturating_sub(cuts.dead_ends);
+    out.extend(
+        data.dead_ends[..kept]
+            .iter()
+            .map(|s| Marked::from(s.as_str())),
+    );
+    if cuts.dead_ends > 0 {
+        out.push(
+            format!(
+                "{} more dead ends · ask for {}'s dead ends",
+                cuts.dead_ends, goal.key
+            )
+            .into(),
+        );
+    }
+    if cuts.objects > 0 {
+        out.push(
+            omitted_line(
+                cuts.objects,
+                data.objects
+                    .keys()
+                    .take(cuts.objects)
+                    .map(|k| k.0)
+                    .max()
+                    .unwrap_or(1),
+            )
+            .into(),
+        );
+    }
+    let mut chapters = data.chapters.values().rev().take(2).collect::<Vec<_>>();
+    if !query.newest {
+        chapters.reverse();
+    }
+    for ch in chapters {
+        if cuts.free.is_some() && ch.heading.state != "live" {
+            continue;
+        }
+        out.push(chapter_heading(ch, cuts.free.unwrap_or(200)).into());
+        if cuts.free.is_none() {
+            out.extend(chapter(data, ch, forms, query, cuts));
+        }
+    }
+    out.extend(end_line(data, cuts));
+    out
+}
+
+fn chapter_group(
+    ch: &GoalOutlineChapter,
+    (rows, oldest_full): (&[(&Position, &Content)], Option<i64>),
+    (forms, query, cuts): (AgentForms<'_>, &Query, &Cuts),
+    kind: u8,
+) -> Vec<Marked> {
+    let mut group = Vec::new();
+    for (_, content) in rows.iter().filter(|(_, o)| section(o) == kind) {
+        let excerpt = match content {
+            Content::Round(r) if query.chapter.is_none() => Some(
+                if ch.heading.state == "live"
+                    && oldest_full.is_some_and(|n| r.number >= n + cuts.rounds as i64)
+                {
+                    2_000
+                } else {
+                    0
+                },
+            ),
+            _ => None,
+        };
+        group.push(object(content, forms, excerpt));
+        if let Content::Round(r) = content
+            && excerpt == Some(0)
+        {
+            group.extend(
+                r.decisions
+                    .iter()
+                    .map(|(key, d)| format!("{key}: {}", cap_decision(&d.choice, r.number)).into()),
+            );
+        }
+    }
+    group
+}
+
+fn round_excerpt(r: &GoalOutlineRound, forms: AgentForms<'_>, round_cap: Option<usize>) -> Marked {
+    let full = round(r, forms);
+    match round_cap {
+        Some(0) => format!(
+            "Round {}: {} · {}",
+            r.number,
+            cap(&r.headline, 200),
+            cap(&r.by, 100)
+        )
+        .into(),
+        Some(max) if full.chars() > max => full
+            .truncated(max.saturating_sub(50))
+            .then(format!("… · ask for round {}", r.number)),
+        _ => full,
+    }
+}
+
+fn result_line(
+    (task_key, by, version): (&str, &str, i64),
+    headline: Option<&str>,
+    reviewed: bool,
+    used_at: Option<lorebay_http::ApiTime>,
+) -> Marked {
+    let used = used_at
+        .map(|at| {
+            format!(
+                " · used by {} · {}",
+                cap(by, 100),
+                format_month_day(at.0.fixed_offset())
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "{task_key} result v{version}: {} · {}{used}",
+        cap(headline.unwrap_or("Result"), 200),
+        if !reviewed { "unreviewed" } else { "reviewed" }
+    )
+    .into()
+}
+
+fn end_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {
+    let goal = &data.header.goal.goal;
+    let end = data
+        .objects
+        .values()
+        .filter_map(|o| match o {
+            Content::Event(e)
+                if matches!(
+                    e.kind.as_str(),
+                    "achieved" | "dropped" | "returned_to_proposed"
+                ) =>
+            {
+                Some(e)
+            }
+            _ => None,
+        })
+        .next_back()
+        .filter(|_| goal.state != super::super::GoalState::Active)?;
+    Some(
+        format!(
+            "{} · {} · {}",
+            health_words(&end.words, data, cuts),
+            bounded(&end.by, 100, cuts),
+            format_month_day(end.at.0.fixed_offset())
+        )
+        .into(),
+    )
+}
+
+fn selected_round(
+    data: &Loaded,
+    number: i64,
+    forms: AgentForms<'_>,
+) -> Result<Vec<Marked>, GoalError> {
+    let (position, selected) = data
+        .objects
+        .iter()
+        .find(|(_, o)| matches!(o, Content::Round(r) if r.number == number))
+        .ok_or_else(|| super::from_task(invalid("round")))?;
+    let mut lines = vec![object(selected, forms, None)];
+    lines.extend(
+        data.objects
+            .iter()
+            .filter(|(k, o)| match o {
+                Content::Finding(_) => k.2 == position.2,
+                Content::Result { used_at, .. } => {
+                    used_at.is_some_and(|at| at.0.timestamp_millis() == position.2)
+                }
+                _ => false,
+            })
+            .map(|(_, o)| object(o, forms, None)),
+    );
+    Ok(lines)
+}
+
+fn task_date(data: &Loaded, key: &str) -> String {
+    data.tasks
+        .iter()
+        .find(|t| format!("T-{}", t.number) == key)
+        .map(|t| format_month_day(t.state_changed_at))
+        .unwrap_or_default()
+}
