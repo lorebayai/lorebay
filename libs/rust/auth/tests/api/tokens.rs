@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
@@ -36,7 +37,7 @@ use lorebay_http::PageSizes;
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_jobs::RunningJobs;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Bases, Clock, Parts, Secret};
+use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
@@ -60,6 +61,61 @@ use super::helpers::{
 };
 
 lorebay_testkit::identity_fixture!();
+
+#[tokio::test]
+async fn personal_token_names_obey_the_configured_limit() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = serde_json::from_value(json!({
+            "hash_key": "0".repeat(64),
+            "token_name_length": 11,
+        }))?;
+        harness
+            .configure(config, harness.store.clone(), vec![])
+            .await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let auth = harness.with_released(
+            &auth,
+            Released::builder()
+                .surfaces(HashSet::from([Surface("tokens")]))
+                .build(),
+        )?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let path = "/namespaces/org-a/tokens";
+        for (name, status) in [
+            ("release-bot", StatusCode::CREATED),
+            ("releases-bot", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let body = auth_json(
+                &auth,
+                (Method::POST, path),
+                json!({"name": name}),
+                Some(token(&browser)?),
+                status,
+            )
+            .await?;
+            if status == StatusCode::UNPROCESSABLE_ENTITY {
+                assert_eq!(body["code"], "validation.failed");
+            }
+        }
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let items = listed["items"].as_array().context("missing tokens")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["name"], "release-bot");
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespaces() -> Result<()>

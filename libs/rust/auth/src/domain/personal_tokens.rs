@@ -281,9 +281,9 @@ fn record(write: &mut Write<'_>, caller: &Caller, operation: WriteOperation, row
     );
 }
 
-fn validate(input: &NewToken) -> Result<i64, PersonalTokenError> {
+fn validate(input: &NewToken, name_length: usize) -> Result<i64, PersonalTokenError> {
     if input.name.is_empty()
-        || input.name.len() > 64
+        || input.name.len() > name_length
         || !input
             .name
             .bytes()
@@ -453,7 +453,7 @@ async fn create_new(
     (input, keyed): (&NewToken, &KeyedWrite),
     (owner, read_only, held): ((Uuid, Uuid), bool, Option<&HeldJoin>),
 ) -> Result<CreatedToken, PersonalTokenError> {
-    let days = validate(input)?;
+    let days = validate(input, state.settings.token_name_length)?;
     let life =
         Duration::from_secs(u64::try_from(days * DAY_MILLIS / 1000).map_err(anyhow::Error::from)?);
     if state
