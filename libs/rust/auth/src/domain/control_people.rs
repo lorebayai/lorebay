@@ -24,8 +24,8 @@ use super::access::tenant_kind;
 use super::control_operations::{gone, invalid_arguments, stored};
 use super::people_admin::{
     OrgPersonChange, PeopleError, PersonRemovalPreview, WriteMode, approved_person_change,
-    approved_person_removal, check_removal_source, lock_person_control, person_control_preview,
-    refuse_deleting_role_target, removal_fresh_ask, validate_person_name,
+    approved_person_removal, check_removal_source, checked_person_details, lock_person_control,
+    person_control_preview, refuse_deleting_role_target, removal_fresh_ask, validate_person_name,
 };
 use super::stored::require_stored_id;
 use crate::problem::{name_or_role_message, org_role_field_message};
@@ -173,7 +173,7 @@ impl ControlOperation for PersonOperation {
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         async move {
             let (person, stored) = self
-                .resolve_person(write.transaction(), ask.approver, ask.arguments)
+                .resolve_person(write, ask.approver, ask.arguments)
                 .await?;
             let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
             let request = ControlRequest::builder()
@@ -736,10 +736,11 @@ impl PersonOperation {
 
     async fn resolve_person(
         &self,
-        tx: &DatabaseTransaction,
+        write: &Write<'_>,
         approver: &Caller,
         arguments: Map<String, Value>,
     ) -> Result<(Person, StoredPerson), PersonRequestError> {
+        let tx = write.transaction();
         let (reference, name, role) = if self.mode == WriteMode::Remove {
             let input: AskedRemoval =
                 serde_json::from_value(Value::Object(arguments)).map_err(invalid_arguments)?;
@@ -757,6 +758,7 @@ impl PersonOperation {
         };
         if self.mode != WriteMode::Remove {
             stored.change()?;
+            checked_person_details(write, &person, stored.name.clone()).map_err(org_error)?;
         }
         Ok((person, stored))
     }

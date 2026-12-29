@@ -638,10 +638,9 @@ struct RawListQuery {
 
 /// A request that asked for no offered language is answered in English.
 fn asked(language: Option<Extension<RequestLanguage>>) -> RequestLanguage {
-    language.map_or_else(
-        || RequestLanguage { asked: None },
-        |Extension(language)| language,
-    )
+    language.map_or(RequestLanguage { asked: None }, |Extension(language)| {
+        language
+    })
 }
 
 fn worded_answer(language: RequestLanguage, answer: impl Serialize) -> Response {

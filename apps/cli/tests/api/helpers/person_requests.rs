@@ -582,7 +582,7 @@ pub fn assert_decision_receipt(output: &Output, request: &Value, verb: &str, rea
     let clock = DateTime::parse_from_rfc3339(time)
         .unwrap()
         .with_timezone(&Utc)
-        .format("%-I:%M %p");
+        .format("%-I:%M %p UTC");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!("{key} {verb} by {name}{channel} · {clock}{reason}\n")

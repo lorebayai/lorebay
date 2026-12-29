@@ -548,6 +548,21 @@ impl McpServer {
         caller: &Caller,
         arguments: Option<&JsonObject>,
     ) -> Result<Option<String>, ToolError> {
+        if matches!(
+            tool.handler,
+            ToolHandler::Core(catalog::ToolName::AskApproval)
+        ) && let Some(operation) = arguments
+            .and_then(|map| map.get("operation"))
+            .and_then(Value::as_str)
+            && !self
+                .state
+                .settings()
+                .control_operations
+                .get(operation)
+                .is_some_and(|control| control.in_space())
+        {
+            return Ok(None);
+        }
         let Some(space_target) = catalog::space_target(tool, arguments)? else {
             return Ok(None);
         };

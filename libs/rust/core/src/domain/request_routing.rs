@@ -1082,7 +1082,8 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement"
+                            "blocked_goal"
+                                | "achievement"
                                 | "goal_proposal"
                                 | "goal_change"
                                 | "approval"

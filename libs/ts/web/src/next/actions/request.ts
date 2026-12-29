@@ -6,6 +6,7 @@ import {
   requestWrites,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
+import { notMeTask, taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -47,26 +48,35 @@ const approvalSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
-const notMeSchema = z.strictObject({
-  namespace: z.uuidv7(),
-  space: z.uuidv7(),
-  request: requestRef,
-  decision: z.uuidv7(),
-  phase: z.enum(["preview", "confirm", "hold", "undo"]),
-  preview: z.array(z.unknown()).optional(),
-  idempotencyKey: z.uuidv7(),
-});
+const notMePreview = z
+  .array(z.string().refine((line) => Boolean(line.trim())))
+  .nonempty();
+const notMeSchema = z
+  .strictObject({
+    namespace: z.uuidv7(),
+    space: z.uuidv7(),
+    request: requestRef.optional(),
+    task: taskId.optional(),
+    decision: z.uuidv7(),
+    phase: z.enum(["preview", "confirm", "hold", "undo"]),
+    preview: z.array(z.unknown()).pipe(notMePreview).optional(),
+    idempotencyKey: z.uuidv7(),
+  })
+  .refine(
+    ({ request, task, phase, preview }) =>
+      Boolean(request) !== Boolean(task) &&
+      (request || phase === "preview" || phase === "confirm") &&
+      (phase !== "confirm" || preview !== undefined),
+  );
 
-/** Result of previewing, confirming, holding, or undoing Not me on a request. */
-export type NotMeRequestAnswer =
+type NotMeAnswer =
   | { kind: "write"; value: RequestWriteResult }
-  | { kind: "preview"; items: unknown[] }
-  | { kind: "preview-changed"; items: unknown[] | undefined };
+  | { kind: "preview"; items: string[] }
+  | { kind: "preview-changed"; items?: string[] };
 
-/** Previews, takes back, holds, or undoes Not me on a decided request. */
 export async function notMeRequestAction(
   input: z.input<typeof notMeSchema>,
-): Promise<ActionResult<NotMeRequestAnswer>> {
+): Promise<ActionResult<NotMeAnswer>> {
   const checked = notMeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const {
@@ -74,32 +84,34 @@ export async function notMeRequestAction(
     namespace,
     space,
     request,
+    task,
     decision,
     phase,
     preview,
   } = checked.data;
   const result = await answerAction(
-    async (): Promise<NotMeRequestAnswer> => {
-      await requireRequestWriteAccess(space);
+    async (): Promise<NotMeAnswer> => {
+      await requireRequestWriteAccess(space, Boolean(task));
+      const body = {
+        namespace,
+        space,
+        decision,
+        ...(phase === "hold" && { hold: true as const }),
+        ...(phase === "undo" && { undo: true as const }),
+        ...(phase === "confirm" &&
+          preview && { confirm: true as const, preview }),
+      };
       try {
-        const value = await call(
-          requestWrites.not_me_request.space,
-          {
-            namespace,
-            space,
-            request,
-            decision,
-            ...(phase === "hold"
-              ? { hold: true as const }
-              : phase === "undo"
-                ? { undo: true as const }
-                : phase === "confirm"
-                  ? { confirm: true as const, preview: preview ?? [] }
-                  : {}),
-          },
-          { idempotencyKey },
-        );
-        if (phase === "preview")
+        const value: RequestWriteResult | undefined = task
+          ? await call(notMeTask, { ...body, task }, { idempotencyKey })
+          : request
+            ? await call(
+                requestWrites.not_me_request.space,
+                { ...body, request },
+                { idempotencyKey },
+              )
+            : undefined;
+        if (!value || phase === "preview")
           throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
         if (
           (phase === "hold" || phase === "undo") &&
@@ -118,49 +130,58 @@ export async function notMeRequestAction(
           error.status === 422 &&
           error.code === "validation.failed"
         ) {
-          if (!error.preview)
+          const items = notMePreview.safeParse(error.preview).data;
+          if (!items)
             throw new WebApiError(
               422,
               "server.invalid_answer",
               "invalid_answer",
               error.detail,
             );
-          return { kind: "preview", items: error.preview };
+          return { kind: "preview", items };
         }
         if (
           phase === "confirm" &&
           error.status === 409 &&
           error.code === "request.preview_changed"
         ) {
-          return { kind: "preview-changed", items: error.preview };
+          return {
+            kind: "preview-changed",
+            items: notMePreview.safeParse(error.preview).data,
+          };
         }
         throw error;
       }
     },
-    {
-      detail: "Lorebay couldn’t get the result of this change. Try again.",
-      messageKey: "web.requests.actions.unavailable",
-    },
+    task
+      ? ""
+      : {
+          detail: "Lorebay couldn’t get the result of this change. Try again.",
+          messageKey: "web.requests.actions.unavailable",
+        },
   );
   return normalizeWriteResult(result);
 }
 
 // A request without a space is decided on its namespace's page in every release set.
-async function requireRequestWriteAccess(space: string | undefined) {
+async function requireRequestWriteAccess(
+  space: string | undefined,
+  task = false,
+) {
   await requireViewer(await requestAddress());
   const released = await readReleasedSurfaces();
   if (
     space !== undefined &&
     !isReleased("space_pages", released) &&
-    !isReleased("focused_view", released)
+    (task || !isReleased("focused_view", released))
   ) {
     const error = new WebApiError(
       403,
       "access.denied",
       "problem",
-      "This request is unavailable.",
+      task ? undefined : "This request is unavailable.",
     );
-    error.messageKey = "web.requests.actions.unavailableRequest";
+    if (!task) error.messageKey = "web.requests.actions.unavailableRequest";
     throw error;
   }
 }

@@ -237,7 +237,9 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state === "resolved"
+            : "row" in source &&
+                (source.row.state === "resolved" ||
+                  source.row.state === "withdrawn")
               ? "resolved"
               : "queue",
       },
@@ -2319,7 +2321,10 @@ export function InboxClient({
     return showRequest(row);
   });
   for (const item of allRows)
-    if ("row" in item && item.row.state === "resolved")
+    if (
+      "row" in item &&
+      (item.row.state === "resolved" || item.row.state === "withdrawn")
+    )
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const focusedProvenance: ProvenanceSegment[] = focusedRow
@@ -2493,7 +2498,10 @@ export function InboxClient({
     !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
   )
     unread.add(focusedActivity.id);
-  if (focusedRequest?.row.state === "resolved")
+  if (
+    focusedRequest?.row.state === "resolved" ||
+    focusedRequest?.row.state === "withdrawn"
+  )
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [

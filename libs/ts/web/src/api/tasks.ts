@@ -79,6 +79,25 @@ const taskWaitingRequest = z.object({
   asked_at: z.string(),
 });
 
+const verdictNotMe = z
+  .discriminatedUnion("operation", [
+    z.object({
+      operation: z.literal("not_me_request"),
+      request: z.object({ id: z.uuidv7() }),
+    }),
+    z.object({
+      operation: z.literal("not_me_task"),
+      task: z.object({ task_id: taskId }),
+    }),
+  ])
+  .and(
+    z.object({
+      state: z.enum(["available", "voided"]),
+      mode: z.literal("preview"),
+      decision: z.uuidv7(),
+    }),
+  );
+
 export const taskVerdict = z.object({
   id: z.string(),
   sequence: z.number().int(),
@@ -94,6 +113,7 @@ export const taskVerdict = z.object({
   decline_reason: z.enum(taskDeclineReasons).nullable(),
   decline_of: parentTask.nullable(),
   relay: requestRelay.nullable().optional(),
+  not_me: verdictNotMe.nullish(),
   voided_by: z
     .object({ id: z.string(), name: z.string() })
     .nullable()
@@ -677,6 +697,23 @@ const verdictTaskResponse = z.object({
 });
 
 export type VerdictTaskResult = z.output<typeof verdictTaskResponse>;
+
+export const notMeTask = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/not-me",
+  input: taskPath.extend({
+    decision: z.uuidv7(),
+    confirm: z.literal(true).optional(),
+    preview: z.array(z.string()).optional(),
+  }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    task_id: taskId,
+    decision: z.uuidv7(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const acceptTask = {
   method: "POST",

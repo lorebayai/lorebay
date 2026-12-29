@@ -28,6 +28,7 @@ largest page a server allows.
 | `WEB__LISTS__LARGE_ROWS` | `50` | `1` to `100` | Task groups per page in Files (each group may hold several files), rows per page in Inbox (Waiting on you, New for you and All) and displayed rows per page in Audit log. The Feed unseen view caps at `50` even if set higher. |
 | `WEB__LISTS__AUDIT_ROWS` | `100` | `1` to `100` | Audit events read per API call. |
 | `WEB__LISTS__SPACES_AT_ONCE` | `8` | `1` to `100` | Spaces read at once when loading Feed actor filter menus. |
+| `WEB__LISTS__SEARCH_AFTER` | `20` | `1` to `100` | Row count above which a list shows search and filters alongside Display. |
 | `WEB__LIVE__RECONNECT_FIRST` | `1s` | `100ms` to `1h` | First retry delay after a dropped live stream or page read. |
 | `WEB__LIVE__RECONNECT_LONGEST` | `30s` | `100ms` to `1h` | Longest retry delay, at least `WEB__LIVE__RECONNECT_FIRST`. |
 | `WEB__LIVE__HINT_GAP` | `1s` | `1s` to `1m` | Minimum gap between refreshes per hint kind. Time-sensitive kinds (`inbox`, `display`, `feed`, `access`, `members`, `scope_lost`, `resync`, `open`) cap at `1s`. |
