@@ -940,6 +940,7 @@ async fn proposal_snapshots(
                     display_name: entry.display_name,
                     summary: content.and_then(|version| version.summary.clone()),
                     content: content.and_then(|version| version.content.clone()),
+                    file_ids: content.and_then(|version| version.file_ids.clone()),
                     rule: entry.rule,
                 },
             ))

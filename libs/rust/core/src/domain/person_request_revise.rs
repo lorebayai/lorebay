@@ -262,6 +262,7 @@ pub(super) async fn proposal_snapshot(
         },
         summary: proposal.new_summary.clone().or(entry_snapshot.summary),
         content: proposal.new_content.clone().or(entry_snapshot.content),
+        file_ids: entry_snapshot.file_ids,
         rule: proposal.new_rule.unwrap_or(entry_snapshot.rule),
     })
 }
