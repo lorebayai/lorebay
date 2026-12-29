@@ -888,6 +888,7 @@ function KnowledgeLibrary(
           <KnowledgeWaiting
             waiting={pendingReview}
             phone={phone}
+            href={reviewHref}
             onOpen={() => {
               onReview();
             }}
@@ -1098,6 +1099,7 @@ function KnowledgeLibrary(
                       <KnowledgeWaiting
                         waiting={pendingReview}
                         phone={false}
+                        href={reviewHref}
                         onOpen={() => {
                           onReview();
                         }}

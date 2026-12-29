@@ -300,7 +300,9 @@ export function Column({
                 {rows.map((item, index) => {
                   const isEntry = item.kind === "entry";
                   const expanded =
-                    phone && isEntry ? chosen === item.id : undefined;
+                    phone && reading && isEntry
+                      ? chosen === item.id
+                      : undefined;
                   const previous = rows[index - 1];
                   const letter = firstLetter(item.name);
                   const showLetter =

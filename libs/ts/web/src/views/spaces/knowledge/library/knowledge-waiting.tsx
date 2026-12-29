@@ -1,18 +1,22 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
+import { Link } from "@lorebay/ui/link";
 import { Agent } from "@lorebay/ui/space-list";
 import { ChevronRight } from "lucide-react";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import type { Waiting } from "./model";
 import styles from "./knowledge-view.module.css";
 
 export function KnowledgeWaiting({
   waiting,
   phone,
+  href,
   onOpen,
 }: {
   waiting: Waiting;
   phone: boolean;
+  href: string;
   onOpen: () => void;
 }) {
   const t = useTranslations();
@@ -33,18 +37,19 @@ export function KnowledgeWaiting({
     />
   );
   return phone ? (
-    <Button
+    <Link
       className={styles.phoneWait}
-      variant="secondary"
-      size="touch"
-      onClick={onOpen}
+      href={href}
+      onClick={(event) => {
+        followRouteLink(event, href, onOpen);
+      }}
     >
       <span className={styles.waitCaption}>
         {actor}
         <span>{title}</span>
         <Icon icon={ChevronRight} />
       </span>
-    </Button>
+    </Link>
   ) : (
     <div className={styles.waitLine}>
       {actor}

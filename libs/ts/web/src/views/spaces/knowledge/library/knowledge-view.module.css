@@ -404,18 +404,26 @@
 }
 
 .phoneWait {
-  --button-label-wrap: anywhere;
-
-  min-block-size: 56px;
-  padding-block: var(--space-sm);
-  overflow: visible;
-  text-align: start;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-block-size: max-content;
+  padding: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-lg);
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
 
 .waitCaption {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-xs);
+  min-block-size: 30px;
 }
 
 .waitCaption > span {
@@ -424,6 +432,7 @@
 
 .waitCaption > svg {
   flex: none;
+  margin-inline-start: auto;
 }
 
 .folderDetails {
