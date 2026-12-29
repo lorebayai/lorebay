@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
+use lorebay_core::{PersonError, TenantError, TenantKind, TenantSlug, tenant_slug_availability};
 use lorebay_database::{DatabaseTimeout, begin_read};
 use lorebay_http::{
     ClientIp, RequestLanguage, WriteOutcome, check_idempotency_headers, feature_unsupported,
@@ -37,8 +37,8 @@ use crate::domain::{sign_up_discard, sign_up_email};
 use crate::me::profile::{attach_username_suggestion, profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, SETUP_LINK_ENDED, name_length_message, read_json, sign_up_not_allowed,
-    time_zone_message,
+    AuthProblem, SETUP_LINK_ENDED, name_too_long_message, person_name_message, read_json,
+    sign_up_not_allowed, time_zone_message,
 };
 use crate::rate_limit::{RateLimitError, SIGN_UP_PREFIX, check_rate_limit};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
@@ -342,7 +342,12 @@ async fn validate_read_details(
     address: Option<(String, String)>,
     email_taken: bool,
 ) -> Result<SignUpDetails, AuthProblem> {
-    match validate_details(request, address, (email_taken, &state.settings.password)) {
+    match validate_details(
+        request,
+        address,
+        (email_taken, &state.settings.password),
+        state.library.settings().core.texts.name,
+    ) {
         Ok(details) => Ok(details),
         Err(problem) => {
             if TenantSlug::try_from(request.username.clone()).is_err() {
@@ -396,11 +401,22 @@ fn validate_details(
     request: &CreateAccountRequest,
     address: Option<(String, String)>,
     (email_taken, rule): (bool, &PasswordSettings),
+    name_limit: usize,
 ) -> Result<SignUpDetails, AuthProblem> {
     let mut errors = Vec::new();
     let name = request.name.trim();
-    if validate_name(name).is_err() {
-        errors.push(invalid("name", name_length_message()));
+    match validate_name(name, name_limit) {
+        Ok(()) => {}
+        Err(PersonError::NameTooLong(over)) => {
+            errors.push(
+                InvalidField::builder()
+                    .field("name")
+                    .code("invalid")
+                    .detail(name_too_long_message(over))
+                    .build(),
+            );
+        }
+        Err(_) => errors.push(invalid("name", person_name_message())),
     }
     if let Err(error) = password_rule(&request.password, rule) {
         errors.push(invalid("password", error.message()));

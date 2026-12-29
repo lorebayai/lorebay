@@ -8,7 +8,6 @@ import {
   allowedSourceHref,
   followRouteLink,
   routeIsVisible,
-  sceneScopeKey,
   viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
@@ -18,19 +17,20 @@ import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { splitDifference } from "@lorebay/ui/diff-view";
 import {
   ConfirmDialogPresence,
   type ConfirmationPresence,
 } from "../../../../shell/confirm-dialog-presence";
-import { DiffView } from "@lorebay/ui/diff-view";
 import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { LimitLine } from "@lorebay/ui/limit-line";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
   PinIconButton,
@@ -38,13 +38,7 @@ import {
   type RecordPinControls,
   readerPin,
 } from "@lorebay/ui/pin-button";
-import {
-  Paper,
-  ink,
-  type Block,
-  type Doc,
-  type Text,
-} from "@lorebay/ui/result-reader";
+import { Paper } from "@lorebay/ui/result-reader";
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
   Agent,
@@ -88,9 +82,11 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
+  type SyntheticEvent,
 } from "react";
 import { ChecksTab } from "../../goals/goal-page/checks-tab";
 import type { GoalCheck } from "../../goals/goal-page/goal-model";
@@ -112,6 +108,11 @@ import type {
   FileViewRecord,
 } from "./file-record";
 import css from "./file-view.module.css";
+import {
+  DeletedFileComparison,
+  FileComparisonContent,
+  FileComparisonControls,
+} from "./file-comparison";
 
 import { fileRoutes, fileSource, tombstoneText } from "./file-record";
 import { fileStateLabel, workState } from "./work-state";
@@ -153,7 +154,7 @@ export interface FileViewProps extends SceneNavigation {
   receipt?: string;
   onNavigate?: (href: string) => void;
   onAddress: (address: FileAddress, source?: "keyboard") => void;
-  onDialog: (dialog?: FileDialog) => void;
+  onDialog: (dialog?: FileDialog, reread?: boolean) => void;
   onRetry: () => void;
   onBack: () => void;
   onDownload?: (file: FileViewRecord, copy: FileCopy) => void;
@@ -183,16 +184,18 @@ export type FileActionSubject = Readonly<{
   spaceId: string;
   recordId: string;
   version: number;
+  viewerId?: string;
 }>;
 
-type FileDialog = Readonly<{
+export type FileDialog = Readonly<{
   offerId: string;
   action: FileAction;
+  selectedVersion: number;
   subject: FileActionSubject;
 }>;
 
 function repeatsFileAction(kind: FileAction["kind"] | undefined) {
-  return kind === "correct" || kind === "restore";
+  return kind === "correct";
 }
 
 const verdictKeys = {
@@ -234,30 +237,6 @@ function Author({ actor }: { actor: FileActor }) {
   ) : (
     <Person name={actor.name} former={actor.former} />
   );
-}
-
-function reverseChanges(doc: Doc): Doc {
-  const flip = (text: Text): Text =>
-    typeof text === "string"
-      ? text
-      : text.map((run) =>
-          typeof run === "string" ? run : { was: run.now, now: run.was },
-        );
-  const reverseBlock = (block: Block): Block => {
-    switch (block.kind) {
-      case "table":
-        return { ...block, rows: block.rows.map((row) => row.map(flip)) };
-      case "list":
-        return { ...block, items: block.items.map(flip) };
-      case "heading":
-      case "title":
-      case "button":
-        return block;
-      default:
-        return { ...block, text: flip(block.text) };
-    }
-  };
-  return { ...doc, pages: doc.pages.map((page) => page.map(reverseBlock)) };
 }
 
 function Picture({
@@ -330,31 +309,59 @@ function Confirmation({
   phone,
   onClose,
   onSubmit,
+  onRestore,
   onNavigate,
   taskHref,
   pending,
-  outcome,
+  outcome: actionOutcome,
   presence,
+  restoreFocus,
 }: {
   dialog: FileAction;
   file: FileViewRecord;
   copy: FileCopy;
   phone: boolean;
-  onClose: () => void;
+  onClose: (reread?: boolean) => void;
   onSubmit: (words: string) => void;
+  onRestore: () => FileActionResult | Promise<FileActionResult>;
   onNavigate?: (href: string) => void;
   taskHref?: string;
   pending: boolean;
   outcome?: FileActionResult;
   presence: ConfirmationPresence;
+  restoreFocus: () => HTMLElement | null;
 }) {
   const t = useTranslations();
   const input = useId();
   const [words, setWords] = useState("");
+  const [restoreOutcome, setRestoreOutcome] = useState<FileActionResult>();
+  const sending = useRef(false);
+  const outcome = dialog.kind === "restore" ? restoreOutcome : actionOutcome;
+  const retryRead = restoreOutcome?.check;
+  async function restore(send: typeof onRestore) {
+    if (sending.current) return;
+    sending.current = true;
+    setRestoreOutcome({ kind: "pending" });
+    try {
+      const result = await send();
+      if (result?.kind === "unknown" && result.check) {
+        setRestoreOutcome({ kind: "pending", message: result.message });
+        setRestoreOutcome(await result.check());
+      } else setRestoreOutcome(result);
+    } catch {
+      setRestoreOutcome({ kind: "unknown", blocked: true });
+    } finally {
+      sending.current = false;
+    }
+  }
+
   const size = phone ? "touch" : "lg";
 
   if (dialog.kind === "chapter" || dialog.kind === "correct") {
     const correcting = dialog.kind === "correct";
+    const close = () => {
+      onClose();
+    };
     return (
       <Modal
         phone={phone}
@@ -364,7 +371,7 @@ function Confirmation({
             ? t("web.files.fileView.correctTitle")
             : t("web.files.fileView.chapterTitle")
         }
-        onClose={onClose}
+        onClose={close}
         action={
           dialog.kind === "chapter" && file.task && taskHref ? (
             <Button
@@ -386,7 +393,7 @@ function Confirmation({
             </Button>
           ) : correcting ? (
             <>
-              <Button size={size} onClick={onClose}>
+              <Button size={size} onClick={close}>
                 {t("web.files.fileView.cancel")}
               </Button>
               <Button
@@ -400,7 +407,7 @@ function Confirmation({
               </Button>
             </>
           ) : (
-            <Button size={size} onClick={onClose}>
+            <Button size={size} onClick={close}>
               {t("web.files.fileView.done")}
             </Button>
           )
@@ -551,7 +558,9 @@ function Confirmation({
               title: `\u2068${file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck")}\u2069`,
             })
           : restoring
-            ? t("web.files.fileView.restoreDescription")
+            ? outcome && (outcome.kind !== "pending" || outcome.message)
+              ? undefined
+              : t("web.files.fileView.restoreDescription")
             : t.rich("web.files.fileView.deleteFallbackDescription", {
                 filename: file.filename,
                 version,
@@ -560,6 +569,7 @@ function Confirmation({
               })
       }
       tone={restoring ? "default" : "danger"}
+      finalFocus={restoring ? restoreFocus : undefined}
       confirmLabel={
         removing
           ? t("web.files.fileView.removeConfirm")
@@ -574,15 +584,54 @@ function Confirmation({
             ? t("web.files.fileView.cancel")
             : t("web.files.fileView.deleteCancel")
       }
-      confirmDisabled={pending || (!removing && !restoring && !words.trim())}
+      confirmDisabled={
+        restoring
+          ? outcome?.kind === "pending" ||
+            outcome?.kind === "failed" ||
+            outcome?.blocked
+          : pending || (!removing && !words.trim())
+      }
+      confirmLoading={restoring ? outcome?.kind === "pending" : undefined}
+      dismissible={!restoring || outcome?.kind !== "pending"}
       onConfirm={() => {
-        onSubmit(words.trim());
+        if (restoring) void restore(onRestore);
+        else onSubmit(words.trim());
       }}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (restoring && details.returnValue === "confirm") details.cancel();
+        else
+          onClose(
+            restoring && (outcome?.kind === "failed" || outcome?.blocked),
+          );
       }}
     >
-      <OutcomeLine outcome={outcome} />
+      {restoring ? (
+        <OutcomeRefresh.Provider value={null}>
+          <OutcomeLine
+            outcome={outcome}
+            onRetry={
+              retryRead &&
+              (() => {
+                void restore(retryRead);
+              })
+            }
+          />
+        </OutcomeRefresh.Provider>
+      ) : (
+        <OutcomeLine outcome={outcome} />
+      )}
+      {outcome?.limit && (
+        <LimitLine
+          figure={outcome.limit.figure}
+          description={t.rich("web.files.fileView.restoreStorageLimit", {
+            setter: outcome.limit.setBy,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+          consequence={t("web.files.fileView.restoreStorageConsequence")}
+          end={outcome.limit.end}
+        />
+      )}
     </ConfirmDialog>
   );
 }
@@ -608,10 +657,11 @@ export function FileView(props: FileViewProps) {
   const target = offer?.subject;
   const matches =
     target &&
-    target.namespace === scope.namespace &&
+    target.namespaceId === scope.namespaceId &&
+    target.viewerId === scope.viewerId &&
     target.spaceId === scope.spaceId &&
     target.recordId === record?.id &&
-    target.version === requestedVersion;
+    offer.selectedVersion === requestedVersion;
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
   const fileOperations = inheritedOperations ?? operations;
@@ -619,7 +669,8 @@ export function FileView(props: FileViewProps) {
   const offerKey =
     offer &&
     viewStateKey(
-      offer.subject.namespace,
+      offer.subject.namespaceId,
+      offer.subject.viewerId,
       offer.subject.spaceId,
       offer.subject.recordId,
       offer.offerId,
@@ -693,7 +744,12 @@ export function FileView(props: FileViewProps) {
   return (
     <FileOperations.Provider value={fileOperations}>
       <FileRecordView
-        key={sceneScopeKey(scope, address.record)}
+        key={viewStateKey(
+          scope.namespaceId,
+          scope.spaceId,
+          scope.viewerId,
+          address.record,
+        )}
         {...scope}
         files={props.files.filter((file) => fileSource(scope, file.href))}
         dialog={dialog}
@@ -784,6 +840,7 @@ function FileRecordView({
   const [announcement, setAnnouncement] = useState<string>();
   const fileId = useId();
   const fileMenu = useRef<HTMLButtonElement>(null);
+  const restoreOrigin = useRef<HTMLElement>(null);
   const withPinOrigin = usePinUndoOrigin(fileMenu);
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
   const at = files.findIndex(({ id }) => id === address.record);
@@ -791,6 +848,16 @@ function FileRecordView({
   const versions =
     file?.versions.filter(({ deleted, tombstone }) => !deleted && !tombstone) ??
     [];
+  const comparison = previews && address.compare ? file?.comparison : undefined;
+  const difference = comparison?.difference;
+  const texts = useMemo(
+    () => (difference == null ? undefined : splitDifference(difference)),
+    [difference],
+  );
+  const renderedComparison =
+    texts?.changed === true &&
+    file?.kindCode === "markdown" &&
+    comparison?.sides.every(({ hiddenRuns }) => !hiddenRuns) === true;
   const first =
     previews && address.compare
       ? versions.find(({ number }) => number === address.compare?.[0])
@@ -807,7 +874,9 @@ function FileRecordView({
     : address.version === undefined
       ? file?.versions[0]
       : file?.versions.find(({ number }) => number === address.version);
-  const opening = Boolean(file && !file.removed && copy && !copy.deleted);
+  const opening = Boolean(
+    file && !file.removed && copy && !copy.deleted && !copy.tombstone,
+  );
   const addressHref =
     routeHref(copyHref, fileRoutes) ?? fileSource(scope, file?.href);
   const copyTarget =
@@ -839,6 +908,14 @@ function FileRecordView({
   const canDelete =
     opening && !offline && canWrite && canLead && permissions.delete;
   const newest = versions[0];
+  const canRestore = (version: number) =>
+    Boolean(
+      !inactive &&
+      canLead &&
+      permissions.restore &&
+      version !== file?.versions[0]?.number &&
+      versions.some(({ number }) => number === version),
+    );
   const libraryHref = routeHref(allFilesHref, "files");
   const liveHref = liveView
     ? routeHref(file?.live?.href, ["goal_live", "task_live"])
@@ -854,10 +931,8 @@ function FileRecordView({
           opening &&
           !inactive &&
           ((dialog.kind === "restore" &&
-            canLead &&
-            permissions.restore &&
-            dialog.version === copy.number &&
-            copy.number !== newest?.number) ||
+            canRestore(dialog.version) &&
+            offeredDialog.subject.version === dialog.version) ||
             (dialog.kind === "remove" && permissions.remove && file.attached) ||
             (dialog.kind === "correct" &&
               permissions.correct &&
@@ -865,7 +940,8 @@ function FileRecordView({
   const fileOperationKey = (kind?: FileAction["kind"]) =>
     viewStateKey(
       "file",
-      namespace,
+      namespaceId,
+      viewerId,
       spaceId,
       address.record,
       copy?.number,
@@ -911,7 +987,7 @@ function FileRecordView({
       event.altKey ||
       (event.target instanceof Element &&
         event.target.closest(
-          'input, textarea, [role="dialog"], [role="menu"], [role="listbox"], [contenteditable="true"]',
+          'input, textarea, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]',
         ))
     )
       return;
@@ -1004,6 +1080,26 @@ function FileRecordView({
         onRetry={onRetry}
       />
     );
+  if (file && comparison?.unavailable === "deleted")
+    return (
+      <DeletedFileComparison
+        headingLevel={headingLevel}
+        sides={comparison.sides.map((side) => {
+          const version = file.versions.find(
+            ({ number }) => number === side.number,
+          );
+          return {
+            ...side,
+            tombstone:
+              version?.tombstone ??
+              (version?.deleted && tombstoneText(t, version.deleted)),
+          };
+        })}
+        onBack={() => {
+          change({ record: file.id });
+        }}
+      />
+    );
   if (!file || !copy)
     return (
       <AddressStateView
@@ -1022,6 +1118,8 @@ function FileRecordView({
   const relatedHref = routeHref(related?.href);
   const subject = {
     namespace,
+    namespaceId,
+    viewerId,
     spaceId,
     recordId: file.id,
     version: copy.number,
@@ -1029,9 +1127,16 @@ function FileRecordView({
   const submission = operations.operation(operationKey, repeatOfferId);
   function offer(action: FileAction) {
     const offerId = crypto.randomUUID();
+    const version =
+      action.kind === "restore" ? action.version : subject.version;
     if (repeatsFileAction(action.kind))
       admitRepeatOffer(fileOperationKey(action.kind), offerId);
-    onDialog({ offerId, action, subject });
+    onDialog({
+      offerId,
+      action,
+      selectedVersion: subject.version,
+      subject: { ...subject, version },
+    });
   }
   const asLink = (href: string | undefined, title: string) =>
     href ? (
@@ -1244,6 +1349,50 @@ function FileRecordView({
         compare: [earlier.number, latest.number],
       });
   };
+  function rememberRestoreOrigin(event: SyntheticEvent<HTMLElement>) {
+    restoreOrigin.current = event.currentTarget;
+  }
+  function restoreControls(version: number) {
+    if (!canRestore(version)) return;
+    const restoreLabel = t("web.files.fileView.restoreMenu", { version });
+    const restore = () => {
+      offer({ kind: "restore", version });
+    };
+    if (phone) {
+      const label = t("web.files.fileView.versionActions", { version });
+      return (
+        <Menu presentation="sheet">
+          <MenuTrigger
+            render={
+              <IconButton
+                size="touch"
+                label={label}
+                icon={Ellipsis}
+                onFocus={rememberRestoreOrigin}
+                onClick={rememberRestoreOrigin}
+              />
+            }
+          />
+          <MenuContent aria-label={label}>
+            <MenuItem onSelect={restore}>{restoreLabel}</MenuItem>
+          </MenuContent>
+        </Menu>
+      );
+    }
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={restoreLabel}
+        onClick={(event) => {
+          rememberRestoreOrigin(event);
+          restore();
+        }}
+      >
+        {t("web.files.fileView.restoreRow")}
+      </Button>
+    );
+  }
   const rail = (
     <>
       <FactList
@@ -1277,12 +1426,7 @@ function FileRecordView({
                 leadingIcon={GitCompareArrows}
                 onClick={openCompare}
               >
-                {phone
-                  ? t("web.files.fileView.compare")
-                  : t("web.files.fileView.compareRange", {
-                      from: versions[1]?.number ?? "",
-                      to: versions[0]?.number ?? "",
-                    })}
+                {t("web.files.fileView.compare")}
               </Button>
             )}
           </div>
@@ -1293,7 +1437,7 @@ function FileRecordView({
                 leading={null}
                 href={routeHref(version.href, "file")}
                 title={
-                  version.deleted
+                  version.deleted || version.tombstone
                     ? t("web.files.fileView.versionDeleted", {
                         version: version.number,
                       })
@@ -1322,37 +1466,34 @@ function FileRecordView({
                     {version.tombstone ? (
                       <span>{version.tombstone}</span>
                     ) : version.deleted ? (
-                      <span>
-                        {t.rich("web.files.tombstone.deletedRich", {
-                          by: version.deleted.by,
-                          date: version.deleted.date,
-                          reason: version.deleted.reason,
-                          v: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                      </span>
+                      <span>{tombstoneText(t, version.deleted)}</span>
                     ) : (
                       <>
-                        <Author actor={version.author} />
-                        <span>
+                        {version.restoredFrom ? (
+                          <span>
+                            {t.rich("web.files.fileView.restoredFrom", {
+                              version: version.restoredFrom,
+                              name: personLabel(t, version.author),
+                              v: (chunks) => <bdi>{chunks}</bdi>,
+                            })}
+                          </span>
+                        ) : (
+                          <Author actor={version.author} />
+                        )}
+                        <span className={css.versionMeasurements}>
                           <LtrValue>{keepTogether(version.date)}</LtrValue>
-                        </span>
-                        <span>
+                          {" · "}
                           <LtrValue>{keepTogether(version.size)}</LtrValue>
                         </span>
                         {version.scanned === false && (
                           <span>{t("web.files.fileView.notScanned")}</span>
                         )}
-                        {version.restoredFrom && (
-                          <span>
-                            {t("web.files.fileView.restoredFrom", {
-                              version: version.restoredFrom,
-                            })}
-                          </span>
-                        )}
                       </>
                     )}
                   </span>
                 }
+                controls={restoreControls(version.number)}
+                wrapTitle
                 selected={!comparing && copy.number === version.number}
                 onOpen={() => {
                   change({ record: file.id, version: version.number });
@@ -1542,14 +1683,24 @@ function FileRecordView({
       file.removed
         ? t("web.files.fileView.attachmentRemoved")
         : t("web.files.fileView.versionDeleted", { version: copy.number }),
-      copy.deleted
-        ? t.rich("web.files.tombstone.deletedRich", {
-            by: copy.deleted.by,
-            date: copy.deleted.date,
-            reason: copy.deleted.reason,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })
-        : t("web.files.fileView.removedDescription"),
+      copy.tombstone ??
+        (copy.deleted
+          ? t.rich("web.files.tombstone.deletedRich", {
+              by: copy.deleted.by,
+              date: copy.deleted.date,
+              reason: copy.deleted.reason,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.files.fileView.removedDescription")),
+    );
+  } else if (comparison && comparing) {
+    preview = (
+      <FileComparisonContent
+        file={{ ...file, comparison }}
+        texts={texts}
+        rendered={renderedComparison && !source}
+        dir={textDir}
+      />
     );
   } else if (!previews) {
     preview =
@@ -1612,43 +1763,6 @@ function FileRecordView({
         )}
       />
     );
-  else if (comparing && source)
-    preview = (
-      <div className={css.sourcePair}>
-        {[first, last].map((version) => (
-          <section key={version.number}>
-            <h2>
-              {t("web.files.fileView.fileVersion", { version: version.number })}
-            </h2>
-            <pre dir={textDir}>{sourceText(version)}</pre>
-          </section>
-        ))}
-      </div>
-    );
-  else if (comparing && doc)
-    preview = (
-      <Paper
-        className={css.paper}
-        doc={first.basis > last.basis ? reverseChanges(doc) : doc}
-        version={last.basis}
-        folded={first.basis !== last.basis}
-      />
-    );
-  else if (comparing && first.source !== undefined && last.source !== undefined)
-    preview = (
-      <DiffView
-        path={file.filename}
-        title={file.title}
-        surface="embedded"
-        header="legend"
-        changes={[
-          {
-            byline: null,
-            body: { before: sourceText(first), after: sourceText(last) },
-          },
-        ]}
-      />
-    );
   else if (comparing)
     preview = previewMoment(
       t("web.files.fileView.noPreviewTitle"),
@@ -1691,7 +1805,7 @@ function FileRecordView({
     !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
   const back = comparing
     ? () => {
-        change({ record: file.id, version: newest?.number });
+        change({ record: file.id });
       }
     : (origin?.onBack ?? onBack);
   const moreTrigger = (
@@ -1700,6 +1814,8 @@ function FileRecordView({
       icon={Ellipsis}
       label={t("web.files.fileView.moreFileActions")}
       ref={fileMenu}
+      onFocus={rememberRestoreOrigin}
+      onClick={rememberRestoreOrigin}
     />
   );
   function copyLink() {
@@ -1746,10 +1862,8 @@ function FileRecordView({
       label: t("web.files.fileView.download"),
       run: download,
     });
-  if (previews && opening && !file.preview && doc) {
-    const label = comparing
-      ? t("web.files.fileView.renderedDifference")
-      : t("web.files.fileView.renderedPreview");
+  if (previews && opening && !comparing && !file.preview && doc) {
+    const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
       label: source ? label : t("web.files.fileView.source"),
       run: () => {
@@ -1777,13 +1891,7 @@ function FileRecordView({
         offer({ kind: "comments" });
       },
     });
-  if (
-    opening &&
-    !inactive &&
-    canLead &&
-    permissions.restore &&
-    copy.number !== newest?.number
-  )
+  if (opening && !phone && canRestore(copy.number))
     fileActions.push({
       label: t("web.files.fileView.restoreMenu", { version: copy.number }),
       run: () => {
@@ -1894,14 +2002,12 @@ function FileRecordView({
                 ? file.filename
                 : undefined;
             const showVerdict = !comparing && opening && copy.verdict;
-            const showLegend = comparing && doc && !source;
             if (
               !distinctFilename &&
               !comparing &&
               !showVersions &&
               !showVerdict &&
-              !scanNotice &&
-              !showLegend
+              !scanNotice
             ) {
               return undefined;
             }
@@ -1910,7 +2016,7 @@ function FileRecordView({
                 {distinctFilename && (
                   <span className={css.filename}>{distinctFilename}</span>
                 )}
-                {(comparing || showVersions) && (
+                {(comparing ? !comparison : showVersions) && (
                   <span className={css.version}>
                     {comparing
                       ? t("web.files.fileView.compareRange", {
@@ -1932,17 +2038,6 @@ function FileRecordView({
                   <Dot word={fileStateLabel(t, copy.state)} />
                 )}
                 {scanNotice}
-                {showLegend && (
-                  <span
-                    className={[ink, css.compareLegend]
-                      .filter(Boolean)
-                      .join(" ")}
-                    aria-label={t("web.files.fileView.differenceKey")}
-                  >
-                    <ins>{t("web.files.fileView.added")}</ins>{" "}
-                    <del>{t("web.files.fileView.removed")}</del>
-                  </span>
-                )}
               </span>
             );
           })()}
@@ -1993,7 +2088,7 @@ function FileRecordView({
                 change({ record: file.id, version: newest.number });
               }}
             >
-              {t("web.files.fileView.openNewerVersion", {
+              {t("web.files.fileView.openVersion", {
                 version: newest.number,
               })}
             </Link>
@@ -2054,6 +2149,21 @@ function FileRecordView({
           {paneHeader && more}
         </div>
       </div>
+      {comparison && address.compare && comparing && (
+        <FileComparisonControls
+          versions={versions}
+          pair={address.compare}
+          markdown={renderedComparison}
+          source={source}
+          phone={phone}
+          onPair={(compare) => {
+            change({ record: file.id, compare });
+          }}
+          onSource={() => {
+            setSource((shown) => !shown);
+          }}
+        />
+      )}
       {comparing && comparingImages && (
         <div className={css.compareTools}>
           <Button
@@ -2087,6 +2197,7 @@ function FileRecordView({
       <div className={css.layout}>
         <div className={css.previewColumn}>
           {opening &&
+            !comparing &&
             file.text !== undefined &&
             (Boolean(file.hiddenRuns) || file.textCut) && (
               <Notice>
@@ -2260,8 +2371,8 @@ function FileRecordView({
                 copy={copy}
                 presence={presence}
                 phone={phone}
-                onClose={() => {
-                  onDialog();
+                onClose={(reread) => {
+                  onDialog(undefined, reread);
                 }}
                 onSubmit={(words) => {
                   if (
@@ -2272,11 +2383,26 @@ function FileRecordView({
                   )
                     return;
                   submission.submit(() =>
-                    onAction(file, { ...dialog }, words, { ...subject }),
+                    onAction(file, { ...dialog }, words, {
+                      ...offeredDialog.subject,
+                    }),
                   );
                 }}
                 pending={submission.pending}
                 outcome={submission.outcome}
+                onRestore={() => {
+                  if (
+                    presence.open &&
+                    dialogAllowed &&
+                    offerId === offeredDialog.offerId
+                  )
+                    return onAction(file, dialog, "", offeredDialog.subject);
+                }}
+                restoreFocus={() => {
+                  const origin = restoreOrigin.current;
+                  restoreOrigin.current = null;
+                  return origin?.isConnected ? origin : fileMenu.current;
+                }}
                 taskHref={taskHref}
                 onNavigate={onNavigate}
               />
