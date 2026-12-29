@@ -901,6 +901,10 @@ async fn suggest(
             .await?
             .suggestions
             .into_iter()
+            .filter_map(|item| match item {
+                lorebay_core::RequestRead::Full(sent) => Some(sent),
+                lorebay_core::RequestRead::Waiting { .. } => None,
+            })
             .find(|sent| first_id(&outcome).is_ok_and(|id| id.to_string() == sent.id))
             .ok_or_else(ToolError::internal)?,
     };

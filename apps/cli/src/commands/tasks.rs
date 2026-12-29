@@ -1541,6 +1541,9 @@ async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> 
 }
 
 fn suggestion_line(suggestion: &Value) -> String {
+    if let Some(say) = suggestion["say"].as_str() {
+        return say.to_owned();
+    }
     let receipt = suggestion["receipts"]
         .as_array()
         .and_then(|receipts| receipts.last());

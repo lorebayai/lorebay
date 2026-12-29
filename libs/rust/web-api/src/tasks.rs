@@ -1256,7 +1256,7 @@ pub(crate) struct ClaimTaskRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
-    suggestions: Vec<lorebay_core::Suggestion>,
+    suggestions: Vec<RequestRead<lorebay_core::Suggestion>>,
     waiting_requests: Vec<RequestRead<TaskWaitingRequestResponse>>,
     /// True for the sponsor when the task's agent signs in only for private chats.
     #[builder(default = None)]
@@ -4956,6 +4956,10 @@ async fn repeated_suggestion(
     let read = read_task(state, caller, &path.space, path.task.expose(), None).await?;
     read.suggestions
         .into_iter()
+        .filter_map(|item| match item {
+            RequestRead::Full(sent) => Some(sent),
+            RequestRead::Waiting { .. } => None,
+        })
         .find(|sent| {
             outcome
                 .result_ids

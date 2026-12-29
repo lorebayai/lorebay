@@ -1043,7 +1043,7 @@ async fn render_rows(
     )
     .await?;
     let zone = state.reader_zone(handle.transaction(), caller).await?;
-    load_suggestion_reads(state, write, caller, &mut lookups, &filtered).await?;
+    load_suggestion_reads(state, write, caller, &context, &mut lookups, &filtered).await?;
     assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
@@ -2303,9 +2303,13 @@ async fn load_suggestion_reads(
     state: &LibraryState,
     write: &mut Write<'_>,
     caller: &Caller,
+    context: &ArrivalContext,
     lookups: &mut LoadedLookups,
     rows: &[agent_arrival::Model],
 ) -> Result<(), PersonRequestError> {
+    if context.audience == RequestAudience::SharedChannel {
+        return Ok(());
+    }
     let ids: Vec<_> = rows
         .iter()
         .filter(|row| row.kind == "suggestion")

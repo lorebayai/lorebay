@@ -10,6 +10,7 @@ use lorebay_core::{
 use uuid::Uuid;
 
 use super::helpers::{Fixture, Gates, SPACE, new_task, target, with_postgres, with_sqlite};
+use super::request_reads::RequestReadExt;
 use super::task_claims::StepClock;
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
@@ -64,7 +65,10 @@ async fn suggest_task_keeps_author_and_relay_and_refuses_long_words() {
         assert_eq!(relayed.relayed_by.unwrap().id, f.agent.agent().unwrap());
         let read = f.read(&task).await;
         assert_eq!(read.suggestions.len(), 2);
-        assert_eq!(read.suggestions[0].receipts[0].kind, "sent");
+        assert_eq!(
+            read.suggestions[0].expect_full().receipts[0].kind,
+            "sent"
+        );
         let error = state
             .run_write(async |write| {
                 suggest_task(write, &f.person, target(&task), input("x".repeat(2_001))).await
@@ -119,7 +123,7 @@ async fn suggest_task_delivers_in_order_and_records_pickup() {
                 .await
                 .suggestions
                 .iter()
-                .all(|sent| sent.receipts[1].kind == "picked_up")
+                .all(|sent| sent.expect_full().receipts[1].kind == "picked_up")
         );
         assert!(
             deliver_ordinary_arrivals(&state, &agent)
@@ -148,7 +152,7 @@ async fn suggest_task_preserves_pickup_receipt_on_list_arrivals_retry() {
         let task = new_task(&state, &agent, "Check a rollout").await;
         send(&state, &f.person, &task, "Compare the baseline").await;
         let first = list_arrivals(&state, &agent, None).await.unwrap();
-        let receipt = f.read(&task).await.suggestions[0].receipts[1].at;
+        let receipt = f.read(&task).await.suggestions[0].expect_full().receipts[1].at;
         let again = list_arrivals(&state, &agent, None).await.unwrap();
         let ids = |items: lorebay_core::ArrivalsList| {
             items
@@ -159,7 +163,10 @@ async fn suggest_task_preserves_pickup_receipt_on_list_arrivals_retry() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(ids(first), ids(again));
-        assert_eq!(f.read(&task).await.suggestions[0].receipts[1].at, receipt);
+        assert_eq!(
+            f.read(&task).await.suggestions[0].expect_full().receipts[1].at,
+            receipt
+        );
     })
     .await;
 }
@@ -202,9 +209,10 @@ async fn suggest_task_stays_unpicked_when_task_ends_and_refuses_done_task() {
                 .all(|item| item.kind != "suggestion")
         );
         let read = f.read(&task).await;
-        assert_eq!(read.suggestions[0].receipts.len(), 1);
+        let first = read.suggestions[0].expect_full();
+        assert_eq!(first.receipts.len(), 1);
         assert_eq!(
-            read.suggestions[0].waiting.as_deref(),
+            first.waiting.as_deref(),
             Some("not picked up · T-1 ended")
         );
         let error = state
@@ -329,7 +337,7 @@ async fn suggestion_link_refuses_other_tenant() {
                 .await
                 .is_err()
         );
-        assert_eq!(f.read(&task).await.suggestions[0].key, "S-1");
+        assert_eq!(f.read(&task).await.suggestions[0].expect_full().key, "S-1");
     })
     .await;
 }
@@ -368,7 +376,7 @@ async fn suggest_task_obeys_configured_length_without_truncating_history() {
             .unwrap();
         assert_eq!(retained.suggestions.len(), 1);
         assert_eq!(
-            retained.suggestions[0].words,
+            retained.suggestions[0].expect_full().words,
             "Keep the existing long suggestion"
         );
     })

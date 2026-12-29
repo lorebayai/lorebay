@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
+use super::agent_waiting::waiting_words_input;
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
@@ -84,8 +85,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
-    TextSanitizer, Write, WriteOperation, fold_letters, messages,
+    OperationHandle, PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput,
+    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -484,7 +485,7 @@ pub enum TaskOffering {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
-    pub suggestions: Vec<super::Suggestion>,
+    pub suggestions: Vec<RequestRead<super::Suggestion>>,
     pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
     pub offer: Option<RequestRead<TaskOffer>>,
     #[builder(default = None)]
@@ -2726,7 +2727,7 @@ async fn read_full_task(
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.suggestions = suggestions;
+    read.suggestions = suggestions.into_iter().map(RequestRead::Full).collect();
     read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
     read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
@@ -2835,6 +2836,33 @@ async fn complete_read(
             )),
             _ => None,
         });
+    }
+    if !read.suggestions.is_empty()
+        && state
+            .request_audience(tx, caller)
+            .await
+            .map_err(|error| {
+                error
+                    .downcast::<CallerError>()
+                    .map_or_else(TaskError::Internal, TaskError::Caller)
+            })?
+            == RequestAudience::SharedChannel
+    {
+        let words = waiting_words_input(state.settings(), tx, caller, "")
+            .await
+            .map_err(anyhow::Error::from)?;
+        let address = format!(
+            "{}/tasks/{}",
+            super::space_address(&words.host, &words.namespace, &read.space.slug),
+            read.task.key
+        );
+        let say = format!("A suggestion is waiting · open in Lorebay: {address}");
+        for suggestion in &mut read.suggestions {
+            *suggestion = RequestRead::Waiting {
+                say: say.clone(),
+                address: address.clone(),
+            };
+        }
     }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);

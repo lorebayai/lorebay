@@ -1307,6 +1307,7 @@ async fn read_suggestion_link(
     let suggestion = read
         .suggestions
         .iter()
+        .filter_map(super::RequestRead::full)
         .find(|row| row.id == id)
         .ok_or(LinkReadError::NotFound)?;
     let space = read_item_space(state, reader, space_id).await?;

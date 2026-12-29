@@ -70,6 +70,23 @@ pub(super) fn format_suggestion(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
+    if lookups.audience == RequestAudience::SharedChannel {
+        let task = lookups.tasks.get(&row.task_id?)?;
+        let key = format_key(KeyKind::Task, task.number);
+        let address = task_web_address(lookups, task.space_id, &key);
+        return Some(
+            ArrivalItem::builder()
+                .id(row.id.to_string())
+                .kind("suggestion")
+                .task_id(Some(encode_task_id(task.random_id)))
+                .words(Some(format!(
+                    "A suggestion is waiting · open in Lorebay: {address}"
+                )))
+                .address(Some(address))
+                .at(ApiTime(row.created_at.to_utc()))
+                .build(),
+        );
+    }
     let suggestion = lookups.suggestions.get(&row.source_id?)?;
     let relay = suggestion
         .relayed_by
