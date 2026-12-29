@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 
 /// The minimum age of rows recovered by the outbox job.
+// Fixed with `OUTBOX_BATCH` to keep another process's live hint delivery within a few seconds.
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
 /// Drains outbox rows a stopped writer left, at the configured cadence, on every work process.
@@ -211,6 +212,7 @@ pub(crate) async fn write_hints(
     Ok(())
 }
 
+// Fixed with `OUTBOX_AGE` to keep another process's live hint delivery within a few seconds.
 const OUTBOX_BATCH: u64 = 500;
 
 fn eligible_rows(older_than: DateTime<Utc>) -> Select<Entity> {

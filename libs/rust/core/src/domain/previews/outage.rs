@@ -46,8 +46,9 @@ impl Outage {
     }
 }
 
-// Outlasts an attempt, so two first tries don't overlap, and ends before the job just tried is due again.
+// Fixed: a shorter pause lets several previews try the renderer at once, and it ends before `DOWN_WAIT` tries the failed job again.
 const PAUSE: Duration = Duration::from_secs(55);
+// Fixed with `PAUSE` and `DOWN_WAIT` so one outage logs at most one warning per probe cycle.
 const WARNING_GAP: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
