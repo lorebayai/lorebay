@@ -261,7 +261,6 @@ function RoleControl({
   phone,
   note,
   onChange,
-  onRefreshPreview,
 }: {
   role: SpaceRole;
   choices: readonly RoleChoice[];
@@ -271,7 +270,6 @@ function RoleControl({
   onChange: (role: SpaceRole) => void;
 }) {
   const t = useTranslations();
-  const questionPhone = usePhonePreference() === true;
   const label = t("web.spaceManage.members.roleFor", {
     name: `\u2068${name}\u2069`,
   });
