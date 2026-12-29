@@ -4,8 +4,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    AgentFileError, CallTarget, Caller, TrimRun, WriteCall, WriteOperation, Written,
-    plan_file_trim, start_file_trim, write_once,
+    AgentFileError, CallTarget, Caller, FileTrimStart, LibraryState, TrimRun, WriteCall,
+    WriteOperation, Written, plan_file_trim, start_file_trim, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -137,28 +137,47 @@ async fn start<S: WebApiState>(
         operation: WriteOperation::DeleteFile,
         target: CallTarget::Space(&space),
     };
-    let written = write_once(state.library(), call, async |write| {
-        let run = start_file_trim(write, caller, &space, plan, body.reason.clone()).await?;
-        Ok::<_, ApiProblem>((
-            run,
-            RecordedOutcome {
-                status: 200,
-                result_ids: vec![plan],
-                erasure_entry_id: None,
-            },
-        ))
-    })
-    .await?;
+    let input = FileTrimStart {
+        plan,
+        reason: body.reason,
+        batch: state.library().settings().core.files.trim.batch,
+    };
+    let run = start_once(state.library(), call, &space, input).await?;
+    Ok(Json(WriteResult::done(run)).into_response())
+}
+
+async fn start_once(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    space: &str,
+    mut input: FileTrimStart,
+) -> Result<TrimRun, ApiProblem> {
+    let caller = call.caller;
+    let written = loop {
+        let attempt = write_once(state, call.clone(), async |write| {
+            let run = start_file_trim(write, caller, space, input.clone()).await?;
+            Ok::<_, ApiProblem>((
+                run,
+                RecordedOutcome {
+                    status: 200,
+                    result_ids: vec![input.plan],
+                    erasure_entry_id: None,
+                },
+            ))
+        })
+        .await;
+        match attempt {
+            Ok(written) => break written,
+            Err(error) => error.retry_smaller_batch(&mut input.batch)?,
+        }
+    };
     let run = match written {
         Written::First(run) => run,
         Written::Repeated(_) => {
             state
-                .library()
-                .run_write(async |write| {
-                    start_file_trim(write, caller, &space, plan, body.reason.clone()).await
-                })
+                .run_write(async |write| start_file_trim(write, caller, space, input.clone()).await)
                 .await?
         }
     };
-    Ok(Json(WriteResult::done(run)).into_response())
+    Ok(run)
 }

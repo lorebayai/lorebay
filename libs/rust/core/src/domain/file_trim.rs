@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
+use lorebay_database::is_database_timeout;
 use lorebay_http::ApiTime;
 use sea_orm::{ActiveModelTrait, DbErr, IntoActiveModel, Set, SqlErr};
 use serde::Serialize;
@@ -48,6 +49,15 @@ pub struct TrimRun {
     pub versions_kept: i64,
     pub started_at: ApiTime,
     pub ended_at: Option<ApiTime>,
+}
+
+/// A confirmed plan and a per-attempt batch bounded by the server's trim setting.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FileTrimStart {
+    pub plan: Uuid,
+    pub reason: String,
+    pub batch: u64,
 }
 
 /// The counted versions an approval keeps until its lead decides.
@@ -105,16 +115,15 @@ pub async fn start_file_trim(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    plan_id: Uuid,
-    reason: String,
+    input: FileTrimStart,
 ) -> Result<TrimRun, AgentFileError> {
     let (caller, space_id, name) = authorize(write, caller, space, true).await?;
-    let reason = trim_reason(write, reason)?;
+    let reason = trim_reason(write, input.reason)?;
     let plans = TrimPlanRepository::builder()
         .connection(write.transaction())
         .build();
     let plan = plans
-        .lock(plan_id)
+        .lock(input.plan)
         .await?
         .filter(|row| {
             row.space_id == space_id
@@ -138,7 +147,10 @@ pub async fn start_file_trim(
     }
     refuse_running(write, space_id, &name).await?;
     let run = insert_run(write, &caller, &plan, reason, (None, None)).await?;
-    let run = step_versions(write, &caller, run, &plan).await?;
+    let batch = input
+        .batch
+        .clamp(1, write.state().settings().core.files.trim.batch);
+    let run = step_versions(write, &caller, (run, &plan), batch).await?;
     if write.record_count() == 0 {
         write.finish_without_record();
     }
@@ -176,9 +188,16 @@ pub async fn step_file_trim(
     state: &LibraryState,
     claim: &TrimClaim,
 ) -> Result<bool, AgentFileError> {
-    state
-        .run_write(async |write| step_claim(write, claim).await)
-        .await
+    let mut batch = state.settings().core.files.trim.batch;
+    loop {
+        match state
+            .run_write(async |write| step_claim(write, claim, batch).await)
+            .await
+        {
+            Err(error) if batch > 1 && is_database_timeout(&error) => batch /= 2,
+            result => return result,
+        }
+    }
 }
 
 pub(super) fn require_trim(write: &Write<'_>) -> Result<(), AgentFileError> {
@@ -378,17 +397,13 @@ async fn authorize(
 async fn step_versions(
     write: &mut Write<'_>,
     caller: &Caller,
-    mut run: run::Model,
-    plan: &plan::Model,
+    (mut run, plan): (run::Model, &plan::Model),
+    batch: u64,
 ) -> Result<run::Model, AgentFileError> {
     let page = TrimPlanVersionRepository::builder()
         .connection(write.transaction())
         .build()
-        .page(
-            plan.id,
-            run.cursor,
-            write.state().settings().core.files.trim.batch,
-        )
+        .page(plan.id, run.cursor, batch)
         .await?;
     let ids: Vec<_> = page.iter().map(|row| row.version_id).collect();
     let rows = lock_candidates(write, &ids).await?;
@@ -522,7 +537,11 @@ fn run_response(row: run::Model, plan: plan::Model) -> TrimRun {
     }
 }
 
-async fn step_claim(write: &mut Write<'_>, claim: &TrimClaim) -> Result<bool, AgentFileError> {
+async fn step_claim(
+    write: &mut Write<'_>,
+    claim: &TrimClaim,
+    batch: u64,
+) -> Result<bool, AgentFileError> {
     let observed = TrimRunRepository::builder()
         .connection(write.transaction())
         .build()
@@ -555,7 +574,7 @@ async fn step_claim(write: &mut Write<'_>, claim: &TrimClaim) -> Result<bool, Ag
                 .lock(run.plan_id)
                 .await?
                 .ok_or(AgentFileError::NotFound)?;
-            run = step_versions(write, &caller, run, &plan).await?;
+            run = step_versions(write, &caller, (run, &plan), batch).await?;
         }
         Err(error) if !error.is_server_fault() => {
             end_run(write, &mut run, Some(error.code().to_owned())).await?;

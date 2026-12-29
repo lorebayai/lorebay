@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    AgentFileError, Caller, FileAt, FileDetailBody, FileVersionDeletion, GoalVerdict, LibraryState,
-    NewFinding, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
-    WriteOperation, add_finding, add_pin, approve_request_in_namespace, ask_control_operation,
-    claim_file_trim, delete_file_version, plan_file_trim, pursue_goal, read_space_file_detail,
-    set_goal, start_file_trim, step_file_trim,
+    AgentFileError, Caller, FileAt, FileDetailBody, FileTrimStart, FileVersionDeletion,
+    GoalVerdict, LibraryState, NewFinding, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE,
+    TrimPlan, TrimRun, WriteOperation, add_finding, add_pin, approve_request_in_namespace,
+    ask_control_operation, claim_file_trim, delete_file_version, plan_file_trim, pursue_goal,
+    read_space_file_detail, set_goal, start_file_trim, step_file_trim,
 };
 use sea_orm::DbBackend;
 use serde_json::json;
@@ -46,7 +46,17 @@ async fn start(
 ) -> Result<TrimRun, AgentFileError> {
     state
         .run_write(async |write| {
-            start_file_trim(write, caller, SPACE, plan.plan, "Old drafts".into()).await
+            start_file_trim(
+                write,
+                caller,
+                SPACE,
+                FileTrimStart {
+                    plan: plan.plan,
+                    reason: "Old drafts".into(),
+                    batch: state.settings().core.files.trim.batch,
+                },
+            )
+            .await
         })
         .await
 }
