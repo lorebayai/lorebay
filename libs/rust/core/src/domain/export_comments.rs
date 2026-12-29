@@ -206,11 +206,14 @@ async fn thread_starters(
     Ok(starters)
 }
 
+type CommentPeople = HashMap<String, (String, bool)>;
+type CommentMentions = HashMap<Uuid, Vec<Uuid>>;
+
 fn group_comments(
     targets: Vec<&ExportCommentTarget>,
     rows: Vec<space_comment::Model>,
     starters: &HashMap<Uuid, i64>,
-    (people, mention_ids): (&HashMap<String, (String, bool)>, &HashMap<Uuid, Vec<Uuid>>),
+    (people, mention_ids): (&CommentPeople, &CommentMentions),
     removals: &HashMap<Scope, Uuid>,
 ) -> Vec<ExportedRecordComments> {
     let mut by_record = HashMap::<_, Vec<_>>::new();

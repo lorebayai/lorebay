@@ -587,20 +587,22 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
     }))
 }
 
+type RawExportSpace = (
+    Uuid,
+    String,
+    String,
+    String,
+    Option<DateTimeWithTimeZone>,
+    Option<Uuid>,
+);
+
 async fn load_export_spaces(
     tx: &DatabaseTransaction,
     tenant_id: &str,
     query: &Select<space::Entity>,
     single: bool,
 ) -> Result<Option<Vec<ExportSpace>>> {
-    let raw_spaces: Vec<(
-        Uuid,
-        String,
-        String,
-        String,
-        Option<DateTimeWithTimeZone>,
-        Option<Uuid>,
-    )> = query.clone().into_tuple().all(tx).await?;
+    let raw_spaces: Vec<RawExportSpace> = query.clone().into_tuple().all(tx).await?;
     if raw_spaces.is_empty() && single {
         return Ok(None);
     }
