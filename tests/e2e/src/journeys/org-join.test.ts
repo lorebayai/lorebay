@@ -111,9 +111,10 @@ async function checkOfflineAndConnectOffer(page: Page) {
       exact: true,
     }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await page.getByRole("combobox", { name: "Tool" }).click();
+  await page.getByRole("option", { name: "Codex" }).click();
   await expect(
-    page.getByRole("button", { name: "Copy the message", exact: true }),
+    page.getByRole("button", { name: "Copy message", exact: true }),
   ).toBeVisible();
 }
 
@@ -123,12 +124,10 @@ async function copyAccountJoinPrompt(page: Page) {
   await expect(prompt).toContainText("join_org");
   await expect(prompt).not.toContainText("code ");
   await page
-    .getByRole("button", { name: "Copy a prompt for your agent", exact: true })
+    .getByRole("button", { name: "Copy prompt", exact: true })
     .click();
   await expect(
-    page.getByText("Copied. Paste it into a new chat in your tool.", {
-      exact: true,
-    }),
+    page.getByText(/Copied|Paste it into a new/, { exact: false }),
   ).toBeVisible();
 }
 

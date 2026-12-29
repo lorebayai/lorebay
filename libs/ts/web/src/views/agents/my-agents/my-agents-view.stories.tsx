@@ -652,7 +652,7 @@ export const JoinWithoutBulkPhone: Story = {
     );
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Copy a prompt for your agent" }),
+      await page.findByRole("button", { name: "Copy prompt" }),
     ).toBeVisible();
   },
 };

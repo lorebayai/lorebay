@@ -1,7 +1,8 @@
 {
   "agentPane": {
     "back": "Back to My agents",
-    "close": "Close"
+    "close": "Close",
+    "done": "Done"
   },
   "oauthTool": {
     "unverified": "Unverified tool",

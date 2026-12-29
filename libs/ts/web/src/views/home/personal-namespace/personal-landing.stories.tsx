@@ -616,7 +616,7 @@ export const AdminLinkCopyRefused = toolCopy(
 );
 export const ToolAddressCopyRefused = toolCopy(
   "Tool address copy refused",
-  /^Other compatible tool$/u,
+  /^Another tool$/u,
   "Copy address",
   /lorebay\.example\.com/u,
   { more: true },
@@ -624,13 +624,13 @@ export const ToolAddressCopyRefused = toolCopy(
 export const SetupMessageCopyRefused = toolCopy(
   "Setup message copy refused",
   /^Claude Code$/u,
-  "Copy the message",
+  "Copy message",
   /claude mcp add --transport http/u,
 );
 export const CodexMessageCopyRefused = toolCopy(
   "Codex message copy refused",
   /^Codex$/u,
-  "Copy the message",
+  "Copy message",
   /codex mcp add lorebay/u,
 );
 

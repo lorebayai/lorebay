@@ -106,7 +106,13 @@ function DialogPane({
         ) : (
           <header className={styles.head}>
             <DialogTitle className={styles.title}>{title}</DialogTitle>
-            <IconButton label={words.close} icon={X} onClick={onClose} />
+            {presentation === "sheet" ? (
+              <Button variant="ghost" size="sm" onClick={onClose}>
+                {words.done}
+              </Button>
+            ) : (
+              <IconButton label={words.close} icon={X} onClick={onClose} />
+            )}
           </header>
         )}
         <DialogBody className={styles.phoneBody}>

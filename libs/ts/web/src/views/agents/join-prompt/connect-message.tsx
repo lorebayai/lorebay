@@ -88,6 +88,13 @@ function messageDone(t: Translate, tool: MessageToolId): string {
   }
 }
 
+function isMac(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    /mac/iu.test(navigator.platform || navigator.userAgent)
+  );
+}
+
 /** The one message for Claude Code, Codex or Antigravity, with its steps and the way by hand. */
 export function ConnectMessage({
   tool,
@@ -120,26 +127,41 @@ export function ConnectMessage({
   const quote = useId();
   const [refused, setRefused] = useState(false);
   const [whole, setWhole] = useState(false);
-  // The copy button selects what the box holds when it fails, which may be the start alone.
+  // The copy button selects what the box holds when it fails, so expand first.
   useLayoutEffect(() => {
-    if (refused && box.current)
+    if (refused && whole && box.current)
       box.current.ownerDocument.getSelection()?.selectAllChildren(box.current);
-  }, [refused]);
+  }, [refused, whole]);
+  const lead =
+    tool === "antigravity"
+      ? messageSentence(t, tool, space)
+      : t("web.connectAi.join.messagePasteHint", {
+          tool: tool === "codex" ? "Codex" : "Claude Code",
+        });
   return (
     <section className={styles.stack}>
-      <p id={label}>{messageSentence(t, tool, space)}</p>
+      <p id={label} className={styles.lead}>
+        {lead}
+      </p>
       {message ? (
         <>
-          <div className={styles.message}>
-            <blockquote aria-labelledby={label} dir="ltr" id={quote} ref={box}>
-              {whole ? message : message.split("\n\n")[0]}
-            </blockquote>
-            <Disclosure open={whole} onOpenChange={setWhole}>
-              <DisclosureTrigger aria-controls={quote} variant="inline">
-                {t("web.connectAi.join.showWholeMessage")}
-              </DisclosureTrigger>
-            </Disclosure>
-          </div>
+          <Disclosure open={whole} onOpenChange={setWhole}>
+            <DisclosureTrigger variant="line" aria-controls={quote}>
+              {t("web.connectAi.join.readTheMessage")}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <div className={styles.message}>
+                <blockquote
+                  aria-labelledby={label}
+                  dir="ltr"
+                  id={quote}
+                  ref={box}
+                >
+                  {message}
+                </blockquote>
+              </div>
+            </DisclosurePanel>
+          </Disclosure>
           <CopyButton
             className={styles.wide}
             text={message}
@@ -160,15 +182,19 @@ export function ConnectMessage({
             }}
           />
           {refused && (
-            <p className={styles.hint}>
-              {t("web.connectAi.join.copySelectedMessage")}
+            <p className={styles.hint} role="status">
+              {t(
+                isMac()
+                  ? "web.connectAi.join.promptCopyFailedMac"
+                  : "web.connectAi.join.promptCopyFailed",
+              )}
             </p>
           )}
         </>
       ) : (
         <Spinner size="md" label={t("web.connectAi.status.gettingMessage")} />
       )}
-      {!connected && (
+      {!connected && tool === "antigravity" && (
         <ol className={styles.instructions}>
           {messageSteps(t, tool).map((step) => (
             <li key={step}>{step}</li>

@@ -255,3 +255,92 @@
   justify-self: start;
   margin-inline-start: calc(-1 * var(--space-sm));
 }
+
+.rowGroup {
+  display: grid;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rowField {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--space-control-lg);
+  padding-block: var(--space-2xs);
+}
+
+.rowField + .rowField {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rowLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowPicker.rowPicker {
+  --select-width: 100%;
+
+  justify-self: end;
+  inline-size: auto;
+  max-inline-size: 100%;
+  min-block-size: var(--space-control-md);
+}
+
+.rowValue {
+  margin: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-label-md);
+}
+
+.toolLabelText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.srOnly {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pluginRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.pluginMeta {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  flex: 1 1 10rem;
+}
+
+.pluginRowActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.pluginDetails {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+}
