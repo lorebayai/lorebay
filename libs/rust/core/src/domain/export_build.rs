@@ -1385,6 +1385,32 @@ async fn read_batch(
     }
 }
 
+async fn apply_effective_task_requests(
+    tx: &DatabaseTransaction,
+    rows: Vec<request::Model>,
+) -> Result<Vec<request::Model>> {
+    let scoped: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row.from_task_id.is_some() && matches!(row.kind.as_str(), "question" | "approval")
+        })
+        .cloned()
+        .collect();
+    if scoped.is_empty() {
+        return Ok(rows);
+    }
+    let db_now = live_database_now(tx).await?;
+    let effective: HashMap<_, _> = effective_requests(tx, &scoped, db_now)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|row| effective.get(&row.id).cloned().unwrap_or(row))
+        .collect())
+}
+
 fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
     request::Entity::find()
         .filter(request::Column::TenantId.eq(tenant))
@@ -1415,8 +1441,7 @@ async fn read_requests(
     };
     let next = Some(last.id);
     let tenant_id = last.tenant_id;
-    let db_now = live_database_now(tx).await?;
-    let rows = effective_requests(tx, &rows, db_now).await?;
+    let rows = apply_effective_task_requests(tx, rows).await?;
     let task_keys = live_tasks(tx, rows.iter().filter_map(|row| row.from_task_id))
         .await?
         .into_iter()

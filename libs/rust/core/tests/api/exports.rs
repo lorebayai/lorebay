@@ -126,6 +126,7 @@ async fn space_export_names_who_asked_and_answered_a_question() {
             "Decided by alice at {}.",
             resolution.resolved_at.0.fixed_offset()
         )));
+        check_working_task_export(store, &state, &owner).await;
     })
     .await;
 }
@@ -338,64 +339,55 @@ async fn seed_failed_task(state: &LibraryState, fixture: &Fixture) -> CreatedTas
     task
 }
 
-#[tokio::test]
-async fn space_export_working_task_lists_links_and_open_question() {
-    with_local_blob_stores(async |store| {
-        store.fixture.space().await;
-        let state = fresh_state(store, Gates::default());
-        let owner = browser(&store.fixture.person);
-        let task = store.fixture.task("Draft report").await;
-        let url = "https://example.com/draft-doc";
-        let link = NewAgentFileLink::builder()
-            .address(LinkAddress::try_from(url.to_owned()).unwrap())
-            .title(Some(LinkText::try_from("Draft doc".to_owned()).unwrap()))
-            .build();
-        state
-            .run_write(async |write| {
-                link_agent_file(write, &store.fixture.agent, target(&task), link).await
-            })
-            .await
-            .unwrap();
-        let asked = ask_and_backdate_check(&state, &store.fixture, &owner, &task, None).await;
+async fn check_working_task_export(store: &StoreFixture, state: &LibraryState, owner: &Caller) {
+    let task = store.fixture.task("Draft report").await;
+    let url = "https://example.com/draft-doc";
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from(url.to_owned()).unwrap())
+        .title(Some(LinkText::try_from("Draft doc".to_owned()).unwrap()))
+        .build();
+    state
+        .run_write(async |write| {
+            link_agent_file(write, &store.fixture.agent, target(&task), link).await
+        })
+        .await
+        .unwrap();
+    let asked = ask_and_backdate_check(state, &store.fixture, owner, &task, None).await;
 
-        let md =
-            export_task_markdown(store, &state, &owner, ExportScope::Space(SPACE), &task.key).await;
-        assert!(md.contains("State: waiting\n"));
-        assert!(md.contains("## Open questions\n"));
-        assert!(md.contains("Include Q4 numbers?"));
-        assert!(md.contains("## Files\n"));
-        assert!(md.contains("- Link: Draft doc (https://example.com/draft-doc)\n"));
+    let md = export_task_markdown(store, state, owner, ExportScope::Space(SPACE), &task.key).await;
+    assert!(md.contains("State: waiting\n"));
+    assert!(md.contains("## Open questions\n"));
+    assert!(md.contains("Include Q4 numbers?"));
+    assert!(md.contains("## Files\n"));
+    assert!(md.contains("- Link: Draft doc (https://example.com/draft-doc)\n"));
 
-        let asked_id = asked.details.id.clone();
-        ask_and_backdate_check(&state, &store.fixture, &owner, &task, Some(asked)).await;
-        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
-        let content =
-            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
-                .await
-                .unwrap();
-        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
-        let mut after = String::new();
-        zip.by_name(&format!("tasks/{}.md", task.key))
-            .unwrap()
-            .read_to_string(&mut after)
-            .unwrap();
-        assert!(!after.contains("## Open questions\n"));
-        assert!(after.contains("State: working\n"));
-        let mut req_md = String::new();
-        zip.by_name(&format!("requests/{asked_id}.md"))
-            .unwrap()
-            .read_to_string(&mut req_md)
-            .unwrap();
-        assert!(req_md.contains("Status: resolved\n"));
-        let mut req_json = String::new();
-        zip.by_name(&format!("requests/{asked_id}.json"))
-            .unwrap()
-            .read_to_string(&mut req_json)
-            .unwrap();
-        let req_data: Value = serde_json::from_str(&req_json).unwrap();
-        assert_eq!(req_data["status"], "resolved");
-    })
-    .await;
+    let asked_id = asked.details.id.clone();
+    ask_and_backdate_check(state, &store.fixture, owner, &task, Some(asked)).await;
+    let export = build_export(store, state, owner, ExportScope::Space(SPACE)).await;
+    let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let mut after = String::new();
+    zip.by_name(&format!("tasks/{}.md", task.key))
+        .unwrap()
+        .read_to_string(&mut after)
+        .unwrap();
+    assert!(!after.contains("## Open questions\n"));
+    assert!(after.contains("State: working\n"));
+    let mut req_md = String::new();
+    zip.by_name(&format!("requests/{asked_id}.md"))
+        .unwrap()
+        .read_to_string(&mut req_md)
+        .unwrap();
+    assert!(req_md.contains("Status: resolved\n"));
+    let mut req_json = String::new();
+    zip.by_name(&format!("requests/{asked_id}.json"))
+        .unwrap()
+        .read_to_string(&mut req_json)
+        .unwrap();
+    let req_data: Value = serde_json::from_str(&req_json).unwrap();
+    assert_eq!(req_data["status"], "resolved");
 }
 
 #[tokio::test]
