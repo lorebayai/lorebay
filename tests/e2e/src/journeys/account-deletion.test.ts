@@ -1,33 +1,15 @@
-import { randomUUID } from "node:crypto";
-
 import { expect, test, type Session } from "../fixtures";
-import { cliRecord, personAt } from "../flows";
+import {
+  addDatabasePerson,
+  needsAll,
+  needsWithRefusals,
+  personAt,
+  signInNeeds,
+} from "../flows";
 import { AccountDeletionPage } from "../pages/account-deletion";
 import { expectGenericPage } from "../pages/notices";
 import { SignInPage } from "../pages/sign-in";
-import { loginOf, type Org, type Person } from "../target";
-import type { Page } from "@playwright/test";
-
-async function addDatabasePerson(
-  admin: Session,
-  page: Page,
-  org: Org,
-): Promise<Person> {
-  const username = `lee-${randomUUID().slice(0, 8)}`;
-  const added = cliRecord<{ setup_link: { url: string } }>(
-    await admin.cli.run("person", "add", "Lee Park", "--username", username),
-  );
-  const person = { username, password: personAt(org, 0).password };
-  await page.goto(added.setup_link.url);
-  await page.getByLabel("New password", { exact: true }).fill(person.password);
-  await page
-    .getByRole("button", { name: "Save password", exact: true })
-    .click();
-  await page.waitForURL(
-    (url) => url.pathname !== new URL(added.setup_link.url).pathname,
-  );
-  return person;
-}
+import { loginOf } from "../target";
 
 async function deletionLink(session: Session): Promise<string> {
   const opened = await session.cli.spawnWithBrowser("account", "delete");
@@ -41,6 +23,12 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   signIn,
   page,
 }) => {
+  if (
+    !needsAll("surface.account_deletion", ...signInNeeds, "surface.web_api") ||
+    discovery.capabilities.flow_modes.session_token === "hosted"
+  ) {
+    return;
+  }
   const org = await target.makeOrg(1, { own: true, databaseAccounts: true });
   const admin = await signIn(org, personAt(org, 0));
   const person = await addDatabasePerson(admin, page, org);
@@ -73,9 +61,22 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
 
 test("web/account/accounts: CLI deletion shows the server's refusal", async ({
   target,
+  discovery,
+  page,
   signIn,
 }) => {
   const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.account_deletion") ||
+    discovery.capabilities.flow_modes.session_token !== null
+  ) {
+    return;
+  }
   const session = await signIn(org, personAt(org, 0));
   const view = new AccountDeletionPage(session.page);
   await view.open(await deletionLink(session));
@@ -98,6 +99,17 @@ test("web/account/accounts: unknown and another person's deletion links stay pri
   page,
 }) => {
   const org = await target.makeOrg(2);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+    )) ||
+    !test.needs("surface.account_deletion") ||
+    discovery.capabilities.flow_modes.session_token === "hosted"
+  ) {
+    return;
+  }
   const owner = await signIn(org, personAt(org, 0));
   const other = await signIn(org, personAt(org, 1));
   const web = org.web ?? discovery.bases.web;

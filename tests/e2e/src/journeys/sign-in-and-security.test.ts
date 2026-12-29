@@ -1,8 +1,13 @@
-import { discoverySchema } from "@lorebay/web/api";
+import { discoverySchema, type Discovery } from "@lorebay/web/api";
 import type { BrowserContext } from "@playwright/test";
 
 import { expect, test } from "../fixtures";
-import { browserSignInNeeds, needsWithRefusals, personAt } from "../flows";
+import {
+  addDatabasePerson,
+  browserSignInNeeds,
+  needsWithRefusals,
+  personAt,
+} from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { SecuritySettingsPage } from "../pages/security-settings";
 import { SignInPage } from "../pages/sign-in";
@@ -12,13 +17,8 @@ async function verifyPasswordChangeEndsOtherBrowser(
   openContext: () => Promise<BrowserContext>,
   dbWeb: string,
   person: Person,
+  dbDiscovery: Discovery,
 ) {
-  const response = await fetch(new URL("/v1/discovery", dbWeb));
-  expect(
-    response.ok,
-    `discovery at ${dbWeb} returned ${String(response.status)}`,
-  ).toBe(true);
-  const dbDiscovery = discoverySchema.parse(await response.json());
   const sessionMode = dbDiscovery.capabilities.flow_modes.session_token;
   const hasPasswordFlow =
     dbDiscovery.surfaces.includes("sign_in") &&
@@ -142,10 +142,37 @@ test("web/account/accounts: Change how I sign in", async ({
       own: true,
       databaseAccounts: true,
     });
+    const dbWeb = dbOrg.web ?? web;
+    const response = await fetch(new URL("/v1/discovery", dbWeb));
+    expect(
+      response.ok,
+      `discovery at ${dbWeb} returned ${String(response.status)}`,
+    ).toBe(true);
+    const dbDiscovery = discoverySchema.parse(await response.json());
+    const sessionMode = dbDiscovery.capabilities.flow_modes.session_token;
+    const hasPasswordFlow =
+      dbDiscovery.surfaces.includes("sign_in") &&
+      dbDiscovery.surfaces.includes("web_api") &&
+      dbDiscovery.surfaces.includes("sign_in_security") &&
+      dbDiscovery.capabilities.account.includes("password") &&
+      (sessionMode === "run" || sessionMode === "hosted");
+    // Use a fresh account so parallel journeys sharing a database-accounts server keep the admin password.
+    const account =
+      hasPasswordFlow &&
+      sessionMode === "run" &&
+      dbDiscovery.surfaces.includes("cli_sign_in")
+        ? await addDatabasePerson(
+            await signIn(dbOrg, personAt(dbOrg, 0)),
+            page,
+            dbOrg,
+            "sec",
+          )
+        : personAt(dbOrg, 0);
     await verifyPasswordChangeEndsOtherBrowser(
       openContext,
-      dbOrg.web ?? web,
-      personAt(dbOrg, 0),
+      dbWeb,
+      account,
+      dbDiscovery,
     );
   });
 });

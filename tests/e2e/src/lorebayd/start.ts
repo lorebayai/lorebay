@@ -12,7 +12,16 @@ import {
   startServer,
   type Server,
 } from "./server";
-import { folderVariable, org, poolSize, type Pool } from "./target";
+import {
+  dbAccountsDatabaseVariable,
+  dbAccountsFile,
+  folderVariable,
+  org,
+  poolSize,
+  setupInitialAdminPassword,
+  type Pool,
+  type SharedDbAccounts,
+} from "./target";
 
 function hashPassword(lorebayd: string, password: string): string {
   return execFileSync(lorebayd, ["hash-password"], {
@@ -21,7 +30,10 @@ function hashPassword(lorebayd: string, password: string): string {
   }).trim();
 }
 
-async function writeUsers(folder: string, lorebayd: string): Promise<string> {
+async function writeUsers(
+  folder: string,
+  lorebayd: string,
+): Promise<{ users: string; password: string }> {
   const password = randomBytes(24).toString("base64url");
   const usernames = Array.from(
     { length: poolSize },
@@ -48,7 +60,7 @@ async function writeUsers(folder: string, lorebayd: string): Promise<string> {
     mode: 0o600,
   });
   await mkdir(join(folder, "claims"));
-  return users;
+  return { users, password };
 }
 
 export interface StartOptions {
@@ -63,7 +75,9 @@ export async function startLorebaydWith(
   const { lorebayd, app } = builds();
   const folder = await mkdtemp(join(tmpdir(), "lorebay-journeys-"));
   let server: Server | undefined;
+  let dbAccountsServer: Server | undefined;
   const teardown = async () => {
+    await dbAccountsServer?.stop();
     await server?.stop();
     await rm(folder, { recursive: true, force: true });
   };
@@ -76,7 +90,7 @@ export async function startLorebaydWith(
     ]) {
       await requireFreePort(port);
     }
-    const users = await writeUsers(folder, lorebayd);
+    const { users, password } = await writeUsers(folder, lorebayd);
     const standalone = join(app, ".next", "standalone", "apps", "app");
     // Next's standalone output leaves the static files and `public` for its host to place.
     await cp(
@@ -101,6 +115,38 @@ export async function startLorebaydWith(
         previewBase: options.previewBase(at.ports[0]),
       }),
     });
+    const dbAccountsUrl = process.env[dbAccountsDatabaseVariable];
+    if (process.env.DATABASE_URL?.startsWith("postgres") && dbAccountsUrl) {
+      const dbFolder = join(folder, "servers", "db-accounts");
+      await mkdir(dbFolder, { recursive: true });
+      const dbAt = addresses(2);
+      const dbOrg = { slug: "db-accounts", name: "Database Accounts" };
+      dbAccountsServer = await startServer({
+        folder: dbFolder,
+        at: dbAt,
+        org: dbOrg,
+        databaseUrl: dbAccountsUrl,
+      });
+      if (!dbAccountsServer.setupLinkCode) {
+        throw new Error("Database-accounts server printed no setup link code");
+      }
+      await setupInitialAdminPassword(
+        dbAt,
+        dbAccountsServer.setupLinkCode,
+        password,
+      );
+      const shared: SharedDbAccounts = {
+        org: {
+          ...dbOrg,
+          web: dbAccountsServer.web,
+          people: [{ username: serverAdmin, password }],
+        },
+        at: dbAt,
+      };
+      await writeFile(join(folder, dbAccountsFile), JSON.stringify(shared), {
+        mode: 0o600,
+      });
+    }
     process.env[folderVariable] = folder;
     return teardown;
   } catch (error) {
