@@ -2036,6 +2036,8 @@ pub(super) async fn lock_decision_target(
     }
     // Fresh sign-in locks the account; take it before tenant, member, and request locks to avoid deadlocks with account deletion.
     if operation == WriteOperation::ApproveRequest
+        && !caller.is_agent()
+        && caller.channel == Some(ActorChannel::Web)
         && control_operations::observe(write.transaction(), caller, target)
             .await?
             .is_some_and(|row| row.host_kind.is_some())
