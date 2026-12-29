@@ -24,6 +24,7 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
+import { GoalProposal } from "../../../spaces/requests/waiting-on-you/review-evidence";
 import {
   isTakenBack,
   kindLabel,
@@ -758,6 +759,7 @@ export function ActivityDetail({
           variant="review"
         />
       )}
+      {item.approvedGoal && <GoalProposal review={item.approvedGoal} />}
       {!!item.records?.length && (
         <ul>
           {item.records.map((record, index) => {

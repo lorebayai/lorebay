@@ -311,6 +311,7 @@
   font: var(--type-headline-sm);
   font-weight: 400;
   text-wrap: balance;
+  white-space: pre-line;
 }
 
 .activityTitle strong {
@@ -387,7 +388,7 @@
 }
 
 [data-phone] .activityRow .activitySentence {
-  white-space: normal;
+  white-space: pre-line;
   overflow: visible;
   text-overflow: clip;
   overflow-wrap: anywhere;

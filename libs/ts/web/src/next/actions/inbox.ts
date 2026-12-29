@@ -25,7 +25,7 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
-import { getKnowledge, getTask } from "../../api/objects";
+import { getGoal, getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -418,6 +418,67 @@ async function approvedKnowledgeText(
   }
 }
 
+// The terms of the version a relayed approval approved, which later changes don't move.
+async function approvedGoalTerms(
+  scope: InboxScope,
+  { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
+) {
+  if (
+    !space ||
+    target?.state !== "available" ||
+    target.operation !== "not_me_request"
+  )
+    return;
+  try {
+    const row = await readFocusedRequest(
+      scope.namespaceId,
+      { id: target.request.id, space },
+      false,
+    );
+    const resolution = row.state === "resolved" ? row.resolution : null;
+    const { target: subject, words } = row;
+    if (
+      !resolution?.not_me ||
+      !sameTarget(resolution.not_me, target) ||
+      !["approve_goal", "approve_request"].includes(resolution.decision) ||
+      resolution.drops_goal ||
+      subject?.kind !== "goal" ||
+      !words ||
+      !("proposals" in words)
+    )
+      return;
+    const [proposal] = words.proposals;
+    const base =
+      proposal && "base_version" in proposal ? proposal.base_version : null;
+    // A proposed goal can't be changed, so approving it approves version 1.
+    const version = (base ?? 0) + 1;
+    const goal = await call(getGoal, {
+      namespace: scope.namespaceId,
+      space: space.id,
+      goal: subject.id,
+      v: version,
+    });
+    if (
+      goal.id === subject.id &&
+      goal.space.id === space.id &&
+      goal.terms?.version === version &&
+      goal.owner
+    )
+      return {
+        kind: "goal-terms" as const,
+        terms: goal.terms,
+        owner: goal.owner,
+      };
+  } catch (error) {
+    // 409: the request was withdrawn or went stale.
+    if (!(
+      error instanceof WebApiError &&
+      [402, 403, 404, 409, 410].includes(error.status)
+    ))
+      throw error;
+  }
+}
+
 const takeBackSchema = z.strictObject({
   space: z.uuidv7(),
   request: z.uuidv7(),
@@ -474,10 +535,11 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 throw error;
               },
             );
-      const [destination, approvedText] = navigation
+      const [destination, approvedText, approvedGoal] = navigation
         ? await Promise.all([
             updateDestination(scope, update, access.namespace.slug),
             approvedKnowledgeText(scope, update),
+            approvedGoalTerms(scope, update),
           ])
         : [];
       return {
@@ -486,6 +548,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         navigation,
         destination,
         approvedText,
+        approvedGoal,
       };
     }
     const canRead =

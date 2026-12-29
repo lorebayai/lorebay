@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ActivityKind, KindActor } from "@lorebay/ui/kind-mark";
+import type { DecisionReview } from "../../../../api/decision-review";
 import type { InboxUpdate } from "../../../../api/notifications";
 import {
   shownTarget,
@@ -55,6 +56,7 @@ export type Activity = {
   /** One fact about the object, shown in the pane. */
   fact?: string;
   approvedText?: { summary?: string | null; content?: string | null };
+  approvedGoal?: Extract<DecisionReview, { kind: "goal-terms" }>;
   result?: ResultEvidence;
   kind?: ActivityKind;
   group?: UpdateKind;
