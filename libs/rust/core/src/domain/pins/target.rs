@@ -26,7 +26,7 @@ use crate::{
     PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskError, decode_task_id, messages,
 };
 
-pub(super) struct Target {
+pub(in crate::domain) struct Target {
     pub kind: PinTargetKind,
     pub id: Uuid,
     pub outer: Uuid,
@@ -41,7 +41,7 @@ enum FileSelection {
     Version(Option<i64>),
 }
 
-pub(super) struct Resolver<'a> {
+pub(in crate::domain) struct Resolver<'a> {
     pub handle: OperationHandle<'a>,
     pub state: &'a LibraryState,
     pub caller: &'a Caller,
@@ -352,7 +352,17 @@ impl Resolver<'_> {
         if version.is_some() && file.link_address.is_some() {
             return Ok(None);
         }
-        let stored = match version.or(file.latest_version) {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(self.handle.transaction())
+            .build();
+        let current = match version {
+            Some(number) => Some(number),
+            None => versions
+                .latest_pin_visible_version(file.id)
+                .await?
+                .map(|(_, number)| number),
+        };
+        let stored = match current {
             Some(number) => {
                 AgentFileVersionRepository::builder()
                     .connection(self.handle.transaction())

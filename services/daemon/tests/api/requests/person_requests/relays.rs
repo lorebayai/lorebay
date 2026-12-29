@@ -1,10 +1,13 @@
+use super::arrivals::{assert_request_notice, shared_sign_in_of};
 use super::helpers::*;
 
 use crate::helpers::{Server, assert_problem, call, login, namespace_space_path, request};
+use crate::idempotency::send;
 
 use chrono::DateTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 const WORDS: &str = "Please decline this change; we no longer need it.";
 
@@ -218,4 +221,46 @@ async fn not_me_request_refuses_hold_and_undo_outside_browser() {
         .await;
     }
     assert_eq!(read(&server, &sam, id).await["state"], "resolved");
+}
+
+#[tokio::test]
+async fn shared_proposal_decision_repeats_answer_notices_through_http_and_mcp() {
+    for (action, tool, channel) in [
+        ("approve", "approve_knowledge", "http"),
+        ("approve", "approve_knowledge", "mcp"),
+        ("decline", "decline_knowledge", "http"),
+        ("decline", "decline_knowledge", "mcp"),
+    ] {
+        let (server, owner, private, pending) = setup_relay().await;
+        let proposal = &pending["proposals"][0];
+        let path = format!(
+            "{}/{action}",
+            proposal_path(&server, proposal["id"].as_str().unwrap()).await
+        );
+        let key = Uuid::now_v7().to_string();
+        let input = json!({"hash":proposal["hash"],"quote":"Please record this decision"});
+        let args = json!({"space_id":server.space_id(),"proposal_id":proposal["id"],
+                "hash":proposal["hash"],"quote":input["quote"],"idempotency_key":key});
+        let shared = shared_sign_in_of(&server, &owner, &private).await;
+        for token in [&private, &shared] {
+            let mut answer = if channel == "http" {
+                let response =
+                    send(&server, token, (Method::POST, &path, &key), input.clone()).await;
+                let status = response.status();
+                let answer: Value = response.json().await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{answer}");
+                answer
+            } else {
+                call(&server, token, tool, args.clone()).await
+            };
+            assert_eq!(answer["outcome"], "done", "{answer}");
+            if token == &shared {
+                answer.as_object_mut().unwrap().remove("outcome");
+                answer.as_object_mut().unwrap().remove("next_calls");
+                answer.as_object_mut().unwrap().remove("space_context");
+                assert_request_notice(&answer, "A request has ended");
+            }
+        }
+        server.stop().await;
+    }
 }

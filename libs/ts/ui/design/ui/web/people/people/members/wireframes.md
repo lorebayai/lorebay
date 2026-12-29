@@ -5,8 +5,9 @@ The Members screen's states and their Storybook stories. [People screens](../ove
 ## Members
 
 Rowanfield's Members page, seen by its admin Jordan Ellis. Each row gives
-the person's face, name and role, and, on a computer, up to three tiles of
-the agents they sponsor, with the count of any more. Alex Novak is Admin
+the person's face, name and role, and up to three tiles of the sponsored
+agents the reader may see, with the count of any more. A robot tile and
+an agent count stand in for identities the reader cannot see. Alex Novak is Admin
 and Elena Ortiz is Member. The opened record gives the join date and
 sponsored agents. Role changes and removal start in that record on a
 computer. Former members' records show when they left or were removed.
@@ -51,8 +52,12 @@ with counts for the effects that apply. Her work stays in Rowanfield as a
 former member's. With access alone, the confirmation is short. Giving
 Priya a server's own role that caps her Space roles at Viewer keeps her
 read access and shows the effects of the change before Jordan confirms.
+Lifting that role says her higher Space roles apply again under Now and
+lists each restored space (and any agent lines the server sends) under
+Returns, without Stops or Passes unless the server also passes work or
+sends its own lines.
 
-Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles.
+Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
 
 Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
 

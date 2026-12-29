@@ -180,10 +180,13 @@ impl DatabaseOptions {
     pub(crate) async fn connect_runtime(
         &self,
         #[cfg(feature = "sqlite")] sqlite_deadline: SqliteWriteDeadline,
+        #[cfg(feature = "sqlite")] synchronous: SqliteSynchronous,
     ) -> Result<DatabaseConnection, DatabaseError> {
         self.connect(PoolMode::Runtime(
             #[cfg(feature = "sqlite")]
             sqlite_deadline,
+            #[cfg(feature = "sqlite")]
+            synchronous,
         ))
         .await
     }
@@ -221,8 +224,12 @@ impl DatabaseOptions {
                     matches!(mode, PoolMode::Runtime(..)) && writable && !self.is_transient()?;
                 let mut options = self.connect_options();
                 options.max_connections(1).acquire_timeout(self.limits.wait);
-                configure_sqlite_open(&mut options, filename, write_ahead, self.limits.write_time);
-                if let PoolMode::Runtime(deadline) = mode {
+                let synchronous = match &mode {
+                    PoolMode::Runtime(_, synchronous) if write_ahead => Some(*synchronous),
+                    _ => None,
+                };
+                configure_sqlite_open(&mut options, filename, synchronous, self.limits.write_time);
+                if let PoolMode::Runtime(deadline, _) = mode {
                     configure_sqlite_deadline(&mut options, deadline, self.limits.check_every);
                 }
                 Ok(connect_with_timeout(
@@ -270,7 +277,10 @@ const SQLITE_UNIX_SYMLINK_LIMIT: usize = 201;
 
 enum PoolMode {
     Migrations,
-    Runtime(#[cfg(feature = "sqlite")] SqliteWriteDeadline),
+    Runtime(
+        #[cfg(feature = "sqlite")] SqliteWriteDeadline,
+        #[cfg(feature = "sqlite")] SqliteSynchronous,
+    ),
 }
 
 #[cfg(feature = "sqlite")]
@@ -609,7 +619,7 @@ async fn resolve_sqlite_unix_file(filename: &Path) -> io::Result<PathBuf> {
 fn configure_sqlite_open(
     options: &mut ConnectOptions,
     filename: Option<String>,
-    write_ahead: bool,
+    synchronous: Option<SqliteSynchronous>,
     busy_timeout: Duration,
 ) {
     options.map_sqlx_sqlite_opts(move |options| {
@@ -622,10 +632,10 @@ fn configure_sqlite_open(
             .create_if_missing(false)
             .foreign_keys(true)
             .busy_timeout(busy_timeout);
-        if write_ahead {
+        if let Some(synchronous) = synchronous {
             options
                 .journal_mode(SqliteJournalMode::Wal)
-                .synchronous(SqliteSynchronous::Normal)
+                .synchronous(synchronous)
         } else {
             options
         }

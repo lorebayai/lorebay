@@ -1,3 +1,4 @@
+use crate::requests::person_requests::arrivals::connect_shared_agent;
 mod confirmation;
 
 use reqwest::{Method, StatusCode};
@@ -459,6 +460,7 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         "400 usd"
     );
     assert_proposal_search(&server, &person, &goal).await;
+    assert_shared_goal_read(&server, &person, &goal).await;
     let request_id = &goal["proposed"]["request"]["id"];
     let approved = request(
         &server,
@@ -734,6 +736,19 @@ async fn finding_inline_file_returns_attached_to_in_web_and_mcp_and_remove_previ
     assert!(ev_file["short_link"].is_null());
     assert!(ev_file["removed"].as_str().unwrap().contains("removed by"));
     server.stop().await;
+}
+
+async fn assert_shared_goal_read(server: &Server, person: &Value, goal: &Value) {
+    let shared = connect_shared_agent(server, person).await;
+    let web = list_page(server, &shared, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(server, &shared, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(web["proposed"], mcp["proposed"]);
+    assert!(
+        web["proposed"]["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(goal["proposed"]["request"]["id"].as_str().unwrap())
+    );
 }
 
 #[tokio::test]

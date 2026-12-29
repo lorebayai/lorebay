@@ -112,7 +112,7 @@ export default function AgentClient({
   permissions,
   viewerId,
   preservedNamespace,
-  detail,
+  detail: initialDetail,
   facts,
   managedSpaceIds,
   rejoinSpaceId,
@@ -133,6 +133,35 @@ export default function AgentClient({
   backHref?: string;
   agentViewLines?: ReactNode;
 }) {
+  const [confirmed, setConfirmed] = useState<{
+    source: AgentDetail;
+    detail: AgentDetail;
+  }>();
+  const detail =
+    confirmed?.source === initialDetail ? confirmed.detail : initialDetail;
+  const onDisconnected = useCallback(
+    (result: AgentDetail | string) => {
+      setConfirmed((current) => {
+        const source =
+          current?.source === initialDetail ? current.detail : initialDetail;
+        return {
+          source: initialDetail,
+          detail:
+            typeof result === "string"
+              ? {
+                  ...source,
+                  sign_ins: source.sign_ins.map((signIn) =>
+                    signIn.id === result
+                      ? { ...signIn, state: "disconnected" }
+                      : signIn,
+                  ),
+                }
+              : result,
+        };
+      });
+    },
+    [initialDetail],
+  );
   const t = useTranslations();
   const format = useFormats();
   const router = useRouter();
@@ -158,9 +187,9 @@ export default function AgentClient({
   }, []);
   const [offline, setOffline] = useState(false);
   // Try again keeps the notice until the server sends the record again.
-  const [drawn, setDrawn] = useState(detail);
-  if (drawn !== detail) {
-    setDrawn(detail);
+  const [drawn, setDrawn] = useState(initialDetail);
+  if (drawn !== initialDetail) {
+    setDrawn(initialDetail);
     setOffline(false);
   }
   const [promptModal, setPromptModal] = useState<PromptModalState>();
@@ -199,6 +228,7 @@ export default function AgentClient({
     viewerId,
     reloadRoster: refreshRecord,
     onReceipt: showReceipt,
+    onDisconnected,
   });
 
   const liveSignInCount = useMemo(

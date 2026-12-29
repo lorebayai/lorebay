@@ -93,6 +93,7 @@ export type MyAgentsClientProps = {
     kind: "personal" | "org";
   };
   viewerId: string;
+  unjoinedTools?: MyAgentsViewProps["unjoinedTools"];
   username?: string;
   timeZone: string;
   webBase: string;
@@ -142,6 +143,7 @@ function lastDispatchedKey(local: readonly QueryEntry[]): string | undefined {
 function MyAgentsClientInNamespace({
   namespace,
   viewerId,
+  unjoinedTools,
   username,
   timeZone,
   webBase,
@@ -803,6 +805,7 @@ function MyAgentsClientInNamespace({
       }}
       phone={phone}
       records={liveRecords}
+      unjoinedTools={unjoinedTools}
       returnedAndFailed={returnedWidget}
       page={{
         total: roster.total,

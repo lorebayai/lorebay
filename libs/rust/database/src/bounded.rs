@@ -19,7 +19,11 @@ use sea_orm::{
 };
 use sqlx::Error as SqlxError;
 use sqlx::error::DatabaseError as DriverError;
+#[cfg(feature = "sqlite")]
+use sqlx::sqlite::SqliteSynchronous;
 use thiserror::Error;
+#[cfg(feature = "sqlite")]
+use tokio::sync::OnceCell;
 use tokio::time::{Instant as TokioInstant, timeout_at};
 use tracing::warn;
 
@@ -40,6 +44,15 @@ pub struct Database {
     write_time: Duration,
     #[cfg(feature = "sqlite")]
     sqlite_deadline: SqliteWriteDeadline,
+    #[cfg(feature = "sqlite")]
+    durable_sqlite: Option<Arc<DurableSqlite>>,
+}
+
+#[cfg(feature = "sqlite")]
+#[derive(Debug)]
+struct DurableSqlite {
+    options: DatabaseOptions,
+    pool: OnceCell<Database>,
 }
 
 /// A bounded write failure with its operation or database cause in the error chain.
@@ -64,6 +77,46 @@ enum CommitTimeout {
 impl Database {
     /// Opens the runtime pool when the selected backend's feature is enabled.
     pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
+        let database = Self::connect_runtime(
+            options,
+            #[cfg(feature = "sqlite")]
+            SqliteSynchronous::Normal,
+        )
+        .await?;
+        #[cfg(feature = "sqlite")]
+        let database = if options.backend() == Backend::Sqlite && !options.is_transient()? {
+            Self {
+                durable_sqlite: Some(Arc::new(DurableSqlite {
+                    options: options.clone(),
+                    pool: OnceCell::new(),
+                })),
+                ..database
+            }
+        } else {
+            database
+        };
+        Ok(database)
+    }
+
+    /// Selects the write pool for commits that must reach disk before publishing to another store.
+    /// File-backed SQLite uses a separate, lazily opened pool with a WAL sync at each commit.
+    pub async fn durable(&self) -> Result<&Self, DatabaseError> {
+        #[cfg(feature = "sqlite")]
+        if let Some(durable) = &self.durable_sqlite {
+            return durable
+                .pool
+                .get_or_try_init(|| {
+                    Self::connect_runtime(&durable.options, SqliteSynchronous::Full)
+                })
+                .await;
+        }
+        Ok(self)
+    }
+
+    async fn connect_runtime(
+        options: &DatabaseOptions,
+        #[cfg(feature = "sqlite")] synchronous: SqliteSynchronous,
+    ) -> Result<Self, DatabaseError> {
         #[cfg(feature = "sqlite")]
         let sqlite_deadline = SqliteWriteDeadline::default();
         Ok(Self {
@@ -71,12 +124,16 @@ impl Database {
                 .connect_runtime(
                     #[cfg(feature = "sqlite")]
                     sqlite_deadline.clone(),
+                    #[cfg(feature = "sqlite")]
+                    synchronous,
                 )
                 .await?,
             backend: options.backend(),
             write_time: options.write_time(),
             #[cfg(feature = "sqlite")]
             sqlite_deadline,
+            #[cfg(feature = "sqlite")]
+            durable_sqlite: None,
         })
     }
 
