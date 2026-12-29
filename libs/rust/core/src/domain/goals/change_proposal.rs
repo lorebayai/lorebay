@@ -247,11 +247,10 @@ pub(super) fn effects(before: &super::Goal, preview: &super::Goal) -> Vec<String
         .checks
         .iter()
         .filter_map(|old| {
-            let new = preview.terms.checks.iter().find(|c| c.id == old.id);
-            new.filter(|new| old.state != new.state).map(|new| {
-                new.reset.clone().unwrap_or_else(|| {
-                    format!("{}: {} → {}", old.key, old.state_line, new.state_line)
-                })
+            let new = preview.terms.checks.iter().find(|c| c.id == old.id)?;
+            (old.state != new.state).then(|| match &new.reset {
+                Some(reset) => format!("{}: {} → {} ({reset})", old.key, old.state, new.state),
+                None => format!("{}: {} → {}", old.key, old.state_line, new.state_line),
             })
         })
         .collect()

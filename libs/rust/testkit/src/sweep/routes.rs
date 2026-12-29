@@ -17,6 +17,14 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
     ),
     (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
+    ),
+    (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
     ),

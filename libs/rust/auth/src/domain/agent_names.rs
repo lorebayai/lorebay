@@ -23,6 +23,7 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
     (tenant, sponsor): (Uuid, Uuid),
     name: &str,
     vendor_name: &str,
+    name_limit: usize,
 ) -> Result<Option<Message>, DbErr> {
     if let Some(sentence) = refused_name_text(name) {
         return Ok(Some(sentence));
@@ -37,14 +38,16 @@ pub(crate) async fn check_new_agent_name<C: ConnectionTrait>(
             .then(|| message!(messages, "auth-validation-failed-agent-name-confusable")));
     }
     let taken = sponsor_name_keys(connection, tenant, sponsor).await?;
-    Ok(Some(match free_tool_name(vendor_name, &people, &taken) {
-        Some(tool) => message!(
-            messages,
-            "auth-validation-failed-agent-name-reserved-tool",
-            tool = MessageValue::Text(tool.to_owned())
-        ),
-        None => message!(messages, "auth-validation-failed-agent-name-reserved"),
-    }))
+    Ok(Some(
+        match free_tool_name(vendor_name, &people, &taken, name_limit) {
+            Some(tool) => message!(
+                messages,
+                "auth-validation-failed-agent-name-reserved-tool",
+                tool = MessageValue::Text(tool.to_owned())
+            ),
+            None => message!(messages, "auth-validation-failed-agent-name-reserved"),
+        },
+    ))
 }
 
 /// Picks the sign-in's tool name when valid, unreserved, and not held by another tool,
@@ -53,13 +56,14 @@ pub(crate) async fn choose_default_agent_name<C: ConnectionTrait>(
     connection: &C,
     (tenant, vendor_name, fallback): (Uuid, &str, &str),
     other_vendor_keys: &HashSet<String>,
+    name_limit: usize,
 ) -> Result<Result<String, Vec<String>>, DbErr> {
     let people = person_names(connection, tenant).await?;
     let mut seen = HashSet::new();
     let mut collided = Vec::new();
     for candidate in [vendor_name.trim(), fallback.trim()] {
         let key = candidate.to_lowercase();
-        if !seen.insert(key.clone()) || !usable_default_name(candidate, &people) {
+        if !seen.insert(key.clone()) || !usable_default_name(candidate, &people, name_limit) {
             continue;
         }
         if other_vendor_keys.contains(&key) {
@@ -104,9 +108,9 @@ async fn sponsor_name_keys<C: ConnectionTrait>(
         .collect())
 }
 
-fn usable_default_name(name: &str, people: &[PersonName]) -> bool {
+fn usable_default_name(name: &str, people: &[PersonName], name_limit: usize) -> bool {
     let key = compare_key(name);
-    validate_agent_name(name).is_ok()
+    validate_agent_name(name, name_limit).is_ok()
         && refused_name_text(name).is_none()
         && !name.contains('"')
         && !is_reserved(&key, people)
@@ -205,8 +209,10 @@ fn free_tool_name<'a>(
     vendor_name: &'a str,
     people: &[PersonName],
     taken: &HashSet<String>,
+    name_limit: usize,
 ) -> Option<&'a str> {
     let tool = vendor_name.trim();
-    let free = usable_default_name(tool, people) && !taken.contains(&tool.to_lowercase());
+    let free =
+        usable_default_name(tool, people, name_limit) && !taken.contains(&tool.to_lowercase());
     free.then_some(tool)
 }

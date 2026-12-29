@@ -18,6 +18,7 @@ use super::check_state::{Board, PASSED};
 use super::confirmation;
 use super::input::invalid;
 use super::pursuit::{current_pursuers, latest_pursuit};
+use super::requests::{waiting as block_waits, word_blocks};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
@@ -433,10 +434,11 @@ async fn render_with_words(
         render_health((tx, state), &row, &terms, (pursuer.is_some(), said), &spend).await?;
     let (mut health, next_update_due) =
         super::update_reads::read_health((tx, state), &row, pursuer.as_ref(), health).await?;
+    let blocks = (&mut waiting, &mut health, words, space.slug.as_str());
+    super::requests::add_blocks(context, &row, blocks).await?;
     if let Some(proposed) = &proposed {
         health.reason = proposed.reason();
     }
-    let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = rendered_terms(context, (&row, &terms), (checks, &names)).await?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
@@ -460,7 +462,7 @@ async fn render_with_words(
         released: pursuit
             .as_ref()
             .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
-        verifiers,
+        verifiers: verifiers(context, &row).await?,
         next_update_due,
         waiting,
         proposed: proposed.map(RequestRead::Full),
@@ -874,6 +876,7 @@ pub(in crate::domain) async fn summaries_with_updates(
     let checks = GoalTermCheckRepository::builder().connection(tx).build();
     let checks = checks.for_versions(&pairs).await?;
     let (names, answers) = named_answers(tx, &caller.tenant_id, (&rows, &terms, &checks)).await?;
+    let mut waits = block_waits(tx, &caller.tenant_id, &rows, state.read_time()).await?;
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let words = request_words((state, tx), caller).await?;
@@ -903,6 +906,10 @@ pub(in crate::domain) async fn summaries_with_updates(
                 .get(&row.id)
                 .map(|proposed| proposal_reason(proposed, presentation))
                 .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
+            let current = (&row, terms, pursuer.as_ref());
+            let now = state.read_time();
+            let health = summary_health(updates, current, (instead, &spend.figures, now))?;
+            let waiting = waits.remove(&row.id).unwrap_or_default();
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -912,11 +919,7 @@ pub(in crate::domain) async fn summaries_with_updates(
                 state: enum_value(&row.state)?,
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&names, row.owner_person_id)?,
-                health: summary_health(
-                    updates,
-                    (&row, terms, pursuer.as_ref()),
-                    (instead, &spend.figures, state.read_time()),
-                )?,
+                health: word_blocks(health, &waiting, now, presentation),
                 checks_passed: summary_checks_passed(&row, &passed, &checks),
                 spend,
                 pursuer,
@@ -1206,7 +1209,7 @@ fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {
     short_link_address(&state.settings().web_base, LinkKind::Goal, &goal.link_token)
 }
 
-async fn request_words(
+pub(super) async fn request_words(
     (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
 ) -> Result<Option<ServerWordsInput>, GoalError> {
@@ -1418,6 +1421,8 @@ async fn draft_health(
         .await?
         .get(&row.id)
         .copied();
+    let now = state.read_time();
+    let rests = super::requests::rest_until(tx, &[row.id], now).await?;
     super::health::apply_periods(
         (
             updates.periods.get(&row.id).map_or(&[][..], Vec::as_slice),
@@ -1428,7 +1433,7 @@ async fn draft_health(
         ),
         row,
         latest.as_ref().map(|p| &p.row),
-        state.read_time(),
+        (now, rests.get(&row.id).copied()),
         &mut derived,
     );
     let mut facts = row.clone();

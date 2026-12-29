@@ -5,9 +5,9 @@ use serde_json::Value;
 
 use crate::output::{self, Field};
 
-use super::goals::attributed_text;
+use super::goals::{self, attributed_text};
 use super::tasks::multiline_indent;
-use super::{display_value, person_name};
+use super::{display_time, display_value, is_agent_clocks, person_name};
 
 /// What a request asks, in its asker's words; a Knowledge request says it in its proposals.
 pub(super) fn words_fields(request: &Value) -> Vec<Field> {
@@ -26,16 +26,16 @@ pub(super) fn words_fields(request: &Value) -> Vec<Field> {
         vec![result_field(request, words)]
     } else if words["checks"].is_array() {
         check_fields(words)
-    } else if let Some(goal) = words["proposals"]
+    } else if let Some(proposal) = words["proposals"]
         .as_array()
         .and_then(|p| p.first())
-        .and_then(|p| p.get("goal"))
-        .filter(|goal| goal.is_object())
+        .filter(|p| p["target"]["kind"] == "goal")
     {
-        vec![Field::Multiline(
-            "Proposed goal",
-            format!("\n{}", super::goals::goal_lines(goal).join("\n")),
-        )]
+        let fields = goal_proposal_fields(proposal);
+        if fields.is_empty() {
+            return Vec::new();
+        }
+        fields
     } else {
         return Vec::new();
     };
@@ -58,6 +58,73 @@ pub(super) fn change_field(words: &Value, proposal: &Value) -> Option<Field> {
         .map(readable_change)
         .collect::<String>();
     (!lines.is_empty()).then_some(Field::Multiline("Change", lines))
+}
+
+fn goal_proposal_fields(proposal: &Value) -> Vec<Field> {
+    if let Some(version) = proposal["base_version"].as_i64() {
+        return goal_change_fields(proposal, version);
+    }
+    if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
+        return vec![Field::Multiline(
+            "Proposed goal",
+            format!("\n{}", goals::goal_lines(goal).join("\n")),
+        )];
+    }
+    Vec::new()
+}
+
+fn goal_change_fields(proposal: &Value, base_version: i64) -> Vec<Field> {
+    let key = display_value(&proposal["target"]["key"]);
+    let mut fields = vec![Field::SingleLine(
+        "Goal",
+        format!("{key} (terms v{base_version})"),
+    )];
+    if let Some(rationale) = proposal["rationale"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+    {
+        fields.push(Field::Multiline("Rationale", multiline_indent(rationale)));
+    }
+    if let Some(change) = indented_lines(&proposal["difference"]) {
+        fields.push(Field::Multiline("Change", change));
+    }
+    if let Some(effects) = indented_lines(&proposal["effects"]) {
+        fields.push(Field::Multiline("Effects", effects));
+    }
+    if let Some(preview) = format_lines(preview_lines(proposal)) {
+        fields.push(Field::Multiline("If approved", preview));
+    }
+    fields
+}
+
+fn preview_lines(proposal: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(goal) = proposal.get("goal").filter(|goal| goal.is_object()) {
+        lines.extend(goals::check_lines(&goal["terms"]));
+        lines.extend(goals::gate_lines(goal));
+    }
+    if let Some(health) = proposal.get("preview").filter(|health| health.is_object()) {
+        lines.push(goals::health_line(health));
+    }
+    lines
+}
+
+fn indented_lines(value: &Value) -> Option<String> {
+    format_lines(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    )
+}
+
+fn format_lines(lines: impl IntoIterator<Item = String>) -> Option<String> {
+    let text = lines
+        .into_iter()
+        .map(|line| format!("\n  {}", line.replace('\n', "\n    ")))
+        .collect::<String>();
+    (!text.is_empty()).then_some(text)
 }
 
 fn readable_change(line: &str) -> String {
@@ -163,11 +230,12 @@ fn question_fields(words: &Value) -> Vec<Field> {
     fields.extend(text_field("Meanwhile", &words["meanwhile"]));
     let fallback = &words["if_no_answer"];
     if let Some(text) = fallback["text"].as_str() {
-        let line = format!(
-            "{} · by {}",
-            multiline_indent(text),
-            output::safe(&display_value(&fallback["by"]))
-        );
+        let by = if is_agent_clocks() {
+            display_time(&fallback["by"])
+        } else {
+            display_value(&fallback["by"])
+        };
+        let line = format!("{} · by {}", multiline_indent(text), output::safe(&by));
         fields.push(Field::Multiline("If no answer", line));
     }
     fields

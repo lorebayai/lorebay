@@ -2151,7 +2151,9 @@ fn request_moment_facts(
 ) -> anyhow::Result<(Value, Vec<Uuid>)> {
     let mut expected = json!({});
     let mut recipients = Vec::new();
-    if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
+    if event.kind == "request.withdrawn" {
+        expected = json!({ "waits_on_before": waiter });
+    } else if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
         let created = event.kind == "request.created";
         expected = json!({
             "kind": "proposal", "blocking": blocking, "task_id": task_id,
@@ -2491,6 +2493,13 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 PersonRequestStatus::Withdrawn
             }
         );
+        let agent = fixture.agent.agent.as_ref().map(|agent| agent.name.clone());
+        assert_eq!(closed.details.proposals[0].decided_by, agent);
+        assert_eq!(
+            closed.details.proposals[1].decided_by != agent,
+            decide_first
+        );
+        assert_eq!(closed.decided_by == agent, !decide_first);
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
         let terminal = if decide_first {
             "request.resolved"

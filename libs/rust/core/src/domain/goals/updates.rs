@@ -51,7 +51,10 @@ pub async fn add_goal_update(
     let results = resolve_results(write, &row, &input).await?;
     let now = health::now(write)?;
     let counts = counts(write, &row).await?;
-    while periods::advance(write, &row, now).await? {
+    let rest = super::requests::rest_until(write.transaction(), &[row.id], now)
+        .await?
+        .remove(&row.id);
+    while periods::advance(write, &row, now, rest).await? {
         capture_elapsed_period(write, &row, now).await?;
     }
     let all = GoalPeriodRepository::builder()

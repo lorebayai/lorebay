@@ -21,6 +21,22 @@ img.mark {
   color: var(--harness-logo-gemini-text-color);
 }
 
+.mark[data-tone="brand"][data-vendor="antigravity"] {
+  color: var(--harness-logo-antigravity-text-color);
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"]))
+    .mark[data-tone="brand"][data-vendor="antigravity"] {
+    color: var(--harness-logo-antigravity-dark-text-color);
+  }
+}
+
+:global(:root[data-theme="dark"])
+  .mark[data-tone="brand"][data-vendor="antigravity"] {
+  color: var(--harness-logo-antigravity-dark-text-color);
+}
+
 .dark {
   display: none;
 }

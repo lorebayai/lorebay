@@ -1,0 +1,13 @@
+.details {
+  display: grid;
+  gap: var(--space-sm);
+  margin-inline: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
+}
+
+.phoneDetails.phoneDetails {
+  justify-self: start;
+  padding-inline: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

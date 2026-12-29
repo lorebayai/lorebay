@@ -36,6 +36,13 @@ pub use domain::{
         disconnect_agent_for_sponsor, disconnect_sign_in, join_org, join_org_key, join_space,
         join_space_key, named_space_key,
     },
+    operator::{
+        AccountExportBinding, AccountExportCore, ExportedAccount, ExportedAddress,
+        ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
+        ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishExportInput, OperatorAct,
+        OperatorActState, OperatorCommand, RecordExportInput, finish_export, list_operator_acts,
+        operator_act_reasons_in, read_account_export_in, record_export, resolve_account_target,
+    },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,

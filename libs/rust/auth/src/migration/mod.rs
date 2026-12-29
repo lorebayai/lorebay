@@ -5,6 +5,7 @@ mod m20261201_02_create_accounts;
 mod m20261201_04_create_agents;
 mod m20261201_16_create_sign_up;
 mod m20261201_27_create_appearance;
+mod m20261229_02_create_operator_act;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -12,6 +13,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_04_create_agents::Migration),
         Box::new(m20261201_16_create_sign_up::Migration),
         Box::new(m20261201_27_create_appearance::Migration),
+        Box::new(m20261229_02_create_operator_act::Migration),
     ]
 }
 

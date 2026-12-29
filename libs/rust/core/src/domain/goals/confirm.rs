@@ -277,7 +277,7 @@ async fn record_not_yet(
     Ok(updated)
 }
 
-/// Checks a keyed repeat of either decision against the goal's owner and current relay access.
+/// Checks a keyed repeat against its decider and current relay access.
 pub(crate) async fn authorize_decision_repeat(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -306,13 +306,12 @@ pub(crate) async fn authorize_decision_repeat(
         .await?
         .filter(|row| Some(row.tenant_id) == stored_id(&caller.tenant_id))
         .ok_or(SpaceAccessError::NotFound)?;
-    let authorized = check_space(
-        OperationAccess::Read(handle),
-        caller,
-        &row.space_id.to_string(),
-        READ_ROLES,
-    )
-    .await?;
+    let access = OperationAccess::Read(handle);
+    let space = row.space_id.to_string();
+    let authorized = check_space(access, caller, &space, READ_ROLES).await?;
+    if operation == WriteOperation::AnswerGoal {
+        return authorize_answer_repeat(state, handle, caller, &row).await;
+    }
     require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
         let act = match operation {
@@ -342,6 +341,32 @@ pub(crate) async fn authorize_decision_repeat(
             .await
             .map_err(repeat_relay_error)?;
     }
+    Ok(())
+}
+
+async fn authorize_answer_repeat(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<(), SpaceError> {
+    let request = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .answered_block_for(row.id, require_stored_id(caller.person_id())?)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    relay_gate_at(
+        (state, handle.transaction()),
+        caller,
+        RelayTarget::Goal {
+            goal: row,
+            request: Some(&request),
+        },
+        (false, RelayAct::AnswerGoal),
+    )
+    .await
+    .map_err(repeat_relay_error)?;
     Ok(())
 }
 
@@ -690,7 +715,7 @@ async fn record_claimed_passes(
     Ok(())
 }
 
-/// Locks the space's member rows in `id` order, then the goal, for a decision only its owner takes.
+/// Locks membership rows in ID order before the goal and its decision authorization.
 pub(super) async fn lock_decided_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -752,7 +777,10 @@ pub(super) async fn lock_goal_in(
         .ok_or(GoalError::NotFound)?;
     if !matches!(
         operation,
-        WriteOperation::ProposeGoalChange | WriteOperation::RevisePersonRequest
+        WriteOperation::AnswerGoal
+            | WriteOperation::BlockGoal
+            | WriteOperation::ProposeGoalChange
+            | WriteOperation::RevisePersonRequest
     ) {
         require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     }
@@ -977,6 +1005,7 @@ pub(super) async fn decided_in(
             Some("decline_goal") if row.reverses_decision.is_some() => "dismissed",
             Some("decline_goal") => "declined",
             Some(CONFIRMED) => "confirmed",
+            Some("answer_goal") => "answer_goal",
             _ => "not_yet",
         }
         .to_owned(),
