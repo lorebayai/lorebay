@@ -104,6 +104,7 @@ impl TypeHandler for SpaceNotice {
             .and_then(Value::as_str)
             .filter(|role| matches!(*role, "viewer" | "owner"));
         let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
+        let succession = event.metadata.get("owner_succession") == Some(&Value::Bool(true));
         let cause = event.metadata.get("cause").and_then(Value::as_str);
         // Only a role change or departure passes on goals without a direct handover.
         let passed = matches!(
@@ -117,7 +118,10 @@ impl TypeHandler for SpaceNotice {
         }
         let mut fields = BTreeMap::from([
             (SPACE_ID.into(), json!(event.refs.space_id?)),
-            (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
+            (
+                ACTOR_PERSON_ID.into(),
+                json!(moments::actor_person(event).filter(|_| !succession)),
+            ),
         ]);
         if *self == Self::Archived {
             fields.insert(AT.into(), json!(event.occurred_at));
@@ -142,9 +146,11 @@ impl TypeHandler for SpaceNotice {
     fn recipients(&self, event: &Event) -> Option<BTreeSet<Uuid>> {
         let person = moments::person(event);
         match self {
-            // Nobody is told they added themselves.
+            // Self-additions only need a notice when they confer ownership.
             Self::Added => {
-                (person.is_some() && person == moments::actor_person(event)).then(BTreeSet::new)
+                let owner = event.metadata.get(ROLE).and_then(Value::as_str) == Some("owner");
+                (!owner && person.is_some() && person == moments::actor_person(event))
+                    .then(BTreeSet::new)
             }
             Self::Archived | Self::Changed | Self::GoalsReceived => None,
             Self::Removed => Some(person.into_iter().collect()),
@@ -164,7 +170,7 @@ impl TypeHandler for SpaceNotice {
         let actor = context.name_value(actor_id);
         let opening = |space: MessageValue| context.space_page(space_id, "", open_label(space));
         match self {
-            Self::Added => {
+            Self::Added if fields.text(ROLE) != Some("owner") => {
                 let link = opening(space.clone());
                 let action = Action::open_in_lorebay(space.clone(), link);
                 let words = added_to(vec![space], actor);
@@ -194,7 +200,7 @@ impl TypeHandler for SpaceNotice {
                 ))
             }
             Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
-            Self::Changed if fields.0.get(ROLE).is_some_and(|role| !role.is_null()) => {
+            Self::Added | Self::Changed if fields.text(ROLE).is_some() => {
                 let words = changed_role(fields.text(ROLE)?, space.clone(), actor)?;
                 let link = opening(space.clone());
                 let action = Action::open_in_lorebay(space, link);
@@ -212,6 +218,7 @@ impl TypeHandler for SpaceNotice {
                 );
                 Some(RenderedText::sentence(words, Action::button(link)))
             }
+            Self::Added => None,
         }
     }
 
@@ -299,6 +306,9 @@ fn render_goals_received(
 
 /// The space a row names and, where the row has one, the person who acted.
 pub(crate) fn addition(fields: &Fields, context: &RenderContext) -> Option<(Named, Option<Named>)> {
+    if fields.text(ROLE) == Some("owner") {
+        return None;
+    }
     let space = fields.uuid(SPACE_ID)?;
     let actor = fields.optional_uuid(ACTOR_PERSON_ID).flatten();
     let actor = actor.and_then(|id| Some((id, context.name_value(Some(id))?)));

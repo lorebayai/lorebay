@@ -1385,7 +1385,16 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
+        MEMBER_ADDED => {
+            if changed_person(event).and_then(|person| roles.get(&person))
+                == Some(&SpaceRole::Owner)
+            {
+                event.metadata.insert(ROLE.into(), Value::from("owner"));
+            }
+            member_moment(event, record.operation);
+            Ok(())
+        }
+        MEMBER_REMOVED => {
             member_moment(event, record.operation);
             Ok(())
         }
@@ -2052,7 +2061,7 @@ async fn load_person_roles(
     let changed: BTreeSet<_> = events
         .iter()
         .zip(sources)
-        .filter(|(_, source)| matches!(source, Source::Record(_, MEMBER_CHANGED)))
+        .filter(|(_, source)| matches!(source, Source::Record(_, MEMBER_ADDED | MEMBER_CHANGED)))
         .filter(|(event, _)| event.metadata.get("reach") != Some(&Value::Bool(true)))
         .filter_map(|(event, _)| changed_person(event))
         .collect();
