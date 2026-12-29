@@ -548,10 +548,12 @@ impl McpServer {
         caller: &Caller,
         arguments: Option<&JsonObject>,
     ) -> Result<Option<String>, ToolError> {
-        if tool.definition.name.as_ref() == "ask_approval"
-            && let Some(operation) = arguments
-                .and_then(|map| map.get("operation"))
-                .and_then(Value::as_str)
+        if matches!(
+            tool.handler,
+            ToolHandler::Core(catalog::ToolName::AskApproval)
+        ) && let Some(operation) = arguments
+            .and_then(|map| map.get("operation"))
+            .and_then(Value::as_str)
             && !self
                 .state
                 .settings()

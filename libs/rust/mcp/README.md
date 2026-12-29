@@ -49,11 +49,9 @@ sponsor membership; `space_id` is optional with one space. `list_spaces` takes
 `ask_approval` to ask that person. Without a named task, proposal, entry or
 goal, multiple active or waiting spaces need `space_id`. Personal context
 and `list_goals` have separate space rules. With `operation`, `ask_approval`
-infers the space for a space change (including `remove_agent` and
-`erase_knowledge`) from `arguments.entry` (when an entry ID) or the agent's
-sole space, and needs `space_id` otherwise; `disconnect_agent`,
-`disconnect_sign_in`, `add_person`, `remove_person` and `change_person` take
-none. Removing or changing a person takes `person`; a
+infers a sole space for in-space changes and needs `space_id` with multiple;
+`disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person` and
+`change_person` take none. Removing or changing a person takes `person`; a
 change also takes `name`, `role` (`admin` or `member`), or both. Targets are
 stored by ID; the person's browser approval makes the change. A Question with
 `task_id` and `wait: true`, or an Approval with `task_id`, holds its holder's

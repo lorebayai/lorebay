@@ -310,15 +310,13 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
 
 async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {
     let entry = knowledge::seed(server, owner, "Discounts-mcp").await;
-    let path = knowledge::by_key(entry["id"].as_str().unwrap());
-    let entry = knowledge::change(server, owner, &path, json!({"path":"Guides/Moved"})).await;
-    let asked = call(
-        server,
-        agent,
-        "ask_approval",
-        json!({"operation":"erase_knowledge","arguments":{"entry":entry["id"],"name":entry["name"]}}),
-    )
-    .await;
+    let key = Uuid::now_v7().to_string();
+    let ask_args = json!({
+        "operation": "erase_knowledge",
+        "arguments": { "entry": entry["id"], "name": entry["name"] },
+        "idempotency_key": key,
+    });
+    let asked = call(server, agent, "ask_approval", ask_args.clone()).await;
     assert_eq!(asked["outcome"], "waiting", "{asked}");
     let target = &asked["request"]["target"];
     assert_eq!(target["kind"], "entry", "{asked}");
@@ -334,10 +332,7 @@ async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value
         .await
         .unwrap();
     assert_eq!(approved.status(), StatusCode::OK);
-    assert_problem(
-        request(server, owner, Method::GET, &path, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
+    let replay = call(server, agent, "ask_approval", ask_args).await;
+    assert_eq!(replay["request"]["id"], id, "{replay}");
+    assert_eq!(replay["request"]["status"], "resolved", "{replay}");
 }

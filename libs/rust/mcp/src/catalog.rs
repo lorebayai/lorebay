@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use lorebay_config::format_duration;
 use lorebay_core::{
@@ -365,23 +364,10 @@ fn space_object(
             goal.filter(|id| !(allow_unfiled && id == "unfiled"))
                 .map(|id| (TargetKind::Goal, id))
         }
-        ToolName::AskApproval => {
-            if tool_argument(arguments, "operation").as_deref() == Some("erase_knowledge")
-                && let Some(entry) = arguments
-                    .and_then(|map| map.get("arguments"))
-                    .and_then(Value::as_object)
-                    .and_then(|map| map.get("entry"))
-                    .and_then(Value::as_str)
-                    .filter(|entry| Uuid::parse_str(entry).is_ok())
-            {
-                Some((TargetKind::KnowledgeEntry, entry.to_owned()))
-            } else {
-                object("task_id", TargetKind::Task)
-            }
-        }
-        ToolName::ListFiles | ToolName::AskQuestion | ToolName::OfferTask => {
-            object("task_id", TargetKind::Task)
-        }
+        ToolName::ListFiles
+        | ToolName::AskQuestion
+        | ToolName::AskApproval
+        | ToolName::OfferTask => object("task_id", TargetKind::Task),
         ToolName::CreateTask => object("parent", TargetKind::Task),
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)

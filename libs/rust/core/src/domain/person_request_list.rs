@@ -78,7 +78,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength,
+    LibraryState, OperationHandle, RequestAudience, SpaceLimits, VendorStrength, WriteOperation,
 };
 use crate::{StoredReason, read_role};
 
@@ -882,11 +882,11 @@ async fn project_nonempty_requests(
     let (names, former) = names_and_former(handle.transaction(), tenant, &people).await?;
     let ((spaces, private), roles, tasks, attached) =
         projection_context(handle, caller, rows, mode).await?;
-    let erase_targets =
-        load_erase_targets((handle, state), tenant, reader, rows, &mut linkable_entries).await?;
-    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let ctx = (tenant, caller, reader);
+    let (goals, goal_pursuits) = goals_and_pursuits(handle, rows, &relays).await?;
     let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
+    let link = &mut linkable_entries;
+    let erase = load_erase_targets((handle, state), ctx, (rows, mode, &roles), link).await?;
     let data = ProjectionData {
         relays: &relays,
         not_me: &not_me,
@@ -900,7 +900,7 @@ async fn project_nonempty_requests(
         differences: &differences,
         duplicates: &duplicates,
         linkable_entries: &linkable_entries,
-        erase_targets: &erase_targets,
+        erase_targets: &erase,
         assignments: &assignments,
         names: &names,
         former: &former,
@@ -1181,16 +1181,57 @@ type RequestExtras = (
     HashSet<Uuid>,
 );
 
+fn is_erase_knowledge(state: &LibraryState, row: &space_person_request::Model) -> bool {
+    row.operation.as_deref().is_some_and(|operation| {
+        state
+            .settings()
+            .control_operations
+            .get(operation)
+            .is_some_and(|control| control.operation() == WriteOperation::EraseKnowledge)
+    })
+}
+
+async fn allowed_erase_spaces(
+    tx: &DatabaseTransaction,
+    space_ids: &[Uuid],
+    reader: Option<&Caller>,
+    reader_roles: Option<&HashMap<Uuid, Option<SpaceRole>>>,
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    Ok(match (reader, reader_roles) {
+        (Some(_), Some(roles)) => space_ids
+            .iter()
+            .copied()
+            .filter(|space| {
+                roles
+                    .get(space)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|role| READ_ROLES.contains(role))
+            })
+            .collect(),
+        (Some(reader), None) => readable_space_roles(tx, reader, space_ids)
+            .await?
+            .into_iter()
+            .filter(|(_, role)| READ_ROLES.contains(role))
+            .map(|(space, _)| space)
+            .collect(),
+        (None, _) => space_ids.iter().copied().collect(),
+    })
+}
+
 async fn load_erase_targets(
     (handle, state): (OperationHandle<'_>, &LibraryState),
-    tenant: &str,
-    reader: Option<&Caller>,
-    rows: &[space_person_request::Model],
+    (tenant, _, reader): (&str, Option<&Caller>, Option<&Caller>),
+    (rows, mode, roles): (
+        &[space_person_request::Model],
+        RequestProjectionMode<'_>,
+        &HashMap<Uuid, Option<SpaceRole>>,
+    ),
     linkable_entries: &mut HashSet<Uuid>,
 ) -> Result<HashMap<Uuid, entry::Model>, PersonRequestError> {
+    let reader_roles = (!matches!(mode, RequestProjectionMode::AgentSummary(_))).then_some(roles);
     let candidates: Vec<(Uuid, Uuid, Uuid)> = rows
         .iter()
-        .filter(|row| row.operation.as_deref() == Some("erase_knowledge"))
+        .filter(|row| is_erase_knowledge(state, row))
         .filter_map(|row| {
             let space = row.space_id?;
             let entry = row.arguments.as_ref()?.get("entry")?.as_str()?;
@@ -1201,17 +1242,14 @@ async fn load_erase_targets(
         return Ok(HashMap::new());
     }
     let tenant_id = require_stored_id(tenant)?;
-    let space_ids: Vec<Uuid> = candidates.iter().map(|(_, space, _)| *space).collect();
+    let space_ids: Vec<Uuid> = candidates
+        .iter()
+        .map(|(_, space, _)| *space)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let tx = handle.transaction();
-    let allowed_spaces: HashSet<Uuid> = match reader {
-        Some(reader) => readable_space_roles(tx, reader, &space_ids)
-            .await?
-            .into_iter()
-            .filter(|(_, role)| READ_ROLES.contains(role))
-            .map(|(space, _)| space)
-            .collect(),
-        None => space_ids.iter().copied().collect(),
-    };
+    let allowed_spaces = allowed_erase_spaces(tx, &space_ids, reader, reader_roles).await?;
     if allowed_spaces.is_empty() {
         return Ok(HashMap::new());
     }
@@ -1238,7 +1276,13 @@ async fn load_erase_targets(
             (entry.space_id == space).then(|| (request, entry.clone()))
         })
         .collect();
-    linkable_entries.extend(review_entry_links((tx, state), reader, mapped.values()).await?);
+    if state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+    {
+        linkable_entries.extend(mapped.values().map(|entry| entry.id));
+    }
     Ok(mapped)
 }
 
