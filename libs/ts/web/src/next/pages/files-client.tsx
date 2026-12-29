@@ -183,7 +183,6 @@ export function FilesClient({
   const urlTask = searchParams.get("task") || undefined;
   const urlName = searchParams.get("name") || undefined;
   const urlCursor = searchParams.get("cursor") || undefined;
-  const searchKey = searchParams.toString();
   const filterKey = `${urlQ ?? ""}\0${urlSort}\0${urlTask ?? ""}\0${urlName ?? ""}`;
 
   const [draft, setDraft] = useState(urlQ ?? query.q ?? "");
@@ -194,7 +193,6 @@ export function FilesClient({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const selfNavKeysRef = useRef<Set<string>>(new Set());
   const pushedCursorsRef = useRef<{ key: string; cursors: Set<string> }>({
     key: filterKey,
     cursors: new Set(),
@@ -206,15 +204,19 @@ export function FilesClient({
     }
   }, [filterKey]);
 
-  // Cancel any pending debounced update on external navigation, preserving newer self-initiated writes.
+  // Cancel any pending debounced search on browser Back/Forward navigation.
   useEffect(() => {
-    if (selfNavKeysRef.current.delete(searchKey)) return;
-    selfNavKeysRef.current.clear();
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = undefined;
-    }
-  }, [searchKey]);
+    const onPopState = () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
 
   // Sync the field from back/forward or link navigation only when it isn't focused.
   useEffect(() => {
@@ -339,10 +341,7 @@ export function FilesClient({
     if (!filesHref) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const target = new URL(filesHref);
-    const params = filesSearchParams(next);
-    const nextKey = params.toString();
-    target.search = nextKey;
-    if (nextKey !== searchKey) selfNavKeysRef.current.add(nextKey);
+    target.search = filesSearchParams(next).toString();
     const href = target.pathname + target.search;
     if (mode === "push") router.push(href, { scroll: false });
     else router.replace(href, { scroll: false });
@@ -659,10 +658,6 @@ export function FilesClient({
     onSearchSubmit: handleSearchSubmit,
     onSearchFocusChange: (focused: boolean) => {
       searchFocusedRef.current = focused;
-      if (!focused && debounceRef.current) {
-        clearTimeout(debounceRef.current);
-        debounceRef.current = undefined;
-      }
     },
     pinned: pinnedProp,
   };

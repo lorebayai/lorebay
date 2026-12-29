@@ -4601,6 +4601,10 @@ function SpaceStoryRouteBody({
             key={href}
             phone={phone}
             state={noticeState === "offline" ? "search-failed" : "grid"}
+            initialTask={
+              new URL(href, "http://sample.invalid").searchParams.get("task") ??
+              undefined
+            }
           />
         );
     } else if (

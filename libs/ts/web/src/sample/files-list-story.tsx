@@ -171,9 +171,11 @@ export type FilesListStoryState =
 export function FilesListStory({
   state = "grid",
   phone = false,
+  initialTask,
 }: {
   state?: FilesListStoryState;
   phone?: boolean;
+  initialTask?: string;
 }) {
   const [mode, setMode] = useState<"grid" | "list">(
     state === "list" ? "list" : "grid",
@@ -184,29 +186,40 @@ export function FilesListStory({
       : "",
   );
   const [showFacts, setShowFacts] = useState(false);
-  const [activeTask, setActiveTask] = useState<string | undefined>();
+  const [activeTask, setActiveTask] = useState<string | undefined>(initialTask);
 
   const manyItems: FilesListItem[] =
-    state === "grid-open-search" || state === "with-pins"
-      ? Array.from({ length: 22 }, (_, index) => {
-          const base = baseItems[index % baseItems.length];
-          if (!base) {
+    activeTask === "T-19"
+      ? [
+          {
+            id: "file-crew-faq",
+            title: "Crew FAQ",
+            age: "2h",
+            warnings: [],
+            facts: [`T-19 · ${sampleSpace.name}`, sampleAgent.name, "Document"],
+            cover: { kind: "document" },
+          },
+        ]
+      : state === "grid-open-search" || state === "with-pins"
+        ? Array.from({ length: 22 }, (_, index) => {
+            const base = baseItems[index % baseItems.length];
+            if (!base) {
+              return {
+                id: `file-${String(index)}`,
+                title: "File",
+                age: "1d",
+                warnings: [],
+                facts: [],
+                cover: { kind: "document" as const },
+              };
+            }
             return {
-              id: `file-${String(index)}`,
-              title: "File",
-              age: "1d",
-              warnings: [],
-              facts: [],
-              cover: { kind: "document" as const },
+              ...base,
+              id: `${base.id}-${String(index)}`,
+              toReview: index === 0 ? true : undefined,
             };
-          }
-          return {
-            ...base,
-            id: `${base.id}-${String(index)}`,
-            toReview: index === 0 ? true : undefined,
-          };
-        })
-      : [...baseItems];
+          })
+        : [...baseItems];
 
   const items = manyItems.map((item) => ({
     ...item,
