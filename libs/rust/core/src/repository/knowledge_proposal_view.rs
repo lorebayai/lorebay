@@ -22,12 +22,7 @@ impl<C: ConnectionTrait> KnowledgeProposalViewRepository<'_, C> {
         views: &[(Uuid, &str)],
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        let mut unique = HashMap::with_capacity(views.len());
-        for (proposal_id, proposal_hash) in views {
-            unique.insert(*proposal_id, *proposal_hash);
-        }
-        let deduped: Vec<(Uuid, &str)> = unique.into_iter().collect();
-        for chunk in deduped.chunks(super::RESULT_BATCH) {
+        for chunk in views.chunks(super::RESULT_BATCH) {
             let models: Vec<view::ActiveModel> = chunk
                 .iter()
                 .map(|(proposal_id, proposal_hash)| view::ActiveModel {
