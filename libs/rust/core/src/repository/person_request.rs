@@ -7,7 +7,7 @@ use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
-    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -1567,16 +1567,22 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
 }
 
 fn requests_on_goals(tasks: SelectStatement, goals: &[Uuid]) -> sea_orm::Select<Entity> {
+    let mut requests = Query::select()
+        .column(Column::Id)
+        .from(Entity)
+        .and_where(Column::FromTaskId.in_subquery(tasks))
+        .to_owned();
+    requests.union(
+        UnionType::Distinct,
+        Query::select()
+            .column(Column::Id)
+            .from(Entity)
+            .and_where(Column::FromTaskId.is_null())
+            .and_where(Column::GoalId.is_in(goals.iter().copied()))
+            .to_owned(),
+    );
     Entity::find()
-        .filter(
-            Condition::any()
-                .add(Column::FromTaskId.in_subquery(tasks))
-                .add(
-                    Condition::all()
-                        .add(Column::FromTaskId.is_null())
-                        .add(Column::GoalId.is_in(goals.iter().copied())),
-                ),
-        )
+        .filter(Column::Id.in_subquery(requests))
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
 }
