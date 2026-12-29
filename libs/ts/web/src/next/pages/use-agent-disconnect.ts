@@ -278,7 +278,7 @@ export function useAgentDisconnect({
               space: firstWorking.spaceName,
             })
           : t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
-              space: space?.name ?? namespaceName,
+              room: space?.name ?? namespaceName,
             });
         let confirmKey = newIdempotencyKey();
         setSelection({
@@ -431,7 +431,7 @@ export function useAgentDisconnect({
           namespaceId,
           namespace: namespaceName,
           stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
-            space: namespaceName,
+            room: namespaceName,
           }),
           work,
         },
