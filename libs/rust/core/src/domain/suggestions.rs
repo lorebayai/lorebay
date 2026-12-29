@@ -500,7 +500,12 @@ async fn load_suggestion_for_caller(
         .find_by_id(tenant, id)
         .await?
         .ok_or(SuggestionError::NotFound)?;
-    let authorized = check_space(access, caller, &row.space_id.to_string(), READ_ROLES).await?;
+    let authorized = check_space(access, caller, &row.space_id.to_string(), READ_ROLES)
+        .await
+        .map_err(|error| match error {
+            SpaceAccessError::NotFound => SuggestionError::NotFound,
+            other => other.into(),
+        })?;
     Ok((row, authorized.role))
 }
 

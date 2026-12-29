@@ -12,8 +12,8 @@ use lorebay_core::{
     TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, VerifiedAgentOutcome,
     VerifiedItemInput, add_person, add_space_member, address_suggestion, ask_question, cancel_task,
     claim_task, decline_suggestion, delete_file_version, deliver_ordinary_arrivals, finish_task,
-    list_arrivals, read_task_by_id, read_task_outline, resolve_short_link, return_task,
-    suggest_task, take_over_task, withdraw_suggestion,
+    list_arrivals, read_suggestion, read_task_by_id, read_task_outline, resolve_short_link,
+    return_task, suggest_task, take_over_task, withdraw_suggestion,
 };
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -903,6 +903,10 @@ async fn assert_non_author_withdraw_refused(
         })
         .await
         .unwrap();
+    let non_member = read_suggestion(state, &other, suggestion_target(suggestion_id))
+        .await
+        .unwrap_err();
+    assert_eq!(non_member.code(), "suggestion.not_found");
     add_space_member(state, &f.person, SPACE, "bob", SpaceRole::Contributor)
         .await
         .unwrap();
