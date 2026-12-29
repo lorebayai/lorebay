@@ -27,7 +27,9 @@ use crate::entity::{
     space_task_knowledge as task_knowledge,
 };
 
-use crate::repository::{NameKind, PersonRequestRepository, SearchNameRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, NameKind, PersonRequestRepository, SearchNameRepository,
+};
 
 const PART: &str = "core.knowledge_erasure";
 
@@ -461,15 +463,15 @@ async fn replay_version_proposals(
         .filter(hold::Column::DecisionId.in_subquery(relays))
         .exec(tx)
         .await?;
-    proposal::Entity::update_many()
-        .col_expr(proposal::Column::Status, Expr::value("withdrawn"))
-        .col_expr(
-            proposal::Column::DecidedAt,
-            Expr::value(at.timestamp_millis()),
-        )
-        .filter(proposal::Column::Id.is_in(ids))
-        .filter(proposal::Column::Status.eq("pending"))
-        .exec(tx)
+    let pending = children
+        .iter()
+        .filter(|child| child.status == "pending")
+        .map(|child| child.id)
+        .collect::<Vec<_>>();
+    KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .stale_ids(&pending, at.timestamp_millis(), "withdrawn")
         .await?;
     let parents = children
         .iter()
