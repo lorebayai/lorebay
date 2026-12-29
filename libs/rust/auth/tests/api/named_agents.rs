@@ -3823,9 +3823,10 @@ async fn cancel_agent_writes(
 ) -> Result<()> {
     for (complete, append) in [(false, false), (true, false), (true, true)] {
         pause.armed.store(append, Ordering::SeqCst);
+        let owner = (caller.tenant_id.parse()?, caller.person_id.parse()?);
         let cancelled = library.run_write(async |write| {
             write
-                .charge_agent_write(caller.agent()?, "Harbor")
+                .charge_agent_write(owner, caller.agent()?, "Harbor")
                 .await??;
             if complete {
                 lorebay_core::create_task(

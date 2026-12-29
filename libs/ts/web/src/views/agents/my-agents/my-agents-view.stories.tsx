@@ -162,6 +162,9 @@ export const PluginSuggestedOnRow: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Suggested: add the plugin" }),
     );
+    await userEvent.click(
+      await page.findByRole("button", { name: "What it does" }),
+    );
     const added = await page.findByText("Added it already? Start a new chat.");
     // The popover or sheet opens with a fade.
     await waitFor(() => expect(added).toBeVisible());
@@ -652,7 +655,7 @@ export const JoinWithoutBulkPhone: Story = {
     );
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("button", { name: "Copy a prompt for your agent" }),
+      await page.findByRole("button", { name: "Copy prompt" }),
     ).toBeVisible();
   },
 };

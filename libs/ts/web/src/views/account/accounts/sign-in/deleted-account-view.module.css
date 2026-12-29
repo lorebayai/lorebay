@@ -1,12 +1,10 @@
 .message {
-  color: var(--color-on-surface);
+  color: var(--color-on-surface-muted);
 }
 
-.create {
-  display: grid;
-  place-items: center;
+.create.create {
+  inline-size: 100%;
   min-block-size: var(--space-2xl);
-  text-align: center;
 }
 
 .loading {

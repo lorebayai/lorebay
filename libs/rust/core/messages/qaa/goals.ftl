@@ -151,6 +151,21 @@ goal-health-question-waiter = [qaa] { " " }on { $person }
 goal-health-question-waiting = [qaa] { $request } waiting { $days } d{ $waiter }
 goal-spend-partly-reported = [qaa] { $total } · spend partly reported
 goal-spend-reports-stopped = [qaa] reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
+goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
+request-withdrawn-goal-ended = [qaa] { $goal } is { $state ->
+    [achieved] achieved
+    [proposed] returned to proposed
+   *[dropped] dropped
+}.
+
+goal-block-waiting = [qaa] Waiting on { $person }: '{ $needs }' · { $days } d
+
+goal-not-pursuer-only = [qaa] { $action ->
+    [blocks] { $agent } is working on { $goal }; only { $agent } blocks it.
+    [updates] { $agent } is working on { $goal }; only { $agent } posts its updates.
+    [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
+   *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
+}
 
 goal-history-invalid-chapter = Give a chapter this goal holds, without a cursor.
 goal-history-missing = Update missing
@@ -158,6 +173,15 @@ goal-history-no-round = No round yet
 goal-history-round = Round { $number } · { $headline }
 goal-history-plan = Plan rev { $number } · { $reason } · { $diff }
 goal-history-plan-change = Plan changed: { $diff }
+goal-history-blocked = [qaa] Blocked{ $named ->
+    [yes] { " on " }{ $person }
+   *[no] { "" }
+}: { $needs }
+goal-history-unblocked = [qaa] Block answered by { $actor }: { $answer }
+goal-history-block-withdrawn = [qaa] Block withdrawn{ $present ->
+    [yes] : { $reason }
+   *[no] { "" }
+}
 goal-history-check = C-{ $number } { $before ->
     [claimed_pass] claimed pass
     [failed] failed

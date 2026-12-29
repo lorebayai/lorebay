@@ -18,18 +18,19 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
 };
 use lorebay_auth::{
-    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, CreatedOrg, InboundError,
-    InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin, OrgRole,
-    ProfileChange, UsersFileAccounts, Verified, VerifiedCaller, WEB_API_SURFACE, add_org_person,
-    caller_resolver, change_profile, count_live_sign_ins, create_org, delete_account,
-    invite_org_person, remove_expired_credentials, rotate_signing_key, token_verifier,
+    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, ConfiguredSignUp,
+    CreatedOrg, InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation,
+    OrgPersonJoin, OrgRole, ProfileChange, SignUpMode, UsersFileAccounts, Verified, VerifiedCaller,
+    WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, count_live_sign_ins,
+    create_org, delete_account, invite_org_person, remove_expired_credentials, rotate_signing_key,
+    token_verifier,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
     CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
-    Person, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
-    SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails, TenantKind,
-    TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
+    Person, PersonError, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal,
+    RefusalKind, SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails,
+    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
 use lorebay_http::PageSizes;
@@ -1811,6 +1812,7 @@ async fn invite_org_person_refuses_non_admin_and_concurrent_demotion_before_acco
         let bob = create_browser_session(&auth, "bob").await?;
         let (invitation, bob_person) =
             invitation_actor_fixture(&harness, &auth, token(&alice)?).await?;
+        assert_invitation_refuses_long_name(&auth, &invitation).await;
         let slug = &invitation.namespace;
         let carol = create_browser_session(&auth, "carol").await?;
         let member_invitation = OrgPersonInvitation {
@@ -2196,11 +2198,20 @@ async fn assert_admin_adds_independent_person(
         .caller(caller.clone())
         .build();
     harness.take_records();
+    let long = OrgPersonJoin {
+        name: "N".repeat(101),
+        ..join.clone()
+    };
+    assert!(matches!(
+        add_org_person(auth, long.clone()).await,
+        Err(AddOrgPersonError::Person(PersonError::NameTooLong(_)))
+    ));
+    assert!(harness.take_records().is_empty());
     let added = add_org_person(auth, join.clone()).await?;
     assert_ne!(added.id, caller.person_id);
     assert_single_org_add(harness, &caller);
     assert!(matches!(
-        add_org_person(auth, join.clone()).await,
+        add_org_person(auth, long).await,
         Err(AddOrgPersonError::AlreadyMember)
     ));
     let people = org_people(auth, browser, &org.tenant.slug).await?;
@@ -2317,7 +2328,7 @@ async fn assert_org_restore(
     .await?;
     harness.take_records();
     let returning = OrgPersonJoin {
-        name: "Bob Returned".into(),
+        name: "N".repeat(101),
         role: OrgRole::Admin,
         ..join.clone()
     };
@@ -4136,4 +4147,31 @@ async fn promote_bob_admin(
         })
         .await?;
     Ok(())
+}
+
+async fn assert_invitation_refuses_long_name(auth: &AuthState, invitation: &OrgPersonInvitation) {
+    for mode in [
+        SignUpMode::Open,
+        SignUpMode::InviteOnly,
+        SignUpMode::Allowlist,
+        SignUpMode::Closed,
+    ] {
+        let mut auth = auth.clone();
+        auth.sign_up_policy = Arc::new(ConfiguredSignUp::builder().mode(mode).build());
+        assert!(matches!(
+            invite_org_person(
+                &auth,
+                OrgPersonInvitation {
+                    name: "N".repeat(101),
+                    ..invitation.clone()
+                },
+                || async { anyhow::bail!("overlong name must not call the provider") },
+                |_| async { anyhow::bail!("overlong name needs no provider cleanup") },
+            )
+            .await,
+            Err(InviteOrgPersonError::AddPerson(AddOrgPersonError::Person(
+                PersonError::NameTooLong(_)
+            )))
+        ));
+    }
 }

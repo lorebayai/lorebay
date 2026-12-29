@@ -186,6 +186,7 @@ pub(super) async fn end_goal(
     let pursuer = pursuer_name(write, caller, row.id).await?;
     let now = super::periods::close_time(write, row, health::now(write)?).await?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
+    super::requests::close_for_ended_goal(write, caller, &updated).await?;
     if !matches!(ending, Ending::ReturnedToProposed) {
         let metadata = match ending {
             Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),

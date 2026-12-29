@@ -767,6 +767,47 @@ async fn approve_knowledge_applies_edit_of_rule_change_only_after_its_step_up() 
 }
 
 #[tokio::test]
+async fn approve_knowledge_keeps_held_edit_after_text_limit_drops() {
+    let mut team = RuleTeam::start(RuleMode::StepUp).await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let content = "a".repeat(2_000);
+    let (req_id, prop_id, _) = propose_and_hold_rule_edit(&team, &web, "Held rule", &content).await;
+    let directory = team.server.stop().await;
+    team.server = Server::restart_with_users_configured(
+        directory,
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["texts"]["knowledge_entry"] = json!(1_000),
+    )
+    .await;
+    let review = read(&team.server, &team.sam, &req_id).await;
+    let hash = review["proposals"][0]["hash"].as_str().unwrap();
+    assert_eq!(review["proposals"][0]["new_content"], content);
+    assert_problem(
+        web_post_with(
+            &team.server,
+            &web,
+            &approve_path(&prop_id),
+            ("127.0.0.1", None, Some("step-up")),
+            json!({"hash": hash, "edit": {"content": "b".repeat(1_001)}}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    create_step_up_ok(&team.server, &web, &review, 0).await;
+    let response = web_approve(&team.server, &web, &review, 0, None).await;
+    let approved = body(response, StatusCode::OK).await;
+    assert_eq!(approved["applied"]["edited"], true);
+    let entry_key = review["target"]["key"].as_str().unwrap();
+    assert_eq!(
+        entry(&team.server, &team.sam, entry_key).await["content"],
+        content
+    );
+    team.server.stop().await;
+}
+
+#[tokio::test]
 async fn approve_knowledge_refuses_first_edit_when_second_decider_replaces_it() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     tasks::space_member(&team.server, &team.sam, Method::PATCH, "admin").await;

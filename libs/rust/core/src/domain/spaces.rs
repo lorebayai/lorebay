@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
-use super::agent_members::check_agent_name;
 use super::agent_space_access::ended_host_join;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
@@ -45,15 +44,13 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
-    lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
+    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, check_changed, check_length,
+    fold_letters, folded_words, lock_tenant_for_space_state, messages, read_memberships,
+    slug_from_name, space_of_target,
 };
 
 mod discovery;
 pub use discovery::*;
-
-pub const SPACE_NAME_MAX_CHARS: usize = 100;
-pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
@@ -858,7 +855,6 @@ impl SpaceChanges {
         if let Some(Some(about)) = &mut about {
             TextSanitizer::new().clean(about, "about");
             validate_required("about", about)?;
-            validate_length("about", about, SPACE_ABOUT_MAX_CHARS)?;
         }
         if agent_role
             .is_some_and(|role| !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer))
@@ -955,6 +951,8 @@ pub(crate) async fn create_begun_space(
     input: NewSpace,
     space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1319,6 +1317,15 @@ pub async fn change_space(
         .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
         .await??;
     let locked = lock_space_for_change(write, caller, slug, &changes).await?;
+    let texts = &write.state().settings().core.texts;
+    if let Some(name) = changes.name.as_deref() {
+        check_changed(name, Some(&locked.space.name), texts.name)
+            .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
+    }
+    if let Some(Some(about)) = &changes.about {
+        check_changed(about, locked.space.about.as_deref(), texts.about)
+            .map_err(|over| SpaceInputError::TooManyChars("about", over))?;
+    }
     let caller_person = person_for(write.handle(), caller).await?;
     let updated = apply_space_changes(write, caller, locked, changes).await?;
     build_space(
@@ -1900,30 +1907,13 @@ fn clean_space_name(name: &mut String) -> Result<(), SpaceInputError> {
     if !name.chars().any(|c| !is_unseen(c) && is_visible(c)) {
         return Err(SpaceInputError::Empty("name"));
     }
-    validate_length("name", name, SPACE_NAME_MAX_CHARS)
+    Ok(())
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
     super::reject_nul(value, || SpaceInputError::NulByte(field))?;
     if value.trim().is_empty() {
         return Err(SpaceInputError::Empty(field));
-    }
-    Ok(())
-}
-
-fn validate_length(
-    field: &'static str,
-    value: &str,
-    max_chars: usize,
-) -> Result<(), SpaceInputError> {
-    if value.chars().count() > max_chars {
-        return Err(SpaceInputError::TooManyChars(
-            field,
-            crate::OverLimit {
-                actual: value.chars().count(),
-                limit: max_chars,
-            },
-        ));
     }
     Ok(())
 }
@@ -2052,6 +2042,8 @@ pub async fn begin_agent_space(
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -2069,7 +2061,6 @@ pub async fn create_begun_agent_space(
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_agent_name(&agent.name)?;
     // Creating a space joins it, and the write above is authorized as the sponsor alone.
     if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) = Box::pin(ended_host_join(
         (write.transaction(), write.handle().catalogs()),
@@ -2088,7 +2079,13 @@ pub async fn create_begun_agent_space(
     write
         .ask_created_space_join(caller, &target, (&agent.name, new_agent))
         .await?;
-    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let owner = (
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(caller.person_id())?,
+    );
+    write
+        .charge_agent_write(owner, &agent.id, &agent.name)
+        .await??;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
@@ -2185,8 +2182,10 @@ fn repeat_roles(
         WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AnswerGoal
         | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
+        | WriteOperation::BlockGoal
         | WriteOperation::AddRound
         | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
