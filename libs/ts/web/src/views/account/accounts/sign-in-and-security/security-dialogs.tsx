@@ -393,6 +393,8 @@ function ManageCodes({
         />
       }
       reasonFilled={code.trim().length > 0 && verification?.status !== "locked"}
+      keepOnOutsidePress={code.length > 0}
+      confirmLoading={verification?.status === "verifying"}
       confirmDisabled={verification?.status === "verifying"}
       blockedLabel={t("web.account.security.code.enter")}
       tone="danger"

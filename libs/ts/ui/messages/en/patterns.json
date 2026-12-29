@@ -77,7 +77,10 @@
     "actions": "Selection actions"
   },
   "confirmDialog": {
-    "close": "Close"
+    "close": "Close",
+    "seeChanges": "See what changes",
+    "whatChanges": "What changes",
+    "back": "Back"
   },
   "copyField": {
     "copyFailed": "Select and copy",

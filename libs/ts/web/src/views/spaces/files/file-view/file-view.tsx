@@ -464,6 +464,8 @@ function Confirmation({
         cancelLabel={t("web.files.fileView.deleteCancel")}
         blockedLabel={t("web.files.fileView.deleteBlocked")}
         reasonFilled={Boolean(words.trim())}
+        keepOnOutsidePress={words.length > 0}
+        confirmLoading={pending}
         confirmDisabled={pending}
         reason={
           <form
@@ -574,12 +576,14 @@ function Confirmation({
             ? t("web.files.fileView.cancel")
             : t("web.files.fileView.deleteCancel")
       }
+      confirmLoading={pending}
       confirmDisabled={pending || (!removing && !restoring && !words.trim())}
+      keepOnOutsidePress={words.length > 0}
       onConfirm={() => {
         onSubmit(words.trim());
       }}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onOpenChange={(open, details) => {
+        if (!open && !pending && details.reason !== "action") onClose();
       }}
     >
       <OutcomeLine outcome={outcome} />

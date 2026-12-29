@@ -902,7 +902,7 @@ here.
   values and instructions. Embedded prompts can use a leading title.
   On a phone the standalone card hugs its content. Stack full-width actions
   beneath it with a compact gap.
-  A page opened to approve with a fresh sign-in is one sheet 600px wide,
+  A page opened to approve with a fresh sign-in is one sheet 560px wide,
   with its content on one edge. Above it, one line holds Back at the start
   and the wordmark at the end. It reads who asks, with the place and age,
   a title that names the change, what changes, why, fact rows, Details, the
@@ -2001,8 +2001,10 @@ here.
   columns. A card's rows share a label column as wide as its longest label,
   and a label past 40% of the card wraps. Side panels, sentence-length values
   and containers up to 560px wide put the value under the label, and profile
-  and sign-in rows do so up to 440px. On a phone every row action is a text
-  button in `primary`, at least 44px high. Up to 280px, the action moves below the value.
+  and sign-in rows do so up to 440px. Edit on a single text field (name,
+  username and email) opens the question sheet with that field. On a phone
+  every row action is a text button in `primary`, at least 44px high. Up to
+  280px, the action moves below the value.
   An unavailable action gives a reason with a lock, and an empty collection
   gives a single row with an action to add. A wrapped profile value aligns
   its first line with the label and action. Save feedback appears beside
@@ -2051,12 +2053,12 @@ here.
   the Inbox or in a record pane, and a page opened to approve with a fresh
   sign-in. One under 480px wide, as in a page's side column, stacks its
   actions at full width, main action first. The bar of a phone held
-  sideways keeps them in one row. Inline editors in a page, such as a
-  settings row's field editor, align their actions to the content's start
-  edge, main action first. Headers, toolbars, rows and banners keep their
-  actions at the trailing end. Every stack in a decision block or on a phone
-  puts the main action first. A decision shown inside a dialog follows the
-  dialog.
+  sideways keeps them in one row. Inline editors that remain for multi-option
+  controls align their actions to the content's start edge, main action first;
+  a single text field uses the question sheet with two equal buttons. Headers,
+  toolbars, rows and banners keep their actions at the trailing end. Every
+  stack in a decision block or on a phone puts the main action first. A
+  decision shown inside a dialog follows the dialog.
 - **Dialogs.** A `headline-sm` title with its description 4px below it,
   20px padding, buttons 20px below the content, an `outline-subtle`
   border and `shadow-float`. Alert dialogs use `surface-raised`, with the
@@ -2069,7 +2071,7 @@ here.
   whole dialog scrolls; a resize then keeps the keyboard-focused action in
   view. A goal decision keeps its own scrolling body.
   When a long form has a validation count needed to submit, keep it
-  visible with the action as the form content scrolls. The divided 600px
+  visible with the action as the form content scrolls. The divided 560px
   layout puts the close control on the title line, with rules below the
   header and above the pinned footer. Its phone sheet uses 16px insets
   and stacked 48px actions. A full phone panel replaces Close with Back.
@@ -2081,24 +2083,23 @@ here.
   typing. Exact keys keep the current space first and archived results
   last. The highlighted row uses `button-hover`. Named search shows
   counts on result groups and puts commands last.
-- **ConfirmDialog.** Name what changes, group its consequences by access,
-  what stops and what stays when these apply, and initially focus the safe
-  action, or the input for `type-to-confirm`. Actions are 40px on
-  desktop and 48px at phone widths or with coarse pointers. The centered
-  dialog uses a `headline-sm` title on `surface-raised` with `shadow-float`.
-  Counted effects use a 600px dialog with rules below the title, between effect
-  groups and above the actions. In Members, both access-only and counted
-  removals use this frame with 40px desktop actions. An access-only removal
-  has one sentence in the body. The Members sheet uses the available safe
-  viewport, a scrolling body and pinned 48px actions. Leaving an organization
-  uses a sheet with a handle and Close, a short summary at its own height,
-  and a long summary scrolling above the pinned actions.
-  On small touch screens use a raised sheet with a drag handle and full-width
-  actions. On a phone a settings decision (role change, removal, a space's
-  danger and action confirmations) fills the screen like FullScreenView, with
-  stacked actions at the foot, main first. When confirmation requires typed
-  text or a reason, the disabled confirm label says what's missing in
-  `on-surface-muted`.
+- **ConfirmDialog.** Ask one question with one sentence and at most three
+  fact rows; the rest waits behind a closed "See what changes" line. Lost
+  access, lost work, deletions and money always stay in sight, on phones too.
+  Server lines about a removal or role change stay in sight below the rows on
+  every width. Answer sheets are 460px wide and reading sheets are 560px wide,
+  with 24px padding on a computer (20px on a phone sheet), a plain 18px/600
+  title (22px on a phone), a 15px muted sentence (16px on a phone), and two
+  equal buttons at the foot (40px high, 10px gap, other choice first; stacked
+  at 48px with the main action on top when narrow or on a phone). On a phone
+  "See what changes" sits under the buttons and swaps the sheet to a "What
+  changes" view with a full-width Back button. Initial focus goes to a
+  caller's field when present, the type-to-confirm input, or otherwise Cancel.
+  Escape and a click outside cancel unless the sheet holds typed text or is
+  working. Role changes and removals use the bottom sheet on a phone.
+  Leaving an organization keeps its sheet header close control until its own
+  copy update. When confirmation requires typed text or a reason, the disabled
+  confirm label says what's missing in `on-surface-muted`.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -3466,7 +3467,7 @@ components:
   tooltip-scale: {size: 0.97}
   scrim: {backgroundColor: "{colors.scrim}"}
   dialog: {backgroundColor: "{colors.surface-overlay}", textColor: "{colors.on-surface}", rounded: "{rounded.xl}", padding: 20px, width: "{spacing.dialog-max}"}
-  dialog-divided: {width: 600px}
+  sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
   phone-sheet: {rounded: 18px, padding: 18px}
@@ -3536,7 +3537,7 @@ components:
   step-up-gate-page: {height: 560px}
   step-up-gate-fact: {width: 110px}
   focused-page: {width: 460px, height: "{spacing.dialog-max}"}
-  focused-page-sheet: {width: 600px, padding: "{spacing.xl}"}
+  focused-page-sheet: {padding: "{spacing.xl}"}
   focused-page-sheet-phone: {padding: "{spacing.md}"}
   sheet-band: {padding: 20px}
   focused-page-title-tracking: {size: -0.01em}
@@ -3694,8 +3695,7 @@ components:
   provider-mark-sign-in: {width: 440px}
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
-  confirm-dialog: {width: 460px, padding: 20px}
-  confirm-dialog-counted-effects: {width: 600px}
+  confirm-dialog: {width: 460px, padding: 24px}
   consequence-list:
     padding: 14px
     typography: "400 0.875rem/1.45 var(--font-instrument-sans)"
@@ -3706,7 +3706,7 @@ components:
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 22px}
+  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
   confirm-dialog-sheet-action: {height: 48px}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}

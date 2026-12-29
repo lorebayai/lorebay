@@ -286,7 +286,7 @@
   --dialog-section-left: var(--space-lg);
   --dialog-section-right: var(--space-lg);
   --dialog-section-block: var(--space-lg);
-  --dialog-width: var(--dialog-divided-width);
+  --dialog-width: var(--sheet-read-width);
 
   gap: 0;
   padding: 0;
