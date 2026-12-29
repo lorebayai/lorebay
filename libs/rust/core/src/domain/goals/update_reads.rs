@@ -474,7 +474,7 @@ async fn capture_block_reason(
     write: &Write<'_>,
     row: &space_goal::Model,
 ) -> Result<String, GoalError> {
-    let now = write.state().read_time();
+    let now = super::health::now(write)?;
     let waits = super::requests::waiting(
         write.transaction(),
         &row.tenant_id.to_string(),
