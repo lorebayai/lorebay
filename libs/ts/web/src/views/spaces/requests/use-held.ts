@@ -33,7 +33,9 @@ export function useHeldRequest(latest: Request) {
     );
   const { shown, show } = useHeld(
     latest,
-    (drawn) => drawn.id === latest.id && proposalsOf(drawn).some(newer),
+    (drawn) =>
+      (drawn.recordId ?? drawn.id) === (latest.recordId ?? latest.id) &&
+      proposalsOf(drawn).some(newer),
   );
   return {
     request: shown,

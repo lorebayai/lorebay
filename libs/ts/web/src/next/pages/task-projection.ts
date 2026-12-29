@@ -34,6 +34,7 @@ import {
   projectCompletedReview,
   returnTagLabel,
 } from "./task-review";
+import { takenBackWords } from "./request-projection";
 import {
   isQuietTask,
   quietWords,
@@ -1206,6 +1207,7 @@ export function projectTask(
     fileHref,
     fileThumbnail,
     waitingRequest,
+    reviewRequest,
     offerFact,
     taskHref,
     requestHref,
@@ -1228,6 +1230,8 @@ export function projectTask(
     selectedRow?: TaskResultVersion;
     historyRows?: readonly TaskResultVersion[];
     waitingRequest?: TaskRequestDetail;
+    /** The open review of the current result, with what was taken back on it. */
+    reviewRequest?: TaskRequestDetail;
     offerFact?: Fact;
     taskHref?: string;
     requestHref?: (key: string) => string | undefined;
@@ -1354,6 +1358,10 @@ export function projectTask(
       actors,
       verdictReason: review.verdictReason,
       earlierVerdicts,
+      takenBackDecisions:
+        !selectedRow && reviewRequest?.id === task.review_request?.id
+          ? takenBackWords(t, reviewRequest?.taken_back_decisions)
+          : undefined,
       returnReason: undefined,
       returnTag: undefined,
       content: {

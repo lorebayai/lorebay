@@ -22,6 +22,7 @@ import {
   TabsTab,
 } from "@lorebay/ui/tabs";
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
+import { Notice } from "@lorebay/ui/notice";
 import type { ReactNode } from "react";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
@@ -454,6 +455,10 @@ export function ResultPage({ view }: { view: TaskView }) {
           </Button>
         </div>
       )}
+      {!view.compareOpen &&
+        view.takenBackDecisions?.map(({ id, words }) => (
+          <Notice key={id}>{words}</Notice>
+        ))}
       {bodyContent}
       {!view.compareOpen &&
         (attachments.length > 0 || (!earlier && Boolean(view.adding))) && (

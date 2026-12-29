@@ -307,6 +307,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   returnReason?: string;
   returnTag?: string;
   earlierVerdicts: readonly EarlierVerdict[];
+  takenBackDecisions?: readonly { id: string; words: string }[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
   tab: TabId;
