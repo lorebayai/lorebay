@@ -359,7 +359,7 @@ pub struct NewFinding {
     /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     pub evidence: Option<String>,
-    /// at most 2,000 characters by default; a server may set another, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     #[builder(default = None)]
     pub note: Option<String>,
     /// The terms version the author read; required from a person.

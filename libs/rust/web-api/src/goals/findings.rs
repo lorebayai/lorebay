@@ -63,7 +63,7 @@ pub(crate) struct FindingRequest {
     reading: Option<NewGoalReading>,
     /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     evidence: Option<String>,
-    /// at most 2,000 characters by default; a server may set another, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     note: Option<String>,
     /// An attached evidence file, from a person only.
     file: Option<FindingFileRequest>,
